@@ -1,0 +1,15 @@
+{
+  "name": "@quickdish/ui",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "scripts": {
+    "lint": "eslint src",
+    "typecheck": "node ../../node_modules/@typescript/native/bin/tsc --noEmit",
+    "build": "node ../../node_modules/@typescript/native/bin/tsc --project tsconfig.build.json"
+  },
+  "peerDependencies": {
+    "react": "19.3.1"
+  }
+}

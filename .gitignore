@@ -21,8 +21,13 @@ node_modules/
 .next/
 dist/
 coverage/
+*.tsbuildinfo
+pnpm-debug.log*
 playwright-report/
 test-results/
+
+# Local infrastructure data
+.data/
 
 # IDE and operating system
 .idea/

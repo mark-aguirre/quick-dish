@@ -1,0 +1,9 @@
+packages:
+  - apps/customer-web
+  - apps/staff-web
+  - packages/api-client
+  - packages/ui
+
+peerDependencyRules:
+  allowedVersions:
+    "@typescript-eslint/typescript-estree>@typescript/native": "7.0.2"
