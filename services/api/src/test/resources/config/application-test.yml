@@ -1,0 +1,4 @@
+# Test-only master key (32 zero bytes). Never use outside automated tests.
+quickdish:
+  credential:
+    master-key: "1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="

@@ -22,3 +22,11 @@ management:
     health:
       probes:
         enabled: true
+quickdish:
+  # Internal operator API (restaurant provisioning). Absent/blank disables it entirely.
+  operator:
+    key: ${QUICKDISH_OPERATOR_KEY:}
+  # Master keyring for credential encryption: 'version:base64(32 bytes)[,version:base64]'.
+  # Required; startup fails when missing or malformed. Generate with: openssl rand -base64 32
+  credential:
+    master-key: ${QUICKDISH_CREDENTIAL_MASTER_KEY:}

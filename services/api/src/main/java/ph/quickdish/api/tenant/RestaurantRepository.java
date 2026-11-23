@@ -14,5 +14,7 @@ public interface RestaurantRepository extends Repository<Restaurant, UUID> {
 
     Restaurant saveAndFlush(Restaurant restaurant);
 
+    Optional<Restaurant> findById(UUID id);
+
     Optional<Restaurant> findBySlug(String normalizedSlug);
 }

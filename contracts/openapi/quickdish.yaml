@@ -1,0 +1,330 @@
+openapi: 3.1.0
+info:
+  title: QuickDish API
+  version: 0.1.0
+  summary: Contract for the QuickDish modular-monolith API.
+  description: |
+    Every task that adds an endpoint extends this file; the TypeScript client is generated from it.
+
+    The **Internal** operations below are for QuickDish operators only. They exist only when the
+    server has `QUICKDISH_OPERATOR_KEY` configured (otherwise every `/api/internal/**` path answers
+    404), must never be exposed publicly, and require the `X-Operator-Key` header. No response ever
+    contains a password, password hash, payment secret or operator key.
+
+    All errors are RFC 9457 `application/problem+json` documents with a `requestId`.
+servers:
+  - url: http://localhost:8080
+    description: Local development
+tags:
+  - name: Internal
+    description: Operator-only provisioning. Disabled unless QUICKDISH_OPERATOR_KEY is configured.
+paths:
+  /api/internal/v1/restaurants:
+    post:
+      tags: [Internal]
+      operationId: provisionRestaurant
+      summary: Provision a restaurant and its first administrator
+      description: |
+        Creates the restaurant (tenant) and its first `ADMIN` staff user in one transaction. The
+        password is hashed with Argon2id and is never returned.
+
+        The operation is idempotent per `Idempotency-Key`. Repeating the same request returns the
+        same restaurant with `200` and `Idempotent-Replayed: true`, and creates no second admin.
+        Reusing a key for a different request (including a different password) returns `409`.
+        A request that fails validation does not consume its key.
+      security:
+        - OperatorKey: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProvisionRestaurantRequest'
+      responses:
+        '201':
+          description: The restaurant and its first administrator were created.
+          headers:
+            Location:
+              description: Canonical URL of the new restaurant.
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Restaurant'
+        '200':
+          description: An earlier identical request with the same idempotency key already created this restaurant.
+          headers:
+            Idempotent-Replayed:
+              schema:
+                type: string
+                const: 'true'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Restaurant'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/internal/v1/restaurants/{restaurantId}/paymongo-credentials:
+    put:
+      tags: [Internal]
+      operationId: putPaymongoCredentials
+      summary: Store or rotate a restaurant's PayMongo credentials for one environment
+      description: |
+        Replaces the stored credentials for the given environment. `TEST` and `LIVE` are stored
+        independently, so writing one never changes the other. Secrets are encrypted with AES-256-GCM
+        before storage and are never returned; the response reports only metadata. Repeating the same
+        request is safe.
+      security:
+        - OperatorKey: []
+      parameters:
+        - name: restaurantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentCredentialsRequest'
+      responses:
+        '200':
+          description: Credentials stored.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentCredentialsStatus'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+components:
+  securitySchemes:
+    OperatorKey:
+      type: apiKey
+      in: header
+      name: X-Operator-Key
+      description: |
+        Shared operator secret from `QUICKDISH_OPERATOR_KEY` (at least 32 characters). A missing,
+        repeated or wrong header is rejected with an identical 401.
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Operator-chosen key, 8-128 characters of letters, digits, `.`, `_`, `:` or `-`. A UUID works well.
+      schema:
+        type: string
+        minLength: 8
+        maxLength: 128
+        pattern: '^[A-Za-z0-9._:-]{8,128}$'
+  responses:
+    BadRequest:
+      description: The request is malformed or fails validation. Nothing was stored.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Unauthorized:
+      description: The operator key is missing or wrong.
+      headers:
+        WWW-Authenticate:
+          schema:
+            type: string
+            const: OperatorKey
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    NotFound:
+      description: The restaurant does not exist.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Conflict:
+      description: The slug is taken, the idempotency key was used for a different request, or the credentials were changed concurrently.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  schemas:
+    ProvisionRestaurantRequest:
+      type: object
+      additionalProperties: false
+      required: [slug, name, admin]
+      properties:
+        slug:
+          type: string
+          description: |
+            Restaurant login identifier. Trimmed and lowercased; must then be 3-63 ASCII lowercase
+            letters, digits and single hyphens (no leading or trailing hyphen). Globally unique.
+          examples: [casa-verde]
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          description: Display name; surrounding whitespace is trimmed and control characters are rejected.
+        admin:
+          $ref: '#/components/schemas/InitialAdmin'
+    InitialAdmin:
+      type: object
+      additionalProperties: false
+      required: [email, displayName, password]
+      properties:
+        email:
+          type: string
+          description: |
+            Trimmed and lowercased. Must be printable ASCII (no spaces, control, invisible or
+            non-ASCII characters) with a dotted domain, at most 254 characters. Unique per restaurant,
+            ignoring case.
+          examples: [owner@casaverde.example]
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 120
+        password:
+          type: string
+          writeOnly: true
+          minLength: 12
+          maxLength: 128
+          description: 12-128 characters, no control characters. Stored only as an Argon2id hash; never returned.
+    Restaurant:
+      type: object
+      required: [id, slug, name, active, admin]
+      properties:
+        id:
+          type: string
+          format: uuid
+        slug:
+          type: string
+        name:
+          type: string
+        active:
+          type: boolean
+        admin:
+          $ref: '#/components/schemas/StaffAccount'
+    StaffAccount:
+      type: object
+      required: [id, email, displayName, roles]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+        displayName:
+          type: string
+        roles:
+          type: array
+          items:
+            type: string
+            enum: [ADMIN, KITCHEN]
+    PaymentCredentialsRequest:
+      type: object
+      additionalProperties: false
+      required: [environment, secretKey, webhookEndpointId, webhookSecret, enabledMethods]
+      properties:
+        environment:
+          type: string
+          enum: [TEST, LIVE]
+        secretKey:
+          type: string
+          writeOnly: true
+          description: PayMongo secret key. Must start with `sk_test_` for TEST and `sk_live_` for LIVE.
+        webhookEndpointId:
+          type: string
+          pattern: '^hook_[A-Za-z0-9]{3,59}$'
+          description: PayMongo webhook id. Used to route and replace the webhook; not a secret.
+        webhookSecret:
+          type: string
+          writeOnly: true
+          description: PayMongo webhook signing secret, 8-200 printable characters without spaces.
+        enabledMethods:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          description: Payment methods the restaurant accepts. Stored de-duplicated in this canonical order.
+          items:
+            type: string
+            enum: [card, gcash, paymaya, qrph]
+    PaymentCredentialsStatus:
+      type: object
+      description: Metadata only. Neither secret, nor any part of one, is ever returned.
+      required: [restaurantId, environment, enabledMethods, webhookEndpointId, secretKeyConfigured, webhookSecretConfigured, keyVersion, updatedAt]
+      properties:
+        restaurantId:
+          type: string
+          format: uuid
+        environment:
+          type: string
+          enum: [TEST, LIVE]
+        enabledMethods:
+          type: array
+          items:
+            type: string
+            enum: [card, gcash, paymaya, qrph]
+        webhookEndpointId:
+          type: string
+        secretKeyConfigured:
+          type: boolean
+        webhookSecretConfigured:
+          type: boolean
+        keyVersion:
+          type: integer
+          description: Version of the master key that encrypted the secrets.
+        updatedAt:
+          type: string
+          format: date-time
+    Problem:
+      type: object
+      description: RFC 9457 problem details.
+      required: [type, title, status, requestId]
+      properties:
+        type:
+          type: string
+          examples: ['urn:quickdish:problem:conflict']
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        instance:
+          type: string
+        requestId:
+          type: string
+          description: Echoes a well-formed inbound `X-Request-ID`, otherwise generated. Quote it when reporting a problem.
+        errors:
+          type: array
+          description: Present on validation failures. Names the failing fields, never the rejected values.
+          items:
+            type: object
+            required: [field, message]
+            properties:
+              field:
+                type: string
+              message:
+                type: string

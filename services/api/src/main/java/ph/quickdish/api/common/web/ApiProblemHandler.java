@@ -2,7 +2,9 @@ package ph.quickdish.api.common.web;
 
 import jakarta.servlet.http.HttpServletRequest;
 import java.net.URI;
+import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
@@ -14,6 +16,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.RequestAttributes;
@@ -58,6 +61,27 @@ public class ApiProblemHandler extends ResponseEntityExceptionHandler {
         ProblemDetail problem = ProblemDetail.forStatus(HttpStatus.INTERNAL_SERVER_ERROR);
         return handleExceptionInternal(exception, problem, new HttpHeaders(),
                 HttpStatus.INTERNAL_SERVER_ERROR, request);
+    }
+
+    /** A deliberate, client-visible failure: the exception carries its own status and safe detail. */
+    @ExceptionHandler(ApiProblemException.class)
+    ResponseEntity<Object> handleApiProblem(ApiProblemException exception, WebRequest request) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(exception.status(), exception.getMessage());
+        return handleExceptionInternal(exception, problem, new HttpHeaders(), exception.status(), request);
+    }
+
+    /** Adds the failing field names and constraint messages (never the rejected values). */
+    @Override
+    protected ResponseEntity<Object> handleMethodArgumentNotValid(
+            MethodArgumentNotValidException exception, HttpHeaders headers, HttpStatusCode status,
+            WebRequest request) {
+        ProblemDetail problem = exception.getBody();
+        List<Map<String, String>> errors = exception.getBindingResult().getFieldErrors().stream()
+                .map(error -> Map.of("field", error.getField(),
+                        "message", Objects.toString(error.getDefaultMessage(), "is invalid")))
+                .toList();
+        problem.setProperty("errors", errors);
+        return handleExceptionInternal(exception, problem, headers, status, request);
     }
 
     @Override
@@ -117,11 +141,15 @@ public class ApiProblemHandler extends ResponseEntityExceptionHandler {
         if (existing instanceof String id) {
             return id;
         }
-        String inbound = request.getHeader(REQUEST_ID_HEADER);
-        String id = inbound != null && SAFE_REQUEST_ID.matcher(inbound).matches()
-                ? inbound
-                : UUID.randomUUID().toString();
+        String id = safeRequestId(request.getHeader(REQUEST_ID_HEADER));
         request.setAttribute(REQUEST_ID_ATTRIBUTE, id, RequestAttributes.SCOPE_REQUEST);
         return id;
+    }
+
+    /** Returns the inbound id when it is well formed, otherwise a newly generated one. */
+    public static String safeRequestId(String inbound) {
+        return inbound != null && SAFE_REQUEST_ID.matcher(inbound).matches()
+                ? inbound
+                : UUID.randomUUID().toString();
     }
 }

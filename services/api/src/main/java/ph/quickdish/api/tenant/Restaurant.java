@@ -59,14 +59,17 @@ public class Restaurant {
      */
     public static Restaurant create(String slug, String name) {
         String normalizedSlug = normalizeSlug(slug);
-        if (normalizedSlug.length() < SLUG_MIN || normalizedSlug.length() > SLUG_MAX
+        // Reject non-ASCII before it can be folded: e.g. the Kelvin sign U+212A lowercases to 'k'.
+        if (!slug.strip().chars().allMatch(c -> c < 0x80)
+                || normalizedSlug.length() < SLUG_MIN || normalizedSlug.length() > SLUG_MAX
                 || !SLUG.matcher(normalizedSlug).matches()) {
             throw new IllegalArgumentException(
                     "Slug must be 3-63 characters of lowercase letters, digits and single hyphens");
         }
         String trimmedName = Objects.requireNonNull(name, "name").strip();
-        if (trimmedName.isEmpty() || trimmedName.length() > NAME_MAX) {
-            throw new IllegalArgumentException("Name must be 1-120 characters");
+        if (trimmedName.isEmpty() || trimmedName.length() > NAME_MAX
+                || trimmedName.chars().anyMatch(Character::isISOControl)) {
+            throw new IllegalArgumentException("Name must be 1-120 characters without control characters");
         }
         return new Restaurant(normalizedSlug, trimmedName);
     }

@@ -13,6 +13,7 @@ import java.util.Arrays;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 import ph.quickdish.api.common.tenant.TenantId;
@@ -27,7 +28,12 @@ import ph.quickdish.api.common.tenant.TenantScoped;
 public class StaffUser implements TenantScoped {
 
     private static final int EMAIL_MAX = 254;
+    private static final int EMAIL_LOCAL_MAX = 64;
     private static final int DISPLAY_NAME_MAX = 120;
+    private static final String EMAIL_ATOM = "[a-z0-9!#$%&'*+/=?^_`{|}~-]+";
+    private static final String DOMAIN_LABEL = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
+    private static final Pattern EMAIL_SHAPE = Pattern.compile(
+            EMAIL_ATOM + "(?:\\." + EMAIL_ATOM + ")*@" + DOMAIN_LABEL + "(?:\\." + DOMAIN_LABEL + ")+");
 
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
@@ -78,13 +84,10 @@ public class StaffUser implements TenantScoped {
     public static StaffUser create(
             TenantId tenantId, String email, String displayName, String passwordHash, String[] roles) {
         Objects.requireNonNull(tenantId, "tenantId");
-        String normalizedEmail = normalizeEmail(email);
-        if (normalizedEmail.length() > EMAIL_MAX || normalizedEmail.indexOf('@') < 1) {
-            throw new IllegalArgumentException("Email is not valid");
-        }
+        String normalizedEmail = validatedEmail(email);
         String name = Objects.requireNonNull(displayName, "displayName").strip();
-        if (name.isEmpty() || name.length() > DISPLAY_NAME_MAX) {
-            throw new IllegalArgumentException("Display name must be 1-120 characters");
+        if (name.isEmpty() || name.length() > DISPLAY_NAME_MAX || name.chars().anyMatch(Character::isISOControl)) {
+            throw new IllegalArgumentException("Display name must be 1-120 characters without control characters");
         }
         if (Objects.requireNonNull(passwordHash, "passwordHash").isBlank()) {
             throw new IllegalArgumentException("Password hash is required");
@@ -98,6 +101,23 @@ public class StaffUser implements TenantScoped {
     /** The one normalization used for every email write and lookup: trim and lowercase. */
     public static String normalizeEmail(String email) {
         return Objects.requireNonNull(email, "email").strip().toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * Normalizes an email with {@link #normalizeEmail(String)} and validates the result. Accepted
+     * emails are printable ASCII with a dotted domain, so control characters, whitespace of any kind,
+     * invisible format characters and look-alike letters are rejected rather than stored.
+     *
+     * @throws IllegalArgumentException when the email is not acceptable
+     */
+    public static String validatedEmail(String email) {
+        String normalized = normalizeEmail(email);
+        int at = normalized.indexOf('@');
+        if (normalized.length() > EMAIL_MAX || at < 1 || at > EMAIL_LOCAL_MAX
+                || !EMAIL_SHAPE.matcher(normalized).matches()) {
+            throw new IllegalArgumentException("Email is not valid");
+        }
+        return normalized;
     }
 
     @PrePersist
