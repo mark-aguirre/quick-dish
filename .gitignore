@@ -1,0 +1,31 @@
+# Local workspaces and agent scratch
+.worktrees/
+.superpowers/
+.impeccable/review/
+.impeccable/mocks/
+.impeccable/build/
+.impeccable/surface-brief-body.md
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Java
+services/api/target/
+
+# Node.js
+node_modules/
+.next/
+dist/
+coverage/
+playwright-report/
+test-results/
+
+# IDE and operating system
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

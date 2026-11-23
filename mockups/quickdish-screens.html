@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>QuickDish — V1 Screen Mockups</title>
+<style>
+  :root{
+    --brand:#e8552d; --brand-dark:#c8431f; --ink:#1f2328; --muted:#6b7280;
+    --line:#e6e8eb; --bg:#f4f1ec; --card:#ffffff; --ok:#1f9d57; --warn:#e8a300;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:'Segoe UI',system-ui,-apple-system,sans-serif;background:#2a2d31;color:var(--ink);padding:40px 24px 80px}
+  .page-title{color:#fff;text-align:center;margin-bottom:6px;font-size:30px;letter-spacing:-.5px}
+  .page-title b{color:var(--brand)}
+  .page-sub{color:#9aa0a6;text-align:center;margin-bottom:46px;font-size:15px}
+  .group-label{color:#fff;font-size:13px;letter-spacing:2px;text-transform:uppercase;margin:46px auto 20px;max-width:1180px;border-left:3px solid var(--brand);padding-left:12px}
+  .row{display:flex;gap:30px;flex-wrap:wrap;justify-content:center;align-items:flex-start;max-width:1180px;margin:0 auto}
+  .cap{color:#c7ccd1;font-size:13px;text-align:center;margin-top:12px}
+
+  /* phone frame */
+  .phone{width:300px;background:#111;border-radius:34px;padding:10px;box-shadow:0 18px 40px rgba(0,0,0,.45)}
+  .phone .screen{background:var(--bg);border-radius:26px;overflow:hidden;height:600px;display:flex;flex-direction:column;position:relative}
+  .notch{position:absolute;top:0;left:50%;transform:translateX(-50%);width:120px;height:22px;background:#111;border-radius:0 0 14px 14px;z-index:5}
+
+  /* desktop frame */
+  .desktop{width:560px;background:#111;border-radius:14px;padding:10px 10px 14px;box-shadow:0 18px 40px rgba(0,0,0,.45)}
+  .desktop .bar{display:flex;gap:6px;padding:4px 6px 10px}
+  .desktop .bar span{width:11px;height:11px;border-radius:50%;background:#555}
+  .desktop .screen{background:#f7f8fa;border-radius:8px;overflow:hidden;height:420px;display:flex;flex-direction:column}
+
+  /* shared app bits */
+  .appbar{background:var(--brand);color:#fff;padding:14px 16px;display:flex;align-items:center;justify-content:space-between}
+  .appbar .r-name{font-weight:700;font-size:16px}
+  .appbar .table{background:rgba(255,255,255,.22);padding:3px 10px;border-radius:20px;font-size:12px;font-weight:600}
+  .scroll{overflow:auto;flex:1}
+  .cats{display:flex;gap:8px;padding:12px 14px;overflow:auto;background:var(--card);border-bottom:1px solid var(--line)}
+  .chip{white-space:nowrap;font-size:13px;padding:6px 12px;border-radius:20px;background:#f0ece6;color:var(--muted)}
+  .chip.on{background:var(--brand);color:#fff}
+  .sec-h{font-size:13px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:1px;padding:14px 16px 6px}
+  .item{display:flex;gap:12px;padding:10px 16px;background:var(--card);border-bottom:1px solid var(--line)}
+  .thumb{width:62px;height:62px;border-radius:12px;flex:none;display:flex;align-items:center;justify-content:center;font-size:30px}
+  .t1{background:#ffe9d6}.t2{background:#ffd9d9}.t3{background:#e4f0d8}.t4{background:#dced f1}.t5{background:#f1e2f7}.t6{background:#fdeec2}
+  .item .nm{font-weight:600;font-size:14px}
+  .item .ds{font-size:12px;color:var(--muted);margin-top:2px;line-height:1.3}
+  .item .pr{font-weight:700;color:var(--ink);font-size:14px;margin-top:6px}
+  .add{align-self:center;background:var(--brand);color:#fff;border:none;width:30px;height:30px;border-radius:50%;font-size:18px;cursor:pointer}
+  .badge{display:inline-block;font-size:10px;font-weight:700;padding:2px 7px;border-radius:10px;background:#fff0e9;color:var(--brand);margin-left:6px;vertical-align:middle}
+
+  /* checkout */
+  .cart-line{display:flex;justify-content:space-between;padding:12px 16px;background:var(--card);border-bottom:1px solid var(--line);font-size:14px}
+  .cart-line .q{color:var(--brand);font-weight:700;margin-right:8px}
+  .cart-line .sub{color:var(--muted);font-size:12px}
+  .pay-h{padding:14px 16px 6px;font-size:13px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:1px}
+  .pay{display:flex;align-items:center;gap:12px;padding:12px 16px;background:var(--card);border-bottom:1px solid var(--line);font-size:14px;font-weight:600}
+  .pay .ic{width:34px;height:34px;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:800;color:#fff}
+  .gcash{background:#007dfe}.maya{background:#00c257}.card{background:#444}.qrph{background:#111}
+  .pay .rad{margin-left:auto;width:18px;height:18px;border-radius:50%;border:2px solid var(--brand)}
+  .pay.sel .rad{background:var(--brand);box-shadow:inset 0 0 0 3px #fff}
+  .total{padding:14px 16px;background:var(--card);display:flex;justify-content:space-between;font-weight:800;font-size:16px;border-top:2px solid var(--line)}
+  .cta{margin:12px 16px;background:var(--brand);color:#fff;text-align:center;padding:14px;border-radius:12px;font-weight:700;font-size:15px}
+
+  /* order status */
+  .status-wrap{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;gap:14px}
+  .tick{width:72px;height:72px;border-radius:50%;background:var(--ok);color:#fff;font-size:38px;display:flex;align-items:center;justify-content:center}
+  .steps{display:flex;gap:6px;margin-top:10px}
+  .step{flex:1;height:5px;border-radius:3px;background:#dfe3e8}
+  .step.done{background:var(--ok)}
+  .step.now{background:var(--brand)}
+
+  /* kitchen */
+  .kit-head{background:#1f2328;color:#fff;padding:12px 16px;display:flex;justify-content:space-between;align-items:center}
+  .kit-cols{display:flex;gap:10px;padding:12px;flex:1;overflow:auto;background:#eef0f2}
+  .kcol{flex:1;min-width:150px}
+  .kcol h4{font-size:11px;letter-spacing:1px;color:var(--muted);text-transform:uppercase;margin-bottom:8px}
+  .ticket{background:#fff;border-radius:10px;padding:10px;margin-bottom:10px;box-shadow:0 2px 6px rgba(0,0,0,.06);border-left:4px solid var(--brand)}
+  .ticket.prep{border-left-color:var(--warn)}
+  .ticket.ready{border-left-color:var(--ok)}
+  .ticket .th{display:flex;justify-content:space-between;font-weight:700;font-size:13px}
+  .ticket .ln{font-size:12px;color:#333;margin-top:4px}
+  .ticket .paid{font-size:11px;color:var(--ok);font-weight:700;margin-top:6px}
+  .ticket .act{margin-top:8px;background:var(--ink);color:#fff;text-align:center;font-size:11px;padding:6px;border-radius:7px;font-weight:600}
+
+  /* admin */
+  .adm{display:flex;flex:1;overflow:hidden}
+  .side{width:150px;background:#1f2328;color:#c7ccd1;padding:14px 0;font-size:13px}
+  .side .brand{color:#fff;font-weight:800;padding:0 16px 14px;font-size:15px}
+  .side .brand b{color:var(--brand)}
+  .side a{display:block;padding:9px 16px}
+  .side a.on{background:var(--brand);color:#fff}
+  .main{flex:1;background:#f7f8fa;overflow:auto}
+  .main .mh{display:flex;justify-content:space-between;align-items:center;padding:14px 18px;border-bottom:1px solid var(--line)}
+  .main .mh h3{font-size:16px}
+  .btn{background:var(--brand);color:#fff;border:none;padding:8px 14px;border-radius:8px;font-size:13px;font-weight:600}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th{text-align:left;color:var(--muted);font-weight:600;padding:10px 18px;border-bottom:1px solid var(--line);font-size:11px;text-transform:uppercase}
+  td{padding:11px 18px;border-bottom:1px solid var(--line)}
+  .pill{font-size:11px;font-weight:700;padding:3px 9px;border-radius:20px}
+  .p-ok{background:#e4f6ec;color:var(--ok)}.p-wait{background:#fff6df;color:#a97a00}.p-off{background:#f0f0f0;color:#888}
+  .qrbox{width:46px;height:46px;background:repeating-linear-gradient(45deg,#1f2328 0 4px,#fff 4px 8px);border-radius:6px}
+</style>
+</head>
+<body>
+  <h1 class="page-title"><b>QuickDish</b> — what we're building</h1>
+  <p class="page-sub">V1 screen mockups · QR table ordering SaaS for Philippine restaurants · GCash / Maya / Card / QR Ph</p>
+
+  <div class="group-label">Diner — scan, order, pay (mobile web, no app install)</div>
+  <div class="row">
+
+    <!-- MENU -->
+    <div>
+      <div class="phone"><div class="screen"><div class="notch"></div>
+        <div class="appbar"><span class="r-name">Mang Tomas Grill</span><span class="table">Table 12</span></div>
+        <div class="cats"><span class="chip on">Best sellers</span><span class="chip">Rice meals</span><span class="chip">Noodles</span><span class="chip">Drinks</span></div>
+        <div class="scroll">
+          <div class="sec-h">Best sellers</div>
+          <div class="item"><div class="thumb t1">🍖</div><div style="flex:1"><div class="nm">Pork Sisig <span class="badge">Size</span></div><div class="ds">Sizzling, with egg & chili</div><div class="pr">₱165</div></div><button class="add">+</button></div>
+          <div class="item"><div class="thumb t2">🍜</div><div style="flex:1"><div class="nm">Beef Mami</div><div class="ds">Hot noodle soup, tender beef</div><div class="pr">₱120</div></div><button class="add">+</button></div>
+          <div class="item"><div class="thumb t3">🍗</div><div style="flex:1"><div class="nm">Chicken Inasal <span class="badge">Add-ons</span></div><div class="ds">Grilled, with java rice</div><div class="pr">₱150</div></div><button class="add">+</button></div>
+          <div class="item"><div class="thumb t6">🥤</div><div style="flex:1"><div class="nm">Sago't Gulaman</div><div class="ds">Sweet, chilled</div><div class="pr">₱45</div></div><button class="add">+</button></div>
+        </div>
+        <div class="cta">View cart · 3 items · ₱375</div>
+      </div></div>
+      <div class="cap">Menu — table auto-detected from QR token</div>
+    </div>
+
+    <!-- ITEM + MODIFIERS -->
+    <div>
+      <div class="phone"><div class="screen"><div class="notch"></div>
+        <div class="appbar"><span class="r-name">← Pork Sisig</span><span class="table">Table 12</span></div>
+        <div class="scroll" style="background:#fff">
+          <div style="height:150px;background:#ffe9d6;display:flex;align-items:center;justify-content:center;font-size:70px">🍖</div>
+          <div style="padding:14px 16px"><div style="font-weight:700;font-size:17px">Pork Sisig</div><div class="ds">Sizzling chopped pork, onion, chili, topped with egg.</div><div class="pr" style="font-size:16px;margin-top:8px">₱165</div></div>
+          <div class="sec-h">Size · required</div>
+          <div class="pay sel"><span>Regular</span><span class="rad"></span></div>
+          <div class="pay"><span>Barkada (good for 3) &nbsp;<span class="sub" style="color:var(--brand);font-weight:700">+₱120</span></span><span class="rad"></span></div>
+          <div class="sec-h">Add-ons · optional</div>
+          <div class="pay"><span>Extra egg &nbsp;<span class="sub" style="color:var(--brand);font-weight:700">+₱15</span></span><span class="rad" style="border-radius:5px"></span></div>
+          <div class="pay"><span>Extra rice &nbsp;<span class="sub" style="color:var(--brand);font-weight:700">+₱25</span></span><span class="rad" style="border-radius:5px"></span></div>
+        </div>
+        <div class="cta">Add 1 to cart · ₱165</div>
+      </div></div>
+      <div class="cap">Item detail — priced modifier groups</div>
+    </div>
+
+    <!-- CHECKOUT -->
+    <div>
+      <div class="phone"><div class="screen"><div class="notch"></div>
+        <div class="appbar"><span class="r-name">← Your order</span><span class="table">Table 12</span></div>
+        <div class="scroll">
+          <div class="cart-line"><div><span class="q">1×</span>Pork Sisig<div class="sub">Barkada · extra egg</div></div><b>₱300</b></div>
+          <div class="cart-line"><div><span class="q">1×</span>Beef Mami</div><b>₱120</b></div>
+          <div class="cart-line"><div><span class="q">2×</span>Sago't Gulaman</div><b>₱90</b></div>
+          <div class="pay-h">Pay with</div>
+          <div class="pay sel"><span class="ic gcash">G</span>GCash<span class="rad"></span></div>
+          <div class="pay"><span class="ic maya">M</span>Maya<span class="rad"></span></div>
+          <div class="pay"><span class="ic card">💳</span>Credit / debit card<span class="rad"></span></div>
+          <div class="pay"><span class="ic qrph">QR</span>QR Ph<span class="rad"></span></div>
+        </div>
+        <div class="total"><span>Total</span><span>₱510</span></div>
+        <div class="cta">Pay ₱510 with GCash</div>
+      </div></div>
+      <div class="cap">Cart & checkout — pay before kitchen gets it</div>
+    </div>
+
+    <!-- ORDER STATUS -->
+    <div>
+      <div class="phone"><div class="screen"><div class="notch"></div>
+        <div class="appbar"><span class="r-name">Mang Tomas Grill</span><span class="table">Table 12</span></div>
+        <div class="status-wrap">
+          <div class="tick">✓</div>
+          <div style="font-weight:700;font-size:18px">Payment successful</div>
+          <div class="ds">Order #A-1043 · ₱510 paid via GCash</div>
+          <div style="width:100%;margin-top:10px">
+            <div class="steps"><div class="step done"></div><div class="step now"></div><div class="step"></div><div class="step"></div></div>
+            <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-top:6px"><span>Paid</span><span>Preparing</span><span>Ready</span><span>Served</span></div>
+          </div>
+          <div class="ds" style="margin-top:14px">The kitchen is preparing your order. Hang tight!</div>
+        </div>
+      </div></div>
+      <div class="cap">Live order status</div>
+    </div>
+  </div>
+
+  <div class="group-label">Kitchen — live board (staff console)</div>
+  <div class="row">
+    <div>
+      <div class="desktop"><div class="bar"><span></span><span></span><span></span></div><div class="screen">
+        <div class="kit-head"><b>Kitchen · Mang Tomas Grill</b><span style="font-size:12px;color:#9aa0a6">● Live · 4 open orders</span></div>
+        <div class="kit-cols">
+          <div class="kcol"><h4>New</h4>
+            <div class="ticket"><div class="th"><span>Table 12</span><span>#A-1043</span></div><div class="ln">1× Pork Sisig (Barkada, +egg)</div><div class="ln">1× Beef Mami · 2× Sago't Gulaman</div><div class="paid">✓ Paid ₱510</div><div class="act">Accept</div></div>
+            <div class="ticket"><div class="th"><span>Table 4</span><span>#A-1044</span></div><div class="ln">2× Chicken Inasal</div><div class="paid">✓ Paid ₱300</div><div class="act">Accept</div></div>
+          </div>
+          <div class="kcol"><h4>Preparing</h4>
+            <div class="ticket prep"><div class="th"><span>Table 7</span><span>#A-1041</span></div><div class="ln">3× Beef Mami · 1× Pork Sisig</div><div class="paid">✓ Paid ₱525</div><div class="act">Mark ready</div></div>
+          </div>
+          <div class="kcol"><h4>Ready</h4>
+            <div class="ticket ready"><div class="th"><span>Table 2</span><span>#A-1039</span></div><div class="ln">1× Chicken Inasal</div><div class="paid">✓ Paid ₱150</div><div class="act">Complete</div></div>
+          </div>
+        </div>
+      </div></div>
+      <div class="cap">New paid orders stream in live (SSE) · Accept → Preparing → Ready → Completed</div>
+    </div>
+  </div>
+
+  <div class="group-label">Admin — restaurant management (staff console)</div>
+  <div class="row">
+
+    <div>
+      <div class="desktop"><div class="bar"><span></span><span></span><span></span></div><div class="screen"><div class="adm">
+        <div class="side"><div class="brand">Quick<b>Dish</b></div><a>Orders</a><a class="on">Menu</a><a>Categories</a><a>Tables & QR</a><a>Payments</a></div>
+        <div class="main">
+          <div class="mh"><h3>Menu — Products</h3><button class="btn">+ Add product</button></div>
+          <table><thead><tr><th>Product</th><th>Category</th><th>Price</th><th>Status</th></tr></thead><tbody>
+            <tr><td>Pork Sisig</td><td>Best sellers</td><td>₱165</td><td><span class="pill p-ok">Available</span></td></tr>
+            <tr><td>Beef Mami</td><td>Noodles</td><td>₱120</td><td><span class="pill p-ok">Available</span></td></tr>
+            <tr><td>Chicken Inasal</td><td>Rice meals</td><td>₱150</td><td><span class="pill p-ok">Available</span></td></tr>
+            <tr><td>Lumpiang Shanghai</td><td>Best sellers</td><td>₱95</td><td><span class="pill p-off">Sold out</span></td></tr>
+            <tr><td>Sago't Gulaman</td><td>Drinks</td><td>₱45</td><td><span class="pill p-ok">Available</span></td></tr>
+          </tbody></table>
+        </div>
+      </div></div></div>
+      <div class="cap">Menu management — products, prices, availability</div>
+    </div>
+
+    <div>
+      <div class="desktop"><div class="bar"><span></span><span></span><span></span></div><div class="screen"><div class="adm">
+        <div class="side"><div class="brand">Quick<b>Dish</b></div><a>Orders</a><a>Menu</a><a>Categories</a><a class="on">Tables & QR</a><a>Payments</a></div>
+        <div class="main">
+          <div class="mh"><h3>Tables & QR codes</h3><button class="btn">+ Add table</button></div>
+          <table><thead><tr><th>Table</th><th>QR token</th><th>QR</th><th></th></tr></thead><tbody>
+            <tr><td>Table 12</td><td>H7K92P</td><td><div class="qrbox"></div></td><td><span class="pill p-wait">Download · Regenerate</span></td></tr>
+            <tr><td>Table 7</td><td>R3M8QX</td><td><div class="qrbox"></div></td><td><span class="pill p-wait">Download · Regenerate</span></td></tr>
+            <tr><td>Table 4</td><td>B9T2KD</td><td><div class="qrbox"></div></td><td><span class="pill p-wait">Download · Regenerate</span></td></tr>
+          </tbody></table>
+        </div>
+      </div></div></div>
+      <div class="cap">Tables & QR — opaque token per table (?scene=H7K92P)</div>
+    </div>
+  </div>
+
+</body>
+</html>
