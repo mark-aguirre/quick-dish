@@ -54,6 +54,12 @@ class ModuleBoundaryTest {
                     .because("inherited findById/findAll/deleteById bypass the restaurant_id filter");
 
     @ArchTest
+    static final ArchRule controllersNeverTouchEntities =
+            noClasses().that().haveSimpleNameEndingWith("Controller")
+                    .should().dependOnClassesThat().areAnnotatedWith(Entity.class)
+                    .because("controllers speak in request/response DTOs; entities never reach the wire");
+
+    @ArchTest
     static final ArchRule tenantOwnedEntitiesImplementTenantScoped =
             classes().that().areAnnotatedWith(Entity.class)
                     .and().doNotHaveFullyQualifiedName("ph.quickdish.api.tenant.Restaurant")

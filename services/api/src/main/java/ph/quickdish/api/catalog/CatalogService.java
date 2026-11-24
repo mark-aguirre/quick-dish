@@ -1,0 +1,414 @@
+package ph.quickdish.api.catalog;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+import ph.quickdish.api.catalog.CatalogMapper.GroupNode;
+import ph.quickdish.api.catalog.CatalogRequests.CategoryRequest;
+import ph.quickdish.api.catalog.CatalogRequests.ProductRequest;
+import ph.quickdish.api.catalog.CatalogViews.CategoryView;
+import ph.quickdish.api.catalog.CatalogViews.PageView;
+import ph.quickdish.api.catalog.CatalogViews.ProductView;
+import ph.quickdish.api.catalog.ProductDraft.GroupDraft;
+import ph.quickdish.api.catalog.ProductDraft.OptionDraft;
+import ph.quickdish.api.catalog.PublishedMenu.PublishedCategory;
+import ph.quickdish.api.catalog.PublishedMenu.PublishedModifierGroup;
+import ph.quickdish.api.catalog.PublishedMenu.PublishedModifierOption;
+import ph.quickdish.api.catalog.PublishedMenu.PublishedProduct;
+import ph.quickdish.api.common.tenant.TenantContext;
+import ph.quickdish.api.common.tenant.TenantId;
+
+/**
+ * Staff catalog use cases (categories, products, modifiers) and the customer-facing published menu.
+ *
+ * <p>Every staff use case requires the {@code ADMIN} role and works only on the restaurant bound in
+ * {@link TenantContext}; there is no parameter that selects another restaurant. Every mutation is one
+ * transaction: it first takes the restaurant's menu-version lock ({@link MenuVersions#lock}), validates, applies the
+ * change, and, only if something really changed, raises the menu version as its last step. A rejected, failed or
+ * no-op request therefore never changes the version, and a failure after the increment rolls it back.
+ */
+@Service
+@PreAuthorize("hasRole('ADMIN')")
+public class CatalogService {
+    private static final Sort DISPLAY_ORDER = Sort.by("displayPosition", "createdAt", "id");
+
+    private final CategoryRepository categories;
+    private final ProductRepository products;
+    private final ModifierGroupRepository groups;
+    private final ModifierOptionRepository options;
+    private final ProductImageService images;
+    private final MenuVersions menuVersions;
+
+    CatalogService(CategoryRepository categories, ProductRepository products, ModifierGroupRepository groups,
+            ModifierOptionRepository options, ProductImageService images, MenuVersions menuVersions) {
+        this.categories = categories;
+        this.products = products;
+        this.groups = groups;
+        this.options = options;
+        this.images = images;
+        this.menuVersions = menuVersions;
+    }
+
+    // ------------------------------------------------------------------------------------ categories
+
+    @Transactional(readOnly = true)
+    public PageView<CategoryView> listCategories(int page, int size) {
+        TenantId tenant = TenantContext.requireTenantId();
+        Page<Category> result = categories.findByRestaurantIdAndDeletedAtIsNull(tenant.value(), pageable(page, size));
+        return new PageView<>(result.map(CatalogMapper::toView).getContent(), page, size,
+                result.getTotalElements(), result.getTotalPages());
+    }
+
+    @Transactional(readOnly = true)
+    public CategoryView getCategory(UUID id) {
+        return CatalogMapper.toView(findCategory(TenantContext.requireTenantId(), id));
+    }
+
+    @Transactional
+    public CategoryView createCategory(CategoryRequest request) {
+        TenantId tenant = TenantContext.requireTenantId();
+        String name = CatalogRules.name(request.name(), "name", CatalogRules.CATEGORY_NAME_MAX);
+        menuVersions.lock(tenant);
+        Category category = categories.save(
+                Category.create(tenant, name, request.position(), request.available()));
+        menuVersions.bump(tenant);
+        return CatalogMapper.toView(category);
+    }
+
+    @Transactional
+    public CategoryView updateCategory(UUID id, CategoryRequest request) {
+        TenantId tenant = TenantContext.requireTenantId();
+        String name = CatalogRules.name(request.name(), "name", CatalogRules.CATEGORY_NAME_MAX);
+        menuVersions.lock(tenant);
+        Category category = findCategory(tenant, id);
+        CategoryView before = CatalogMapper.toView(category);
+        category.update(name, request.position(), request.available());
+        CategoryView after = CatalogMapper.toView(category);
+        if (!after.equals(before)) {
+            menuVersions.bump(tenant);
+        }
+        return after;
+    }
+
+    @Transactional
+    public void deleteCategory(UUID id) {
+        TenantId tenant = TenantContext.requireTenantId();
+        menuVersions.lock(tenant);
+        Category category = findCategory(tenant, id);
+        if (products.existsByRestaurantIdAndCategoryIdAndDeletedAtIsNull(tenant.value(), id)) {
+            throw CatalogRules.conflict("The category still has products. Move or delete them first.");
+        }
+        category.softDelete();
+        menuVersions.bump(tenant);
+    }
+
+    // ------------------------------------------------------------------------------------- products
+
+    @Transactional(readOnly = true)
+    public PageView<ProductView> listProducts(UUID categoryId, int page, int size) {
+        TenantId tenant = TenantContext.requireTenantId();
+        Pageable pageable = pageable(page, size);
+        Page<Product> result = categoryId == null
+                ? products.findByRestaurantIdAndDeletedAtIsNull(tenant.value(), pageable)
+                : products.findByRestaurantIdAndCategoryIdAndDeletedAtIsNull(tenant.value(), categoryId, pageable);
+        Map<UUID, List<GroupNode>> nodes = loadNodes(tenant, result.map(Product::getId).getContent());
+        List<ProductView> items = result.getContent().stream()
+                .map(product -> CatalogMapper.toView(product, nodes.getOrDefault(product.getId(), List.of())))
+                .toList();
+        return new PageView<>(items, page, size, result.getTotalElements(), result.getTotalPages());
+    }
+
+    @Transactional(readOnly = true)
+    public ProductView getProduct(UUID id) {
+        TenantId tenant = TenantContext.requireTenantId();
+        return view(tenant, findProduct(tenant, id));
+    }
+
+    @Transactional
+    public ProductView createProduct(ProductRequest request) {
+        TenantId tenant = TenantContext.requireTenantId();
+        ProductDraft draft = ProductDraft.from(request);
+        menuVersions.lock(tenant);
+        requireCategory(tenant, draft.categoryId());
+        if (draft.imageId() != null) {
+            requireAttachableImage(tenant, draft.imageId());
+        }
+        Product product = products.save(Product.create(tenant, draft.categoryId(), draft.name(),
+                draft.description(), draft.priceCentavos(), draft.position(), draft.available(), draft.imageId()));
+        List<GroupNode> nodes = syncModifiers(tenant, product, draft.groups());
+        menuVersions.bump(tenant);
+        return CatalogMapper.toView(product, nodes);
+    }
+
+    /**
+     * Replaces the product's fields and modifier groups with the request. Existing groups and options are matched by
+     * id and keep it; ones not listed are soft-deleted. A replaced image is released after the transaction commits.
+     */
+    @Transactional
+    public ProductView updateProduct(UUID id, ProductRequest request) {
+        TenantId tenant = TenantContext.requireTenantId();
+        ProductDraft draft = ProductDraft.from(request);
+        menuVersions.lock(tenant);
+        Product product = findProduct(tenant, id);
+        ProductView before = view(tenant, product);
+        UUID previousImage = product.getImageId();
+        boolean imageChanged = !Objects.equals(previousImage, draft.imageId());
+        if (!draft.categoryId().equals(product.getCategoryId())) {
+            requireCategory(tenant, draft.categoryId());
+        }
+        if (imageChanged && draft.imageId() != null) {
+            requireAttachableImage(tenant, draft.imageId());
+        }
+
+        product.update(draft.categoryId(), draft.name(), draft.description(), draft.priceCentavos(),
+                draft.position(), draft.available(), draft.imageId());
+        List<GroupNode> nodes = syncModifiers(tenant, product, draft.groups());
+        ProductView after = CatalogMapper.toView(product, nodes);
+        if (after.equals(before)) {
+            return after;
+        }
+        if (imageChanged) {
+            products.saveAndFlush(product);
+            if (previousImage != null) {
+                images.release(tenant, previousImage);
+            }
+        }
+        menuVersions.bump(tenant);
+        return after;
+    }
+
+    @Transactional
+    public ProductView setAvailability(UUID id, boolean available) {
+        TenantId tenant = TenantContext.requireTenantId();
+        menuVersions.lock(tenant);
+        Product product = findProduct(tenant, id);
+        if (product.isAvailable() != available) {
+            product.setAvailable(available);
+            menuVersions.bump(tenant);
+        }
+        return view(tenant, product);
+    }
+
+    @Transactional
+    public void deleteProduct(UUID id) {
+        TenantId tenant = TenantContext.requireTenantId();
+        menuVersions.lock(tenant);
+        Product product = findProduct(tenant, id);
+        UUID previousImage = product.getImageId();
+        loadNodes(tenant, List.of(id)).getOrDefault(id, List.of()).forEach(node -> {
+            node.options().forEach(ModifierOption::softDelete);
+            node.group().softDelete();
+        });
+        product.softDelete();
+        products.saveAndFlush(product);
+        if (previousImage != null) {
+            images.release(tenant, previousImage);
+        }
+        menuVersions.bump(tenant);
+    }
+
+    // ------------------------------------------------------------------------------- published menu
+
+    /**
+     * The menu a customer may order from, with the version it was read at. Only available categories, products and
+     * options appear. A product is left out when a required group cannot be satisfied by its available options,
+     * and a category is left out when none of its products remain. Both reads see one consistent snapshot.
+     * This is not a staff use case, so it is open to callers that resolved the restaurant themselves (for example
+     * from a table's scene token).
+     */
+    @PreAuthorize("permitAll()")
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public PublishedMenu getPublishedMenu(TenantId tenant) {
+        Objects.requireNonNull(tenant, "tenant");
+        long version = menuVersions.current(tenant);
+        List<Category> availableCategories =
+                categories.findByRestaurantIdAndAvailableTrueAndDeletedAtIsNull(tenant.value(), DISPLAY_ORDER);
+        List<Product> availableProducts =
+                products.findByRestaurantIdAndAvailableTrueAndDeletedAtIsNull(tenant.value(), DISPLAY_ORDER);
+        Map<UUID, List<GroupNode>> nodes = loadNodes(tenant, availableProducts.stream().map(Product::getId).toList());
+
+        Map<UUID, List<PublishedProduct>> byCategory = new HashMap<>();
+        for (Product product : availableProducts) {
+            publishedProduct(product, nodes.getOrDefault(product.getId(), List.of()))
+                    .ifPresent(published -> byCategory
+                            .computeIfAbsent(product.getCategoryId(), key -> new ArrayList<>()).add(published));
+        }
+        List<PublishedCategory> menu = availableCategories.stream()
+                .filter(category -> byCategory.containsKey(category.getId()))
+                .map(category -> new PublishedCategory(category.getId(), category.getName(),
+                        List.copyOf(byCategory.get(category.getId()))))
+                .toList();
+        return new PublishedMenu(version, menu);
+    }
+
+    private static Optional<PublishedProduct> publishedProduct(Product product, List<GroupNode> nodes) {
+        List<PublishedModifierGroup> publishedGroups = new ArrayList<>();
+        for (GroupNode node : nodes) {
+            ModifierGroup group = node.group();
+            List<PublishedModifierOption> available = node.options().stream()
+                    .filter(ModifierOption::isAvailable)
+                    .map(option -> new PublishedModifierOption(option.getId(), option.getName(),
+                            option.getPriceDeltaCentavos()))
+                    .toList();
+            if (available.size() < group.getMinSelections()) {
+                return Optional.empty(); // a required choice nobody can make: not orderable
+            }
+            if (!available.isEmpty()) {
+                publishedGroups.add(new PublishedModifierGroup(group.getId(), group.getName(),
+                        group.getMinSelections(), group.getMaxSelections(), group.getMinSelections() >= 1,
+                        available));
+            }
+        }
+        UUID imageId = product.getImageId();
+        return Optional.of(new PublishedProduct(product.getId(), product.getName(),
+                product.getDescription(), product.getPriceCentavos(), CatalogViews.CURRENCY,
+                imageId == null ? null : ProductImageService.urlFor(imageId), List.copyOf(publishedGroups)));
+    }
+
+    // -------------------------------------------------------------------------------------- lookups
+
+    private Category findCategory(TenantId tenant, UUID id) {
+        return categories.findByIdAndRestaurantIdAndDeletedAtIsNull(id, tenant.value())
+                .orElseThrow(() -> CatalogRules.notFound("Category"));
+    }
+
+    private Product findProduct(TenantId tenant, UUID id) {
+        return products.findByIdAndRestaurantIdAndDeletedAtIsNull(id, tenant.value())
+                .orElseThrow(() -> CatalogRules.notFound("Product"));
+    }
+
+    private void requireCategory(TenantId tenant, UUID categoryId) {
+        if (categories.findByIdAndRestaurantIdAndDeletedAtIsNull(categoryId, tenant.value()).isEmpty()) {
+            throw CatalogRules.invalid("categoryId does not refer to a category of this restaurant.");
+        }
+    }
+
+    private void requireAttachableImage(TenantId tenant, UUID imageId) {
+        images.requireOwned(tenant, imageId);
+        if (products.existsByRestaurantIdAndImageId(tenant.value(), imageId)) {
+            throw CatalogRules.conflict("The image is already used by another product.");
+        }
+    }
+
+    private ProductView view(TenantId tenant, Product product) {
+        List<GroupNode> nodes = loadNodes(tenant, List.of(product.getId())).getOrDefault(product.getId(), List.of());
+        return CatalogMapper.toView(product, nodes);
+    }
+
+    private static Pageable pageable(int page, int size) {
+        if (page < 0 || size < 1 || size > CatalogRules.MAX_PAGE_SIZE) {
+            throw CatalogRules.invalid("page must be 0 or more and size between 1 and %d."
+                    .formatted(CatalogRules.MAX_PAGE_SIZE));
+        }
+        return PageRequest.of(page, size, DISPLAY_ORDER);
+    }
+
+    // --------------------------------------------------------------------------------- modifier tree
+
+    /** Loads the live groups and options of the products in two queries, in display order. */
+    private Map<UUID, List<GroupNode>> loadNodes(TenantId tenant, Collection<UUID> productIds) {
+        if (productIds.isEmpty()) {
+            return Map.of();
+        }
+        List<ModifierGroup> liveGroups =
+                groups.findByRestaurantIdAndProductIdInAndDeletedAtIsNull(tenant.value(), productIds);
+        Map<UUID, List<ModifierOption>> optionsByGroup = new HashMap<>();
+        if (!liveGroups.isEmpty()) {
+            options.findByRestaurantIdAndGroupIdInAndDeletedAtIsNull(tenant.value(),
+                    liveGroups.stream().map(ModifierGroup::getId).toList())
+                    .forEach(option -> optionsByGroup.computeIfAbsent(option.getGroupId(), key -> new ArrayList<>())
+                            .add(option));
+        }
+        Map<UUID, List<GroupNode>> byProduct = new HashMap<>();
+        for (ModifierGroup group : liveGroups) {
+            List<ModifierOption> groupOptions = new ArrayList<>(optionsByGroup.getOrDefault(group.getId(), List.of()));
+            groupOptions.sort(OPTION_ORDER);
+            byProduct.computeIfAbsent(group.getProductId(), key -> new ArrayList<>())
+                    .add(new GroupNode(group, groupOptions));
+        }
+        byProduct.values().forEach(nodes -> nodes.sort(Comparator.comparing(GroupNode::group, GROUP_ORDER)));
+        return byProduct;
+    }
+
+    private static final Comparator<ModifierGroup> GROUP_ORDER = Comparator
+            .comparingInt(ModifierGroup::getDisplayPosition)
+            .thenComparing(ModifierGroup::getCreatedAt)
+            .thenComparing(ModifierGroup::getId);
+    private static final Comparator<ModifierOption> OPTION_ORDER = Comparator
+            .comparingInt(ModifierOption::getDisplayPosition)
+            .thenComparing(ModifierOption::getCreatedAt)
+            .thenComparing(ModifierOption::getId);
+
+    /**
+     * Makes the product's live groups and options match the drafts. A draft with an id must name a live group (or
+     * option) of this product; a draft without an id is created; live ones that no draft names are soft-deleted.
+     */
+    private List<GroupNode> syncModifiers(TenantId tenant, Product product, List<GroupDraft> drafts) {
+        Map<UUID, ModifierGroup> existingGroups = new LinkedHashMap<>();
+        Map<UUID, ModifierOption> existingOptions = new LinkedHashMap<>();
+        loadNodes(tenant, List.of(product.getId())).getOrDefault(product.getId(), List.of()).forEach(node -> {
+            existingGroups.put(node.group().getId(), node.group());
+            node.options().forEach(option -> existingOptions.put(option.getId(), option));
+        });
+
+        Set<UUID> keptGroups = new HashSet<>();
+        Set<UUID> keptOptions = new HashSet<>();
+        List<GroupNode> result = new ArrayList<>();
+        for (GroupDraft draft : drafts) {
+            ModifierGroup group;
+            if (draft.id() == null) {
+                group = groups.save(ModifierGroup.create(tenant, product.getId(), draft.name(),
+                        draft.minSelections(), draft.maxSelections(), draft.position()));
+            } else {
+                group = existingGroups.get(draft.id());
+                if (group == null) {
+                    throw CatalogRules.invalid("modifierGroups contains an id that is not a group of this product.");
+                }
+                group.update(draft.name(), draft.minSelections(), draft.maxSelections(), draft.position());
+                keptGroups.add(group.getId());
+            }
+            List<ModifierOption> groupOptions = new ArrayList<>();
+            for (OptionDraft optionDraft : draft.options()) {
+                ModifierOption option;
+                if (optionDraft.id() == null) {
+                    option = options.save(ModifierOption.create(tenant, group.getId(), optionDraft.name(),
+                            optionDraft.priceDeltaCentavos(), optionDraft.position(), optionDraft.available()));
+                } else {
+                    option = existingOptions.get(optionDraft.id());
+                    if (option == null || !option.getGroupId().equals(group.getId())) {
+                        throw CatalogRules.invalid("options contains an id that is not an option of this group.");
+                    }
+                    option.update(optionDraft.name(), optionDraft.priceDeltaCentavos(), optionDraft.position(),
+                            optionDraft.available());
+                    keptOptions.add(option.getId());
+                }
+                groupOptions.add(option);
+            }
+            groupOptions.sort(OPTION_ORDER);
+            result.add(new GroupNode(group, groupOptions));
+        }
+        existingOptions.values().stream().filter(option -> !keptOptions.contains(option.getId()))
+                .forEach(ModifierOption::softDelete);
+        existingGroups.values().stream().filter(group -> !keptGroups.contains(group.getId()))
+                .forEach(ModifierGroup::softDelete);
+        result.sort(Comparator.comparing(GroupNode::group, GROUP_ORDER));
+        return result;
+    }
+}

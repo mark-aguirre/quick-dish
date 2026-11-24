@@ -62,6 +62,9 @@ class SecurityConfiguration {
                         .requestMatchers(HttpMethod.POST, "/api/staff/v1/auth/login", "/api/staff/v1/auth/refresh",
                                 "/api/staff/v1/auth/logout").permitAll()
                         .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
+                        // Staff catalog management is for restaurant administrators; the controllers and services repeat the check.
+                        .requestMatchers("/api/staff/v1/categories/**", "/api/staff/v1/products/**",
+                                "/api/staff/v1/product-images/**").hasRole("ADMIN")
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(resource -> resource
                         .authenticationEntryPoint(problems)

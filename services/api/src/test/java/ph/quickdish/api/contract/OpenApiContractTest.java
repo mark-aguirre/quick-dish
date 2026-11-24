@@ -107,6 +107,82 @@ class OpenApiContractTest {
     }
 
     @Test
+    void documentsTheTaskFiveCatalogOperationsForAdminsOnly() {
+        Map<String, String> operations = Map.ofEntries(
+                Map.entry("get /api/staff/v1/categories", "listCategories"),
+                Map.entry("post /api/staff/v1/categories", "createCategory"),
+                Map.entry("get /api/staff/v1/categories/{categoryId}", "getCategory"),
+                Map.entry("put /api/staff/v1/categories/{categoryId}", "updateCategory"),
+                Map.entry("delete /api/staff/v1/categories/{categoryId}", "deleteCategory"),
+                Map.entry("get /api/staff/v1/products", "listProducts"),
+                Map.entry("post /api/staff/v1/products", "createProduct"),
+                Map.entry("get /api/staff/v1/products/{productId}", "getProduct"),
+                Map.entry("put /api/staff/v1/products/{productId}", "updateProduct"),
+                Map.entry("delete /api/staff/v1/products/{productId}", "deleteProduct"),
+                Map.entry("patch /api/staff/v1/products/{productId}/availability", "setProductAvailability"),
+                Map.entry("post /api/staff/v1/product-images", "uploadProductImage"));
+
+        operations.forEach((route, operationId) -> {
+            String[] parts = route.split(" ");
+            Object operation = at(document, "paths", parts[1], parts[0]);
+            assertThat(operation).as(route).isNotNull();
+            assertThat(at(operation, "operationId")).as(route).isEqualTo(operationId);
+            assertThat(at(operation, "security")).as(route).isEqualTo(List.of(Map.of("StaffBearer", List.of())));
+            assertThat(map(at(operation, "responses")).keySet()).as(route).contains("401", "403");
+            assertThat(String.valueOf(at(operation, "description"))).as(route).contains("ADMIN");
+        });
+        assertThat(map(at(document, "paths", "/api/staff/v1/categories", "post", "responses")).keySet())
+                .contains("201", "400");
+        assertThat(map(at(document, "paths", "/api/staff/v1/products", "post", "responses")).keySet())
+                .contains("201", "400", "409");
+        assertThat(map(at(document, "paths", "/api/staff/v1/categories/{categoryId}", "delete", "responses")).keySet())
+                .contains("204", "404", "409");
+        assertThat(map(at(document, "paths", "/api/staff/v1/product-images", "post", "responses")).keySet())
+                .contains("201", "400", "413", "415", "503");
+    }
+
+    @Test
+    void catalogRequestSchemasRejectUnknownPropertiesAndUseIntegerCentavos() {
+        Map<String, Object> schemas = map(at(document, "components", "schemas"));
+        for (String name : List.of("CategoryRequest", "ProductRequest", "ModifierGroupRequest",
+                "ModifierOptionRequest", "AvailabilityRequest")) {
+            assertThat(at(schemas, name, "additionalProperties")).as(name).isEqualTo(false);
+        }
+        assertThat(at(schemas, "ProductRequest", "required"))
+                .asList().contains("categoryId", "name", "priceCentavos", "position", "available", "modifierGroups");
+        assertThat(at(schemas, "Centavos", "type")).isEqualTo("integer");
+        assertThat(at(schemas, "Centavos", "minimum")).isEqualTo(0);
+        assertThat(at(schemas, "Centavos", "maximum")).isEqualTo(100000000);
+        for (String[] money : new String[][] {{"ProductRequest", "priceCentavos"}, {"Product", "priceCentavos"},
+                {"ModifierOptionRequest", "priceDeltaCentavos"}, {"ModifierOption", "priceDeltaCentavos"}}) {
+            assertThat(at(schemas, money[0], "properties", money[1], "$ref")).as(money[0])
+                    .isEqualTo("#/components/schemas/Centavos");
+        }
+        assertThat(at(schemas, "ModifierGroupRequest", "properties", "minSelections", "minimum")).isEqualTo(0);
+        assertThat(at(schemas, "ModifierGroupRequest", "properties", "maxSelections", "minimum")).isEqualTo(1);
+        assertThat(map(at(schemas, "ProductRequest", "properties")).keySet()).doesNotContain("currency", "restaurantId");
+        assertThat(at(schemas, "Product", "properties", "currency", "const")).isEqualTo("PHP");
+    }
+
+    @Test
+    void productImageUploadIsMultipartAndNeverExposesStorageDetails() {
+        Object body = at(document, "paths", "/api/staff/v1/product-images", "post", "requestBody");
+        assertThat(at(body, "required")).isEqualTo(true);
+        assertThat(map(at(body, "content")).keySet()).containsExactly("multipart/form-data");
+        Object upload = at(body, "content", "multipart/form-data", "schema");
+        assertThat(at(upload, "required")).isEqualTo(List.of("file"));
+        assertThat(at(upload, "properties", "file", "format")).isEqualTo("binary");
+        assertThat(at(body, "content", "multipart/form-data", "encoding", "file", "contentType"))
+                .isEqualTo("image/jpeg, image/png, image/webp");
+        Map<String, Object> schemas = map(at(document, "components", "schemas"));
+        assertThat(map(at(schemas, "ProductImage", "properties")).keySet())
+                .containsExactlyInAnyOrder("id", "url", "contentType", "sizeBytes", "width", "height")
+                .noneMatch(property -> property.toLowerCase().matches(".*(key|bucket|secret|credential|filename|path).*"));
+        assertThat(String.valueOf(at(schemas, "ProductImage", "properties", "url", "pattern")))
+                .startsWith("^/api/public/v1/product-images/");
+    }
+
+    @Test
     void everyLocalReferenceResolves() throws IOException {
         List<String> unresolved = new ArrayList<>();
         for (String line : Files.readAllLines(CONTRACT)) {

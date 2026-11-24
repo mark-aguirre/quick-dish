@@ -15,6 +15,8 @@ info:
     the staff access and refresh tokens, which the browser must never receive. Access tokens are 15-minute
     signed JWTs sent as `Authorization: Bearer`; refresh tokens last 30 days and are single use.
     All errors are RFC 9457 `application/problem+json` documents with a `requestId`.
+    The **Catalog** operations are for staff with the `ADMIN` role. The restaurant is always taken from the access token.
+    Money is integer PHP centavos. Every successful catalog change raises the restaurant's `menuVersion` by one.
 servers:
   - url: http://localhost:8080
     description: Local development
@@ -23,6 +25,8 @@ tags:
     description: Operator-only provisioning. Disabled unless QUICKDISH_OPERATOR_KEY is configured.
   - name: Staff Auth
     description: Staff sign-in, refresh-token rotation and sign-out. Server-to-server (BFF) only.
+  - name: Catalog
+    description: Categories, products, modifier groups and product images. Restaurant administrators (ADMIN) only.
 paths:
   /api/internal/v1/restaurants:
     post:
@@ -228,6 +232,402 @@ paths:
                 const: no-store
         '400':
           $ref: '#/components/responses/BadRequest'
+  /api/staff/v1/categories:
+    get:
+      tags: [Catalog]
+      operationId: listCategories
+      summary: List the restaurant's categories
+      description: |
+        Requires the `ADMIN` role. Returns the signed-in restaurant's categories that are not deleted, ordered by
+        `position`, then creation time. Several categories may share a position. The restaurant comes only from the
+        access token.
+      security:
+        - StaffBearer: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: One page of categories.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CategoryPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/StaffUnauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [Catalog]
+      operationId: createCategory
+      summary: Create a category
+      description: |
+        Requires the `ADMIN` role. Raises the restaurant's `menuVersion` by one.
+      security:
+        - StaffBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CategoryRequest'
+      responses:
+        '201':
+          description: The category was created.
+          headers:
+            Location:
+              description: Canonical URL of the new category.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Category'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/StaffUnauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/staff/v1/categories/{categoryId}:
+    parameters:
+      - name: categoryId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      tags: [Catalog]
+      operationId: getCategory
+      summary: Get a category
+      description: |
+        Requires the `ADMIN` role. A category of another restaurant, or a deleted one, is `404`.
+      security:
+        - StaffBearer: []
+      responses:
+        '200':
+          description: The category.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Category'
+        '401':
+          $ref: '#/components/responses/StaffUnauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/CatalogNotFound'
+    put:
+      tags: [Catalog]
+      operationId: updateCategory
+      summary: Replace a category
+      description: |
+        Requires the `ADMIN` role. Replaces every field. The `menuVersion` rises by one only when a value actually
+        changes; sending the current values changes nothing.
+      security:
+        - StaffBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CategoryRequest'
+      responses:
+        '200':
+          description: The category after the update.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Category'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/StaffUnauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/CatalogNotFound'
+    delete:
+      tags: [Catalog]
+      operationId: deleteCategory
+      summary: Delete a category
+      description: |
+        Requires the `ADMIN` role. Soft delete. A category that still has products is refused with `409`; delete or
+        move its products first. Deleting twice answers `404` the second time. Raises the `menuVersion` by one.
+      security:
+        - StaffBearer: []
+      responses:
+        '204':
+          description: The category was deleted.
+        '401':
+          $ref: '#/components/responses/StaffUnauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/CatalogNotFound'
+        '409':
+          $ref: '#/components/responses/CatalogConflict'
+  /api/staff/v1/products:
+    get:
+      tags: [Catalog]
+      operationId: listProducts
+      summary: List the restaurant's products
+      description: |
+        Requires the `ADMIN` role. Returns products that are not deleted, with their modifier groups, ordered by
+        `position`, then creation time. Several products may share a position. Unavailable products are included.
+      security:
+        - StaffBearer: []
+      parameters:
+        - name: categoryId
+          in: query
+          required: false
+          description: Only products of this category.
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: One page of products.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/StaffUnauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [Catalog]
+      operationId: createProduct
+      summary: Create a product with its modifier groups
+      description: |
+        Requires the `ADMIN` role. Prices are whole PHP centavos. `categoryId` and `imageId` must belong to the
+        signed-in restaurant (anything else is `400`); an image can be used by one product only (`409` otherwise).
+        Raises the `menuVersion` by one.
+      security:
+        - StaffBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductRequest'
+      responses:
+        '201':
+          description: The product was created.
+          headers:
+            Location:
+              description: Canonical URL of the new product.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Product'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/StaffUnauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/CatalogConflict'
+  /api/staff/v1/products/{productId}:
+    parameters:
+      - name: productId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      tags: [Catalog]
+      operationId: getProduct
+      summary: Get a product
+      description: |
+        Requires the `ADMIN` role. A product of another restaurant, or a deleted one, is `404`.
+      security:
+        - StaffBearer: []
+      responses:
+        '200':
+          description: The product.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Product'
+        '401':
+          $ref: '#/components/responses/StaffUnauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/CatalogNotFound'
+    put:
+      tags: [Catalog]
+      operationId: updateProduct
+      summary: Replace a product and its modifier groups
+      description: |
+        Requires the `ADMIN` role. Replaces every field, including the modifier groups: a group or option that
+        carries an `id` of this product is updated and keeps its id; one without an `id` is created; existing ones
+        that are not listed are removed (soft-deleted). An `id` that is not part of this product is `400`. Leaving
+        out `imageId` removes the image. A replaced or removed image is deleted, with its stored file, once the change
+        has been saved. The `menuVersion` rises by one only when something actually changes.
+      security:
+        - StaffBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductRequest'
+      responses:
+        '200':
+          description: The product after the update.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Product'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/StaffUnauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/CatalogNotFound'
+        '409':
+          $ref: '#/components/responses/CatalogConflict'
+    delete:
+      tags: [Catalog]
+      operationId: deleteProduct
+      summary: Delete a product
+      description: |
+        Requires the `ADMIN` role. Soft delete: the product, its groups and options are kept for later orders that
+        refer to them, and its image is released. Deleting twice answers `404` the second time. Raises the
+        `menuVersion` by one.
+      security:
+        - StaffBearer: []
+      responses:
+        '204':
+          description: The product was deleted.
+        '401':
+          $ref: '#/components/responses/StaffUnauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/CatalogNotFound'
+  /api/staff/v1/products/{productId}/availability:
+    patch:
+      tags: [Catalog]
+      operationId: setProductAvailability
+      summary: Switch a product on or off the menu
+      description: |
+        Requires the `ADMIN` role. The `menuVersion` rises by one only when the value changes.
+      security:
+        - StaffBearer: []
+      parameters:
+        - name: productId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AvailabilityRequest'
+      responses:
+        '200':
+          description: The product after the change.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Product'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/StaffUnauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/CatalogNotFound'
+  /api/staff/v1/product-images:
+    post:
+      tags: [Catalog]
+      operationId: uploadProductImage
+      summary: Upload a product image
+      description: |
+        Requires the `ADMIN` role. Accepts one JPEG, PNG or WebP file of at most 5 MiB in the `file` part. The type
+        is decided from the file's own bytes: the declared content type must be `image/jpeg`, `image/png` or
+        `image/webp` and must match them, the file must be complete and well formed, nothing may follow the image,
+        embedded metadata must not contain scripts, markup or executables, and the pixel size is capped (12,000 px a
+        side, 50 megapixels). The client's file name is ignored. The file is stored for the signed-in restaurant only.
+        The response gives an application `url` and an `id` to use as a product's `imageId`; it never exposes
+        storage keys, bucket names or credentials. An upload that is never attached to a product stays unused and
+        does not change the menu. Image bytes are not decoded, so a file with valid structure but corrupt pixel
+        data is accepted and will not render.
+      security:
+        - StaffBearer: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: The image. Other parts are ignored.
+            encoding:
+              file:
+                contentType: image/jpeg, image/png, image/webp
+      responses:
+        '201':
+          description: The image was stored.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductImage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/StaffUnauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          description: The file is larger than 5 MiB.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '415':
+          description: The request is not multipart, the declared type is not JPEG, PNG or WebP, the bytes are another format, or the declared type does not match the bytes.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: The image store is unavailable. Nothing was saved; retry later.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
 components:
   securitySchemes:
     OperatorKey:
@@ -256,6 +656,25 @@ components:
         minLength: 8
         maxLength: 128
         pattern: '^[A-Za-z0-9._:-]{8,128}$'
+    Page:
+      name: page
+      in: query
+      required: false
+      description: Zero-based page number.
+      schema:
+        type: integer
+        minimum: 0
+        default: 0
+    PageSize:
+      name: size
+      in: query
+      required: false
+      description: Items per page.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 50
   responses:
     BadRequest:
       description: The request is malformed or fails validation. Nothing was stored.
@@ -316,6 +735,18 @@ components:
             $ref: '#/components/schemas/Problem'
     Conflict:
       description: The slug is taken, the idempotency key was used for a different request, or the credentials were changed concurrently.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    CatalogNotFound:
+      description: The category or product does not exist for the signed-in restaurant (or was deleted). Another restaurant's id looks the same.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    CatalogConflict:
+      description: The change conflicts with current data, for example a category that still has products or an image already used by another product.
       content:
         application/problem+json:
           schema:
@@ -522,6 +953,278 @@ components:
           items:
             type: string
             enum: [ADMIN, KITCHEN]
+    CategoryRequest:
+      type: object
+      additionalProperties: false
+      required: [name, position, available]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+          description: Trimmed; control characters are rejected.
+        position:
+          $ref: '#/components/schemas/DisplayPosition'
+        available:
+          type: boolean
+          description: Unavailable categories are hidden from customers.
+    Category:
+      type: object
+      required: [id, name, position, available]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        position:
+          $ref: '#/components/schemas/DisplayPosition'
+        available:
+          type: boolean
+    CategoryPage:
+      type: object
+      required: [items, page, size, totalElements, totalPages]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Category'
+        page:
+          type: integer
+        size:
+          type: integer
+        totalElements:
+          type: integer
+        totalPages:
+          type: integer
+    DisplayPosition:
+      type: integer
+      minimum: 0
+      maximum: 10000
+      description: Sort position, ascending. Not unique; equal positions are ordered by creation time.
+    Centavos:
+      type: integer
+      format: int64
+      minimum: 0
+      maximum: 100000000
+      description: Whole Philippine peso centavos (100 = PHP 1.00). Never a decimal.
+    ProductRequest:
+      type: object
+      additionalProperties: false
+      required: [categoryId, name, priceCentavos, position, available, modifierGroups]
+      properties:
+        categoryId:
+          type: string
+          format: uuid
+          description: A live category of the signed-in restaurant.
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        description:
+          type:
+            - string
+            - 'null'
+          maxLength: 1000
+          description: Optional. Blank is stored as no description.
+        priceCentavos:
+          $ref: '#/components/schemas/Centavos'
+        position:
+          $ref: '#/components/schemas/DisplayPosition'
+        available:
+          type: boolean
+        imageId:
+          type:
+            - string
+            - 'null'
+          format: uuid
+          description: An image uploaded by this restaurant and not used by another product. Null or absent means no image.
+        modifierGroups:
+          type: array
+          maxItems: 20
+          description: The complete list of groups. Send an empty array for none.
+          items:
+            $ref: '#/components/schemas/ModifierGroupRequest'
+    ModifierGroupRequest:
+      type: object
+      additionalProperties: false
+      required: [name, minSelections, maxSelections, position, options]
+      properties:
+        id:
+          type:
+            - string
+            - 'null'
+          format: uuid
+          description: Id of an existing group of this product to update; absent to create one.
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        minSelections:
+          type: integer
+          minimum: 0
+          maximum: 50
+          description: 0 makes the group optional; 1 or more makes it required. Must not exceed the number of options.
+        maxSelections:
+          type: integer
+          minimum: 1
+          maximum: 50
+          description: 1 is a single choice; more is a multiple choice. Must not be less than `minSelections`.
+        position:
+          $ref: '#/components/schemas/DisplayPosition'
+        options:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/ModifierOptionRequest'
+    ModifierOptionRequest:
+      type: object
+      additionalProperties: false
+      required: [name, priceDeltaCentavos, position, available]
+      properties:
+        id:
+          type:
+            - string
+            - 'null'
+          format: uuid
+          description: Id of an existing option of this group to update; absent to create one.
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        priceDeltaCentavos:
+          $ref: '#/components/schemas/Centavos'
+        position:
+          $ref: '#/components/schemas/DisplayPosition'
+        available:
+          type: boolean
+    AvailabilityRequest:
+      type: object
+      additionalProperties: false
+      required: [available]
+      properties:
+        available:
+          type: boolean
+    Product:
+      type: object
+      required: [id, categoryId, name, priceCentavos, currency, position, available, modifierGroups]
+      properties:
+        id:
+          type: string
+          format: uuid
+        categoryId:
+          type: string
+          format: uuid
+        name:
+          type: string
+        description:
+          type:
+            - string
+            - 'null'
+        priceCentavos:
+          $ref: '#/components/schemas/Centavos'
+        currency:
+          type: string
+          const: PHP
+        position:
+          $ref: '#/components/schemas/DisplayPosition'
+        available:
+          type: boolean
+        imageId:
+          type:
+            - string
+            - 'null'
+          format: uuid
+        imageUrl:
+          type:
+            - string
+            - 'null'
+          description: Application URL of the image, for later public menu use. Never a storage key.
+        modifierGroups:
+          type: array
+          items:
+            $ref: '#/components/schemas/ModifierGroup'
+    ModifierGroup:
+      type: object
+      required: [id, name, minSelections, maxSelections, required, position, options]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        minSelections:
+          type: integer
+        maxSelections:
+          type: integer
+        required:
+          type: boolean
+          description: True when `minSelections` is 1 or more. Derived; not accepted in requests.
+        position:
+          $ref: '#/components/schemas/DisplayPosition'
+        options:
+          type: array
+          items:
+            $ref: '#/components/schemas/ModifierOption'
+    ModifierOption:
+      type: object
+      required: [id, name, priceDeltaCentavos, position, available]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        priceDeltaCentavos:
+          $ref: '#/components/schemas/Centavos'
+        position:
+          $ref: '#/components/schemas/DisplayPosition'
+        available:
+          type: boolean
+    ProductPage:
+      type: object
+      required: [items, page, size, totalElements, totalPages]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Product'
+        page:
+          type: integer
+        size:
+          type: integer
+        totalElements:
+          type: integer
+        totalPages:
+          type: integer
+    ProductImage:
+      type: object
+      description: An uploaded image. It carries no storage details.
+      required: [id, url, contentType, sizeBytes, width, height]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Use as a product's `imageId`.
+        url:
+          type: string
+          pattern: '^/api/public/v1/product-images/[0-9a-f-]{36}$'
+          description: |
+            Application URL of the image for later public menu use. The route that serves it belongs to the public
+            menu API (a later task); until then the URL is a stable identifier only.
+        contentType:
+          type: string
+          enum: [image/jpeg, image/png, image/webp]
+        sizeBytes:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 5242880
+        width:
+          type: integer
+        height:
+          type: integer
     Problem:
       type: object
       description: RFC 9457 problem details.

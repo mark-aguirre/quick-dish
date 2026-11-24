@@ -12,6 +12,11 @@ spring:
   threads:
     virtual:
       enabled: true
+  servlet:
+    multipart:
+      # Product images are at most 5 MiB; the request limit leaves room for the form framing.
+      max-file-size: 5MB
+      max-request-size: 6MB
   jackson:
     deserialization:
       # Reject unknown JSON properties so request bodies match the OpenAPI contract (additionalProperties: false).
@@ -43,3 +48,11 @@ quickdish:
       audience: quickdish-staff
     # Comma-separated IPs/CIDRs of reverse proxies whose X-Forwarded-For is trusted. Empty: use the socket address.
     trusted-proxy-cidrs: ${QUICKDISH_TRUSTED_PROXY_CIDRS:}
+  # S3-compatible object storage for product images (the compose 'minio' service locally). Credentials are required;
+  # startup fails when they are missing. Outside local use, give the API its own access key, not the storage root login.
+  storage:
+    endpoint: ${QUICKDISH_STORAGE_ENDPOINT:http://localhost:9000}
+    region: ${QUICKDISH_STORAGE_REGION:us-east-1}
+    bucket: ${QUICKDISH_STORAGE_BUCKET:quickdish-media}
+    access-key: ${QUICKDISH_STORAGE_ACCESS_KEY:}
+    secret-key: ${QUICKDISH_STORAGE_SECRET_KEY:}
