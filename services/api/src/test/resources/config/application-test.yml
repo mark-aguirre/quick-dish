@@ -2,3 +2,7 @@
 quickdish:
   credential:
     master-key: "1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+  security:
+    jwt:
+      # Test-only 256-bit secret (random bytes, base64). Never use outside automated tests.
+      secret: "q7mV3n0ZtKf1yH8sD2xRwP5uBcJe9LaGoXiYvNk4TQE="

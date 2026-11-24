@@ -12,6 +12,10 @@ spring:
   threads:
     virtual:
       enabled: true
+  jackson:
+    deserialization:
+      # Reject unknown JSON properties so request bodies match the OpenAPI contract (additionalProperties: false).
+      fail-on-unknown-properties: true
 
 management:
   endpoints:
@@ -30,3 +34,12 @@ quickdish:
   # Required; startup fails when missing or malformed. Generate with: openssl rand -base64 32
   credential:
     master-key: ${QUICKDISH_CREDENTIAL_MASTER_KEY:}
+  # Staff authentication. The JWT secret is required: base64 of at least 32 random bytes; startup fails when
+  # it is missing or weak. Generate with: openssl rand -base64 32
+  security:
+    jwt:
+      secret: ${QUICKDISH_JWT_SECRET:}
+      issuer: quickdish-api
+      audience: quickdish-staff
+    # Comma-separated IPs/CIDRs of reverse proxies whose X-Forwarded-For is trusted. Empty: use the socket address.
+    trusted-proxy-cidrs: ${QUICKDISH_TRUSTED_PROXY_CIDRS:}

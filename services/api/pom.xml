@@ -38,10 +38,14 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-data-jpa</artifactId>
         </dependency>
-        <!-- Password hashing only (Argon2id). The full Spring Security stack arrives with Task 4. -->
+        <!-- Spring Security (Argon2id hashing, stateless filter chain) and JWT verification via Nimbus. -->
         <dependency>
-            <groupId>org.springframework.security</groupId>
-            <artifactId>spring-security-crypto</artifactId>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security-oauth2-resource-server</artifactId>
         </dependency>
         <!-- Required by Spring Security's Argon2PasswordEncoder; not managed by the Spring Boot BOM. -->
         <dependency>

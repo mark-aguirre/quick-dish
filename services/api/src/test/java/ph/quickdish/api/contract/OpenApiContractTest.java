@@ -70,6 +70,43 @@ class OpenApiContractTest {
     }
 
     @Test
+    void documentsTheTaskFourStaffAuthOperations() {
+        for (String path : List.of("login", "refresh", "logout")) {
+            Object operation = at(document, "paths", "/api/staff/v1/auth/" + path, "post");
+            assertThat(operation).as(path).isNotNull();
+            assertThat(at(operation, "operationId")).isEqualTo(Map.of("login", "staffLogin", "refresh", "staffRefresh",
+                    "logout", "staffLogout").get(path));
+            // Public by design: the caller proves itself with credentials or a refresh token in the body.
+            assertThat(at(operation, "security")).isEqualTo(List.of());
+        }
+        assertThat(map(at(document, "paths", "/api/staff/v1/auth/login", "post", "responses")).keySet())
+                .contains("200", "400", "401", "429");
+        assertThat(map(at(document, "paths", "/api/staff/v1/auth/refresh", "post", "responses")).keySet())
+                .contains("200", "400", "401");
+        assertThat(map(at(document, "paths", "/api/staff/v1/auth/logout", "post", "responses")).keySet())
+                .contains("204", "400");
+        assertThat(at(document, "components", "securitySchemes", "StaffBearer", "scheme")).isEqualTo("bearer");
+        assertThat(at(document, "components", "securitySchemes", "StaffBearer", "bearerFormat")).isEqualTo("JWT");
+    }
+
+    @Test
+    void staffAuthSchemasMatchTheServerContract() {
+        Map<String, Object> schemas = map(at(document, "components", "schemas"));
+        assertThat(at(schemas, "StaffLoginRequest", "required"))
+                .isEqualTo(List.of("restaurantSlug", "email", "password"));
+        assertThat(at(schemas, "StaffLoginRequest", "additionalProperties")).isEqualTo(false);
+        assertThat(at(schemas, "StaffLoginRequest", "properties", "password", "writeOnly")).isEqualTo(true);
+        assertThat(at(schemas, "StaffRefreshRequest", "required")).isEqualTo(List.of("restaurantSlug", "refreshToken"));
+        assertThat(at(schemas, "StaffRefreshRequest", "additionalProperties")).isEqualTo(false);
+        assertThat(at(schemas, "StaffRefreshRequest", "properties", "refreshToken", "writeOnly")).isEqualTo(true);
+        assertThat(at(schemas, "StaffSession", "required"))
+                .isEqualTo(List.of("accessToken", "refreshToken", "expiresInSeconds", "profile"));
+        assertThat(map(at(schemas, "StaffProfile", "properties")).keySet())
+                .containsExactlyInAnyOrder("id", "restaurantId", "email", "displayName", "roles")
+                .noneMatch(property -> property.toLowerCase().contains("password") || property.toLowerCase().contains("hash"));
+    }
+
+    @Test
     void everyLocalReferenceResolves() throws IOException {
         List<String> unresolved = new ArrayList<>();
         for (String line : Files.readAllLines(CONTRACT)) {

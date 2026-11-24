@@ -16,6 +16,11 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.AuthenticationException;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -41,6 +46,8 @@ public class ApiProblemHandler extends ResponseEntityExceptionHandler {
     private static final Logger LOG = LoggerFactory.getLogger(ApiProblemHandler.class);
     private static final String TYPE_PREFIX = "urn:quickdish:problem:";
     private static final String GENERIC_SERVER_DETAIL = "An unexpected error occurred.";
+    private static final String UNAUTHORIZED_DETAIL = "A valid access token is required.";
+    private static final String FORBIDDEN_DETAIL = "You do not have permission to do this.";
     private static final Pattern SAFE_REQUEST_ID = Pattern.compile("[A-Za-z0-9._-]{1,64}");
     private static final String REQUEST_ID_ATTRIBUTE = ApiProblemHandler.class.getName() + ".requestId";
     private static final Map<Integer, String> TYPE_SLUGS = Map.ofEntries(
@@ -67,7 +74,35 @@ public class ApiProblemHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(ApiProblemException.class)
     ResponseEntity<Object> handleApiProblem(ApiProblemException exception, WebRequest request) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(exception.status(), exception.getMessage());
-        return handleExceptionInternal(exception, problem, new HttpHeaders(), exception.status(), request);
+        return handleExceptionInternal(exception, problem, exception.responseHeaders(), exception.status(), request);
+    }
+
+    /**
+     * Authentication failure raised inside a controller or service. Failures in the security filter chain are
+     * rendered by the chain's own entry point; this keeps the catch-all handler from turning one into a 500.
+     */
+    @ExceptionHandler(AuthenticationException.class)
+    ResponseEntity<Object> handleAuthentication(AuthenticationException exception, WebRequest request) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.set(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
+        return handleExceptionInternal(exception, ProblemDetail.forStatusAndDetail(HttpStatus.UNAUTHORIZED,
+                UNAUTHORIZED_DETAIL), headers, HttpStatus.UNAUTHORIZED, request);
+    }
+
+    /** Method-security denial: 403 for a signed-in caller, 401 when there is no authenticated caller at all. */
+    @ExceptionHandler(AccessDeniedException.class)
+    ResponseEntity<Object> handleAccessDenied(AccessDeniedException exception, WebRequest request) {
+        Authentication caller = SecurityContextHolder.getContext().getAuthentication();
+        boolean signedIn = caller != null && caller.isAuthenticated()
+                && !(caller instanceof AnonymousAuthenticationToken);
+        if (!signedIn) {
+            HttpHeaders headers = new HttpHeaders();
+            headers.set(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
+            return handleExceptionInternal(exception, ProblemDetail.forStatusAndDetail(HttpStatus.UNAUTHORIZED,
+                    UNAUTHORIZED_DETAIL), headers, HttpStatus.UNAUTHORIZED, request);
+        }
+        return handleExceptionInternal(exception, ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN,
+                FORBIDDEN_DETAIL), new HttpHeaders(), HttpStatus.FORBIDDEN, request);
     }
 
     /** Adds the failing field names and constraint messages (never the rejected values). */

@@ -2,6 +2,7 @@ package ph.quickdish.api.identity;
 
 import java.util.Objects;
 import java.util.Optional;
+import java.util.UUID;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -21,9 +22,13 @@ public class StaffAccountService {
     private final StaffUserRepository users;
     private final PasswordEncoder passwordEncoder;
 
+    /** Verified against when the account does not exist, so a missing account costs the same as a wrong password. */
+    private final String decoyHash;
+
     StaffAccountService(StaffUserRepository users, PasswordEncoder passwordEncoder) {
         this.users = users;
         this.passwordEncoder = passwordEncoder;
+        this.decoyHash = passwordEncoder.encode(UUID.randomUUID().toString());
     }
 
     /**
@@ -52,16 +57,24 @@ public class StaffAccountService {
         return StaffAccount.from(users.save(admin));
     }
 
-    /** Returns the account when it exists in the restaurant and the password matches its hash. */
+    /**
+     * Returns the account when it exists in the restaurant, is enabled, and the password matches its hash.
+     * A missing account, a wrong password and a disabled account are indistinguishable to the caller, and
+     * all three spend one password verification.
+     */
     @Transactional(readOnly = true)
     public Optional<StaffAccount> verifyPassword(TenantId tenantId, String email, String rawPassword) {
         Objects.requireNonNull(tenantId, "tenantId");
         if (rawPassword == null) {
             return Optional.empty();
         }
-        return users.findByRestaurantIdAndEmail(tenantId.value(), StaffUser.normalizeEmail(email))
-                .filter(user -> passwordEncoder.matches(rawPassword, user.getPasswordHash()))
-                .map(StaffAccount::from);
+        Optional<StaffUser> user = users.findByRestaurantIdAndEmail(tenantId.value(), StaffUser.normalizeEmail(email));
+        if (user.isEmpty()) {
+            passwordEncoder.matches(rawPassword, decoyHash);
+            return Optional.empty();
+        }
+        boolean passwordMatches = passwordEncoder.matches(rawPassword, user.get().getPasswordHash());
+        return passwordMatches && user.get().isEnabled() ? user.map(StaffAccount::from) : Optional.empty();
     }
 
     private static void requireAcceptablePassword(String password) {

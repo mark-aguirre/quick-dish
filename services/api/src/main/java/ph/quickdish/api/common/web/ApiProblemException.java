@@ -1,6 +1,7 @@
 package ph.quickdish.api.common.web;
 
 import java.util.Objects;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 
 /**
@@ -22,5 +23,10 @@ public class ApiProblemException extends RuntimeException {
 
     public HttpStatus status() {
         return status;
+    }
+
+    /** Extra response headers this failure requires (for example Retry-After). Empty by default. */
+    public HttpHeaders responseHeaders() {
+        return new HttpHeaders();
     }
 }

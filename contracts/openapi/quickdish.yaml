@@ -11,6 +11,9 @@ info:
     404), must never be exposed publicly, and require the `X-Operator-Key` header. No response ever
     contains a password, password hash, payment secret or operator key.
 
+    The **Staff Auth** operations are called by the Next.js BFF only (server to server): their responses carry
+    the staff access and refresh tokens, which the browser must never receive. Access tokens are 15-minute
+    signed JWTs sent as `Authorization: Bearer`; refresh tokens last 30 days and are single use.
     All errors are RFC 9457 `application/problem+json` documents with a `requestId`.
 servers:
   - url: http://localhost:8080
@@ -18,6 +21,8 @@ servers:
 tags:
   - name: Internal
     description: Operator-only provisioning. Disabled unless QUICKDISH_OPERATOR_KEY is configured.
+  - name: Staff Auth
+    description: Staff sign-in, refresh-token rotation and sign-out. Server-to-server (BFF) only.
 paths:
   /api/internal/v1/restaurants:
     post:
@@ -120,6 +125,109 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+  /api/staff/v1/auth/login:
+    post:
+      tags: [Staff Auth]
+      operationId: staffLogin
+      summary: Sign a staff member in
+      description: |
+        Verifies the password (Argon2id) for the staff member of the named restaurant and starts a session.
+        An unknown restaurant, unknown email, wrong password, disabled account and inactive restaurant all
+        return the same `401`, so the response cannot be used to find out which accounts exist.
+        After five failed attempts for the same client address, restaurant and email within 15 minutes the
+        API returns `429` with `Retry-After` until the oldest of those failures is 15 minutes old; a
+        successful sign-in resets the count. The client address is the socket address, or the
+        `X-Forwarded-For` client only when the request comes from a configured trusted proxy.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StaffLoginRequest'
+      responses:
+        '200':
+          description: Signed in.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StaffSession'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/InvalidCredentials'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /api/staff/v1/auth/refresh:
+    post:
+      tags: [Staff Auth]
+      operationId: staffRefresh
+      summary: Exchange a refresh token for a new session
+      description: |
+        Consumes the refresh token and returns a new access token and a new refresh token in the same
+        session family. The restaurant is resolved from `restaurantSlug` first, and the token is looked
+        up only inside that restaurant. The roles in the new access token are the user's current roles.
+        A token that was already used or revoked is treated as stolen: the whole family is revoked and
+        the call returns `401`. Do not send two refreshes of the same token at once; the second one
+        counts as reuse and ends the session.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StaffRefreshRequest'
+      responses:
+        '200':
+          description: Refreshed. The previous refresh token is no longer valid.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StaffSession'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          description: The refresh token is unknown for that restaurant, expired, already used, or revoked, or its user is disabled.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /api/staff/v1/auth/logout:
+    post:
+      tags: [Staff Auth]
+      operationId: staffLogout
+      summary: End a staff session
+      description: |
+        Revokes the refresh token's whole session family. It always answers `204` for a well-formed
+        request, whether or not the token exists, so it cannot be used to test tokens. Already-issued
+        access tokens stay valid until they expire (at most 15 minutes).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StaffRefreshRequest'
+      responses:
+        '204':
+          description: The session is ended, or there was nothing to end.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+        '400':
+          $ref: '#/components/responses/BadRequest'
 components:
   securitySchemes:
     OperatorKey:
@@ -129,6 +237,14 @@ components:
       description: |
         Shared operator secret from `QUICKDISH_OPERATOR_KEY` (at least 32 characters). A missing,
         repeated or wrong header is rejected with an identical 401.
+    StaffBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Staff access token from the Staff Auth operations. Claims: `sub` (user id), `restaurant_id` and
+        `roles` (`ADMIN`, `KITCHEN`). The restaurant is taken only from this token, never from the request.
+        Endpoints that need a role answer `403` to staff without it and `401` without a valid token.
   parameters:
     IdempotencyKey:
       name: Idempotency-Key
@@ -154,6 +270,40 @@ components:
           schema:
             type: string
             const: OperatorKey
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    InvalidCredentials:
+      description: The restaurant, email or password is wrong, or the account is disabled. The cause is never revealed.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    TooManyRequests:
+      description: Too many failed sign-in attempts for this client address, restaurant and email.
+      headers:
+        Retry-After:
+          description: Seconds to wait before trying again.
+          schema:
+            type: integer
+            minimum: 1
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    StaffUnauthorized:
+      description: The bearer access token is missing, malformed, expired or not accepted.
+      headers:
+        WWW-Authenticate:
+          schema:
+            type: string
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Forbidden:
+      description: The signed-in staff member lacks the role this operation needs.
       content:
         application/problem+json:
           schema:
@@ -298,6 +448,80 @@ components:
         updatedAt:
           type: string
           format: date-time
+    StaffLoginRequest:
+      type: object
+      additionalProperties: false
+      required: [restaurantSlug, email, password]
+      properties:
+        restaurantSlug:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: Restaurant login identifier. Trimmed and lowercased before lookup.
+          examples: [casa-verde]
+        email:
+          type: string
+          minLength: 1
+          maxLength: 300
+          description: Trimmed and lowercased before lookup.
+        password:
+          type: string
+          writeOnly: true
+          minLength: 1
+          maxLength: 512
+    StaffRefreshRequest:
+      type: object
+      description: Used by refresh and logout.
+      additionalProperties: false
+      required: [restaurantSlug, refreshToken]
+      properties:
+        restaurantSlug:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: The restaurant the session belongs to; the token is only looked up inside it.
+        refreshToken:
+          type: string
+          writeOnly: true
+          minLength: 1
+          maxLength: 256
+    StaffSession:
+      type: object
+      description: |
+        A staff session. Contains credentials, so it is for the BFF only, is sent with `Cache-Control: no-store`,
+        and must never be forwarded to the browser or logged.
+      required: [accessToken, refreshToken, expiresInSeconds, profile]
+      properties:
+        accessToken:
+          type: string
+          description: "Signed JWT. Send as `Authorization: Bearer <accessToken>`."
+        refreshToken:
+          type: string
+          description: Opaque single-use token (43 URL-safe characters), valid for 30 days.
+        expiresInSeconds:
+          type: integer
+          description: Lifetime of the access token (900).
+        profile:
+          $ref: '#/components/schemas/StaffProfile'
+    StaffProfile:
+      type: object
+      required: [id, restaurantId, email, displayName, roles]
+      properties:
+        id:
+          type: string
+          format: uuid
+        restaurantId:
+          type: string
+          format: uuid
+        email:
+          type: string
+        displayName:
+          type: string
+        roles:
+          type: array
+          items:
+            type: string
+            enum: [ADMIN, KITCHEN]
     Problem:
       type: object
       description: RFC 9457 problem details.
