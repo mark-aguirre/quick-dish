@@ -68,6 +68,8 @@ class RestaurantProvisioningIT {
     private PasswordEncoder passwordEncoder;
     @Autowired
     private JdbcTemplate jdbc;
+    @Autowired
+    private javax.sql.DataSource dataSource;
     @LocalServerPort
     private int port;
 
@@ -527,6 +529,91 @@ class RestaurantProvisioningIT {
                 ciphertext, nonce, ciphertext, nonce)).isEqualTo(1);
         assertThatThrownBy(() -> jdbc.update(insert.formatted("array['card']"), UUID.randomUUID(), id, "TEST",
                 ciphertext, nonce, ciphertext, nonce)).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void firstWriteThatLosesTheInsertRaceReturns409NotAServerError() throws Exception {
+        UUID id = provisionRestaurant("key-0106-aaaa", "casa-verde");
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        try (java.sql.Connection rival = dataSource.getConnection()) {
+            // A competing first write holds the (restaurant, environment) key uncommitted.
+            rival.setAutoCommit(false);
+            try (java.sql.PreparedStatement insert = rival.prepareStatement(
+                    "insert into restaurant_payment_credentials (id, restaurant_id, environment, "
+                            + "secret_key_ciphertext, secret_key_nonce, secret_key_master_key_version, "
+                            + "webhook_endpoint_id, webhook_secret_ciphertext, webhook_secret_nonce, "
+                            + "webhook_secret_master_key_version, enabled_methods) "
+                            + "values (?, ?, 'TEST', ?, ?, 1, 'hook_rival', ?, ?, 1, array['card'])")) {
+                insert.setObject(1, UUID.randomUUID());
+                insert.setObject(2, id);
+                insert.setBytes(3, new byte[32]);
+                insert.setBytes(4, new byte[12]);
+                insert.setBytes(5, new byte[32]);
+                insert.setBytes(6, new byte[12]);
+                insert.executeUpdate();
+            }
+            Future<HttpResponse<String>> losing = pool.submit(() -> putCredentials(id,
+                    credentialsBody("TEST", SECRET_KEY, WEBHOOK_SECRET, "[\"card\"]")));
+            awaitInsertWaitingOnALock();
+
+            rival.commit();
+
+            HttpResponse<String> response = losing.get(30, java.util.concurrent.TimeUnit.SECONDS);
+            assertThat(response.statusCode()).isEqualTo(409);
+            assertThat(response.headers().firstValue("Content-Type")).hasValueSatisfying(
+                    value -> assertThat(value).startsWith("application/problem+json"));
+            assertThat((String) JsonPath.read(response.body(), "$.type")).isEqualTo("urn:quickdish:problem:conflict");
+            assertThat(response.body()).doesNotContain(SECRET_KEY).doesNotContain(WEBHOOK_SECRET);
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(count("restaurant_payment_credentials")).isEqualTo(1);
+        assertThat(jdbc.queryForObject("select webhook_endpoint_id from restaurant_payment_credentials",
+                String.class)).isEqualTo("hook_rival");
+    }
+
+    @Test
+    void concurrentFirstWritesYieldOnlySuccessOrDocumentedConflict() throws Exception {
+        int threads = 8;
+        for (int round = 0; round < 3; round++) {
+            UUID id = provisionRestaurant("key-0107-r" + round, "casa-race-" + round);
+            ExecutorService pool = Executors.newFixedThreadPool(threads);
+            CountDownLatch start = new CountDownLatch(1);
+            List<Future<HttpResponse<String>>> futures = new ArrayList<>();
+            for (int i = 0; i < threads; i++) {
+                futures.add(pool.submit(() -> {
+                    start.await();
+                    return putCredentials(id, credentialsBody("TEST", SECRET_KEY, WEBHOOK_SECRET, "[\"card\"]"));
+                }));
+            }
+            start.countDown();
+            List<Integer> statuses = new ArrayList<>();
+            for (Future<HttpResponse<String>> future : futures) {
+                HttpResponse<String> response = future.get(60, java.util.concurrent.TimeUnit.SECONDS);
+                statuses.add(response.statusCode());
+                assertThat(response.body()).doesNotContain(SECRET_KEY).doesNotContain(WEBHOOK_SECRET);
+            }
+            pool.shutdown();
+
+            assertThat(statuses).as("round %d statuses", round).contains(200).isSubsetOf(200, 409);
+            assertThat(jdbc.queryForObject(
+                    "select count(*) from restaurant_payment_credentials where restaurant_id = ?",
+                    Integer.class, id)).isEqualTo(1);
+        }
+    }
+
+    private void awaitInsertWaitingOnALock() throws InterruptedException {
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(15);
+        while (System.nanoTime() < deadline) {
+            Integer waiting = jdbc.queryForObject(
+                    "select count(*) from pg_stat_activity where wait_event_type = 'Lock' "
+                            + "and query ilike 'insert into restaurant_payment_credentials%'", Integer.class);
+            if (waiting != null && waiting > 0) {
+                return;
+            }
+            Thread.sleep(25);
+        }
+        throw new AssertionError("The competing credential insert never started waiting on the lock");
     }
 
     @Test

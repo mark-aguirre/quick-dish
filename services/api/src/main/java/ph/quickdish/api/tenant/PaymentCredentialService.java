@@ -1,6 +1,5 @@
 package ph.quickdish.api.tenant;
 
-import jakarta.persistence.EntityManager;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -28,14 +27,12 @@ public class PaymentCredentialService {
     private final RestaurantRepository restaurants;
     private final RestaurantPaymentCredentialRepository credentials;
     private final CredentialCipher cipher;
-    private final EntityManager entityManager;
 
     PaymentCredentialService(RestaurantRepository restaurants, RestaurantPaymentCredentialRepository credentials,
-            CredentialCipher cipher, EntityManager entityManager) {
+            CredentialCipher cipher) {
         this.restaurants = restaurants;
         this.credentials = credentials;
         this.cipher = cipher;
-        this.entityManager = entityManager;
     }
 
     /**
@@ -77,8 +74,7 @@ public class PaymentCredentialService {
                 .orElseGet(() -> RestaurantPaymentCredential.create(
                         restaurantId, environment, secretKey, command.webhookEndpointId(), webhookSecret, methods));
         try {
-            RestaurantPaymentCredential saved = credentials.save(credential);
-            entityManager.flush();
+            RestaurantPaymentCredential saved = credentials.saveAndFlush(credential);
             LOG.info("Stored payment credentials restaurantId={} environment={} keyVersion={}",
                     restaurantId, environment, saved.getMasterKeyVersion());
             return new PaymentCredentialSummary(restaurantId, environment, saved.getEnabledMethods(),

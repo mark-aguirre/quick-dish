@@ -64,6 +64,7 @@ class ModuleBoundaryTest {
             methods().that().areDeclaredInClassesThat().areAssignableTo(Repository.class)
                     .and().areDeclaredInClassesThat().doNotHaveSimpleName("RestaurantRepository")
                     .and().doNotHaveName("save")
+                    .and().doNotHaveName("saveAndFlush")
                     .should().haveNameMatching(".*(RestaurantId|InCurrentTenant).*")
                     .because("every tenant-owned repository query is scoped by restaurant_id");
 

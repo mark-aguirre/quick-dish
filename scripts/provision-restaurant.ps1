@@ -57,6 +57,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Net.Http
 
 try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
@@ -130,27 +131,11 @@ function Read-ConfirmedPassword {
 }
 
 function Get-ProblemSummary {
-    param($ErrorRecord)
-
-    $text = $null
-    if ($ErrorRecord.ErrorDetails -and $ErrorRecord.ErrorDetails.Message) {
-        $text = $ErrorRecord.ErrorDetails.Message
-    } elseif ($ErrorRecord.Exception.PSObject.Properties['Response'] -and $ErrorRecord.Exception.Response) {
+    param([Nullable[int]]$Status, [string]$Body, [string]$FailureType)
+    $summary = "Request failed" + $(if ($Status) { " with HTTP $Status" } else { " ($FailureType)" })
+    if ($Body) {
         try {
-            $stream = $ErrorRecord.Exception.Response.GetResponseStream()
-            $text = (New-Object IO.StreamReader($stream)).ReadToEnd()
-        } catch {
-            $text = $null
-        }
-    }
-    $status = $null
-    if ($ErrorRecord.Exception.PSObject.Properties['Response'] -and $ErrorRecord.Exception.Response) {
-        $status = [int]$ErrorRecord.Exception.Response.StatusCode
-    }
-    $summary = "Request failed" + $(if ($status) { " with HTTP $status" } else { " ($($ErrorRecord.Exception.GetType().Name))" })
-    if ($text) {
-        try {
-            $problem = $text | ConvertFrom-Json
+            $problem = $Body | ConvertFrom-Json
             if ($problem.detail) { $summary += ": $($problem.detail)" }
             if ($problem.PSObject.Properties['errors'] -and $problem.errors) {
                 foreach ($e in $problem.errors) { $summary += "`n  - $($e.field): $($e.message)" }
@@ -162,7 +147,6 @@ function Get-ProblemSummary {
     }
     return $summary
 }
-
 function Invoke-QuickDishApi {
     param(
         [Parameter(Mandatory = $true)][string]$Method,
@@ -170,17 +154,47 @@ function Invoke-QuickDishApi {
         [Parameter(Mandatory = $true)][hashtable]$Headers,
         [Parameter(Mandatory = $true)][string]$Json
     )
-
-    $bytes = [Text.Encoding]::UTF8.GetBytes($Json)
+    # Redirects are never followed: a redirect could resend the operator key, idempotency key and body to
+    # another URL (for example https -> http). Invoke-RestMethod cannot refuse them reliably across PowerShell
+    # versions (-MaximumRedirection 0 still follows 303/307/308 on Windows PowerShell 5.1), so HttpClient is
+    # used with AllowAutoRedirect disabled and any 3xx is treated as a failure.
+    $status = $null
+    $text = $null
+    $handler = $null
+    $client = $null
+    $request = $null
+    $response = $null
     try {
-        return Invoke-RestMethod -Method $Method -Uri $Url -Headers $Headers -Body $bytes `
-            -ContentType 'application/json; charset=utf-8'
+        $handler = New-Object System.Net.Http.HttpClientHandler
+        $handler.AllowAutoRedirect = $false
+        $handler.UseCookies = $false
+        $client = New-Object System.Net.Http.HttpClient($handler)
+        $client.Timeout = [TimeSpan]::FromSeconds(60)
+        $request = New-Object System.Net.Http.HttpRequestMessage((New-Object System.Net.Http.HttpMethod($Method)), $Url)
+        foreach ($name in $Headers.Keys) {
+            [void]$request.Headers.TryAddWithoutValidation([string]$name, [string]$Headers[$name])
+        }
+        $request.Content = New-Object System.Net.Http.ByteArrayContent(, [Text.Encoding]::UTF8.GetBytes($Json))
+        $request.Content.Headers.ContentType = [System.Net.Http.Headers.MediaTypeHeaderValue]::Parse('application/json; charset=utf-8')
+        $response = $client.SendAsync($request).GetAwaiter().GetResult()
+        $status = [int]$response.StatusCode
+        $text = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
     } catch {
-        throw (Get-ProblemSummary $_)
+        throw (Get-ProblemSummary -Status $null -Body $null -FailureType $_.Exception.GetType().Name)
+    } finally {
+        foreach ($disposable in $response, $request, $client, $handler) {
+            if ($null -ne $disposable) { $disposable.Dispose() }
+        }
     }
-}
-
-function Set-PaymongoCredentials {
+    if ($status -ge 300 -and $status -lt 400) {
+        throw "Request failed with HTTP ${status}: the server tried to redirect the request. Redirects are refused so that secrets are never resent to another URL. Check the ApiBaseUrl."
+    }
+    if ($status -lt 200 -or $status -ge 300) {
+        throw (Get-ProblemSummary -Status $status -Body $text -FailureType $null)
+    }
+    if ([string]::IsNullOrWhiteSpace($text)) { return $null }
+    return ($text | ConvertFrom-Json)
+}function Set-PaymongoCredentials {
     param([string]$BaseUrl, [securestring]$OperatorKey, [string]$RestaurantId, [string]$Environment)
 
     $secretKey = Read-SecretText -Prompt "PayMongo $Environment secret key (sk_$($Environment.ToLowerInvariant())_...)"

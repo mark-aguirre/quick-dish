@@ -12,6 +12,12 @@ interface RestaurantPaymentCredentialRepository extends Repository<RestaurantPay
 
     RestaurantPaymentCredential save(RestaurantPaymentCredential credential);
 
+    /**
+     * Saves and flushes inside the repository proxy so constraint violations surface as Spring's translated
+     * {@code DataIntegrityViolationException} instead of a raw persistence-provider exception.
+     */
+    RestaurantPaymentCredential saveAndFlush(RestaurantPaymentCredential credential);
+
     Optional<RestaurantPaymentCredential> findByRestaurantIdAndEnvironment(
             UUID restaurantId, PaymentEnvironment environment);
 }
