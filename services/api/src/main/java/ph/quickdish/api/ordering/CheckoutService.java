@@ -17,7 +17,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.random.RandomGenerator;
-import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -26,6 +25,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import ph.quickdish.api.common.tenant.TenantId;
+import ph.quickdish.api.diningtable.OrderableTableService;
+import ph.quickdish.api.diningtable.OrderableTableService.OrderableTable;
 import ph.quickdish.api.diningtable.TableResolution;
 import ph.quickdish.api.ordering.CheckoutItems.Line;
 import ph.quickdish.api.ordering.PricedOrder.PricedLine;
@@ -41,21 +42,24 @@ import ph.quickdish.api.ordering.PricedOrder.PricedModifier;
  *   <li>If the key was used, return the earlier order when the new request has the same content (same table and
  *       items; option order does not matter), or refuse with {@code 409} when the content differs. A repeated
  *       request is never priced again.</li>
- *   <li>Otherwise read the catalog and price the order in this transaction ({@link OrderPricingService}), take the
- *       next daily order number, and store the order, its snapshots and the first timeline entry.</li>
+ *   <li>Otherwise re-read the table and its restaurant under a shared lock (both must still be active; their current
+ *       names are what the order stores), read the catalog under the restaurant's shared menu-version lock and price
+ *       the order in this transaction ({@link OrderPricingService}), take the next daily order number, and store the
+ *       order, its snapshots and the first timeline entry.</li>
  * </ol>
  * Everything commits or rolls back together, so a refused or failed request leaves no order and consumes no number.
  *
- * <p>The order access token is generated here (256 random bits), only its SHA-256 is stored, and the plaintext
- * appears in the result of the request that created the order and nowhere else. A repeated request therefore
- * returns the same order without a token; the plaintext cannot be recovered.
+ * <p>The order access token is generated here (256 random bits). The order stores its SHA-256 and an AES-GCM sealed
+ * copy bound to the restaurant and order. The creating request returns the plaintext, and so does a matching repeat
+ * of it (same key and content), which is what makes a lost response recoverable: every successful response for one
+ * order carries the same token, and nothing is minted or rotated on a repeat. The plaintext is opened only on that
+ * path, is never logged, and is not returned by any other route. A repeat reports the order's current status; the
+ * payment step must start a payment only for {@link OrderStatus#AWAITING_PAYMENT}.
  */
 @Service
 public class CheckoutService {
 
     private static final Logger LOG = LoggerFactory.getLogger(CheckoutService.class);
-    private static final Pattern CLIENT_REQUEST_ID = Pattern.compile("[A-Za-z0-9_-]{%d,%d}"
-            .formatted(OrderRules.CLIENT_REQUEST_ID_MIN, OrderRules.CLIENT_REQUEST_ID_MAX));
     private static final String FINGERPRINT_VERSION = "quickdish-checkout-v1";
 
     private final OrderRepository orders;
@@ -64,42 +68,47 @@ public class CheckoutService {
     private final OrderStatusEventRepository events;
     private final OrderPricingService pricing;
     private final OrderNumbers numbers;
+    private final OrderTokenSealer sealer;
+    private final OrderableTableService tables;
     private final JdbcClient jdbc;
     private final Clock clock;
     private final RandomGenerator random;
 
     @Autowired
     CheckoutService(OrderRepository orders, OrderItemRepository items, OrderItemModifierRepository modifiers,
-            OrderStatusEventRepository events, OrderPricingService pricing, OrderNumbers numbers, JdbcClient jdbc,
-            Clock clock) {
-        this(orders, items, modifiers, events, pricing, numbers, jdbc, clock, new SecureRandom());
+            OrderStatusEventRepository events, OrderPricingService pricing, OrderNumbers numbers,
+            OrderTokenSealer sealer, OrderableTableService tables, JdbcClient jdbc, Clock clock) {
+        this(orders, items, modifiers, events, pricing, numbers, sealer, tables, jdbc, clock, new SecureRandom());
     }
 
     /** For tests that need a scripted source of randomness. */
     CheckoutService(OrderRepository orders, OrderItemRepository items, OrderItemModifierRepository modifiers,
-            OrderStatusEventRepository events, OrderPricingService pricing, OrderNumbers numbers, JdbcClient jdbc,
-            Clock clock, RandomGenerator random) {
+            OrderStatusEventRepository events, OrderPricingService pricing, OrderNumbers numbers,
+            OrderTokenSealer sealer, OrderableTableService tables, JdbcClient jdbc, Clock clock,
+            RandomGenerator random) {
         this.orders = orders;
         this.items = items;
         this.modifiers = modifiers;
         this.events = events;
         this.pricing = pricing;
         this.numbers = numbers;
+        this.sealer = sealer;
+        this.tables = tables;
         this.jdbc = jdbc;
         this.clock = clock;
         this.random = random;
     }
 
     /**
-     * @throws ph.quickdish.api.common.web.ApiProblemException {@code 400} for a malformed key or an order that
-     *         breaks a group's limits, {@code 409} when the key was used for a different request or the menu no
-     *         longer matches the order
+     * @throws ph.quickdish.api.common.web.ApiProblemException {@code 400} for a missing key or an order that
+     *         breaks a group's limits, {@code 404} when the table or its restaurant was switched off, {@code 409}
+     *         when the key was used for a different request or the menu no longer matches the order
      */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public PendingCheckout start(StartCheckoutCommand command) {
         Objects.requireNonNull(command, "command");
         TableResolution table = command.table();
-        String key = requireClientRequestId(command.clientRequestId());
+        UUID key = requireClientRequestId(command.clientRequestId());
         TenantId tenant = table.tenantId();
         byte[] fingerprint = fingerprint(table.tableId(), command.items());
 
@@ -109,17 +118,20 @@ public class CheckoutService {
             return replay(earlier.get(), fingerprint);
         }
 
+        OrderableTable current = tables.lockForOrder(tenant, table.tableId())
+                .orElseThrow(OrderRules::tableUnavailable);
         PricedOrder priced = pricing.price(table, command.items());
         Instant now = clock.instant();
         LocalDate day = LocalDate.ofInstant(now, OrderNumbers.BUSINESS_ZONE);
         String orderNumber = numbers.next(tenant, day);
+        UUID orderId = UUID.randomUUID();
         String token = OrderTokens.generate(random);
 
-        Order order = orders.saveAndFlush(Order.pending(tenant, table.tableId(), table.tableLabel(),
-                table.restaurantName(), orderNumber, day, priced.totalCentavos(), key, fingerprint,
-                OrderTokens.hash(token), now));
-        storeSnapshots(tenant, order.getId(), priced, now);
-        events.save(new OrderStatusEvent(tenant, order.getId(), 1, OrderStatus.AWAITING_PAYMENT, now));
+        Order order = orders.saveAndFlush(Order.pending(tenant, orderId, current.tableId(), current.tableLabel(),
+                current.restaurantName(), orderNumber, day, priced.totalCentavos(), key, fingerprint,
+                OrderTokens.hash(token), sealer.seal(token, tenant, orderId), now));
+        storeSnapshots(tenant, orderId, priced, now);
+        events.save(new OrderStatusEvent(tenant, orderId, 1, OrderStatus.AWAITING_PAYMENT, now));
 
         LOG.info("Pending order created orderNumber={} lines={} totalCentavos={}", orderNumber,
                 priced.lines().size(), priced.totalCentavos());
@@ -131,8 +143,11 @@ public class CheckoutService {
         if (!MessageDigest.isEqual(earlier.getRequestFingerprint(), fingerprint)) {
             throw OrderRules.requestKeyReused();
         }
+        String token = sealer.open(earlier.sealedAccessToken(), earlier.getAccessTokenHash(), earlier.tenantId(),
+                earlier.getId());
+        LOG.info("Pending order replayed orderNumber={} status={}", earlier.getOrderNumber(), earlier.getStatus());
         return new PendingCheckout(earlier.getId(), earlier.tenantId(), earlier.getPublicId(),
-                earlier.getOrderNumber(), earlier.getStatus(), earlier.getTotalCentavos(), null, true);
+                earlier.getOrderNumber(), earlier.getStatus(), earlier.getTotalCentavos(), token, true);
     }
 
     private void storeSnapshots(TenantId tenant, UUID orderId, PricedOrder priced, Instant now) {
@@ -150,16 +165,15 @@ public class CheckoutService {
         }
     }
 
-    private static String requireClientRequestId(String key) {
-        if (key == null || !CLIENT_REQUEST_ID.matcher(key).matches()) {
-            throw OrderRules.invalid("clientRequestId must be %d-%d characters: letters, digits, '_' or '-'."
-                    .formatted(OrderRules.CLIENT_REQUEST_ID_MIN, OrderRules.CLIENT_REQUEST_ID_MAX));
+    private static UUID requireClientRequestId(UUID key) {
+        if (key == null) {
+            throw OrderRules.invalid("clientRequestId is required and must be a UUID.");
         }
         return key;
     }
 
     /** Serialises requests that share a restaurant and key until the transaction ends. */
-    private void lockRequestKey(TenantId tenant, String key) {
+    private void lockRequestKey(TenantId tenant, UUID key) {
         jdbc.sql("select pg_advisory_xact_lock(hashtextextended(:lockKey, 0))")
                 .param("lockKey", "checkout:" + tenant.value() + ":" + key)
                 .query().listOfRows();

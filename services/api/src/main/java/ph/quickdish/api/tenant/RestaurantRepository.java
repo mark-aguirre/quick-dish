@@ -1,7 +1,9 @@
 package ph.quickdish.api.tenant;
 
+import jakarta.persistence.LockModeType;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.repository.Repository;
 
 /**
@@ -17,4 +19,11 @@ public interface RestaurantRepository extends Repository<Restaurant, UUID> {
     Optional<Restaurant> findById(UUID id);
 
     Optional<Restaurant> findBySlug(String normalizedSlug);
+
+    /**
+     * Same lookup by id, holding a shared row lock until the transaction ends: the restaurant cannot be switched off
+     * underneath it.
+     */
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    Optional<Restaurant> findWithShareLockById(UUID id);
 }

@@ -10,7 +10,8 @@ import ph.quickdish.api.common.tenant.TenantId;
  * The per-restaurant, monotonic menu version. Every catalog mutation first calls {@link #lock}, which takes the
  * restaurant's version row for the rest of the transaction, so catalog changes of one restaurant run one at a time
  * and versions are handed out in commit order. A mutation that actually changed something then calls {@link #bump}
- * as its last step; the increment commits or rolls back together with the change itself.
+ * as its last step; the increment commits or rolls back together with the change itself. Checkout takes the same row in
+ * shared mode ({@link #lockShared}) before it prices an order.
  */
 @Component
 class MenuVersions {
@@ -29,6 +30,25 @@ class MenuVersions {
                 .param("restaurantId", tenant.value())
                 .update();
         jdbc.sql("select version from restaurant_menu_versions where restaurant_id = :restaurantId for update")
+                .param("restaurantId", tenant.value())
+                .query(Long.class)
+                .single();
+    }
+
+    /**
+     * Takes the restaurant's version row in shared mode until the transaction ends (creating it at 0 on first use) and
+     * returns the committed version. A catalog mutation holds the same row exclusively ({@link #lock}), so while this
+     * transaction runs no catalog change can commit, and every catalog read it makes sees one committed menu. Several
+     * shared holders do not wait for each other.
+     */
+    long lockShared(TenantId tenant) {
+        Objects.requireNonNull(tenant, "tenant");
+        requireTransaction();
+        jdbc.sql("insert into restaurant_menu_versions (restaurant_id, version) values (:restaurantId, 0) "
+                + "on conflict (restaurant_id) do nothing")
+                .param("restaurantId", tenant.value())
+                .update();
+        return jdbc.sql("select version from restaurant_menu_versions where restaurant_id = :restaurantId for share")
                 .param("restaurantId", tenant.value())
                 .query(Long.class)
                 .single();

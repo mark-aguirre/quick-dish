@@ -16,15 +16,20 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.dao.DataAccessException;
@@ -36,6 +41,12 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
+import tools.jackson.databind.DatabindException;
+import tools.jackson.databind.json.JsonMapper;
+import ph.quickdish.api.common.crypto.AssociatedData;
+import ph.quickdish.api.common.crypto.CredentialCipher;
+import ph.quickdish.api.common.crypto.CredentialCipherException;
+import ph.quickdish.api.common.crypto.EncryptedValue;
 import ph.quickdish.api.common.security.JwtService;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.common.web.ApiProblemException;
@@ -50,6 +61,7 @@ import ph.quickdish.api.ordering.OrderingHttpClient.Response;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("test")
 @Testcontainers
+@ExtendWith(OutputCaptureExtension.class)
 class CheckoutIT {
 
     private static final ZoneId MANILA = ZoneId.of("Asia/Manila");
@@ -69,6 +81,12 @@ class CheckoutIT {
     private OrderNumbers numbers;
     @Autowired
     private JwtService jwtService;
+
+    @Autowired
+    private CredentialCipher cipher;
+
+    @Autowired
+    private JsonMapper json;
     @Autowired
     private TransactionTemplate transaction;
 
@@ -154,7 +172,7 @@ class CheckoutIT {
     }
 
     @Test
-    void theOrderTokenIsRandomReturnedOnceAndOnlyItsSha256IsStored() throws Exception {
+    void theOrderTokenIsRandomAndStoredOnlyAsItsSha256AndASealedCopyBoundToTheOrder() throws Exception {
         PendingCheckout first = start(casaTable, "req-0000001", new Line(adobo, 1, null, List.of()));
         PendingCheckout second = start(casaTable, "req-0000002", new Line(adobo, 1, null, List.of()));
 
@@ -168,15 +186,61 @@ class CheckoutIT {
         assertThat(count("select count(*) from orders where orders::text like '%' || ? || '%'",
                 first.orderToken())).isZero();
         assertThat(first.toString()).doesNotContain(first.orderToken());
+        // The sealed copy: 12-byte nonce, 43 token bytes + 16-byte tag, no plaintext, bound to restaurant and order.
+        Map<String, Object> row = jdbc.queryForMap("select access_token_key_version, access_token_nonce, "
+                + "access_token_ciphertext from orders where id = ?", first.orderId());
+        EncryptedValue sealed = new EncryptedValue(((Number) row.get("access_token_key_version")).intValue(),
+                (byte[]) row.get("access_token_nonce"), (byte[]) row.get("access_token_ciphertext"));
+        assertThat(sealed.nonce()).hasSize(12);
+        assertThat(sealed.ciphertext()).hasSize(43 + 16);
+        assertThat(new String(sealed.ciphertext(), StandardCharsets.ISO_8859_1)).doesNotContain(first.orderToken());
+        AssociatedData context = AssociatedData.forSubject("order-status-token", casaId, first.orderId());
+        assertThat(cipher.decrypt(sealed, context)).isEqualTo(first.orderToken());
+        assertThatThrownBy(() -> cipher.decrypt(sealed,
+                AssociatedData.forSubject("order-status-token", casaId, UUID.randomUUID())))
+                .as("another order").isInstanceOf(CredentialCipherException.class);
+        assertThatThrownBy(() -> cipher.decrypt(sealed,
+                AssociatedData.forSubject("order-status-token", azulId, first.orderId())))
+                .as("another restaurant").isInstanceOf(CredentialCipherException.class);
+        assertThatThrownBy(() -> cipher.decrypt(sealed,
+                AssociatedData.forSubject("scene-token", casaId, first.orderId())))
+                .as("another purpose").isInstanceOf(CredentialCipherException.class);
     }
 
     @Test
-    void theClientRequestIdMustBeAWellFormedKey() {
-        for (String bad : new String[] {null, "", "short", "has space in it", "x".repeat(65), "semi;colon-key1"}) {
-            assertThat(rejection(() -> start(casaTable, bad, new Line(adobo, 1, null, List.of()))).status())
-                    .as("key %s", bad).isEqualTo(HttpStatus.BAD_REQUEST);
+    void theClientRequestIdIsARequiredUuidAndTheColumnRefusesAnyOtherText() {
+        assertThat(rejection(() -> startWithKey(casaTable, null, new Line(adobo, 1, null, List.of()))).status())
+                .isEqualTo(HttpStatus.BAD_REQUEST);
+        assertNothingStored();
+        assertThat(jdbc.queryForObject("select data_type from information_schema.columns "
+                + "where table_name = 'orders' and column_name = 'client_request_id'", String.class))
+                .isEqualTo("uuid");
+        PendingCheckout pending = start(casaTable, "req-0000001", new Line(adobo, 1, null, List.of()));
+        for (String bad : List.of("short-key", "req-0000001", "", "A".repeat(64))) {
+            assertThatThrownBy(() -> jdbc.update("update orders set client_request_id = ?::uuid where id = ?", bad,
+                    pending.orderId())).as("key %s", bad).isInstanceOf(DataAccessException.class);
         }
-        assertThat(count("select count(*) from orders")).isZero();
+    }
+
+    @Test
+    void theAppsJsonReaderRefusesEveryNoncanonicalKeyBeforeAnythingCanBeClaimed() {
+        String body = "{\"clientRequestId\":%s,\"items\":[{\"productId\":\"%s\",\"quantity\":1}]}";
+        UUID canonical = key("json-canonical");
+        CheckoutRequest parsed = json.readValue(body.formatted("\"" + canonical + "\"", adobo),
+                CheckoutRequest.class);
+        assertThat(parsed.clientRequestId()).isEqualTo(canonical);
+        assertThat(checkout.start(parsed.toCommand(casaTable)).replayed()).isFalse();
+        for (String bad : List.of("\"short-key\"", "\"req-0000001\"", "\"" + canonical.toString().toUpperCase() + "\"",
+                "\"" + canonical.toString().replace("-", "") + "\"", "\"1-1-1-1-1\"", "\"{" + canonical + "}\"",
+                "\"urn:uuid:" + canonical + "\"", "\" " + canonical + "\"", "\"AAAAAAAAAAAAAAAAAAAAAA==\"", "\"\"",
+                "123", "true", "[]", "{}")) {
+            assertThatThrownBy(() -> json.readValue(body.formatted(bad, adobo), CheckoutRequest.class))
+                    .as("key %s", bad).isInstanceOf(DatabindException.class);
+        }
+        assertThatThrownBy(() -> json.readValue("{\"clientRequestId\":\"" + canonical + "\",\"items\":[],"
+                + "\"totalCentavos\":1}", CheckoutRequest.class)).as("a client price field")
+                .isInstanceOf(DatabindException.class);
+        assertThat(count("select count(*) from orders")).isEqualTo(1);
     }
 
     // ----------------------------------------------------------------------------- tampering and tenants
@@ -288,7 +352,8 @@ class CheckoutIT {
         assertThat(again.totalCentavos()).isEqualTo(first.totalCentavos());
         assertThat(again.status()).isEqualTo(OrderStatus.AWAITING_PAYMENT);
         assertThat(again.replayed()).isTrue();
-        assertThat(again.orderToken()).as("the plaintext token is returned once").isNull();
+        assertThat(again.orderToken()).as("a matching repeat returns the same token, not a new one")
+                .isEqualTo(first.orderToken());
         assertThat(count("select count(*) from orders")).isEqualTo(1);
         assertThat(count("select count(*) from order_items")).isEqualTo(2);
         assertThat(start(casaTable, "req-0000002", new Line(adobo, 1, null, List.of())).orderNumber())
@@ -357,7 +422,12 @@ class CheckoutIT {
 
         assertThat(results).extracting(PendingCheckout::orderId).containsOnly(results.get(0).orderId());
         assertThat(results).filteredOn(r -> !r.replayed()).hasSize(1);
-        assertThat(results).filteredOn(r -> r.orderToken() != null).hasSize(1);
+        assertThat(results).extracting(PendingCheckout::orderToken).doesNotContainNull()
+                .containsOnly(results.get(0).orderToken());
+        for (PendingCheckout result : results) {
+            assertThat(status(result.publicId(), result.orderToken()).status()).isEqualTo(200);
+        }
+        assertThat(count("select count(distinct access_token_hash) from orders")).isEqualTo(1);
         assertThat(count("select count(*) from orders")).isEqualTo(1);
         assertThat(count("select count(*) from order_items")).isEqualTo(1);
         assertThat(count("select count(*) from order_item_modifiers")).isEqualTo(2);
@@ -432,6 +502,245 @@ class CheckoutIT {
                 .isEqualTo(todayNumber(1));
     }
 
+    // ----------------------------------------------------------------- lost responses and the order token
+    @Test
+    void aLostResponseIsRecoveredByRepeatingTheRequestAndTheSameTokenWorks(CapturedOutput output) {
+        Line line = new Line(sisig, 1, "n", List.of(plain, egg));
+        PendingCheckout first = start(casaTable, "req-0000001", line);
+        String firstToken = first.orderToken();
+        Map<String, Object> before = tokenColumns(first.orderId());
+        // The response never reached the customer, so only the request is repeated, any number of times.
+        for (int attempt = 0; attempt < 3; attempt++) {
+            PendingCheckout recovered = start(casaTable, "req-0000001", line);
+            assertThat(recovered.replayed()).isTrue();
+            assertThat(recovered.orderId()).isEqualTo(first.orderId());
+            assertThat(recovered.orderToken()).isEqualTo(firstToken);
+            assertThat(status(recovered.publicId(), recovered.orderToken()).status()).isEqualTo(200);
+        }
+        assertThat(status(first.publicId(), firstToken).status()).isEqualTo(200);
+        assertThat(tokenColumns(first.orderId())).as("nothing was minted or rotated").isEqualTo(before);
+        assertThat(output.getAll()).as("the token is never logged").doesNotContain(firstToken);
+    }
+
+    @Test
+    void aMatchingRepeatAfterTheOrderMovedOnReturnsTheSameTokenAndTheCurrentStatus() {
+        PendingCheckout first = start(casaTable, "req-0000001", new Line(adobo, 1, null, List.of()));
+        jdbc.update("update orders set status = 'NEW' where id = ?", first.orderId());
+        PendingCheckout again = start(casaTable, "req-0000001", new Line(adobo, 1, null, List.of()));
+        assertThat(again.replayed()).isTrue();
+        assertThat(again.status()).isEqualTo(OrderStatus.NEW);
+        assertThat(again.orderToken()).isEqualTo(first.orderToken());
+        assertThat(status(again.publicId(), again.orderToken()).<String>json("$.status")).isEqualTo("NEW");
+    }
+
+    @Test
+    void aRepeatWithDifferentContentIsRefusedAndNeverLearnsTheToken() {
+        PendingCheckout first = start(casaTable, "req-0000001", new Line(adobo, 1, null, List.of()));
+        ApiProblemException problem = rejection(() ->
+                start(casaTable, "req-0000001", new Line(adobo, 2, null, List.of())));
+        assertThat(problem.status()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(problem.getMessage()).doesNotContain(first.orderToken());
+    }
+
+    @Test
+    void aSealedTokenMovedToAnotherOrderOrNotMatchingItsHashIsNeverReturned() {
+        PendingCheckout a = start(casaTable, "req-0000001", new Line(adobo, 1, null, List.of()));
+        PendingCheckout b = start(casaTable, "req-0000002", new Line(adobo, 1, null, List.of()));
+        // Order b's sealed copy is valid, but only for order b: it must not open as order a's.
+        jdbc.update("update orders set access_token_key_version = b.access_token_key_version, "
+                + "access_token_nonce = b.access_token_nonce, access_token_ciphertext = b.access_token_ciphertext "
+                + "from orders b where b.id = ? and orders.id = ?", b.orderId(), a.orderId());
+        assertThatThrownBy(() -> start(casaTable, "req-0000001", new Line(adobo, 1, null, List.of())))
+                .isInstanceOf(CredentialCipherException.class);
+        // A copy that decrypts for its own order but no longer matches the stored hash is refused as well.
+        jdbc.update("update orders set access_token_hash = sha256('another token'::bytea) where id = ?",
+                b.orderId());
+        assertThatThrownBy(() -> start(casaTable, "req-0000002", new Line(adobo, 1, null, List.of())))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    // --------------------------------------------------------------- one catalog version per order
+    @Test
+    void aCatalogWriteInFlightHoldsBackCheckoutSoTheOrderIsPricedFromOneCommittedMenu() throws Exception {
+        seedMenuVersion();
+        CountDownLatch locked = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            // A staff catalog write: takes the version row exclusively (as Task 5 does), changes two prices, and
+            // keeps the transaction open.
+            Future<?> writer = pool.submit(() -> transaction.executeWithoutResult(status -> {
+                jdbc.queryForObject("select version from restaurant_menu_versions where restaurant_id = ? "
+                        + "for update", Long.class, casaId);
+                jdbc.update("update products set price_centavos = 16_500 where id = ?", adobo);
+                jdbc.update("update modifier_options set price_delta_centavos = 4_000 where id = ?", garlic);
+                locked.countDown();
+                await(release);
+                jdbc.update("update restaurant_menu_versions set version = version + 1 where restaurant_id = ?",
+                        casaId);
+            }));
+            assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue();
+            Future<PendingCheckout> order = pool.submit(() -> start(casaTable, "req-0000001",
+                    new Line(adobo, 1, null, List.of()), new Line(sisig, 1, null, List.of(garlic))));
+            Thread.sleep(750);
+            assertThat(order.isDone()).as("checkout waits for the catalog write instead of reading half of it")
+                    .isFalse();
+            release.countDown();
+            writer.get(10, TimeUnit.SECONDS);
+            // Both lines carry the new prices: the order saw the committed menu, never a mix of old and new.
+            assertThat(order.get(10, TimeUnit.SECONDS).totalCentavos()).isEqualTo(16_500L + 18_000L + 4_000L);
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void checkoutsShareTheMenuVersionLockSoOneInFlightCheckoutNeverBlocksAnother() throws Exception {
+        seedMenuVersion();
+        CountDownLatch locked = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            // Stands for a checkout that is mid-transaction: the same shared lock on the version row.
+            Future<?> inFlight = pool.submit(() -> transaction.executeWithoutResult(status -> {
+                jdbc.queryForObject("select version from restaurant_menu_versions where restaurant_id = ? "
+                        + "for share", Long.class, casaId);
+                locked.countDown();
+                await(release);
+            }));
+            assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue();
+            Future<PendingCheckout> other = pool.submit(() ->
+                    start(casaTable, "req-0000001", new Line(adobo, 1, null, List.of())));
+            assertThat(other.get(10, TimeUnit.SECONDS).totalCentavos()).isEqualTo(15_000L);
+            assertThat(inFlight.isDone()).as("the first transaction was still open").isFalse();
+            release.countDown();
+            inFlight.get(10, TimeUnit.SECONDS);
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void anInFlightCheckoutHoldsBackTheRealStaffCatalogWriteThroughTheSameVersionRow() throws Exception {
+        seedMenuVersion();
+        String admin = jwtService.issue(UUID.randomUUID(), new TenantId(casaId), List.of("ADMIN")).value();
+        CountDownLatch locked = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<?> inFlight = pool.submit(() -> transaction.executeWithoutResult(status -> {
+                jdbc.queryForObject("select version from restaurant_menu_versions where restaurant_id = ? "
+                        + "for share", Long.class, casaId);
+                locked.countDown();
+                await(release);
+            }));
+            assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue();
+            Future<Response> edit = pool.submit(() -> api.staff("PUT", "/api/staff/v1/products/" + adobo, admin,
+                    Map.of("categoryId", mains.toString(), "name", "Adobo", "priceCentavos", 16_500,
+                            "position", 0, "available", true, "modifierGroups", List.of())));
+            Thread.sleep(750);
+            assertThat(edit.isDone()).as("the catalog write waits for the order in flight").isFalse();
+            release.countDown();
+            inFlight.get(10, TimeUnit.SECONDS);
+            assertThat(edit.get(10, TimeUnit.SECONDS).status()).isEqualTo(200);
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    // ------------------------------------------------------- the table is checked inside the transaction
+    @Test
+    void aTableSwitchedOffAfterTheScanIsRefusedAndNothingIsStored() {
+        jdbc.update("update dining_tables set active = false where id = ?", casaTable.tableId());
+        ApiProblemException problem = rejection(() ->
+                start(casaTable, "req-0000001", new Line(adobo, 1, null, List.of())));
+        assertThat(problem.status()).isEqualTo(HttpStatus.NOT_FOUND);
+        assertNothingStored();
+    }
+
+    @Test
+    void aRestaurantSwitchedOffAfterTheScanIsRefusedAndNothingIsStored() {
+        jdbc.update("update restaurants set active = false where id = ?", casaId);
+        assertThat(rejection(() -> start(casaTable, "req-0000001", new Line(adobo, 1, null, List.of()))).status())
+                .isEqualTo(HttpStatus.NOT_FOUND);
+        assertNothingStored();
+    }
+
+    @Test
+    void aTableOfAnotherRestaurantNamedByTheResolutionIsRefused() {
+        TableResolution forged = new TableResolution(new TenantId(casaId), azulTable.tableId(), "Table 1",
+                "Casa Verde", "casa-verde");
+        assertThat(rejection(() -> start(forged, "req-0000001", new Line(adobo, 1, null, List.of()))).status())
+                .isEqualTo(HttpStatus.NOT_FOUND);
+        assertNothingStored();
+    }
+
+    @Test
+    void theOrderStoresTheTableAndRestaurantNamesReadInsideTheTransactionNotTheScannedOnes() {
+        jdbc.update("update dining_tables set label = 'Patio 3' where id = ?", casaTable.tableId());
+        jdbc.update("update restaurants set name = 'Casa Verde Grill' where id = ?", casaId);
+        TableResolution stale = new TableResolution(new TenantId(casaId), casaTable.tableId(), "Stale label",
+                "Stale name", "casa-verde");
+        PendingCheckout pending = start(stale, "req-0000001", new Line(adobo, 1, null, List.of()));
+        Response view = status(pending.publicId(), pending.orderToken());
+        assertThat(view.<String>json("$.table.label")).isEqualTo("Patio 3");
+        assertThat(view.<String>json("$.restaurant.name")).isEqualTo("Casa Verde Grill");
+        assertThat(jdbc.queryForObject("select table_label || '/' || restaurant_name from orders where id = ?",
+                String.class, pending.orderId())).isEqualTo("Patio 3/Casa Verde Grill");
+    }
+
+    @Test
+    void aRepeatedRequestStillAnswersAfterTheTableWasSwitchedOffAndCreatesNothingNew() {
+        PendingCheckout first = start(casaTable, "req-0000001", new Line(adobo, 1, null, List.of()));
+        jdbc.update("update dining_tables set active = false where id = ?", casaTable.tableId());
+        PendingCheckout again = start(casaTable, "req-0000001", new Line(adobo, 1, null, List.of()));
+        assertThat(again.orderId()).isEqualTo(first.orderId());
+        assertThat(again.orderToken()).isEqualTo(first.orderToken());
+        assertThat(rejection(() -> start(casaTable, "req-0000002", new Line(adobo, 1, null, List.of()))).status())
+                .isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(count("select count(*) from orders")).isEqualTo(1);
+    }
+
+    @Test
+    void aTableSwitchOffInFlightHoldsBackCheckoutThenRefusesIt() throws Exception {
+        assertCheckoutWaitsForThenIsRefusedBy("update dining_tables set active = false where id = ?",
+                casaTable.tableId());
+    }
+
+    @Test
+    void aRestaurantSwitchOffInFlightHoldsBackCheckoutThenRefusesIt() throws Exception {
+        assertCheckoutWaitsForThenIsRefusedBy("update restaurants set active = false where id = ?", casaId);
+    }
+
+    private void assertCheckoutWaitsForThenIsRefusedBy(String switchOff, UUID id) throws Exception {
+        CountDownLatch locked = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<?> staff = pool.submit(() -> transaction.executeWithoutResult(status -> {
+                jdbc.update(switchOff, id);
+                locked.countDown();
+                await(release);
+            }));
+            assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue();
+            Future<PendingCheckout> order = pool.submit(() ->
+                    start(casaTable, "req-0000001", new Line(adobo, 1, null, List.of())));
+            Thread.sleep(750);
+            assertThat(order.isDone()).as("checkout waits for the uncommitted switch-off").isFalse();
+            release.countDown();
+            staff.get(10, TimeUnit.SECONDS);
+            assertThatThrownBy(() -> order.get(10, TimeUnit.SECONDS)).isInstanceOf(ExecutionException.class)
+                    .cause().isInstanceOfSatisfying(ApiProblemException.class,
+                            problem -> assertThat(problem.status()).isEqualTo(HttpStatus.NOT_FOUND));
+            assertNothingStored();
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+    }
     // --------------------------------------------------------------------- history survives catalog edits
 
     @Test
@@ -617,8 +926,17 @@ class CheckoutIT {
 
     // ----------------------------------------------------------------------------------------- helpers
 
-    private PendingCheckout start(TableResolution table, String key, Line... lines) {
+    /** Starts a checkout with a stable, canonical UUID key derived from a readable label. */
+    private PendingCheckout start(TableResolution table, String keyLabel, Line... lines) {
+        return startWithKey(table, key(keyLabel), lines);
+    }
+
+    private PendingCheckout startWithKey(TableResolution table, UUID key, Line... lines) {
         return checkout.start(new StartCheckoutCommand(table, key, new CheckoutItems(List.of(lines))));
+    }
+
+    private static UUID key(String label) {
+        return UUID.nameUUIDFromBytes(label.getBytes(StandardCharsets.UTF_8));
     }
 
     private Response status(UUID publicId, String token) {
@@ -638,6 +956,24 @@ class CheckoutIT {
         assertThat(count("select count(*) from restaurant_daily_order_counters")).isZero();
     }
 
+    private Map<String, Object> tokenColumns(UUID orderId) {
+        return jdbc.queryForMap("select encode(access_token_hash, 'hex') as hash, access_token_key_version as key, "
+                + "encode(access_token_nonce, 'hex') as nonce, encode(access_token_ciphertext, 'hex') as sealed "
+                + "from orders where id = ?", orderId);
+    }
+
+    private void seedMenuVersion() {
+        jdbc.update("insert into restaurant_menu_versions (restaurant_id, version) values (?, 0) "
+                + "on conflict (restaurant_id) do nothing", casaId);
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            latch.await(30, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
     private String nextNumber(LocalDate day) {
         return transaction.execute(status -> numbers.next(new TenantId(casaId), day));
     }

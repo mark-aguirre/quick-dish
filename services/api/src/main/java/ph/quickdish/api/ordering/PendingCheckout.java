@@ -13,8 +13,9 @@ import ph.quickdish.api.common.tenant.TenantId;
  * @param orderNumber readable number such as {@code 20260323-0007}
  * @param status the order's current status ({@link OrderStatus#AWAITING_PAYMENT} when new)
  * @param totalCentavos what the customer owes, in PHP centavos
- * @param orderToken the 256-bit order access token in plaintext, present only on the response that created the order;
- *        {@code null} when an earlier request already created it (the plaintext is never stored)
+ * @param orderToken the 256-bit order access token in plaintext. It is the same value on the request that created the
+ *        order and on every later request that repeats it (same key, same content), so a lost first response loses
+ *        nothing. It is for the response to the customer only: never log it, never return it from any other route
  * @param replayed true when this request repeated an earlier one and no new order was created
  */
 public record PendingCheckout(UUID orderId, TenantId tenantId, UUID publicId, String orderNumber, OrderStatus status,

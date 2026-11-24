@@ -23,6 +23,13 @@ interface DiningTableRepository extends Repository<DiningTable, UUID> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<DiningTable> findWithLockByIdAndRestaurantId(UUID id, UUID restaurantId);
 
+    /**
+     * Same lookup, holding a shared row lock until the transaction ends: the table cannot be switched off underneath
+     * it.
+     */
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    Optional<DiningTable> findWithShareLockByIdAndRestaurantId(UUID id, UUID restaurantId);
+
     Page<DiningTable> findByRestaurantId(UUID restaurantId, Pageable pageable);
 
     boolean existsByRestaurantIdAndLabelIgnoreCase(UUID restaurantId, String label);

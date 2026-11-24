@@ -14,8 +14,6 @@ final class OrderRules {
     static final int NOTE_MAX = 500;
     static final int MAX_LINES = 50;
     static final int MAX_OPTIONS_PER_LINE = 100;
-    static final int CLIENT_REQUEST_ID_MIN = 8;
-    static final int CLIENT_REQUEST_ID_MAX = 64;
 
     private OrderRules() {
     }
@@ -31,6 +29,11 @@ final class OrderRules {
     static ApiProblemException menuChanged() {
         return new ApiProblemException(HttpStatus.CONFLICT,
                 "An item or option in your order is no longer available. Refresh the menu and try again.");
+    }
+
+    /** The table (or its restaurant) was switched off between the customer's scan and the order being stored. */
+    static ApiProblemException tableUnavailable() {
+        return new ApiProblemException(HttpStatus.NOT_FOUND, "The requested resource was not found.");
     }
 
     static ApiProblemException requestKeyReused() {

@@ -2,6 +2,7 @@ package ph.quickdish.api.tenant;
 
 import java.util.Optional;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ph.quickdish.api.common.tenant.TenantId;
 
@@ -38,6 +39,18 @@ public class RestaurantDirectory {
 
     /** What a restaurant shows to its customers: the display name and the public slug. */
     public record RestaurantIdentity(String name, String slug) {
+    }
+
+    /**
+     * Like {@link #findActiveIdentity}, but takes a shared lock on the restaurant row until the caller's transaction
+     * ends. Concurrent readers do not block each other; switching the restaurant off waits for them. Used by checkout
+     * so the restaurant is active when the order is stored.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Optional<RestaurantIdentity> lockActiveIdentity(TenantId tenant) {
+        return restaurants.findWithShareLockById(tenant.value())
+                .filter(Restaurant::isActive)
+                .map(restaurant -> new RestaurantIdentity(restaurant.getName(), restaurant.getSlug()));
     }
 
     /**

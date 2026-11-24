@@ -9,8 +9,9 @@ import java.util.random.RandomGenerator;
 
 /**
  * The order access token: 32 random bytes (256 bits) from a {@link SecureRandom}, written as 43 Base64URL characters
- * without padding. It is the customer's proof that they placed the order. Only its SHA-256 is stored; the plaintext
- * is returned once when the order is created. The token identifies nothing by itself.
+ * without padding. It is the customer's proof that they placed the order. The plaintext is never stored: the order
+ * keeps its SHA-256 and a sealed copy ({@link OrderTokenSealer}) that only a repeated checkout request opens. The token
+ * identifies nothing by itself.
  */
 final class OrderTokens {
 

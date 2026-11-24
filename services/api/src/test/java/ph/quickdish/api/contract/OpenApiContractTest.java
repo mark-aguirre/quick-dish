@@ -299,6 +299,28 @@ class OpenApiContractTest {
         assertThat(at(schemas, "OrderCentavos", "type")).isEqualTo("integer");
         assertThat(at(schemas, "OrderCentavos", "maximum")).isNull();
     }
+
+    @Test
+    void theCheckoutIdempotencyKeyIsACanonicalUuidAndTheRequestCarriesNoPriceOrTable() {
+        Map<String, Object> schemas = map(at(document, "components", "schemas"));
+        assertThat(at(schemas, "ClientRequestId", "type")).isEqualTo("string");
+        assertThat(at(schemas, "ClientRequestId", "format")).isEqualTo("uuid");
+        String pattern = String.valueOf(at(schemas, "ClientRequestId", "pattern"));
+        assertThat(pattern).isEqualTo("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$");
+        assertThat("0b7e4a52-3c1d-4f6a-9d0e-5a8c2b1f7e90").matches(pattern);
+        assertThat(List.of("short-key", "req-0000001", "0B7E4A52-3C1D-4F6A-9D0E-5A8C2B1F7E90",
+                "0b7e4a523c1d4f6a9d0e5a8c2b1f7e90")).noneMatch(text -> text.matches(pattern));
+        assertThat(at(schemas, "ClientRequestId", "description").toString()).contains("same order token");
+        assertThat(at(schemas, "CheckoutRequest", "additionalProperties")).isEqualTo(false);
+        assertThat(at(schemas, "CheckoutRequest", "required")).isEqualTo(List.of("clientRequestId", "items"));
+        assertThat(at(schemas, "CheckoutRequest", "properties", "clientRequestId", "$ref"))
+                .isEqualTo("#/components/schemas/ClientRequestId");
+        assertThat(map(at(schemas, "CheckoutRequest", "properties")).keySet())
+                .containsExactlyInAnyOrder("clientRequestId", "items");
+        assertThat(map(at(schemas, "CheckoutItemRequest", "properties")).keySet())
+                .containsExactlyInAnyOrder("productId", "quantity", "note", "modifierOptionIds");
+        assertThat(at(schemas, "CheckoutItemRequest", "additionalProperties")).isEqualTo(false);
+    }
     @Test
     void everyLocalReferenceResolves() throws IOException {
         List<String> unresolved = new ArrayList<>();

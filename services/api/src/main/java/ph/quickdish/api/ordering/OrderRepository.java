@@ -12,5 +12,5 @@ interface OrderRepository extends Repository<Order, UUID> {
     Optional<Order> findByIdAndRestaurantId(UUID id, UUID restaurantId);
 
     /** The order a restaurant already created for a client request key, if any. */
-    Optional<Order> findByRestaurantIdAndClientRequestId(UUID restaurantId, String clientRequestId);
+    Optional<Order> findByRestaurantIdAndClientRequestId(UUID restaurantId, UUID clientRequestId);
 }

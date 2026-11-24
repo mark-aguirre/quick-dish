@@ -39,11 +39,21 @@ create table orders (
     -- Optimistic lock for the kitchen workflow and the payment webhook.
     version             bigint       not null default 0,
     total_centavos      bigint       not null,
-    -- Idempotency: one client request key per restaurant, with a SHA-256 fingerprint of what it asked for.
-    client_request_id   varchar(64)  not null,
+    -- Idempotency: one client request key per restaurant (a canonical UUID the client generates), with a SHA-256
+    -- fingerprint of what it asked for. The uuid type itself refuses any other text, so a short or guessable key can
+    -- never be claimed.
+    client_request_id   uuid         not null,
     request_fingerprint bytea        not null,
-    -- SHA-256 of the 256-bit order access token. The plaintext is returned once and never stored.
-    access_token_hash   bytea        not null,
+    -- The 256-bit order access token (43 Base64URL characters). The plaintext is never stored:
+    --   * access_token_hash is its SHA-256, the only form used to find and check an order (status route).
+    --   * access_token_key_version / nonce / ciphertext are the AES-GCM sealed token, bound to purpose
+    --     'order-status-token', the restaurant and this order. A repeated checkout request with the same key (the
+    --     first response was lost) opens it to return the same token; nothing else decrypts it. The ciphertext is the
+    --     43 token bytes plus the 16-byte GCM tag.
+    access_token_hash        bytea   not null,
+    access_token_key_version integer not null,
+    access_token_nonce       bytea   not null,
+    access_token_ciphertext  bytea   not null,
     created_at          timestamptz  not null default now(),
     updated_at          timestamptz  not null default now(),
     constraint orders_restaurant_id_id_key unique (restaurant_id, id),
@@ -58,9 +68,11 @@ create table orders (
     constraint orders_number_format check (order_number ~ '^[0-9]{8}-[0-9]{4,}$'),
     constraint orders_version_non_negative check (version >= 0),
     constraint orders_total_non_negative check (total_centavos >= 0),
-    constraint orders_client_request_id_format check (client_request_id ~ '^[A-Za-z0-9_-]{8,64}$'),
     constraint orders_request_fingerprint_length check (octet_length(request_fingerprint) = 32),
-    constraint orders_access_token_hash_length check (octet_length(access_token_hash) = 32)
+    constraint orders_access_token_hash_length check (octet_length(access_token_hash) = 32),
+    constraint orders_access_token_key_version_positive check (access_token_key_version > 0),
+    constraint orders_access_token_nonce_length check (octet_length(access_token_nonce) = 12),
+    constraint orders_access_token_ciphertext_length check (octet_length(access_token_ciphertext) = 59)
 );
 create index orders_restaurant_status_idx on orders (restaurant_id, status, created_at);
 

@@ -4,8 +4,6 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
-import jakarta.persistence.GeneratedValue;
-import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
@@ -13,20 +11,23 @@ import jakarta.persistence.Version;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.UUID;
+import ph.quickdish.api.common.crypto.EncryptedValue;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.common.tenant.TenantScoped;
 
 /**
  * A customer's order at one table. It is created {@link OrderStatus#AWAITING_PAYMENT} with its total fixed by the
  * server; the items it contains are immutable snapshots stored in {@link OrderItem} and {@link OrderItemModifier}.
- * Only the status (and the version that guards it) changes later. The access token is held only as its SHA-256.
+ * Only the status (and the version that guards it) changes later. The access token is held as its SHA-256 (for lookup)
+ * and as an AES-GCM sealed copy bound to this restaurant and order, opened only when the same checkout request is
+ * repeated.
  */
 @Entity
 @Table(name = "orders")
 class Order implements TenantScoped {
 
+    /** Assigned before the insert: the sealed access token is bound to it. */
     @Id
-    @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
     @Column(name = "restaurant_id", nullable = false, updatable = false)
@@ -63,13 +64,22 @@ class Order implements TenantScoped {
     private long totalCentavos;
 
     @Column(name = "client_request_id", nullable = false, updatable = false)
-    private String clientRequestId;
+    private UUID clientRequestId;
 
     @Column(name = "request_fingerprint", nullable = false, updatable = false)
     private byte[] requestFingerprint;
 
     @Column(name = "access_token_hash", nullable = false, updatable = false)
     private byte[] accessTokenHash;
+
+    @Column(name = "access_token_key_version", nullable = false, updatable = false)
+    private int accessTokenKeyVersion;
+
+    @Column(name = "access_token_nonce", nullable = false, updatable = false)
+    private byte[] accessTokenNonce;
+
+    @Column(name = "access_token_ciphertext", nullable = false, updatable = false)
+    private byte[] accessTokenCiphertext;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
@@ -85,10 +95,11 @@ class Order implements TenantScoped {
     }
 
     /** A new payment-pending order; every value has already been validated and priced. */
-    static Order pending(TenantId tenantId, UUID tableId, String tableLabel, String restaurantName,
-            String orderNumber, LocalDate orderDate, long totalCentavos, String clientRequestId,
-            byte[] requestFingerprint, byte[] accessTokenHash, Instant now) {
+    static Order pending(TenantId tenantId, UUID id, UUID tableId, String tableLabel, String restaurantName,
+            String orderNumber, LocalDate orderDate, long totalCentavos, UUID clientRequestId,
+            byte[] requestFingerprint, byte[] accessTokenHash, EncryptedValue sealedAccessToken, Instant now) {
         Order order = new Order(tenantId.value());
+        order.id = id;
         order.publicId = UUID.randomUUID();
         order.tableId = tableId;
         order.tableLabel = tableLabel;
@@ -100,6 +111,9 @@ class Order implements TenantScoped {
         order.clientRequestId = clientRequestId;
         order.requestFingerprint = requestFingerprint;
         order.accessTokenHash = accessTokenHash;
+        order.accessTokenKeyVersion = sealedAccessToken.keyVersion();
+        order.accessTokenNonce = sealedAccessToken.nonce();
+        order.accessTokenCiphertext = sealedAccessToken.ciphertext();
         order.createdAt = now;
         order.updatedAt = now;
         return order;
@@ -141,6 +155,15 @@ class Order implements TenantScoped {
 
     long getTotalCentavos() {
         return totalCentavos;
+    }
+
+    /** The sealed access token as stored; only {@link OrderTokenSealer} opens it. */
+    EncryptedValue sealedAccessToken() {
+        return new EncryptedValue(accessTokenKeyVersion, accessTokenNonce, accessTokenCiphertext);
+    }
+
+    byte[] getAccessTokenHash() {
+        return accessTokenHash;
     }
 
     byte[] getRequestFingerprint() {

@@ -971,9 +971,10 @@ paths:
         in: header
         required: true
         description: |
-          The order's 256-bit access token (43 URL-safe Base64 characters), returned once when the order was created.
-          It is a header, never a URL part, so it stays out of access logs and browser history. A missing header is not
-          a 400: it gets the same 404 as a wrong token.
+          The order's 256-bit access token (43 URL-safe Base64 characters), returned when the order is created. A
+          checkout request repeated with the same `clientRequestId` and content returns the same token, so a lost
+          response can be recovered; no other request ever returns it. It is a header, never a URL part, so it stays
+          out of access logs and browser history. A missing header is not a 400: it gets the same 404 as a wrong token.
         schema:
           type: string
           pattern: '^[A-Za-z0-9_-]{43}$'
@@ -983,7 +984,8 @@ paths:
       summary: Read an order's items, total and status timeline
       description: |
         No staff authentication. The order is found only when the public id and the token belong to the same order;
-        the token is compared by its SHA-256 and the plaintext is never stored. The response shows the order as the
+        the token is compared by its SHA-256 and never stored in plaintext (a sealed copy lets a repeated checkout
+        request return the same token; this route never does). The response shows the order as the
         customer placed it (names and prices are the snapshot taken at checkout, unaffected by later menu edits) and
         its status timeline. It carries no restaurant, table, product or option identifier, and no token or hash.
         A new order is AWAITING_PAYMENT; it becomes NEW only after a verified payment. Responses are never cached.
@@ -1863,6 +1865,58 @@ components:
         priceDeltaCentavos:
           $ref: '#/components/schemas/Centavos'
 
+    ClientRequestId:
+      type: string
+      format: uuid
+      pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+      description: |
+        The customer's idempotency key for one order attempt: a UUID in lowercase canonical form (8-4-4-4-12
+        hexadecimal digits). The client generates it once and sends the same value on every retry of that attempt.
+        Uppercase, braces, a `urn:uuid:` prefix, missing hyphens and any non-UUID text are rejected with 400, so a
+        short or guessable key cannot be claimed. Within one restaurant, repeating a key with the same table and items
+        returns the same order and the same order token (also when the first response was lost); repeating it with
+        different content is a 409.
+      examples: ['0b7e4a52-3c1d-4f6a-9d0e-5a8c2b1f7e90']
+    CheckoutRequest:
+      type: object
+      description: |
+        What a customer asks to order. There is no price, total, restaurant or table field: the table comes from the
+        scene token and every amount is decided by the server from the catalog.
+      additionalProperties: false
+      required: [clientRequestId, items]
+      properties:
+        clientRequestId:
+          $ref: '#/components/schemas/ClientRequestId'
+        items:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/CheckoutItemRequest'
+    CheckoutItemRequest:
+      type: object
+      additionalProperties: false
+      required: [productId, quantity]
+      properties:
+        productId:
+          type: string
+          format: uuid
+        quantity:
+          type: integer
+          minimum: 1
+          maximum: 99
+        note:
+          type: string
+          maxLength: 500
+          description: Optional note for the kitchen.
+        modifierOptionIds:
+          type: array
+          maxItems: 100
+          uniqueItems: true
+          description: The chosen modifier options, each at most once. Absent means none.
+          items:
+            type: string
+            format: uuid
     OrderCentavos:
       type: integer
       format: int64

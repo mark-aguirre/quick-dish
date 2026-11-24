@@ -27,6 +27,8 @@ import ph.quickdish.api.common.tenant.TenantId;
  * when they and their group are available and not deleted. The caller must already be inside its checkout
  * transaction ({@link Propagation#MANDATORY}): the catalog is read in the same transaction that stores the order, so
  * the prices charged are the ones read there and never a copy that came from the browser or an earlier request.
+ * Before reading, it takes the restaurant's menu-version row in shared mode, the row every staff catalog write holds
+ * exclusively, so one order is priced from one committed menu without checkouts waiting for each other.
  * This is not a staff use case; the caller resolved the restaurant itself (from a table's scene token).
  */
 @Service
@@ -45,13 +47,15 @@ public class CatalogPricingService {
     private final ProductRepository products;
     private final ModifierGroupRepository groups;
     private final ModifierOptionRepository options;
+    private final MenuVersions menuVersions;
 
     CatalogPricingService(CategoryRepository categories, ProductRepository products, ModifierGroupRepository groups,
-            ModifierOptionRepository options) {
+            ModifierOptionRepository options, MenuVersions menuVersions) {
         this.categories = categories;
         this.products = products;
         this.groups = groups;
         this.options = options;
+        this.menuVersions = menuVersions;
     }
 
     /**
@@ -67,6 +71,9 @@ public class CatalogPricingService {
             return Map.of();
         }
         UUID restaurant = tenant.value();
+        // Staff catalog writes hold this row exclusively until they commit, so the reads below all see one committed
+        // menu, and a write that commits mid-order waits for the order. Other checkouts share the lock.
+        menuVersions.lockShared(tenant);
         List<Product> candidates =
                 products.findByRestaurantIdAndIdInAndAvailableTrueAndDeletedAtIsNull(restaurant, productIds);
         Set<UUID> categoryIds = candidates.stream().map(Product::getCategoryId).collect(Collectors.toSet());
