@@ -854,8 +854,9 @@ paths:
         to get `304`. Product `imageUrl` values belong to the same scene.
 
         Every unusable token gets the same `404`: malformed, never issued, replaced by a regenerated token, expired,
-        table switched off, or restaurant inactive. Repeated failures for one token from one client address are
-        throttled with `429`; the client address is the socket address unless the request comes through a configured
+        table switched off, or restaurant inactive. Repeated failures from one client address are
+        throttled with `429`: 5 failures for the same token, or 30 failures across any tokens, within 5 minutes. The
+        block lifts when the oldest counted failure is 5 minutes old, and valid scans never count. The client address is the socket address unless the request comes through a configured
         trusted proxy.
       security: []
       parameters:
@@ -1101,8 +1102,8 @@ components:
             $ref: '#/components/schemas/Problem'
     SceneTooManyRequests:
       description: |
-        Too many failed lookups of this scene token from this client address. The body is the same for every token and
-        says nothing about whether the token exists.
+        Too many failed scene lookups from this client address (5 for the same token or 30 for any tokens, within 5
+        minutes). The body is the same for every token and says nothing about whether the token exists.
       headers:
         Retry-After:
           description: Seconds to wait before trying again.

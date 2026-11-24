@@ -25,7 +25,7 @@ import ph.quickdish.api.common.web.PublicRateLimitFilter;
  * <p>Every way a lookup can fail (malformed or unknown scene, expired, replaced, table or restaurant switched off,
  * unknown or foreign image, image object gone) answers the same {@code 404} problem, so a caller learns nothing about
  * which part was wrong. A failed <em>scene</em> lookup is reported to {@link PublicRateLimitFilter}, which throttles
- * repeated failures per client address and token. The scene value is never logged.
+ * repeated failures per client address and per token. The scene value is never logged.
  */
 @RestController
 @RequestMapping("/api/public/v1/tables/{scene}")
@@ -58,21 +58,25 @@ class PublicMenuController {
     ResponseEntity<InputStreamResource> image(@PathVariable String scene, @PathVariable String imageId,
             HttpServletRequest request) {
         TableResolution table = resolve(scene, request);
+        // No Content-Length: the stored size is database metadata that can disagree with the object actually read,
+        // and a wrong length corrupts the response. The body streams chunked, so a mismatch cannot malform it.
         PublicImage image = parse(imageId).flatMap(id -> menus.image(table, id)).orElseThrow(
                 PublicMenuController::notFound);
         return ResponseEntity.ok()
                 .contentType(MediaType.parseMediaType(image.contentType()))
-                .contentLength(image.sizeBytes())
                 .header(HttpHeaders.CACHE_CONTROL, IMMUTABLE_IMAGE_CACHE)
                 .header("X-Content-Type-Options", "nosniff")
                 .body(new InputStreamResource(image.content()));
     }
 
     private TableResolution resolve(String scene, HttpServletRequest request) {
-        return scenes.resolve(scene).orElseThrow(() -> {
+        Optional<TableResolution> table = scenes.resolve(scene);
+        if (table.isEmpty()) {
             PublicRateLimitFilter.recordSceneFailure(request);
-            return notFound();
-        });
+            throw notFound();
+        }
+        PublicRateLimitFilter.recordSceneResolved(request);
+        return table.get();
     }
 
     private static Optional<UUID> parse(String imageId) {

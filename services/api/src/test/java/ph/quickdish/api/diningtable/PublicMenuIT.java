@@ -35,6 +35,7 @@ import ph.quickdish.api.common.crypto.EncryptedValue;
 import ph.quickdish.api.common.security.JwtService;
 import ph.quickdish.api.common.storage.ObjectStorage;
 import ph.quickdish.api.common.storage.ObjectStorageException;
+import ph.quickdish.api.common.web.PublicRateLimitFilter;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.diningtable.HttpTestClient.Response;
 
@@ -97,6 +98,8 @@ class PublicMenuIT {
     private SceneTokenService scenes;
     @Autowired
     private MemoryStorage storage;
+    @Autowired
+    private PublicRateLimitFilter rateLimit;
     @LocalServerPort
     private int port;
 
@@ -111,6 +114,7 @@ class PublicMenuIT {
         jdbc.execute("truncate table restaurants cascade");
         storage.objects.clear();
         storage.failing = false;
+        rateLimit.reset(); // every test runs from the same loopback address, so budgets must not carry over
         api = new HttpTestClient(port);
         casaId = restaurant("casa-verde", "Casa Verde");
         azulId = restaurant("casa-azul", "Casa Azul");
@@ -339,6 +343,29 @@ class PublicMenuIT {
     }
 
     @Test
+    void distinctGuessedTokensFromOneClientAreThrottledAtThirtyFailuresAndValidScansNeverConsumeBudget() {
+        Seeded casa = seedCasaMenu();
+        for (int i = 0; i < 40; i++) {
+            assertThat(api.get(menuPath(casa.scene)).status()).as("valid scan %d", i).isEqualTo(200);
+        }
+        List<Response> guesses = new ArrayList<>();
+        for (int i = 0; i < 33; i++) {
+            guesses.add(api.get(menuPath(i % 2 == 0 ? randomScene() : "malformed-" + i)));
+        }
+        assertThat(guesses.subList(0, 30)).as("the first 30 distinct guesses").extracting(Response::status)
+                .containsOnly(404);
+        assertThat(guesses.subList(30, 33)).extracting(Response::status).containsOnly(429);
+        Response blocked = guesses.get(30);
+        assertThat(blocked.header("Content-Type")).startsWith("application/problem+json");
+        assertThat(Long.parseLong(blocked.header("Retry-After"))).isBetween(1L, 300L);
+        assertThat(blocked.body()).doesNotContain("Casa Verde").doesNotContain("127.0.0.1");
+        Response realScene = api.get(menuPath(casa.scene));
+        assertThat(realScene.status()).as("the client is blocked, whatever it asks for").isEqualTo(429);
+        assertThat(realScene.<String>json("$.detail")).isEqualTo(blocked.<String>json("$.detail"));
+        assertThat(realScene.<String>json("$.type")).isEqualTo(blocked.<String>json("$.type"));
+    }
+
+    @Test
     void aSpoofedForwardingHeaderCannotEscapeTheLimit() {
         String guess = randomScene();
         repeat(menuPath(guess), 5);
@@ -392,8 +419,26 @@ class PublicMenuIT {
         assertThat(image.header("Content-Type")).isEqualTo("image/png");
         assertThat(image.header("X-Content-Type-Options")).isEqualTo("nosniff");
         assertThat(image.header("Cache-Control")).isEqualTo(CACHE_IMMUTABLE);
-        assertThat(image.header("Content-Length")).isEqualTo(String.valueOf(PNG_BYTES.length));
+        // The length is not taken from stored metadata; the server may still declare the real one.
+        assertThat(image.header("Content-Length")).isIn("", String.valueOf(PNG_BYTES.length));
         assertThat(image.header("Set-Cookie")).isEmpty();
+    }
+
+    @Test
+    void aStoredSizeThatDisagreesWithTheObjectNeverMalformsTheResponse() {
+        Seeded casa = seedCasaMenu();
+        for (long recordedSize : new long[] {3, 100_000}) {
+            jdbc.update("update product_images set size_bytes = ? where id = ?", recordedSize, casa.imageId);
+            Response image = api.get(imagePath(casa.scene, casa.imageId.toString()));
+            assertThat(image.status()).as("recorded size %d", recordedSize).isEqualTo(200);
+            assertThat(image.bytes()).as("the whole object, however big the metadata says it is")
+                    .isEqualTo(PNG_BYTES);
+            String declared = image.header("Content-Length");
+            assertThat(declared).as("never the stored size").isNotEqualTo(String.valueOf(recordedSize));
+            if (!declared.isEmpty()) {
+                assertThat(declared).isEqualTo(String.valueOf(PNG_BYTES.length));
+            }
+        }
     }
 
     @Test
