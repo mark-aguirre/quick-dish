@@ -34,6 +34,8 @@ tags:
     description: Dining tables, scene-token regeneration and QR code download. Restaurant administrators (ADMIN) only.
   - name: Public Menu
     description: Unauthenticated customer routes addressed by a table's scene token.
+  - name: Orders
+    description: Customer order status, read with the order's public id and its access token.
 paths:
   /api/internal/v1/restaurants:
     post:
@@ -956,6 +958,52 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /api/public/v1/orders/{publicId}:
+    parameters:
+      - name: publicId
+        in: path
+        required: true
+        description: The order's public id, returned when the order was created. Knowing it is not enough to read the order.
+        schema:
+          type: string
+          format: uuid
+      - name: X-Order-Token
+        in: header
+        required: true
+        description: |
+          The order's 256-bit access token (43 URL-safe Base64 characters), returned once when the order was created.
+          It is a header, never a URL part, so it stays out of access logs and browser history. A missing header is not
+          a 400: it gets the same 404 as a wrong token.
+        schema:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{43}$'
+    get:
+      tags: [Orders]
+      operationId: getPublicOrderStatus
+      summary: Read an order's items, total and status timeline
+      description: |
+        No staff authentication. The order is found only when the public id and the token belong to the same order;
+        the token is compared by its SHA-256 and the plaintext is never stored. The response shows the order as the
+        customer placed it (names and prices are the snapshot taken at checkout, unaffected by later menu edits) and
+        its status timeline. It carries no restaurant, table, product or option identifier, and no token or hash.
+        A new order is AWAITING_PAYMENT; it becomes NEW only after a verified payment. Responses are never cached.
+        A missing, malformed or wrong token, another order's token, an unknown order and a malformed id all get the
+        same 404, so the route never reveals whether an order exists.
+      security: []
+      responses:
+        '200':
+          description: The order.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicOrder'
+        '404':
+          $ref: '#/components/responses/OrderNotFound'
 components:
   securitySchemes:
     OperatorKey:
@@ -1096,6 +1144,14 @@ components:
         The scene token cannot be used, or the image is not available through it. Malformed, never issued, replaced,
         expired, switched-off, inactive-restaurant, unknown-image and foreign-image cases all return this same body, so
         nothing is revealed about which one applied.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    OrderNotFound:
+      description: |
+        The order cannot be read with this id and token. A missing, malformed or wrong token, another order's token,
+        an unknown order and a malformed id all return this same body, so nothing is revealed about which applied.
       content:
         application/problem+json:
           schema:
@@ -1806,3 +1862,103 @@ components:
           type: string
         priceDeltaCentavos:
           $ref: '#/components/schemas/Centavos'
+
+    OrderCentavos:
+      type: integer
+      format: int64
+      minimum: 0
+      description: Whole Philippine peso centavos (100 = PHP 1.00). Never a decimal. An order total can exceed a single price.
+    OrderStatus:
+      type: string
+      enum: [AWAITING_PAYMENT, PAYMENT_FAILED, NEW, ACCEPTED, PREPARING, READY, COMPLETED]
+      description: |
+        AWAITING_PAYMENT is where every order starts; the kitchen cannot see it. A verified payment moves it to NEW
+        (or PAYMENT_FAILED). ACCEPTED, PREPARING, READY and COMPLETED are the kitchen workflow.
+    PublicOrder:
+      type: object
+      description: An order as its holder sees it. It carries no restaurant, table, product or option identifier.
+      required: [id, orderNumber, status, totalCentavos, currency, restaurant, table, createdAt, items, timeline]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The order's public id (the one in the URL).
+        orderNumber:
+          type: string
+          pattern: '^[0-9]{8}-[0-9]{4,}$'
+          description: Readable number, YYYYMMDD-NNNN, counted per restaurant per day in Asia/Manila.
+          examples: ['20261124-0007']
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+        totalCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        currency:
+          type: string
+          const: PHP
+        restaurant:
+          $ref: '#/components/schemas/PublicOrderRestaurant'
+        table:
+          $ref: '#/components/schemas/PublicTable'
+        createdAt:
+          type: string
+          format: date-time
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PublicOrderItem'
+        timeline:
+          type: array
+          description: Every status the order has entered, oldest first.
+          items:
+            $ref: '#/components/schemas/PublicOrderTimelineEntry'
+    PublicOrderRestaurant:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          description: The restaurant name when the order was placed.
+    PublicOrderItem:
+      type: object
+      description: One line as sold. Names and amounts are the snapshot taken at checkout.
+      required: [name, quantity, unitPriceCentavos, note, lineTotalCentavos, modifiers]
+      properties:
+        name:
+          type: string
+        quantity:
+          type: integer
+          minimum: 1
+          maximum: 99
+        unitPriceCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        note:
+          type:
+            - string
+            - 'null'
+          maxLength: 500
+        lineTotalCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+          description: quantity x (unitPriceCentavos + the price deltas of the chosen modifiers).
+        modifiers:
+          type: array
+          items:
+            $ref: '#/components/schemas/PublicOrderModifier'
+    PublicOrderModifier:
+      type: object
+      required: [group, name, priceDeltaCentavos]
+      properties:
+        group:
+          type: string
+        name:
+          type: string
+        priceDeltaCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+    PublicOrderTimelineEntry:
+      type: object
+      required: [status, at]
+      properties:
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+        at:
+          type: string
+          format: date-time

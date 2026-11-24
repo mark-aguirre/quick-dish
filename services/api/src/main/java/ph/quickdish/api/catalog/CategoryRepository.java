@@ -1,5 +1,6 @@
 package ph.quickdish.api.catalog;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -22,4 +23,7 @@ interface CategoryRepository extends Repository<Category, UUID> {
     Page<Category> findByRestaurantIdAndDeletedAtIsNull(UUID restaurantId, Pageable pageable);
 
     List<Category> findByRestaurantIdAndAvailableTrueAndDeletedAtIsNull(UUID restaurantId, Sort sort);
+
+    /** The available, live categories among the given ids; used to price an order. */
+    List<Category> findByRestaurantIdAndIdInAndAvailableTrueAndDeletedAtIsNull(UUID restaurantId, Collection<UUID> ids);
 }

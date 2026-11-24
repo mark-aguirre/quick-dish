@@ -1,0 +1,106 @@
+package ph.quickdish.api.ordering;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+import java.time.Instant;
+import java.util.UUID;
+import ph.quickdish.api.common.tenant.TenantId;
+import ph.quickdish.api.common.tenant.TenantScoped;
+
+/**
+ * One line of an order, as sold: the product name, unit price, quantity, note and line total copied at checkout.
+ * Nothing here is ever read back from the catalog and no column is updatable; the database also refuses UPDATE and
+ * DELETE of these rows. The product id is kept only as provenance.
+ */
+@Entity
+@Table(name = "order_items")
+class OrderItem implements TenantScoped {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.UUID)
+    private UUID id;
+
+    @Column(name = "restaurant_id", nullable = false, updatable = false)
+    private UUID restaurantId;
+
+    @Column(name = "order_id", nullable = false, updatable = false)
+    private UUID orderId;
+
+    @Column(nullable = false, updatable = false)
+    private int position;
+
+    @Column(name = "product_id", nullable = false, updatable = false)
+    private UUID productId;
+
+    @Column(name = "product_name", nullable = false, updatable = false)
+    private String productName;
+
+    @Column(name = "unit_price_centavos", nullable = false, updatable = false)
+    private long unitPriceCentavos;
+
+    @Column(nullable = false, updatable = false)
+    private int quantity;
+
+    @Column(updatable = false)
+    private String note;
+
+    @Column(name = "line_total_centavos", nullable = false, updatable = false)
+    private long lineTotalCentavos;
+
+    @Column(name = "created_at", nullable = false, updatable = false)
+    private Instant createdAt;
+
+    protected OrderItem() {
+    }
+
+    OrderItem(TenantId tenantId, UUID orderId, int position, UUID productId, String productName,
+            long unitPriceCentavos, int quantity, String note, long lineTotalCentavos, Instant now) {
+        this.restaurantId = tenantId.value();
+        this.orderId = orderId;
+        this.position = position;
+        this.productId = productId;
+        this.productName = productName;
+        this.unitPriceCentavos = unitPriceCentavos;
+        this.quantity = quantity;
+        this.note = note == null || note.isEmpty() ? null : note;
+        this.lineTotalCentavos = lineTotalCentavos;
+        this.createdAt = now;
+    }
+
+    @Override
+    public TenantId tenantId() {
+        return new TenantId(restaurantId);
+    }
+
+    UUID getId() {
+        return id;
+    }
+
+    int getPosition() {
+        return position;
+    }
+
+    String getProductName() {
+        return productName;
+    }
+
+    long getUnitPriceCentavos() {
+        return unitPriceCentavos;
+    }
+
+    int getQuantity() {
+        return quantity;
+    }
+
+    String getNote() {
+        return note;
+    }
+
+    long getLineTotalCentavos() {
+        return lineTotalCentavos;
+    }
+}

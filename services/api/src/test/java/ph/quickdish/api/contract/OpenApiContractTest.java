@@ -257,6 +257,49 @@ class OpenApiContractTest {
                 .startsWith("^/api/public/v1/tables/");
     }
     @Test
+    void documentsTheTaskSevenOrderStatusRouteAsTokenProtectedAndNonDisclosing() {
+        Object status = at(document, "paths", "/api/public/v1/orders/{publicId}", "get");
+        assertThat(status).isNotNull();
+        assertThat(at(status, "operationId")).isEqualTo("getPublicOrderStatus");
+        assertThat(at(status, "security")).isEqualTo(List.of());
+        assertThat(map(at(status, "responses")).keySet()).containsExactlyInAnyOrder("200", "404");
+        assertThat(at(status, "responses", "200", "headers", "Cache-Control", "schema", "const")).isEqualTo("no-store");
+        assertThat(at(document, "components", "responses", "OrderNotFound", "description").toString())
+                .contains("same");
+        List<?> parameters = (List<?>) at(document, "paths", "/api/public/v1/orders/{publicId}", "parameters");
+        Object token = parameters.stream().filter(p -> "X-Order-Token".equals(at(p, "name"))).findFirst().orElseThrow();
+        assertThat(at(token, "in")).isEqualTo("header");
+        assertThat(at(token, "required")).isEqualTo(true);
+        assertThat(at(token, "schema", "pattern")).isEqualTo("^[A-Za-z0-9_-]{43}$");
+        assertThat(at(document, "paths", "/api/public/v1/orders/{publicId}")).isNotNull();
+        assertThat(map(at(document, "paths", "/api/public/v1/orders/{publicId}")).keySet())
+                .containsExactlyInAnyOrder("parameters", "get");
+    }
+
+    @Test
+    void orderSchemasMatchTheServerContractAndLeakNothingInternal() {
+        Map<String, Object> schemas = map(at(document, "components", "schemas"));
+        assertThat(at(schemas, "OrderStatus", "enum")).isEqualTo(List.of("AWAITING_PAYMENT", "PAYMENT_FAILED", "NEW",
+                "ACCEPTED", "PREPARING", "READY", "COMPLETED"));
+        assertThat(map(at(schemas, "PublicOrder", "properties")).keySet()).containsExactlyInAnyOrder("id",
+                "orderNumber", "status", "totalCentavos", "currency", "restaurant", "table", "createdAt", "items",
+                "timeline");
+        assertThat(map(at(schemas, "PublicOrderRestaurant", "properties")).keySet()).containsExactly("name");
+        assertThat(map(at(schemas, "PublicOrderItem", "properties")).keySet()).containsExactlyInAnyOrder("name",
+                "quantity", "unitPriceCentavos", "note", "lineTotalCentavos", "modifiers");
+        assertThat(map(at(schemas, "PublicOrderModifier", "properties")).keySet())
+                .containsExactlyInAnyOrder("group", "name", "priceDeltaCentavos");
+        assertThat(map(at(schemas, "PublicOrderTimelineEntry", "properties")).keySet())
+                .containsExactlyInAnyOrder("status", "at");
+        for (String name : List.of("PublicOrder", "PublicOrderRestaurant", "PublicOrderItem", "PublicOrderModifier",
+                "PublicOrderTimelineEntry")) {
+            assertThat(map(at(schemas, name, "properties")).keySet()).as(name)
+                    .noneMatch(property -> property.toLowerCase().matches(".*(hash|token|tenant|restaurantid|tableid|productid|optionid|fingerprint|clientrequest|version).*"));
+        }
+        assertThat(at(schemas, "OrderCentavos", "type")).isEqualTo("integer");
+        assertThat(at(schemas, "OrderCentavos", "maximum")).isNull();
+    }
+    @Test
     void everyLocalReferenceResolves() throws IOException {
         List<String> unresolved = new ArrayList<>();
         for (String line : Files.readAllLines(CONTRACT)) {

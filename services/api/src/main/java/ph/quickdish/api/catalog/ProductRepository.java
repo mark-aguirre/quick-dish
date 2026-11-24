@@ -1,5 +1,6 @@
 package ph.quickdish.api.catalog;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -24,6 +25,9 @@ interface ProductRepository extends Repository<Product, UUID> {
     boolean existsByRestaurantIdAndCategoryIdAndDeletedAtIsNull(UUID restaurantId, UUID categoryId);
 
     List<Product> findByRestaurantIdAndAvailableTrueAndDeletedAtIsNull(UUID restaurantId, Sort sort);
+
+    /** The available, live products among the given ids; used to price an order. */
+    List<Product> findByRestaurantIdAndIdInAndAvailableTrueAndDeletedAtIsNull(UUID restaurantId, Collection<UUID> ids);
 
     /** Whether any product of the restaurant uses the image (a soft-deleted product never keeps one). */
     boolean existsByRestaurantIdAndImageId(UUID restaurantId, UUID imageId);
