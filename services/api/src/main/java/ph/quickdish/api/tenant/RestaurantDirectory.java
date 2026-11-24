@@ -35,4 +35,19 @@ public class RestaurantDirectory {
                 .filter(Restaurant::isActive)
                 .map(Restaurant::tenantId);
     }
+
+    /** What a restaurant shows to its customers: the display name and the public slug. */
+    public record RestaurantIdentity(String name, String slug) {
+    }
+
+    /**
+     * The public identity of a restaurant, or empty when it does not exist or is not active. Used when a
+     * customer-facing request has already been resolved to a tenant (for example by a table's scene token).
+     */
+    @Transactional(readOnly = true)
+    public Optional<RestaurantIdentity> findActiveIdentity(TenantId tenant) {
+        return restaurants.findById(tenant.value())
+                .filter(Restaurant::isActive)
+                .map(restaurant -> new RestaurantIdentity(restaurant.getName(), restaurant.getSlug()));
+    }
 }

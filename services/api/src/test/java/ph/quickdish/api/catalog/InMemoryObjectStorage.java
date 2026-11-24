@@ -1,8 +1,11 @@
 package ph.quickdish.api.catalog;
 
+import java.io.ByteArrayInputStream;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import ph.quickdish.api.common.storage.ObjectStorage;
@@ -18,6 +21,12 @@ class InMemoryObjectStorage implements ObjectStorage {
     @Override
     public void put(String key, byte[] content, String contentType) {
         objects.put(key, new Stored(content.clone(), contentType));
+    }
+
+    @Override
+    public Optional<InputStream> open(String key) {
+        Stored stored = objects.get(key);
+        return stored == null ? Optional.empty() : Optional.of(new ByteArrayInputStream(stored.content()));
     }
 
     @Override

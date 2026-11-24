@@ -17,6 +17,9 @@ info:
     All errors are RFC 9457 `application/problem+json` documents with a `requestId`.
     The **Catalog** operations are for staff with the `ADMIN` role. The restaurant is always taken from the access token.
     Money is integer PHP centavos. Every successful catalog change raises the restaurant's `menuVersion` by one.
+    The **Tables** operations are for staff with the `ADMIN` role: tables, their opaque scene tokens and the QR codes.
+    The **Public Menu** operations need no authentication. They are addressed by the scene token inside a table's QR
+    code; every unusable token gets one identical `404` and repeated failures are throttled with `429`.
 servers:
   - url: http://localhost:8080
     description: Local development
@@ -27,6 +30,10 @@ tags:
     description: Staff sign-in, refresh-token rotation and sign-out. Server-to-server (BFF) only.
   - name: Catalog
     description: Categories, products, modifier groups and product images. Restaurant administrators (ADMIN) only.
+  - name: Tables
+    description: Dining tables, scene-token regeneration and QR code download. Restaurant administrators (ADMIN) only.
+  - name: Public Menu
+    description: Unauthenticated customer routes addressed by a table's scene token.
 paths:
   /api/internal/v1/restaurants:
     post:
@@ -628,6 +635,326 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
 
+  /api/staff/v1/tables:
+    get:
+      tags: [Tables]
+      operationId: listTables
+      summary: List the restaurant's tables
+      description: |
+        Requires the `ADMIN` role. Returns the signed-in restaurant's tables ordered by `label`, then id. The
+        restaurant comes only from the access token; a `restaurantId` query parameter is ignored. A table never
+        carries its scene token here.
+      security:
+        - StaffBearer: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: One page of tables.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TablePage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/StaffUnauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [Tables]
+      operationId: createTable
+      summary: Create a table and its first scene token
+      description: |
+        Requires the `ADMIN` role. The server generates the scene token (192 random bits); it is shown only inside the
+        QR code from `downloadTableQr`. Labels are unique per restaurant ignoring case. `tokenExpiresAt` is optional,
+        must lie in the future and within 730 days; without it the token does not expire.
+      security:
+        - StaffBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTableRequest'
+      responses:
+        '201':
+          description: The table was created.
+          headers:
+            Location:
+              description: Canonical URL of the new table.
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Table'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/StaffUnauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/TableConflict'
+  /api/staff/v1/tables/{tableId}:
+    parameters:
+      - name: tableId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    patch:
+      tags: [Tables]
+      operationId: updateTable
+      summary: Rename a table or switch it on or off
+      description: |
+        Requires the `ADMIN` role. Send `label`, `active` or both; omitted fields keep their value, and an empty body is
+        `400`. A table with `active: false` stops resolving its scene token: its QR code answers the same `404` as an
+        unknown one until the table is switched on again. A table of another restaurant is `404`.
+      security:
+        - StaffBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateTableRequest'
+      responses:
+        '200':
+          description: The table after the change.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Table'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/StaffUnauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/TableNotFound'
+        '409':
+          $ref: '#/components/responses/TableConflict'
+  /api/staff/v1/tables/{tableId}/regenerate-token:
+    parameters:
+      - name: tableId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      tags: [Tables]
+      operationId: regenerateTableToken
+      summary: Replace a table's scene token
+      description: |
+        Requires the `ADMIN` role. Issues a new token and invalidates the old one in the same transaction: the printed
+        QR code stops working at once and the new one is available from `downloadTableQr`. Concurrent calls run one
+        after another. The body is optional; without `tokenExpiresAt` the new token does not expire (an earlier expiry
+        is not carried over). A table of another restaurant is `404`.
+      security:
+        - StaffBearer: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegenerateTokenRequest'
+      responses:
+        '200':
+          description: The table with its new token timestamps.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Table'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/StaffUnauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/TableNotFound'
+  /api/staff/v1/tables/{tableId}/qr.svg:
+    parameters:
+      - name: tableId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      tags: [Tables]
+      operationId: downloadTableQr
+      summary: Download the table's QR code as SVG
+      description: |
+        Requires the `ADMIN` role. Returns a self-contained SVG of the table's current token. The QR code encodes
+        exactly `{CUSTOMER_BASE_URL}/t/{scene}` at the highest error-correction level (H); the address holds no restaurant
+        or table identifier. The human table label is printed under the code and is not part of the encoded content. The
+        SVG contains no script, style sheet or external reference. The response is never cached because it contains the
+        token. A table of another restaurant is `404`.
+      security:
+        - StaffBearer: []
+      responses:
+        '200':
+          description: The QR code.
+          headers:
+            Content-Disposition:
+              description: '`attachment; filename="<label>-qr.svg"`, with the label reduced to lowercase letters, digits and hyphens.'
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            image/svg+xml:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/StaffUnauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/TableNotFound'
+  /api/public/v1/tables/{scene}/menu:
+    parameters:
+      - name: scene
+        in: path
+        required: true
+        description: The opaque scene token from the table's QR code (`/t/{scene}`), 32 URL-safe Base64 characters.
+        schema:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{32}$'
+    get:
+      tags: [Public Menu]
+      operationId: getPublicMenu
+      summary: Read the menu of the table behind a scene token
+      description: |
+        No authentication. The scene token alone selects the restaurant and table; nothing else in the request can.
+        Returns the restaurant and table display names, the current `menuVersion`, and only what a customer can order
+        (available categories, products and options). `menuVersion` changes only when the restaurant's catalog changes,
+        never when the menu is read, so the PWA can compare it with its cart. The `ETag` is that version plus a short
+        digest of the restaurant and table names, so a rename also invalidates caches; send it back as `If-None-Match`
+        to get `304`. Product `imageUrl` values belong to the same scene.
+
+        Every unusable token gets the same `404`: malformed, never issued, replaced by a regenerated token, expired,
+        table switched off, or restaurant inactive. Repeated failures for one token from one client address are
+        throttled with `429`; the client address is the socket address unless the request comes through a configured
+        trusted proxy.
+      security: []
+      parameters:
+        - name: If-None-Match
+          in: header
+          required: false
+          description: A previously returned `ETag`.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The menu.
+          headers:
+            ETag:
+              description: Validator of this menu. Starts with the `menuVersion`.
+              schema:
+                type: string
+                pattern: '^"[0-9]+-[0-9a-f]{8}"$'
+            Cache-Control:
+              schema:
+                type: string
+                const: no-cache
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicMenu'
+        '304':
+          description: The caller's `If-None-Match` still matches; no body.
+          headers:
+            ETag:
+              schema:
+                type: string
+        '404':
+          $ref: '#/components/responses/SceneNotFound'
+        '429':
+          $ref: '#/components/responses/SceneTooManyRequests'
+  /api/public/v1/tables/{scene}/product-images/{imageId}:
+    parameters:
+      - name: scene
+        in: path
+        required: true
+        description: The opaque scene token from the table's QR code.
+        schema:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{32}$'
+      - name: imageId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      tags: [Public Menu]
+      operationId: getPublicProductImage
+      summary: Read a product image of the table's restaurant
+      description: |
+        No authentication. The scene token is resolved to its restaurant first, and the image is looked up for that
+        restaurant only, so another restaurant's image id is `404`. The bytes are streamed from the object store with
+        the content type recorded when the image was validated; the response exposes no storage key, bucket or
+        credential. Image bytes never change for an id, hence the immutable cache policy.
+
+        An unusable scene, an unknown or foreign image, a malformed image id and a missing stored object all get the
+        same `404`. Only failed scene lookups count toward the `429` throttle.
+      security: []
+      responses:
+        '200':
+          description: The image.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: public,max-age=31536000,immutable
+            X-Content-Type-Options:
+              schema:
+                type: string
+                const: nosniff
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/webp:
+              schema:
+                type: string
+                format: binary
+        '404':
+          $ref: '#/components/responses/SceneNotFound'
+        '429':
+          $ref: '#/components/responses/SceneTooManyRequests'
+        '503':
+          description: The image store is unavailable; retry later.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
 components:
   securitySchemes:
     OperatorKey:
@@ -747,6 +1074,41 @@ components:
             $ref: '#/components/schemas/Problem'
     CatalogConflict:
       description: The change conflicts with current data, for example a category that still has products or an image already used by another product.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    TableNotFound:
+      description: The table does not exist for the signed-in restaurant. Another restaurant's id looks the same.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    TableConflict:
+      description: Another table of this restaurant already has that label (compared ignoring case).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    SceneNotFound:
+      description: |
+        The scene token cannot be used, or the image is not available through it. Malformed, never issued, replaced,
+        expired, switched-off, inactive-restaurant, unknown-image and foreign-image cases all return this same body, so
+        nothing is revealed about which one applied.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    SceneTooManyRequests:
+      description: |
+        Too many failed lookups of this scene token from this client address. The body is the same for every token and
+        says nothing about whether the token exists.
+      headers:
+        Retry-After:
+          description: Seconds to wait before trying again.
+          schema:
+            type: integer
+            minimum: 1
       content:
         application/problem+json:
           schema:
@@ -1211,8 +1573,9 @@ components:
           type: string
           pattern: '^/api/public/v1/product-images/[0-9a-f-]{36}$'
           description: |
-            Application URL of the image for later public menu use. The route that serves it belongs to the public
-            menu API (a later task); until then the URL is a stable identifier only.
+            Stable application identifier of the image. It is not a customer-facing address: customers load images
+            through the scene-bound `imageUrl` in the public menu (`getPublicProductImage`), which needs a table's
+            scene token.
         contentType:
           type: string
           enum: [image/jpeg, image/png, image/webp]
@@ -1255,3 +1618,190 @@ components:
                 type: string
               message:
                 type: string
+    CreateTableRequest:
+      type: object
+      additionalProperties: false
+      required: [label]
+      properties:
+        label:
+          type: string
+          minLength: 1
+          maxLength: 40
+          description: What staff and customers call the table. Trimmed; no control characters; unique per restaurant ignoring case.
+        tokenExpiresAt:
+          type:
+            - string
+            - 'null'
+          format: date-time
+          description: Optional instant after which the first scene token stops working. Must be in the future.
+    UpdateTableRequest:
+      type: object
+      additionalProperties: false
+      description: At least one of `label` and `active` is required.
+      properties:
+        label:
+          type:
+            - string
+            - 'null'
+          minLength: 1
+          maxLength: 40
+        active:
+          type:
+            - boolean
+            - 'null'
+    RegenerateTokenRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        tokenExpiresAt:
+          type:
+            - string
+            - 'null'
+          format: date-time
+          description: Optional instant after which the new scene token stops working. Must be in the future.
+    Table:
+      type: object
+      description: A table. It never carries the scene token, its hash or any restaurant identifier.
+      required: [id, label, active, tokenIssuedAt, tokenExpiresAt, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        label:
+          type: string
+        active:
+          type: boolean
+        tokenIssuedAt:
+          type: string
+          format: date-time
+          description: When the current token was issued.
+        tokenExpiresAt:
+          type:
+            - string
+            - 'null'
+          format: date-time
+          description: When the current token stops working; null if it does not expire.
+        createdAt:
+          type: string
+          format: date-time
+    TablePage:
+      type: object
+      required: [items, page, size, totalElements, totalPages]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Table'
+        page:
+          type: integer
+        size:
+          type: integer
+        totalElements:
+          type: integer
+        totalPages:
+          type: integer
+    PublicMenu:
+      type: object
+      description: The orderable menu behind a scene token. It carries no restaurant or table identifier.
+      required: [restaurant, table, menuVersion, categories]
+      properties:
+        restaurant:
+          $ref: '#/components/schemas/PublicRestaurant'
+        table:
+          $ref: '#/components/schemas/PublicTable'
+        menuVersion:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Rises by one with every catalog change of the restaurant; never changes on reads.
+        categories:
+          type: array
+          items:
+            $ref: '#/components/schemas/PublicCategory'
+    PublicRestaurant:
+      type: object
+      required: [name, slug]
+      properties:
+        name:
+          type: string
+        slug:
+          type: string
+    PublicTable:
+      type: object
+      required: [label]
+      properties:
+        label:
+          type: string
+    PublicCategory:
+      type: object
+      required: [id, name, products]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        products:
+          type: array
+          items:
+            $ref: '#/components/schemas/PublicProduct'
+    PublicProduct:
+      type: object
+      required: [id, name, priceCentavos, currency, modifierGroups]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        description:
+          type:
+            - string
+            - 'null'
+        priceCentavos:
+          $ref: '#/components/schemas/Centavos'
+        currency:
+          type: string
+          const: PHP
+        imageUrl:
+          type:
+            - string
+            - 'null'
+          pattern: '^/api/public/v1/tables/[A-Za-z0-9_-]{32}/product-images/[0-9a-f-]{36}$'
+          description: Image of the same scene, served by `getPublicProductImage`. Null when the product has no image.
+        modifierGroups:
+          type: array
+          items:
+            $ref: '#/components/schemas/PublicModifierGroup'
+    PublicModifierGroup:
+      type: object
+      required: [id, name, minSelections, maxSelections, required, options]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        minSelections:
+          type: integer
+        maxSelections:
+          type: integer
+        required:
+          type: boolean
+          description: True when `minSelections` is 1 or more.
+        options:
+          type: array
+          description: Only options that are currently available.
+          items:
+            $ref: '#/components/schemas/PublicModifierOption'
+    PublicModifierOption:
+      type: object
+      required: [id, name, priceDeltaCentavos]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        priceDeltaCentavos:
+          $ref: '#/components/schemas/Centavos'

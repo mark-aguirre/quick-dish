@@ -8,3 +8,5 @@ quickdish:
     # Same defaults as compose.yaml, for local development only.
     access-key: ${MINIO_ROOT_USER:quickdish}
     secret-key: ${MINIO_ROOT_PASSWORD:quickdish_local_password}
+  # The customer PWA dev server; override with CUSTOMER_BASE_URL.
+  customer-base-url: ${CUSTOMER_BASE_URL:http://localhost:3000}

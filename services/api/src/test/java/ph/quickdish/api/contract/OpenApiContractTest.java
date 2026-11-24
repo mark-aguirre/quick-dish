@@ -183,6 +183,80 @@ class OpenApiContractTest {
     }
 
     @Test
+    void documentsTheTaskSixStaffTableOperationsForAdminsOnly() {
+        Map<String, String> operations = Map.of(
+                "get /api/staff/v1/tables", "listTables",
+                "post /api/staff/v1/tables", "createTable",
+                "patch /api/staff/v1/tables/{tableId}", "updateTable",
+                "post /api/staff/v1/tables/{tableId}/regenerate-token", "regenerateTableToken",
+                "get /api/staff/v1/tables/{tableId}/qr.svg", "downloadTableQr");
+        operations.forEach((route, operationId) -> {
+            String[] parts = route.split(" ");
+            Object operation = at(document, "paths", parts[1], parts[0]);
+            assertThat(operation).as(route).isNotNull();
+            assertThat(at(operation, "operationId")).as(route).isEqualTo(operationId);
+            assertThat(at(operation, "security")).as(route).isEqualTo(List.of(Map.of("StaffBearer", List.of())));
+            assertThat(map(at(operation, "responses")).keySet()).as(route).contains("401", "403");
+            assertThat(String.valueOf(at(operation, "description"))).as(route).contains("ADMIN");
+        });
+        assertThat(map(at(document, "paths", "/api/staff/v1/tables", "post", "responses")).keySet())
+                .contains("201", "400", "409");
+        assertThat(map(at(document, "paths", "/api/staff/v1/tables/{tableId}", "patch", "responses")).keySet())
+                .contains("200", "400", "404", "409");
+        assertThat(map(at(document, "paths", "/api/staff/v1/tables/{tableId}/regenerate-token", "post", "responses"))
+                .keySet()).contains("200", "400", "404");
+        Object qr = at(document, "paths", "/api/staff/v1/tables/{tableId}/qr.svg", "get", "responses", "200");
+        assertThat(map(at(qr, "content")).keySet()).containsExactly("image/svg+xml");
+        assertThat(map(at(qr, "headers")).keySet()).contains("Content-Disposition", "Cache-Control");
+    }
+
+    @Test
+    void documentsTheTaskSixPublicMenuOperationsAsUnauthenticatedAndNonDisclosing() {
+        Object menu = at(document, "paths", "/api/public/v1/tables/{scene}/menu", "get");
+        Object image = at(document, "paths", "/api/public/v1/tables/{scene}/product-images/{imageId}", "get");
+        assertThat(menu).isNotNull();
+        assertThat(image).isNotNull();
+        assertThat(at(menu, "operationId")).isEqualTo("getPublicMenu");
+        assertThat(at(image, "operationId")).isEqualTo("getPublicProductImage");
+        assertThat(at(menu, "security")).isEqualTo(List.of());
+        assertThat(at(image, "security")).isEqualTo(List.of());
+        assertThat(map(at(menu, "responses")).keySet()).contains("200", "304", "404", "429");
+        assertThat(map(at(image, "responses")).keySet()).contains("200", "404", "429", "503");
+        assertThat(map(at(menu, "responses", "200", "headers")).keySet()).contains("ETag", "Cache-Control");
+        assertThat(map(at(image, "responses", "200", "headers")).keySet())
+                .contains("Cache-Control", "X-Content-Type-Options");
+        assertThat(at(image, "responses", "200", "headers", "Cache-Control", "schema", "const"))
+                .isEqualTo("public,max-age=31536000,immutable");
+        assertThat(at(image, "responses", "200", "headers", "X-Content-Type-Options", "schema", "const"))
+                .isEqualTo("nosniff");
+        assertThat(at(document, "components", "responses", "SceneNotFound", "description").toString())
+                .contains("same");
+        Object scene = ((List<?>) at(document, "paths", "/api/public/v1/tables/{scene}/menu", "parameters")).get(0);
+        assertThat(at(scene, "name")).isEqualTo("scene");
+        assertThat(at(scene, "schema", "pattern")).isEqualTo("^[A-Za-z0-9_-]{32}$");
+    }
+
+    @Test
+    void tableAndPublicMenuSchemasMatchTheServerContractAndLeakNothingInternal() {
+        Map<String, Object> schemas = map(at(document, "components", "schemas"));
+        for (String name : List.of("CreateTableRequest", "UpdateTableRequest", "RegenerateTokenRequest")) {
+            assertThat(at(schemas, name, "additionalProperties")).as(name).isEqualTo(false);
+        }
+        assertThat(at(schemas, "CreateTableRequest", "required")).isEqualTo(List.of("label"));
+        assertThat(map(at(schemas, "Table", "properties")).keySet())
+                .containsExactlyInAnyOrder("id", "label", "active", "tokenIssuedAt", "tokenExpiresAt", "createdAt")
+                .noneMatch(property -> property.toLowerCase().matches(".*(hash|cipher|nonce|secret|restaurant).*"));
+        assertThat(map(at(schemas, "PublicMenu", "properties")).keySet())
+                .containsExactlyInAnyOrder("restaurant", "table", "menuVersion", "categories");
+        assertThat(map(at(schemas, "PublicRestaurant", "properties")).keySet())
+                .containsExactlyInAnyOrder("name", "slug");
+        assertThat(map(at(schemas, "PublicTable", "properties")).keySet()).containsExactly("label");
+        assertThat(map(at(schemas, "PublicProduct", "properties")).keySet())
+                .doesNotContain("imageId", "available", "restaurantId", "objectKey");
+        assertThat(String.valueOf(at(schemas, "PublicProduct", "properties", "imageUrl", "pattern")))
+                .startsWith("^/api/public/v1/tables/");
+    }
+    @Test
     void everyLocalReferenceResolves() throws IOException {
         List<String> unresolved = new ArrayList<>();
         for (String line : Files.readAllLines(CONTRACT)) {

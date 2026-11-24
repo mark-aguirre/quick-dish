@@ -70,6 +70,12 @@
             <artifactId>s3</artifactId>
         </dependency>
         <dependency>
+            <!-- QR code encoder (Apache-2.0, no transitive dependencies). Only the core module is used; the SVG is written by the application. -->
+            <groupId>com.google.zxing</groupId>
+            <artifactId>core</artifactId>
+            <version>3.5.4</version>
+        </dependency>
+        <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-flyway</artifactId>
         </dependency>

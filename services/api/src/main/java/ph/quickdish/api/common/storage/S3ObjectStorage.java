@@ -1,7 +1,9 @@
 package ph.quickdish.api.common.storage;
 
+import java.io.InputStream;
 import java.net.URI;
 import java.time.Duration;
+import java.util.Optional;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.core.checksums.RequestChecksumCalculation;
@@ -13,13 +15,14 @@ import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.CreateBucketRequest;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
+import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.HeadBucketRequest;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.S3Exception;
 
 /**
  * {@link ObjectStorage} over the standard S3 API (path-style addressing, static credentials), so it works with
- * MinIO, RustFS and AWS S3 alike. It sticks to PutObject, DeleteObject, HeadBucket and CreateBucket, and turns off
+ * MinIO, RustFS and AWS S3 alike. It sticks to PutObject, GetObject, DeleteObject, HeadBucket and CreateBucket, and turns off
  * the SDK's default integrity-checksum trailers, which some S3-compatible servers do not implement.
  */
 public final class S3ObjectStorage implements ObjectStorage, AutoCloseable {
@@ -60,6 +63,20 @@ public final class S3ObjectStorage implements ObjectStorage, AutoCloseable {
                     .build(), RequestBody.fromBytes(content));
         } catch (SdkException e) {
             throw new ObjectStorageException("Could not store the object", e);
+        }
+    }
+
+    @Override
+    public Optional<InputStream> open(String key) {
+        try {
+            return Optional.of(client.getObject(GetObjectRequest.builder().bucket(bucket).key(key).build()));
+        } catch (S3Exception e) {
+            if (e.statusCode() == NOT_FOUND) {
+                return Optional.empty(); // no such key, or the bucket was never created
+            }
+            throw new ObjectStorageException("Could not read the object", e);
+        } catch (SdkException e) {
+            throw new ObjectStorageException("Could not read the object", e);
         }
     }
 

@@ -5,7 +5,8 @@ import java.util.UUID;
 
 /**
  * The customer-facing menu of one restaurant at one {@code menuVersion}: only available categories, products and
- * options, only products a customer can actually order, in display order. Prices are PHP centavos.
+ * options, only products a customer can actually order, in display order. Prices are PHP centavos. A product carries
+ * its {@code imageId}, not a URL: the public URL is scoped to a table's scene token, which only the caller knows.
  */
 public record PublishedMenu(long menuVersion, List<PublishedCategory> categories) {
 
@@ -18,7 +19,7 @@ public record PublishedMenu(long menuVersion, List<PublishedCategory> categories
             String description,
             long priceCentavos,
             String currency,
-            String imageUrl,
+            UUID imageId,
             List<PublishedModifierGroup> modifierGroups) {
     }
 

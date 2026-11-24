@@ -13,3 +13,5 @@ quickdish:
     bucket: quickdish-test
     access-key: test-access-key
     secret-key: test-secret-key-0123456789
+  # Test-only customer origin for table QR codes.
+  customer-base-url: https://order.quickdish.test

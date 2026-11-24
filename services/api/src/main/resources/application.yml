@@ -56,3 +56,6 @@ quickdish:
     bucket: ${QUICKDISH_STORAGE_BUCKET:quickdish-media}
     access-key: ${QUICKDISH_STORAGE_ACCESS_KEY:}
     secret-key: ${QUICKDISH_STORAGE_SECRET_KEY:}
+  # Customer PWA origin that table QR codes point to: <base>/t/<scene>. Required; startup fails when missing or unsafe.
+  # It must be https (http only for localhost) and carry no credentials, query or fragment.
+  customer-base-url: ${CUSTOMER_BASE_URL:}

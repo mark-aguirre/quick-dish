@@ -1,0 +1,104 @@
+package ph.quickdish.api.diningtable;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import org.springframework.stereotype.Service;
+import ph.quickdish.api.catalog.CatalogService;
+import ph.quickdish.api.catalog.ProductImageService;
+import ph.quickdish.api.catalog.PublicImage;
+import ph.quickdish.api.catalog.PublishedMenu;
+import ph.quickdish.api.catalog.PublishedMenu.PublishedCategory;
+import ph.quickdish.api.catalog.PublishedMenu.PublishedModifierGroup;
+import ph.quickdish.api.catalog.PublishedMenu.PublishedProduct;
+
+/**
+ * The customer's view of the catalog for one resolved table. Both use cases take the {@link TableResolution} that
+ * {@link SceneTokenService#resolve} produced, so the restaurant always comes from the stored table row and never
+ * from anything the browser sent.
+ */
+@Service
+public class PublicMenuService {
+
+    static final String PATH_PREFIX = "/api/public/v1/tables/";
+
+    private static final int ETAG_DIGEST_HEX = 8;
+
+    private final CatalogService catalog;
+    private final ProductImageService images;
+
+    PublicMenuService(CatalogService catalog, ProductImageService images) {
+        this.catalog = catalog;
+        this.images = images;
+    }
+
+    /** A menu together with the HTTP validator for it. */
+    record PublicMenu(PublicMenuView view, String etag) {
+    }
+
+    /**
+     * The available menu of the resolved table's restaurant at its current {@code menuVersion}.
+     *
+     * <p>The ETag is the menu version followed by a short digest of the restaurant name, slug and table label. The
+     * version moves only when the catalog changes (reads never touch it), and the digest makes sure a renamed
+     * table or restaurant is not answered with {@code 304} from a cache that still holds the old name.
+     *
+     * @param scene the scene token text of this very request, used only to build same-scene image URLs
+     */
+    PublicMenu menu(TableResolution table, String scene) {
+        PublishedMenu published = catalog.getPublishedMenu(table.tenantId());
+        PublicMenuView view = new PublicMenuView(
+                new PublicMenuView.Restaurant(table.restaurantName(), table.restaurantSlug()),
+                new PublicMenuView.Table(table.tableLabel()),
+                published.menuVersion(),
+                published.categories().stream().map(category -> category(category, scene)).toList());
+        return new PublicMenu(view, etag(published.menuVersion(), table));
+    }
+
+    /**
+     * One image of the resolved table's restaurant. Another restaurant's image, or an unknown one, is empty.
+     */
+    Optional<PublicImage> image(TableResolution table, UUID imageId) {
+        return images.openPublic(table.tenantId(), imageId);
+    }
+
+    private static PublicMenuView.Category category(PublishedCategory category, String scene) {
+        return new PublicMenuView.Category(category.id(), category.name(),
+                category.products().stream().map(product -> product(product, scene)).toList());
+    }
+
+    private static PublicMenuView.Product product(PublishedProduct product, String scene) {
+        return new PublicMenuView.Product(product.id(), product.name(), product.description(),
+                product.priceCentavos(), product.currency(), imageUrl(scene, product.imageId()),
+                product.modifierGroups().stream().map(PublicMenuService::group).toList());
+    }
+
+    private static PublicMenuView.ModifierGroup group(PublishedModifierGroup group) {
+        List<PublicMenuView.ModifierOption> options = group.options().stream()
+                .map(option -> new PublicMenuView.ModifierOption(option.id(), option.name(),
+                        option.priceDeltaCentavos()))
+                .toList();
+        return new PublicMenuView.ModifierGroup(group.id(), group.name(), group.minSelections(),
+                group.maxSelections(), group.required(), options);
+    }
+
+    /** The URL of a product image, tied to the same scene as the menu that lists it. */
+    static String imageUrl(String scene, UUID imageId) {
+        return imageId == null ? null : PATH_PREFIX + scene + "/product-images/" + imageId;
+    }
+
+    private static String etag(long menuVersion, TableResolution table) {
+        String identity = String.join("\0", table.restaurantName(), table.restaurantSlug(), table.tableLabel());
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(identity.getBytes(StandardCharsets.UTF_8));
+            return "\"" + menuVersion + "-" + HexFormat.of().formatHex(digest).substring(0, ETAG_DIGEST_HEX) + "\"";
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 is unavailable", e);
+        }
+    }
+}

@@ -1,5 +1,6 @@
 package ph.quickdish.api.catalog;
 
+import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -87,6 +88,33 @@ public class ProductImageService {
         deleteObjectIfRolledBack(key);
         return new ProductImageView(image.getId(), urlFor(image.getId()), image.getContentType(),
                 image.getSizeBytes(), inspected.width(), inspected.height());
+    }
+
+    /**
+     * Opens one of the given restaurant's images for a public, scene-resolved request. The restaurant is the
+     * tenant the caller already resolved from a table's scene token; the row is looked up by id and that restaurant
+     * together, so another restaurant's image looks exactly like a missing one. The content type is the one stored
+     * when the image was validated, never one reported by the object store. The caller must close the content.
+     *
+     * @return the image, or empty when this restaurant has no such image or its object is gone
+     * @throws ResponseStatusException 503 when the object store is unavailable
+     */
+    @PreAuthorize("permitAll()")
+    public Optional<PublicImage> openPublic(TenantId tenant, UUID imageId) {
+        ProductImage image = images.findByIdAndRestaurantId(imageId, tenant.value()).orElse(null);
+        if (image == null) {
+            return Optional.empty();
+        }
+        String key = image.getObjectKey();
+        if (!key.startsWith(ProductImage.keyPrefixFor(tenant))) {
+            throw new IllegalStateException("Stored object key is outside the restaurant prefix");
+        }
+        try {
+            return storage.open(key)
+                    .map(content -> new PublicImage(image.getContentType(), image.getSizeBytes(), content));
+        } catch (ObjectStorageException e) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Image storage is unavailable", e);
+        }
     }
 
     /**

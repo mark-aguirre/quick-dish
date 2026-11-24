@@ -279,7 +279,7 @@ public class CatalogService {
         UUID imageId = product.getImageId();
         return Optional.of(new PublishedProduct(product.getId(), product.getName(),
                 product.getDescription(), product.getPriceCentavos(), CatalogViews.CURRENCY,
-                imageId == null ? null : ProductImageService.urlFor(imageId), List.copyOf(publishedGroups)));
+                imageId, List.copyOf(publishedGroups)));
     }
 
     // -------------------------------------------------------------------------------------- lookups

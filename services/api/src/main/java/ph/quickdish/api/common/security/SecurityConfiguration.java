@@ -62,6 +62,13 @@ class SecurityConfiguration {
                         .requestMatchers(HttpMethod.POST, "/api/staff/v1/auth/login", "/api/staff/v1/auth/refresh",
                                 "/api/staff/v1/auth/logout").permitAll()
                         .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
+                        // The only two customer routes: the table menu and its product images, both addressed by the
+                        // table's scene token. Nothing else under /api/public is open, and every other method on
+                        // these paths still needs a token. The controller and PublicRateLimitFilter guard the scene.
+                        .requestMatchers(HttpMethod.GET, "/api/public/v1/tables/*/menu",
+                                "/api/public/v1/tables/*/product-images/*").permitAll()
+                        // Table and QR management is for restaurant administrators; the controller and service repeat the check.
+                        .requestMatchers("/api/staff/v1/tables/**").hasRole("ADMIN")
                         // Staff catalog management is for restaurant administrators; the controllers and services repeat the check.
                         .requestMatchers("/api/staff/v1/categories/**", "/api/staff/v1/products/**",
                                 "/api/staff/v1/product-images/**").hasRole("ADMIN")

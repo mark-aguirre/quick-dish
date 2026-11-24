@@ -202,4 +202,30 @@ class AesGcmCredentialCipherTest {
         assertThatThrownBy(() -> AssociatedData.of("", restaurantId, "TEST"))
                 .isInstanceOf(IllegalArgumentException.class);
     }
-}
+
+    @Test
+    void aSubjectBindsTheCiphertextToOneRowOfTheSameRestaurant() {
+        AesGcmCredentialCipher cipher = cipher();
+        UUID tableA = UUID.randomUUID();
+        UUID tableB = UUID.randomUUID();
+        AssociatedData forA = AssociatedData.forSubject("scene-token", restaurantId, tableA);
+        EncryptedValue encrypted = cipher.encrypt("scene", forA);
+
+        assertThat(cipher.decrypt(encrypted, forA)).isEqualTo("scene");
+        assertThatThrownBy(() -> cipher.decrypt(encrypted, AssociatedData.forSubject("scene-token", restaurantId, tableB)))
+                .isInstanceOf(CredentialCipherException.class);
+        assertThatThrownBy(() -> cipher.decrypt(encrypted, AssociatedData.of("scene-token", restaurantId, null)))
+                .isInstanceOf(CredentialCipherException.class);
+        assertThatThrownBy(() -> cipher.decrypt(encrypted,
+                AssociatedData.forSubject("scene-token", UUID.randomUUID(), tableA)))
+                .isInstanceOf(CredentialCipherException.class);
+    }
+
+    @Test
+    void contextsWithoutASubjectKeepTheirOriginalCanonicalForm() {
+        AssociatedData context = AssociatedData.of("paymongo-secret-key", restaurantId, "TEST");
+
+        assertThat(context.subjectId()).isNull();
+        assertThat(new String(context.toBytes(), StandardCharsets.UTF_8))
+                .isEqualTo("qd-cred-v1|paymongo-secret-key|" + restaurantId + "|TEST");
+    }}

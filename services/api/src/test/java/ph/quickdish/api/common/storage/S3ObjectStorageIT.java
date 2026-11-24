@@ -85,4 +85,31 @@ class S3ObjectStorageIT {
             broken.close();
         }
     }
-}
+
+    @Test
+    void opensAStoredObjectAsAStreamAndReportsAMissingObjectAsEmpty() throws Exception {
+        byte[] content = "streamed-bytes".getBytes(StandardCharsets.UTF_8);
+        storage.put("k/open.png", content, "image/png");
+
+        try (java.io.InputStream stream = storage.open("k/open.png").orElseThrow()) {
+            assertThat(stream.readAllBytes()).isEqualTo(content);
+        }
+        assertThat(storage.open("k/never-existed.png")).isEmpty();
+    }
+
+    @Test
+    void opensNothingFromABucketThatWasNeverCreated() {
+        assertThat(storage.open("k/one.png")).isEmpty();
+    }
+
+    @Test
+    void anUnreachableServerSurfacesOpenFailuresAsAnObjectStorageException() {
+        S3ObjectStorage broken = new S3ObjectStorage(new StorageProperties(
+                "http://127.0.0.1:1", "us-east-1", "nowhere", "access", "secret-value-123"));
+        try {
+            assertThatThrownBy(() -> broken.open("k/one.png")).isInstanceOf(ObjectStorageException.class)
+                    .message().doesNotContain("127.0.0.1").doesNotContain("secret-value-123");
+        } finally {
+            broken.close();
+        }
+    }}
