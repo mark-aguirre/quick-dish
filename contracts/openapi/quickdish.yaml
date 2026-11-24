@@ -20,6 +20,10 @@ info:
     The **Tables** operations are for staff with the `ADMIN` role: tables, their opaque scene tokens and the QR codes.
     The **Public Menu** operations need no authentication. They are addressed by the scene token inside a table's QR
     code; every unusable token gets one identical `404` and repeated failures are throttled with `429`.
+    The **Checkout** operation is called by the customer BFF only (server to server). It prices the order on the server,
+    stores it payment-pending, creates one payment and returns the restaurant's own PayMongo hosted checkout URL together
+    with the order access token, which the BFF keeps in an `HttpOnly` cookie. Repeating a request with the same
+    `clientRequestId` is always safe. No order reaches the kitchen until a verified PayMongo webhook says it was paid.
 servers:
   - url: http://localhost:8080
     description: Local development
@@ -34,6 +38,8 @@ tags:
     description: Dining tables, scene-token regeneration and QR code download. Restaurant administrators (ADMIN) only.
   - name: Public Menu
     description: Unauthenticated customer routes addressed by a table's scene token.
+  - name: Checkout
+    description: Customer checkout at a table, called server to server by the customer BFF. Creates the payment-pending order and its PayMongo hosted checkout.
   - name: Orders
     description: Customer order status, read with the order's public id and its access token.
 paths:
@@ -958,6 +964,91 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /api/public/v1/tables/{scene}/checkout:
+    parameters:
+      - name: scene
+        in: path
+        required: true
+        description: The opaque scene token from the table's QR code (`/t/{scene}`), 32 URL-safe Base64 characters.
+        schema:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{32}$'
+    post:
+      tags: [Checkout]
+      operationId: startCheckout
+      summary: Place a payment-pending order and open its PayMongo hosted checkout
+      description: |
+        Called by the customer BFF (server to server). No authentication: the scene token alone selects the restaurant
+        and table, and the body can carry no price, total, restaurant or table. Every amount is decided by the server
+        from the catalog, exactly as for the order itself.
+
+        The server creates the payment-pending order (`AWAITING_PAYMENT`), then one payment for it, **before** it calls
+        PayMongo, and calls PayMongo with the restaurant's own secret key outside any database transaction. The hosted
+        checkout offers only the payment methods the restaurant enabled among `card`, `gcash`, `paymaya` and `qrph`,
+        with `pass_on_fees` and `send_email_receipt` both false. Every provider call for one order carries the same
+        `Idempotency-Key` (`quickdish:checkout:{order id}`), so a retry never produces a second session.
+
+        **Repeating the request** with the same `clientRequestId` and content is always safe and is how a client recovers
+        from a timeout, a `503` or a lost response: it returns `200` with the same order, the same `orderAccessToken`
+        and the same `checkoutUrl`, and never creates a second order, payment or provider session. Concurrent repeats
+        share one provider call. A new order answers `201`.
+
+        A payment is created or reused only while the order is `AWAITING_PAYMENT`. Once the order is paid, failed or in
+        the kitchen's hands, a repeat is `409` and no session is created. Creating a payment never changes the order:
+        only a verified PayMongo webhook can release an order to the kitchen, and the `successUrl` the customer returns
+        to is a hint for the page's wording, never proof of payment.
+
+        **BFF duties.** `orderAccessToken` is the credential for reading the order later (`X-Order-Token`). The BFF stores
+        it in an `HttpOnly` cookie and must not put it in browser JSON; send the browser only the order's public id and
+        `checkoutUrl`. `checkoutUrl` is always `https` on exactly `checkout.paymongo.com`; the BFF should still check the
+        host before redirecting.
+
+        Scene failures are throttled like the menu routes: an unusable token gets one identical `404`, and repeated
+        failures from one client address get `429`. The response is never cached.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CheckoutRequest'
+      responses:
+        '201':
+          description: The order and its payment were created and the hosted checkout is ready.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CheckoutStart'
+        '200':
+          description: |
+            A repeat of an earlier request (same `clientRequestId`, same content). Same body as the first answer: the same
+            order, token and checkout URL; nothing was created.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CheckoutStart'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/SceneNotFound'
+        '409':
+          $ref: '#/components/responses/CheckoutConflict'
+        '422':
+          $ref: '#/components/responses/CheckoutUnprocessable'
+        '429':
+          $ref: '#/components/responses/SceneTooManyRequests'
+        '503':
+          $ref: '#/components/responses/CheckoutUnavailable'
   /api/public/v1/orders/{publicId}:
     parameters:
       - name: publicId
@@ -1154,6 +1245,39 @@ components:
       description: |
         The order cannot be read with this id and token. A missing, malformed or wrong token, another order's token,
         an unknown order and a malformed id all return this same body, so nothing is revealed about which applied.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    CheckoutConflict:
+      description: |
+        The `clientRequestId` was already used for a different request (different table or items), an item or option
+        is no longer available (refresh the menu), or the order is no longer waiting for payment (it is paid, failed or
+        already with the kitchen; read its status instead). Nothing was created or changed.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    CheckoutUnprocessable:
+      description: |
+        Payment cannot be started for this order: the restaurant has no usable PayMongo credentials, PayMongo refused the
+        request, the order has nothing to pay, or PayMongo's answer was unsafe. The text is fixed and safe; it never
+        carries anything from PayMongo. The order exists and stays payable, so a repeat of the request tries again after
+        the restaurant fixes its setup.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    CheckoutUnavailable:
+      description: |
+        PayMongo did not answer in time, is unavailable or busy, or another request is still creating this order's
+        checkout. Nothing is lost: repeat the same request (same `clientRequestId`) after `Retry-After` seconds.
+      headers:
+        Retry-After:
+          description: Seconds to wait before repeating the request.
+          schema:
+            type: integer
+            minimum: 1
       content:
         application/problem+json:
           schema:
@@ -1917,6 +2041,40 @@ components:
           items:
             type: string
             format: uuid
+    CheckoutStart:
+      type: object
+      description: |
+        Where to send the customer to pay, and the credential for reading the order afterwards. It is for the customer
+        BFF only: keep `orderAccessToken` in an `HttpOnly` cookie and send the browser only `orderPublicId` and
+        `checkoutUrl`. It carries no merchant credential, no internal id and nothing of PayMongo's response beyond the
+        checkout URL.
+      required: [orderPublicId, orderAccessToken, checkoutUrl, amountCentavos, currency]
+      properties:
+        orderPublicId:
+          type: string
+          format: uuid
+          description: The order's public id, as used in `GET /api/public/v1/orders/{publicId}`.
+        orderAccessToken:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{43}$'
+          description: |
+            The order's 256-bit access token (`X-Order-Token`). The same value on every repeat of the same checkout
+            request. Never log it, never put it in a URL or in browser JSON.
+        checkoutUrl:
+          type: string
+          format: uri
+          pattern: '^https://checkout\.paymongo\.com/'
+          description: |
+            PayMongo's hosted checkout page, always `https` on exactly `checkout.paymongo.com`. It may carry a fragment
+            that is a key to the page, so do not log it.
+        amountCentavos:
+          type: integer
+          format: int64
+          minimum: 1
+          description: What the customer will pay, in whole PHP centavos, as priced by the server.
+        currency:
+          type: string
+          const: PHP
     OrderCentavos:
       type: integer
       format: int64

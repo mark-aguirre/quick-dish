@@ -10,3 +10,6 @@ quickdish:
     secret-key: ${MINIO_ROOT_PASSWORD:quickdish_local_password}
   # The customer PWA dev server; override with CUSTOMER_BASE_URL.
   customer-base-url: ${CUSTOMER_BASE_URL:http://localhost:3000}
+  payment:
+    # Local development uses the restaurant's PayMongo test-mode keys; override with QUICKDISH_PAYMENT_ENVIRONMENT.
+    environment: ${QUICKDISH_PAYMENT_ENVIRONMENT:TEST}

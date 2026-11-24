@@ -60,7 +60,8 @@ public class ApiProblemHandler extends ResponseEntityExceptionHandler {
             Map.entry(409, "conflict"),
             Map.entry(415, "unsupported-media-type"),
             Map.entry(429, "too-many-requests"),
-            Map.entry(500, "internal-error"));
+            Map.entry(500, "internal-error"),
+            Map.entry(503, "service-unavailable"));
 
     /** Last-resort handler: anything not handled by a more specific rule becomes an opaque 500. */
     @ExceptionHandler(Exception.class)
@@ -75,6 +76,15 @@ public class ApiProblemHandler extends ResponseEntityExceptionHandler {
     ResponseEntity<Object> handleApiProblem(ApiProblemException exception, WebRequest request) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(exception.status(), exception.getMessage());
         return handleExceptionInternal(exception, problem, exception.responseHeaders(), exception.status(), request);
+    }
+
+    /** A temporary dependency failure the caller may retry: a client-visible detail and a Retry-After header. */
+    @ExceptionHandler(ServiceUnavailableException.class)
+    ResponseEntity<Object> handleServiceUnavailable(ServiceUnavailableException exception, WebRequest request) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE,
+                exception.getMessage());
+        return handleExceptionInternal(exception, problem, exception.responseHeaders(),
+                HttpStatus.SERVICE_UNAVAILABLE, request);
     }
 
     /**
@@ -136,7 +146,9 @@ public class ApiProblemHandler extends ResponseEntityExceptionHandler {
             // The reason is developer-written free text; keep it in the log, not the response.
             problem.setDetail(title(statusCode));
         }
-        if (statusCode.is5xxServerError()) {
+        if (exception instanceof ServiceUnavailableException) {
+            LOG.warn("Request temporarily unavailable requestId={} status={}", requestId, statusCode.value());
+        } else if (statusCode.is5xxServerError()) {
             problem.setDetail(GENERIC_SERVER_DETAIL);
             LOG.error("Request failed requestId={} status={}", requestId, statusCode.value(), exception);
         } else {

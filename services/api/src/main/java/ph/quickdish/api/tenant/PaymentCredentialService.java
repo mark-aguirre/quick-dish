@@ -2,6 +2,7 @@ package ph.quickdish.api.tenant;
 
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
@@ -82,6 +83,20 @@ public class PaymentCredentialService {
         } catch (DataIntegrityViolationException e) {
             throw new ProvisioningConflictException("The credentials were changed concurrently. Retry the request.");
         }
+    }
+
+    /**
+     * The decrypted credentials a payment gateway uses to act for one restaurant, or empty when the restaurant has
+     * none for the environment. The lookup is by restaurant and environment only, so one restaurant's key can never
+     * be returned for another. The transaction covers the read only; callers use the key after it ends.
+     */
+    @Transactional(readOnly = true)
+    public Optional<PaymentGatewayCredential> findForCheckout(UUID restaurantId, PaymentEnvironment environment) {
+        Objects.requireNonNull(restaurantId, "restaurantId");
+        Objects.requireNonNull(environment, "environment");
+        return credentials.findByRestaurantIdAndEnvironment(restaurantId, environment)
+                .map(credential -> new PaymentGatewayCredential(restaurantId, environment,
+                        credential.revealSecretKey(cipher), credential.getEnabledMethods()));
     }
 
     private static void requireSecretKey(String secretKey, PaymentEnvironment environment) {

@@ -1,0 +1,158 @@
+package ph.quickdish.api.payment;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+import jakarta.persistence.Version;
+import java.time.Instant;
+import java.util.UUID;
+import ph.quickdish.api.common.tenant.TenantId;
+import ph.quickdish.api.common.tenant.TenantScoped;
+import ph.quickdish.api.tenant.PaymentEnvironment;
+
+/**
+ * The payment of one order through a hosted checkout. It is inserted {@link PaymentStatus#CREATING} before the
+ * provider is called (see {@link PaymentStore}), and holds the provider's session once there is one. State changes go
+ * through the methods below, which the store calls while it holds the row's lock; there is no {@code toString}, so a
+ * log statement can never print the checkout URL.
+ */
+@Entity
+@Table(name = "payments")
+class Payment implements TenantScoped {
+
+    @Id
+    private UUID id;
+
+    @Column(name = "restaurant_id", nullable = false, updatable = false)
+    private UUID restaurantId;
+
+    @Column(name = "order_id", nullable = false, updatable = false)
+    private UUID orderId;
+
+    @Column(nullable = false)
+    private String provider;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 4)
+    private PaymentEnvironment environment;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false)
+    private PaymentStatus status;
+
+    @Column(name = "amount_centavos", nullable = false, updatable = false)
+    private long amountCentavos;
+
+    @Column(nullable = false, updatable = false)
+    private String currency;
+
+    @Column(name = "provider_session_id")
+    private String providerSessionId;
+
+    @Column(name = "checkout_url")
+    private String checkoutUrl;
+
+    @Column(name = "checkout_expires_at")
+    private Instant checkoutExpiresAt;
+
+    @Column(name = "attempt_count", nullable = false)
+    private int attemptCount;
+
+    @Column(name = "lease_expires_at")
+    private Instant leaseExpiresAt;
+
+    @Column(name = "last_failure_code")
+    private String lastFailureCode;
+
+    @Column(name = "last_failure_at")
+    private Instant lastFailureAt;
+
+    @Version
+    @Column(nullable = false)
+    private Long version;
+
+    @Column(name = "created_at", nullable = false, updatable = false)
+    private Instant createdAt;
+
+    @Column(name = "updated_at", nullable = false)
+    private Instant updatedAt;
+
+    protected Payment() {
+    }
+
+    /** True while another caller's reservation is still running at {@code now}. */
+    boolean isLeased(Instant now) {
+        return leaseExpiresAt != null && leaseExpiresAt.isAfter(now);
+    }
+
+    /** Reserves the payment for one provider call; the provider and environment are those of this attempt. */
+    void reserve(String provider, PaymentEnvironment environment, Instant now, Instant leaseUntil) {
+        requireStatus(PaymentStatus.CREATING);
+        this.provider = provider;
+        this.environment = environment;
+        this.attemptCount++;
+        this.leaseExpiresAt = leaseUntil;
+        this.updatedAt = now;
+    }
+
+    /** Records the provider's session: the payment now waits for the customer. */
+    void markPending(HostedCheckoutSession session, Instant now) {
+        requireStatus(PaymentStatus.CREATING);
+        this.providerSessionId = session.providerSessionId();
+        this.checkoutUrl = session.checkoutUrl();
+        this.checkoutExpiresAt = session.expiresAt();
+        this.status = PaymentStatus.PENDING;
+        this.leaseExpiresAt = null;
+        this.lastFailureCode = null;
+        this.lastFailureAt = null;
+        this.updatedAt = now;
+    }
+
+    /** Ends a failed attempt: the reservation is released at once so a retry need not wait for the lease. */
+    void releaseAfterFailure(String failureCode, Instant now) {
+        requireStatus(PaymentStatus.CREATING);
+        this.leaseExpiresAt = null;
+        this.lastFailureCode = failureCode;
+        this.lastFailureAt = now;
+        this.updatedAt = now;
+    }
+
+    /** The session this payment holds; only valid when it has one. */
+    HostedCheckoutSession session() {
+        return new HostedCheckoutSession(providerSessionId, checkoutUrl, checkoutExpiresAt);
+    }
+
+    private void requireStatus(PaymentStatus expected) {
+        if (status != expected) {
+            throw new IllegalStateException("Payment is %s, expected %s".formatted(status, expected));
+        }
+    }
+
+    @Override
+    public TenantId tenantId() {
+        return new TenantId(restaurantId);
+    }
+
+    UUID getId() {
+        return id;
+    }
+
+    UUID getOrderId() {
+        return orderId;
+    }
+
+    PaymentStatus getStatus() {
+        return status;
+    }
+
+    int getAttemptCount() {
+        return attemptCount;
+    }
+
+    String getProviderSessionId() {
+        return providerSessionId;
+    }
+}

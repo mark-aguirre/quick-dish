@@ -15,3 +15,6 @@ quickdish:
     secret-key: test-secret-key-0123456789
   # Test-only customer origin for table QR codes.
   customer-base-url: https://order.quickdish.test
+  # Test-only payment settings. Tests that call the (stubbed) PayMongo override the base URL.
+  payment:
+    environment: TEST

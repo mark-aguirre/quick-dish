@@ -4,6 +4,7 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.Locale;
 import java.util.Set;
+import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -27,6 +28,15 @@ public class CustomerLinks {
     /** The URL a QR code for this scene token encodes. It contains no restaurant or table identifier. */
     public String sceneUrl(String scene) {
         return baseUrl + "/t/" + scene;
+    }
+
+    /**
+     * Where the payment provider sends a customer after hosted checkout: the order's return page. It names the order by
+     * its public id only. It carries no order token (the customer's browser already holds that), and the {@code outcome}
+     * is a hint for the page's wording: it never proves a payment, only a verified webhook does.
+     */
+    public String orderReturnUrl(UUID orderPublicId, boolean cancelled) {
+        return baseUrl + "/order/" + orderPublicId + "/return?outcome=" + (cancelled ? "cancelled" : "success");
     }
 
     private static String validate(String configured) {

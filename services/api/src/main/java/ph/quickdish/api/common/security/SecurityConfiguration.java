@@ -70,6 +70,9 @@ class SecurityConfiguration {
                         // The customer's order status: exactly one path segment (the order's public id), GET only. It
                         // is still useless without the order's X-Order-Token, which the controller checks.
                         .requestMatchers(HttpMethod.GET, "/api/public/v1/orders/*").permitAll()
+                        // Starting a checkout at a table: exactly one path segment (the scene token) under /tables, POST only.
+                        // The controller resolves the scene (non-disclosing 404, rate limited) and the body can carry no price.
+                        .requestMatchers(HttpMethod.POST, "/api/public/v1/tables/*/checkout").permitAll()
                         // Table and QR management is for restaurant administrators; the controller and service repeat the check.
                         .requestMatchers("/api/staff/v1/tables/**").hasRole("ADMIN")
                         // Staff catalog management is for restaurant administrators; the controllers and services repeat the check.

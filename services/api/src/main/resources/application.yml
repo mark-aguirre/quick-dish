@@ -59,3 +59,9 @@ quickdish:
   # Customer PWA origin that table QR codes point to: <base>/t/<scene>. Required; startup fails when missing or unsafe.
   # It must be https (http only for localhost) and carry no credentials, query or fragment.
   customer-base-url: ${CUSTOMER_BASE_URL:}
+  # Payments. 'environment' picks which stored PayMongo credential set checkouts use (TEST or LIVE). Required, no default:
+  # startup fails when it is missing, so a deployment never runs in the wrong mode by omission.
+  payment:
+    environment: ${QUICKDISH_PAYMENT_ENVIRONMENT:}
+    # 'paymongo' (default). 'fake' exists only under the test and local-e2e profiles and cannot load in production.
+    gateway: ${QUICKDISH_PAYMENT_GATEWAY:paymongo}

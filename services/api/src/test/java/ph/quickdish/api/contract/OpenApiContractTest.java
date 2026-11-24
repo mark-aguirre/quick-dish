@@ -322,6 +322,50 @@ class OpenApiContractTest {
         assertThat(at(schemas, "CheckoutItemRequest", "additionalProperties")).isEqualTo(false);
     }
     @Test
+    void documentsTheTaskEightCheckoutAsAPublicPostWithTheWholeFailureContract() {
+        Object checkout = at(document, "paths", "/api/public/v1/tables/{scene}/checkout", "post");
+        assertThat(checkout).isNotNull();
+        assertThat(at(checkout, "operationId")).isEqualTo("startCheckout");
+        assertThat(at(checkout, "security")).isEqualTo(List.of());
+        assertThat(map(at(document, "paths", "/api/public/v1/tables/{scene}/checkout")).keySet())
+                .containsExactlyInAnyOrder("parameters", "post");
+        assertThat(at(checkout, "requestBody", "required")).isEqualTo(true);
+        assertThat(at(checkout, "requestBody", "content", "application/json", "schema", "$ref"))
+                .isEqualTo("#/components/schemas/CheckoutRequest");
+        assertThat(map(at(checkout, "responses")).keySet())
+                .containsExactlyInAnyOrder("200", "201", "400", "404", "409", "422", "429", "503");
+        for (String status : List.of("200", "201")) {
+            assertThat(at(checkout, "responses", status, "content", "application/json", "schema", "$ref"))
+                    .isEqualTo("#/components/schemas/CheckoutStart");
+            assertThat(at(checkout, "responses", status, "headers", "Cache-Control", "schema", "const"))
+                    .isEqualTo("no-store");
+        }
+        assertThat(at(document, "components", "responses", "CheckoutUnavailable", "headers", "Retry-After"))
+                .isNotNull();
+        assertThat(at(document, "components", "responses", "CheckoutUnprocessable", "description").toString())
+                .contains("never").contains("PayMongo");
+    }
+
+    @Test
+    void checkoutStartCarriesTheTokenAndUrlAndNoSecretOrProviderPayload() {
+        Map<String, Object> schemas = map(at(document, "components", "schemas"));
+        assertThat(at(schemas, "CheckoutStart", "required")).isEqualTo(
+                List.of("orderPublicId", "orderAccessToken", "checkoutUrl", "amountCentavos", "currency"));
+        assertThat(map(at(schemas, "CheckoutStart", "properties")).keySet()).containsExactly("orderPublicId",
+                "orderAccessToken", "checkoutUrl", "amountCentavos", "currency");
+        assertThat(at(schemas, "CheckoutStart", "properties", "currency", "const")).isEqualTo("PHP");
+        assertThat(at(schemas, "CheckoutStart", "properties", "amountCentavos", "type")).isEqualTo("integer");
+        String pattern = String.valueOf(at(schemas, "CheckoutStart", "properties", "checkoutUrl", "pattern"));
+        assertThat("https://checkout.paymongo.com/cs_AbCdEf1234567890#a2V5").matches(pattern + ".*");
+        assertThat(List.of("http://checkout.paymongo.com/x", "https://checkout.paymongo.com.evil.example/x",
+                "https://evil.example/checkout.paymongo.com/x")).noneMatch(url -> url.matches(pattern + ".*"));
+        assertThat(String.valueOf(at(schemas, "CheckoutStart", "properties", "orderAccessToken", "pattern")))
+                .isEqualTo("^[A-Za-z0-9_-]{43}$");
+        assertThat(map(at(schemas, "CheckoutStart", "properties")).keySet())
+                .noneMatch(property -> property.toLowerCase().matches(".*(secret|credential|webhook|session|provider).*"));
+    }
+
+    @Test
     void everyLocalReferenceResolves() throws IOException {
         List<String> unresolved = new ArrayList<>();
         for (String line : Files.readAllLines(CONTRACT)) {

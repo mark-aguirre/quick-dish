@@ -110,6 +110,13 @@
             <scope>test</scope>
         </dependency>
         <dependency>
+            <!-- Stubs the PayMongo API in gateway and checkout tests. The standalone jar shades its own Jetty and Jackson 2, so it cannot clash with Spring Boot's Jackson 3. -->
+            <groupId>org.wiremock</groupId>
+            <artifactId>wiremock-standalone</artifactId>
+            <version>3.13.2</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
             <groupId>com.tngtech.archunit</groupId>
             <artifactId>archunit-junit5</artifactId>
             <version>1.4.2</version>

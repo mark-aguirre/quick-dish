@@ -18,6 +18,17 @@ class CustomerLinksTest {
     }
 
     @Test
+    void buildsTheOrderReturnAddressFromThePublicIdOnlyWithAnOutcomeHint() {
+        java.util.UUID id = java.util.UUID.fromString("0b7e4a52-3c1d-4f6a-9d0e-5a8c2b1f7e90");
+        CustomerLinks links = new CustomerLinks("https://order.quickdish.ph/");
+
+        assertThat(links.orderReturnUrl(id, false))
+                .isEqualTo("https://order.quickdish.ph/order/0b7e4a52-3c1d-4f6a-9d0e-5a8c2b1f7e90/return?outcome=success");
+        assertThat(links.orderReturnUrl(id, true))
+                .isEqualTo("https://order.quickdish.ph/order/0b7e4a52-3c1d-4f6a-9d0e-5a8c2b1f7e90/return?outcome=cancelled");
+    }
+
+    @Test
     void ignoresTrailingSlashesAndKeepsAnOptionalPathPrefix() {
         assertThat(new CustomerLinks(" https://quickdish.ph/app// ").sceneUrl(SCENE))
                 .isEqualTo("https://quickdish.ph/app/t/" + SCENE);
