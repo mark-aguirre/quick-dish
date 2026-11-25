@@ -7,3 +7,4 @@ packages:
 peerDependencyRules:
   allowedVersions:
     "@typescript-eslint/typescript-estree>@typescript/native": "7.0.2"
+    "openapi-typescript>typescript": "6.0.2"

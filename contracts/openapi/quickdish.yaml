@@ -15,6 +15,7 @@ info:
     the staff access and refresh tokens, which the browser must never receive. Access tokens are 15-minute
     signed JWTs sent as `Authorization: Bearer`; refresh tokens last 30 days and are single use.
     All errors are RFC 9457 `application/problem+json` documents with a `requestId`.
+    Clients may send an optional `X-Request-ID` request header of 1-64 characters from `A-Z a-z 0-9 . _ -`. A missing or malformed value is replaced by a generated one. Error responses echo the effective id in the `X-Request-ID` response header and in the problem `requestId`.
     The **Catalog** operations are for staff with the `ADMIN` role. The restaurant is always taken from the access token.
     Money is integer PHP centavos. Every successful catalog change raises the restaurant's `menuVersion` by one.
     The **Tables** operations are for staff with the `ADMIN` role: tables, their opaque scene tokens and the QR codes.

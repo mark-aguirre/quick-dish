@@ -1,12 +1,18 @@
-{
+﻿{
   "name": "@quickdish/api-client",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "exports": "./src/index.ts",
   "scripts": {
+    "generate:api": "openapi-typescript ../../contracts/openapi/quickdish.yaml -o src/generated/schema.d.ts",
+    "check:api": "node scripts/check-generated.mjs",
     "lint": "eslint src",
     "typecheck": "node ../../node_modules/@typescript/native/bin/tsc --noEmit",
+    "test": "vitest run",
     "build": "node ../../node_modules/@typescript/native/bin/tsc --project tsconfig.build.json"
+  },
+  "devDependencies": {
+    "openapi-typescript": "7.13.0"
   }
 }

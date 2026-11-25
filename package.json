@@ -11,7 +11,9 @@
     "lint": "pnpm --recursive --if-present lint",
     "typecheck": "pnpm --recursive --if-present typecheck",
     "test": "pnpm --recursive --if-present test",
-    "build": "pnpm --recursive --if-present build"
+    "build": "pnpm --recursive --if-present build",
+    "generate:api": "pnpm --filter @quickdish/api-client generate:api",
+    "check:api": "pnpm --filter @quickdish/api-client check:api"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "4.3.5",

@@ -3,13 +3,24 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "exports": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./tokens.css": "./src/styles/tokens.css"
+  },
+  "sideEffects": [
+    "**/*.css"
+  ],
   "scripts": {
     "lint": "eslint src",
     "typecheck": "node ../../node_modules/@typescript/native/bin/tsc --noEmit",
+    "test": "vitest run",
     "build": "node ../../node_modules/@typescript/native/bin/tsc --project tsconfig.build.json"
   },
   "peerDependencies": {
     "react": "19.3.1"
+  },
+  "devDependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   }
 }
