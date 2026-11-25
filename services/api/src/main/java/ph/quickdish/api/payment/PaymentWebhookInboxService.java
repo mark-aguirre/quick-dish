@@ -31,7 +31,10 @@ import tools.jackson.databind.JsonNode;
  *   <li>Verify {@code Paymongo-Signature} over the exact raw bytes with that restaurant's secret for this
  *       endpoint's environment ({@link PayMongoSignatureVerifier}: test endpoint reads only {@code te}, live only
  *       {@code li}, timestamp within five minutes, constant-time compare).</li>
- *   <li>Only now read the event. A {@code livemode} flag that disagrees with the endpoint, or any type other than
+ *   <li>Only now act on the request. An endpoint whose environment is not the deployment's active payment
+ *       environment ({@link PaymentProperties#environment()}) is acknowledged as ignored and nothing is stored: a
+ *       test-mode event must never release an order in a live deployment, nor the other way round. Then read the
+ *       event. A {@code livemode} flag that disagrees with the endpoint, or any type other than
  *       {@code checkout_session.payment.paid}, is acknowledged and ignored. A paid event is stored (unique per
  *       restaurant and event id) and acknowledged.</li>
  * </ol>
@@ -68,14 +71,16 @@ class PaymentWebhookInboxService {
     private final PaymentCredentialService credentials;
     private final PayMongoSignatureVerifier verifier;
     private final WebhookInboxStore store;
+    private final PaymentProperties properties;
     private final Clock clock;
 
     PaymentWebhookInboxService(WebhookCandidateLocator locator, PaymentCredentialService credentials,
-            PayMongoSignatureVerifier verifier, WebhookInboxStore store, Clock clock) {
+            PayMongoSignatureVerifier verifier, WebhookInboxStore store, PaymentProperties properties, Clock clock) {
         this.locator = locator;
         this.credentials = credentials;
         this.verifier = verifier;
         this.store = store;
+        this.properties = properties;
         this.clock = clock;
     }
 
@@ -105,6 +110,13 @@ class PaymentWebhookInboxService {
             throw rejected(environment, verdict.failure().name());
         }
 
+        if (environment != properties.environment()) {
+            // Verified, but for the environment this deployment does not take payments in. Acknowledge so PayMongo
+            // stops retrying; store nothing. The answer and the log say nothing about the active environment or tenant.
+            LOG.warn("Webhook ignored: the endpoint environment is not accepted by this deployment environment={}",
+                    environment);
+            return Receipt.IGNORED;
+        }
         PayMongoEvent event = PayMongoEvent.from(root);
         if (event.livemode() == null || event.livemode() != (environment == PaymentEnvironment.LIVE)) {
             LOG.warn("Webhook ignored: its livemode flag does not match the endpoint environment={}", environment);

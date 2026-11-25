@@ -1130,8 +1130,9 @@ paths:
         Because the restaurant is found from the checkout session, subscribe the endpoint only to events that carry one.
         **After verification.** `checkout_session.payment.paid` is stored in the inbox, unique per restaurant and event id,
         and answered `accepted` (`duplicate` for an event already stored: a retry or a concurrent delivery). An event
-        whose `livemode` flag does not match the endpoint, and every other event type, is acknowledged as `ignored`
-        and does nothing, so PayMongo never retries it. The `200` is sent only after the inbox row is committed.
+        whose `livemode` flag does not match the endpoint, every other event type, and any event sent to the endpoint
+        of the environment this deployment does not take payments in, is acknowledged as `ignored` and does nothing
+        (nothing is stored), so PayMongo never retries it. The `200` is sent only after the inbox row is committed.
         **What a stored event does.** A worker settles it once: the amount, currency, checkout session and reference
         (the order number) must agree with the payment and the order, then the payment becomes `PAID` and the order
         `NEW` in one transaction and one domain event is raised. A repeat, a second event for the same session, or an
@@ -1246,7 +1247,7 @@ components:
       description: |
         The request was verified. `accepted`: a paid event was stored and will be settled by the worker. `duplicate`: that
         event was already stored. `ignored`: a verified event this service does not act on (another type, or a `livemode`
-        flag that does not match the endpoint). All three mean "do not retry". The body carries nothing from the payload.
+        flag that does not match the endpoint, or an endpoint the deployment does not accept payments on). All three mean "do not retry". The body carries nothing from the payload.
       headers:
         Cache-Control:
           schema:

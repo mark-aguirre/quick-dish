@@ -5,6 +5,7 @@ import org.springframework.stereotype.Component;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.ordering.OrderPaymentRelease;
 import ph.quickdish.api.payment.WebhookInboxStore.InboxEvent;
+import ph.quickdish.api.tenant.PaymentEnvironment;
 
 /**
  * Decides what a stored, verified paid event does, and does it. The caller ({@link PaymentWebhookWorker}) runs this in
@@ -12,8 +13,10 @@ import ph.quickdish.api.payment.WebhookInboxStore.InboxEvent;
  * timeline entry, the domain event and the inbox row's outcome commit together or not at all.
  *
  * <p>The payment is looked up by restaurant and id together and locked, so two events about one payment are settled
- * one after the other. Before anything changes the event is checked against the payment and the order: the session,
- * the environment, the amount and currency, and the order's number and total must all agree. Only a payment that is
+ * one after the other. First the payment and the event must both belong to the deployment's active payment environment
+ * ({@link PaymentProperties#environment()}), otherwise the event fails as {@code ENVIRONMENT_NOT_ACTIVE} (this protects
+ * rows stored before the deployment switched between TEST and LIVE). Before anything changes the event is checked
+ * against the payment and the order: the session, the environment, the amount and currency, and the order's number and total must all agree. Only a payment that is
  * still {@code PENDING} is released; an event about a payment that is already {@code PAID} is a harmless repeat. A
  * payment in any other state is never released: money was reported for a payment that was closed, which an operator has
  * to look at. No branch here returns {@code PAID} or {@code NEW} for a mismatch.
@@ -41,11 +44,14 @@ class PaymentSettlement {
 
     private final PaymentRepository payments;
     private final OrderPaymentRelease orders;
+    private final PaymentProperties properties;
     private final Clock clock;
 
-    PaymentSettlement(PaymentRepository payments, OrderPaymentRelease orders, Clock clock) {
+    PaymentSettlement(PaymentRepository payments, OrderPaymentRelease orders, PaymentProperties properties,
+            Clock clock) {
         this.payments = payments;
         this.orders = orders;
+        this.properties = properties;
         this.clock = clock;
     }
 
@@ -55,6 +61,11 @@ class PaymentSettlement {
         Payment payment = payments.lockByRestaurantIdAndId(event.restaurantId(), event.paymentId()).orElse(null);
         if (payment == null) {
             return Outcome.failed("PAYMENT_NOT_FOUND");
+        }
+        // A row stored before the deployment switched between TEST and LIVE must not release anything now.
+        PaymentEnvironment active = properties.environment();
+        if (payment.getEnvironment() != active || event.environment() != active) {
+            return Outcome.failed("ENVIRONMENT_NOT_ACTIVE");
         }
         if (!PROVIDER.equals(payment.getProvider()) || payment.getEnvironment() != event.environment()
                 || !event.sessionId().equals(payment.getProviderSessionId())) {

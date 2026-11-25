@@ -192,18 +192,7 @@ class PayMongoWebhookIT {
         assertThat(released.events.getFirst().orderNumber()).isEqualTo(order.orderNumber());
     }
 
-    @Test
-    void theLiveEndpointVerifiesWithTheLiveSecretAndReleasesALiveOrder() {
-        SeededOrder order = casaOrder(10_000, PaymentEnvironment.LIVE);
-
-        Response response = deliver(LIVE_PATH, paid("evt_Live00000000000000001", order, true), CASA_LIVE_SECRET,
-                PaymentEnvironment.LIVE);
-
-        assertThat(response.status()).isEqualTo(200);
-        worker.drain();
-        assertThat(orderStatus(order)).isEqualTo("NEW");
-        assertThat(paymentStatus(order)).isEqualTo(PAID);
-    }
+    // The LIVE endpoint releasing a LIVE order lives in ActiveEnvironmentWebhookIT, where LIVE is the active environment.
 
     @Test
     void theRawBytesAreVerifiedNotAReserialisedCopyAndAnyContentTypeWorks() {
