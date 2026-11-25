@@ -7,6 +7,9 @@ const uiBoundaryFixture = process.env.QD_UI_BOUNDARY_FIXTURE === "1";
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  // `forbidden()` answers a signed-in person who opens an area their role does not include with a real 403.
+  experimental: { authInterrupts: true },
+  poweredByHeader: false,
   transpilePackages: ["@quickdish/ui"],
   ...(uiBoundaryFixture
     ? {

@@ -1,0 +1,61 @@
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ACCESS_TOKEN, ADMIN_PROFILE, KITCHEN_PROFILE, REFRESH_TOKEN, sessionCookies, useStaffEnvironment } from "../../test/session-fixtures";
+import { RedirectSignal, setRequestCookies } from "../../test/next-mocks";
+import LoginPage from "./page";
+
+vi.mock("next/navigation", async () => (await import("../../test/next-mocks")).navigationModule());
+vi.mock("next/headers", async () => (await import("../../test/next-mocks")).headersModule());
+
+beforeEach(() => {
+  useStaffEnvironment();
+  setRequestCookies("");
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllEnvs();
+});
+
+const props = (search: Record<string, string> = {}) => ({ searchParams: Promise.resolve(search) });
+
+describe("Staff sign-in page", () => {
+  it("identifies QuickDish and asks for the restaurant code, email and password", async () => {
+    render(await LoginPage(props()));
+    expect(screen.getByRole("heading", { level: 1, name: "Sign in to QuickDish Staff" })).toBeInTheDocument();
+    expect(screen.getByLabelText(/Restaurant code/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/^Email/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/^Password/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeInTheDocument();
+    expect(screen.getAllByRole("main")).toHaveLength(1);
+  });
+
+  it("shows the ended-session notice only when asked", async () => {
+    const { unmount } = render(await LoginPage(props({ session: "ended" })));
+    expect(screen.getByRole("status")).toHaveTextContent("Your session ended");
+    unmount();
+    render(await LoginPage(props({ session: "something-else" })));
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("does not trust a stale or tampered cookie to skip the form", async () => {
+    setRequestCookies(sessionCookies(ADMIN_PROFILE, { session: "v1.AAAA.BBBB.CCCC" }));
+    render(await LoginPage(props({ session: "ended" })));
+    expect(screen.getByLabelText(/^Password/)).toBeInTheDocument();
+  });
+
+  it.each([
+    [ADMIN_PROFILE, "/menu"],
+    [KITCHEN_PROFILE, "/kitchen"],
+  ])("sends a visitor who is already signed in to their role's first route", async (profile, location) => {
+    setRequestCookies(sessionCookies(profile));
+    await expect(LoginPage(props())).rejects.toEqual(expect.objectContaining({ location }));
+    await expect(LoginPage(props())).rejects.toBeInstanceOf(RedirectSignal);
+  });
+
+  it("never renders credentials", async () => {
+    setRequestCookies(sessionCookies(ADMIN_PROFILE, { session: "v1.AAAA.BBBB.CCCC" }));
+    const { container } = render(await LoginPage(props()));
+    expect(container.innerHTML).not.toContain(ACCESS_TOKEN);
+    expect(container.innerHTML).not.toContain(REFRESH_TOKEN);
+  });
+});

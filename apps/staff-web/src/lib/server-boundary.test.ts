@@ -1,0 +1,56 @@
+// @vitest-environment node
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+
+const SRC = join(dirname(fileURLToPath(import.meta.url)), "..");
+const SERVER_ONLY = ["lib/backend-proxy", "lib/staff-session", "lib/staff-auth", "lib/staff-env", "lib/staff-guard", "lib/session-refresh", "lib/request-guards"];
+
+function sourceFiles(directory: string): string[] {
+  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) return sourceFiles(path);
+    return /\.(ts|tsx)$/.test(entry.name) && !/\.test\.(ts|tsx)$/.test(entry.name) ? [path] : [];
+  });
+}
+
+const files = sourceFiles(SRC).map((path) => ({ name: relative(SRC, path).replaceAll("\\", "/"), text: readFileSync(path, "utf8") }));
+const isClient = (text: string) => /^\s*(?:\/\*[\s\S]*?\*\/\s*|\/\/.*\n\s*)*["']use client["']/.test(text);
+
+describe("server-only code stays out of the browser bundle", () => {
+  it("finds the client components this check protects", () => {
+    expect(files.filter((file) => isClient(file.text)).map((file) => file.name)).toEqual(expect.arrayContaining(["components/LoginForm.tsx", "components/UserMenu.tsx", "components/PrimaryNav.tsx"]));
+  });
+
+  it("keeps client components from importing session, proxy, auth, environment or generated API client code", () => {
+    for (const file of files.filter((candidate) => isClient(candidate.text))) {
+      const imports = [...file.text.matchAll(/from\s+["']([^"']+)["']/g)].map((match) => match[1]);
+      for (const specifier of imports) {
+        expect(SERVER_ONLY.some((name) => specifier.includes(name)), `${file.name} imports ${specifier}`).toBe(false);
+        expect(specifier.startsWith("@quickdish/api-client"), `${file.name} imports ${specifier}`).toBe(false);
+        expect(specifier, `${file.name} imports ${specifier}`).not.toBe("next/headers");
+        expect(specifier, `${file.name} imports ${specifier}`).not.toMatch(/^node:/);
+      }
+    }
+  });
+
+  it("imports the generated API client only from server modules", () => {
+    const importers = files.filter((file) => /from\s+["']@quickdish\/api-client/.test(file.text)).map((file) => file.name);
+    expect(importers.sort()).toEqual(["lib/backend-proxy.ts", "lib/staff-auth.ts"]);
+  });
+
+  it("exposes no secret through NEXT_PUBLIC_ variables", () => {
+    for (const file of files) expect(file.text, file.name).not.toMatch(/NEXT_PUBLIC_/);
+  });
+
+  it("decodes no JWT in application code", () => {
+    for (const file of files) {
+      expect(file.text, file.name).not.toMatch(/atob\(|jwt-decode|jose|split\(["']\.["']\)\[1\]/);
+    }
+  });
+
+  it("never persists anything in browser storage", () => {
+    for (const file of files) expect(file.text, file.name).not.toMatch(/localStorage|sessionStorage|document\.cookie/);
+  });
+});

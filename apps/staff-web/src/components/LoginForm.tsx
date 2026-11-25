@@ -1,0 +1,147 @@
+"use client";
+
+import { Button, Field } from "@quickdish/ui";
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
+import type { FormEvent } from "react";
+
+type FieldName = "restaurantSlug" | "email" | "password";
+
+const REQUIRED_MESSAGES: Record<FieldName, string> = {
+  restaurantSlug: "Enter your restaurant code.",
+  email: "Enter your email address.",
+  password: "Enter your password.",
+};
+
+const SIGN_IN_FAILED = "We couldn't sign you in. Check the restaurant code, email and password, then try again.";
+const UNAVAILABLE = "Sign-in is unavailable right now. Try again in a moment.";
+
+function messageFor(status: number): string {
+  switch (status) {
+    case 400:
+    case 401:
+      return SIGN_IN_FAILED;
+    case 403:
+      return "Sign-in couldn't be completed from this page. Reload it and try again.";
+    case 429:
+      return "Too many sign-in attempts. Wait a few minutes, then try again.";
+    default:
+      return UNAVAILABLE;
+  }
+}
+
+/**
+ * The staff sign-in form. It posts the credentials to this origin's `/api/auth/login` only; the answer is an
+ * empty `204` whose cookies the browser keeps out of reach of scripts. Nothing is stored in the page.
+ */
+export function LoginForm({ sessionEnded = false }: Readonly<{ sessionEnded?: boolean }>) {
+  const router = useRouter();
+  const [values, setValues] = useState<Record<FieldName, string>>({ restaurantSlug: "", email: "", password: "" });
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<FieldName, string>>>({});
+  const [failure, setFailure] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const inputs = useRef<Partial<Record<FieldName, HTMLInputElement | null>>>({});
+  const alert = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (failure) alert.current?.focus();
+  }, [failure]);
+
+  function update(name: FieldName, value: string) {
+    setValues((current) => ({ ...current, [name]: value }));
+    setFieldErrors((current) => (current[name] ? { ...current, [name]: undefined } : current));
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (submitting) return;
+    const missing = (Object.keys(REQUIRED_MESSAGES) as FieldName[]).filter((name) => values[name].trim() === "");
+    if (missing.length > 0) {
+      setFieldErrors(Object.fromEntries(missing.map((name) => [name, REQUIRED_MESSAGES[name]])));
+      inputs.current[missing[0]]?.focus();
+      return;
+    }
+    setFailure(null);
+    setSubmitting(true);
+    try {
+      const response = await fetch("/api/auth/login", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(values),
+      });
+      if (!response.ok) {
+        setFailure(messageFor(response.status));
+        setSubmitting(false);
+        return;
+      }
+      router.replace("/");
+      router.refresh();
+    } catch {
+      setFailure(UNAVAILABLE);
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <form className="qs-form" method="post" noValidate onSubmit={submit}>
+      {sessionEnded ? (
+        <p className="qs-notice" role="status">
+          Your session ended. Sign in again to continue.
+        </p>
+      ) : null}
+      {failure ? (
+        <div className="qs-alert" role="alert" tabIndex={-1} ref={alert}>
+          {failure}
+        </div>
+      ) : null}
+      <Field
+        ref={(node) => {
+          inputs.current.restaurantSlug = node;
+        }}
+        label="Restaurant code"
+        name="restaurantSlug"
+        hint="The short code your restaurant uses, such as casa-verde."
+        autoComplete="off"
+        autoCapitalize="none"
+        autoCorrect="off"
+        spellCheck={false}
+        required
+        value={values.restaurantSlug}
+        error={fieldErrors.restaurantSlug}
+        onChange={(event) => update("restaurantSlug", event.target.value)}
+      />
+      <Field
+        ref={(node) => {
+          inputs.current.email = node;
+        }}
+        label="Email"
+        name="email"
+        type="email"
+        autoComplete="username"
+        autoCapitalize="none"
+        spellCheck={false}
+        required
+        value={values.email}
+        error={fieldErrors.email}
+        onChange={(event) => update("email", event.target.value)}
+      />
+      <Field
+        ref={(node) => {
+          inputs.current.password = node;
+        }}
+        label="Password"
+        name="password"
+        type="password"
+        autoComplete="current-password"
+        required
+        value={values.password}
+        error={fieldErrors.password}
+        onChange={(event) => update("password", event.target.value)}
+      />
+      <Button type="submit" loading={submitting}>
+        {submitting ? "Signing in" : "Sign in"}
+      </Button>
+    </form>
+  );
+}

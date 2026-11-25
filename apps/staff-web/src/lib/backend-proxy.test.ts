@@ -1,0 +1,430 @@
+// @vitest-environment node
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  ACCESS_TOKEN,
+  ADMIN_PROFILE,
+  KITCHEN_PROFILE,
+  NEW_ACCESS_TOKEN,
+  NEW_REFRESH_TOKEN,
+  REFRESH_TOKEN,
+  STAFF_ORIGIN,
+  TEST_API_BASE,
+  backendProblem,
+  backendSession,
+  jsonResponse,
+  sameOriginInit,
+  sessionCookies,
+  setCookies,
+  useStaffEnvironment,
+} from "../test/session-fixtures";
+
+type ProxyModule = typeof import("./backend-proxy");
+let proxyModule: ProxyModule;
+const fetchMock = vi.fn<typeof fetch>();
+
+interface UpstreamCall {
+  url: URL;
+  method: string;
+  headers: Headers;
+  body: string | FormData | undefined;
+}
+
+function upstreamCalls(): UpstreamCall[] {
+  return fetchMock.mock.calls.map(([input, init]) => ({
+    url: new URL(String(input)),
+    method: String(init?.method),
+    headers: new Headers(init?.headers),
+    body: init?.body as string | FormData | undefined,
+  }));
+}
+
+beforeEach(async () => {
+  vi.resetModules();
+  fetchMock.mockReset();
+  vi.stubGlobal("fetch", fetchMock);
+  useStaffEnvironment();
+  proxyModule = await import("./backend-proxy");
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  vi.useRealTimers();
+});
+
+const categoriesUrl = `${STAFF_ORIGIN}/api/catalog/categories`;
+
+function get(cookie: string = sessionCookies(), extra: Record<string, string> = {}, url = categoriesUrl) {
+  return new Request(url, sameOriginInit("GET", cookie, extra));
+}
+
+function post(body: unknown, cookie: string = sessionCookies(), extra: Record<string, string> = {}, url = categoriesUrl) {
+  return new Request(url, { ...sameOriginInit("POST", cookie, { "content-type": "application/json", ...extra }), body: typeof body === "string" ? body : JSON.stringify(body) });
+}
+
+describe("operation table", () => {
+  it("reaches the backend only through staff paths of the generated contract", async () => {
+    const entries = Object.entries(proxyModule.STAFF_OPERATIONS);
+    expect(entries).toHaveLength(23);
+    for (const [name, operation] of entries) {
+      fetchMock.mockReset();
+      fetchMock.mockResolvedValue(jsonResponse({}));
+      const pathParams = Object.fromEntries([...operation.path.matchAll(/\{(\w+)\}/g)].map((match) => [match[1], "id-1"]));
+      const url = `${STAFF_ORIGIN}/api/anything`;
+      const init = sameOriginInit(operation.method.toUpperCase(), sessionCookies(), { "content-type": "application/json" });
+      let request: Request;
+      if (operation.body === "multipart") {
+        const form = new FormData();
+        form.set("file", new Blob(["x"], { type: "image/png" }), "x.png");
+        request = new Request(url, { ...sameOriginInit(operation.method.toUpperCase(), sessionCookies()), body: form });
+      } else if (operation.body === "json") {
+        request = new Request(url, { ...init, body: "{}" });
+      } else {
+        request = new Request(url, init);
+      }
+      const response = await proxyModule.backendProxy(request, name as keyof typeof proxyModule.STAFF_OPERATIONS, { pathParams });
+      expect(response.status, name).toBe(200);
+      const [call] = upstreamCalls();
+      expect(call.method, name).toBe(operation.method.toUpperCase());
+      expect(call.url.pathname, name).toBe(operation.path.replace(/\{(\w+)\}/g, "id-1"));
+      expect(call.url.pathname, name).toMatch(/^\/api\/staff\/v1\/(?!auth\/)/);
+    }
+  });
+  it("limits catalogue, table, order and payment operations to administrators and the kitchen to both roles", () => {
+    const { STAFF_OPERATIONS: operations } = proxyModule;
+    expect(operations.listCategories.roles).toEqual(["ADMIN"]);
+    expect(operations.createTable.roles).toEqual(["ADMIN"]);
+    expect(operations.listStaffOrders.roles).toEqual(["ADMIN"]);
+    expect(operations.listStaffPayments.roles).toEqual(["ADMIN"]);
+    expect(operations.listKitchenOrders.roles).toEqual(["ADMIN", "KITCHEN"]);
+    expect(operations.streamKitchenEvents.roles).toEqual(["ADMIN", "KITCHEN"]);
+  });
+
+  it("throws for an operation that is not in the table", async () => {
+    await expect(proxyModule.backendProxy(get(), "dropEverything" as never)).rejects.toThrow(/not an allowed staff operation/i);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("forwarding", () => {
+  it("calls the fixed backend path with the bearer token from the cookie and relays the JSON answer", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ items: [{ id: "c1" }] }, 200, { "X-Request-ID": "backend-req-9" }));
+
+    const response = await proxyModule.backendProxy(get(sessionCookies(), { "x-request-id": "req-from-browser" }), "listCategories");
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ items: [{ id: "c1" }] });
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(response.headers.get("X-Request-ID")).toBe("backend-req-9");
+    const [call] = upstreamCalls();
+    expect(call.url.toString()).toBe(`${TEST_API_BASE}/api/staff/v1/categories`);
+    expect(call.method).toBe("GET");
+    expect(call.headers.get("Authorization")).toBe(`Bearer ${ACCESS_TOKEN}`);
+    expect(call.headers.get("X-Request-ID")).toBe("req-from-browser");
+    expect(response.headers.getSetCookie()).toEqual([]);
+  });
+
+  it("replaces an unsafe request id", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({}));
+    await proxyModule.backendProxy(get(sessionCookies(), { "x-request-id": "bad id\twith spaces" }), "listCategories");
+    expect(upstreamCalls()[0].headers.get("X-Request-ID")).toMatch(/^[A-Za-z0-9._-]{1,64}$/);
+  });
+
+  it("sends no browser header to the backend except the token and request id", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({}));
+    await proxyModule.backendProxy(
+      get(sessionCookies(), {
+        authorization: "Bearer attacker-token",
+        "proxy-authorization": "Basic abc",
+        "x-forwarded-for": "6.6.6.6",
+        "x-forwarded-host": "evil.test",
+        "x-restaurant-id": "someone-else",
+        referer: "https://evil.test/",
+      }),
+      "listCategories",
+    );
+    const { headers } = upstreamCalls()[0];
+    expect(headers.get("Authorization")).toBe(`Bearer ${ACCESS_TOKEN}`);
+    expect([...headers.keys()].sort()).toEqual(["accept", "authorization", "x-request-id"]);
+  });
+
+  it("never forwards cookies and never relays backend CORS or cookie headers", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({}, 200, { "Access-Control-Allow-Origin": "*", "Set-Cookie": "backend=1", "Access-Control-Allow-Credentials": "true" }));
+    const response = await proxyModule.backendProxy(get(), "listCategories");
+    expect(upstreamCalls()[0].headers.has("cookie")).toBe(false);
+    expect([...response.headers.keys()].filter((name) => name.startsWith("access-control"))).toEqual([]);
+    expect(response.headers.getSetCookie()).toEqual([]);
+  });
+
+  it("forwards query parameters and expands path parameters safely", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({}));
+    await proxyModule.backendProxy(get(sessionCookies(), {}, `${categoriesUrl}?page=2&pageSize=20`), "listCategories");
+    expect(upstreamCalls()[0].url.search).toBe("?page=2&pageSize=20");
+
+    fetchMock.mockResolvedValueOnce(jsonResponse({}));
+    const id = "7a1d8f8e-3c1b-4d1a-9a52-0e6f3b6d3a10";
+    await proxyModule.backendProxy(get(), "getCategory", { pathParams: { categoryId: id } });
+    expect(upstreamCalls()[1].url.pathname).toBe(`/api/staff/v1/categories/${id}`);
+  });
+
+  it.each(["..", ".", "x\ny", ""])("answers 400 for the path parameter %j without calling the backend", async (value) => {
+    const response = await proxyModule.backendProxy(get(), "getCategory", { pathParams: { categoryId: value } });
+    expect(response.status).toBe(400);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps a path parameter containing slashes inside one segment of the fixed path", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({}));
+    await proxyModule.backendProxy(get(), "getCategory", { pathParams: { categoryId: "a/../../auth/login" } });
+    expect(upstreamCalls()[0].url.pathname).toBe("/api/staff/v1/categories/a%2F..%2F..%2Fauth%2Flogin");
+  });
+  it("forwards a JSON body unchanged and rejects malformed JSON", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ id: "c2" }, 201));
+    const response = await proxyModule.backendProxy(post({ name: "Mains", position: 1, available: true }), "createCategory");
+    expect(response.status).toBe(201);
+    expect(upstreamCalls()[0].body).toBe(JSON.stringify({ name: "Mains", position: 1, available: true }));
+
+    const bad = await proxyModule.backendProxy(post("{not json"), "createCategory");
+    expect(bad.status).toBe(400);
+    expect(upstreamCalls()).toHaveLength(1);
+  });
+
+  it("forwards a multipart upload", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ imageId: "i1" }, 201));
+    const form = new FormData();
+    form.set("file", new Blob(["png-bytes"], { type: "image/png" }), "dish.png");
+    const request = new Request(`${STAFF_ORIGIN}/api/catalog/product-images`, { ...sameOriginInit("POST", sessionCookies()), body: form });
+    const response = await proxyModule.backendProxy(request, "uploadProductImage");
+    expect(response.status).toBe(201);
+    const sent = upstreamCalls()[0].body;
+    expect(sent).toBeInstanceOf(FormData);
+    expect((sent as FormData).get("file")).toBeInstanceOf(Blob);
+  });
+
+  it("streams a binary answer with only a safe content type", async () => {
+    fetchMock.mockResolvedValueOnce(new Response("<svg/>", { status: 200, headers: { "Content-Type": "image/svg+xml; charset=utf-8", "Content-Disposition": "attachment" } }));
+    const response = await proxyModule.backendProxy(get(), "downloadTableQr", { pathParams: { tableId: "7a1d8f8e-3c1b-4d1a-9a52-0e6f3b6d3a10" } });
+    expect(response.headers.get("Content-Type")).toBe("image/svg+xml");
+    expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
+    expect(response.headers.get("Content-Security-Policy")).toContain("sandbox");
+    expect(await response.text()).toBe("<svg/>");
+  });
+
+  it("relays a backend problem without its detail and reduces server failures to a fixed problem", async () => {
+    fetchMock.mockResolvedValueOnce(backendProblem(400, "Validation failed", { errors: [{ field: "name", message: "must not be blank" }] }));
+    const invalid = await proxyModule.backendProxy(post({ name: "" }), "createCategory");
+    expect(invalid.status).toBe(400);
+    const body = await invalid.json();
+    expect(body).toMatchObject({ title: "Validation failed", status: 400, errors: [{ field: "name", message: "must not be blank" }] });
+    expect(JSON.stringify(body)).not.toContain("stack trace");
+
+    fetchMock.mockResolvedValueOnce(backendProblem(500, "database password is hunter2"));
+    const failed = await proxyModule.backendProxy(get(), "listCategories");
+    expect(failed.status).toBe(502);
+    expect(JSON.stringify(await failed.json())).not.toContain("hunter2");
+  });
+
+  it("answers 502 when the backend cannot be reached", async () => {
+    fetchMock.mockRejectedValueOnce(new TypeError("connect ECONNREFUSED 10.0.0.5:8080"));
+    const response = await proxyModule.backendProxy(get(), "listCategories");
+    expect(response.status).toBe(502);
+    expect(JSON.stringify(await response.json())).not.toContain("10.0.0.5");
+  });
+
+  it("answers 503 when the runtime configuration is invalid", async () => {
+    vi.stubEnv("QUICKDISH_API_BASE_URL", "");
+    vi.stubEnv("NODE_ENV", "production");
+    const response = await proxyModule.backendProxy(get(), "listCategories");
+    expect(response.status).toBe(503);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("same-origin checks", () => {
+  it.each([
+    ["a foreign Origin", { origin: "https://evil.test" }],
+    ["a null Origin", { origin: "null" }],
+    ["an Origin on another port", { origin: "https://staff.quickdish.test:8443" }],
+    ["a cross-site fetch", { "sec-fetch-site": "cross-site" }],
+    ["a same-site fetch", { "sec-fetch-site": "same-site" }],
+  ])("refuses a mutation with %s", async (_name, headers) => {
+    const response = await proxyModule.backendProxy(post({ name: "x" }, sessionCookies(), headers), "createCategory");
+    expect(response.status).toBe(403);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses a mutation without an Origin header", async () => {
+    const request = new Request(categoriesUrl, {
+      method: "POST",
+      headers: { host: "staff.quickdish.test", cookie: sessionCookies(), "content-type": "application/json" },
+      body: "{}",
+    });
+    expect((await proxyModule.backendProxy(request, "createCategory")).status).toBe(403);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("accepts a same-origin mutation, with or without Sec-Fetch-Site", async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ id: "c" }, 201));
+    const withHeader = await proxyModule.backendProxy(post({ name: "x" }), "createCategory");
+    const request = new Request(categoriesUrl, {
+      method: "POST",
+      headers: { host: "staff.quickdish.test", origin: STAFF_ORIGIN, cookie: sessionCookies(), "content-type": "application/json" },
+      body: "{}",
+    });
+    const withoutHeader = await proxyModule.backendProxy(request, "createCategory");
+    expect([withHeader.status, withoutHeader.status]).toEqual([201, 201]);
+  });
+
+  it("treats GET as safe without an Origin header", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({}));
+    const request = new Request(categoriesUrl, { method: "GET", headers: { host: "staff.quickdish.test", cookie: sessionCookies() } });
+    expect((await proxyModule.backendProxy(request, "listCategories")).status).toBe(200);
+  });
+});
+
+describe("session and role enforcement", () => {
+  it.each([
+    ["no cookies", () => ""],
+    ["no profile cookie", () => sessionCookies(ADMIN_PROFILE, { session: null })],
+    ["no refresh cookie", () => sessionCookies(ADMIN_PROFILE, { refresh: null })],
+    ["a tampered profile cookie", () => sessionCookies(ADMIN_PROFILE, { session: "v1.AAAA.BBBB.CCCC" })],
+  ])("answers 401 and clears the cookies with %s", async (_name, cookie) => {
+    const response = await proxyModule.backendProxy(get(cookie()), "listCategories");
+    expect(response.status).toBe(401);
+    expect(Object.keys(setCookies(response)).sort()).toEqual(["qd_staff_access", "qd_staff_refresh", "qd_staff_session"]);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("answers 403 to kitchen staff for an administrator operation without calling the backend", async () => {
+    const response = await proxyModule.backendProxy(get(sessionCookies(KITCHEN_PROFILE)), "listCategories");
+    expect(response.status).toBe(403);
+    expect(response.headers.getSetCookie()).toEqual([]);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("lets kitchen staff use the kitchen operations", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ orders: [] }));
+    const response = await proxyModule.backendProxy(get(sessionCookies(KITCHEN_PROFILE)), "listKitchenOrders");
+    expect(response.status).toBe(200);
+  });
+});
+
+describe("refresh and retry", () => {
+  function backend(options: { refresh?: () => Promise<Response> | Response; accepted?: string } = {}) {
+    const accepted = options.accepted ?? NEW_ACCESS_TOKEN;
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/api/staff/v1/auth/refresh") return (await options.refresh?.()) ?? jsonResponse(backendSession());
+      const authorization = new Headers(init?.headers).get("Authorization");
+      if (authorization === `Bearer ${accepted}`) return jsonResponse({ ok: true });
+      return backendProblem(401, "Unauthorized");
+    });
+  }
+
+  it("refreshes once on a 401, updates the cookies and retries the original request once", async () => {
+    backend();
+    const response = await proxyModule.backendProxy(post({ name: "Mains" }), "createCategory");
+
+    expect(response.status).toBe(200);
+    const calls = upstreamCalls();
+    expect(calls.map((call) => `${call.method} ${call.url.pathname}`)).toEqual([
+      "POST /api/staff/v1/categories",
+      "POST /api/staff/v1/auth/refresh",
+      "POST /api/staff/v1/categories",
+    ]);
+    expect(JSON.parse(String(calls[1].body))).toEqual({ restaurantSlug: "casa-verde", refreshToken: REFRESH_TOKEN });
+    expect(calls[1].headers.has("Authorization")).toBe(false);
+    expect(calls[2].headers.get("Authorization")).toBe(`Bearer ${NEW_ACCESS_TOKEN}`);
+    expect(calls[2].body).toBe(calls[0].body);
+    const set = setCookies(response);
+    expect(set.qd_staff_access).toContain(NEW_ACCESS_TOKEN);
+    expect(set.qd_staff_refresh).toContain(NEW_REFRESH_TOKEN);
+    expect(set.qd_staff_session).toBeDefined();
+    for (const header of Object.values(set)) expect(header).toMatch(/HttpOnly.*Secure|Secure.*HttpOnly/i);
+    expect(JSON.stringify(await response.json())).not.toContain(NEW_REFRESH_TOKEN);
+  });
+
+  it("gives up after one retry: a second 401 ends the session without another refresh", async () => {
+    backend({ accepted: "token-nobody-has" });
+    const response = await proxyModule.backendProxy(get(), "listCategories");
+
+    expect(response.status).toBe(401);
+    expect(upstreamCalls()).toHaveLength(3);
+    expect(Object.keys(setCookies(response)).sort()).toEqual(["qd_staff_access", "qd_staff_refresh", "qd_staff_session"]);
+    expect(setCookies(response).qd_staff_access).toMatch(/Max-Age=0|Expires=Thu, 01 Jan 1970/i);
+  });
+
+  it("ends the session without retrying when the refresh is rejected", async () => {
+    backend({ refresh: () => backendProblem(401, "Invalid refresh token") });
+    const response = await proxyModule.backendProxy(get(), "listCategories");
+    expect(response.status).toBe(401);
+    expect(upstreamCalls()).toHaveLength(2);
+    expect(setCookies(response).qd_staff_refresh).toMatch(/Max-Age=0|Expires=Thu, 01 Jan 1970/i);
+  });
+
+  it("keeps the cookies and answers 502 when the refresh cannot reach the backend", async () => {
+    backend({ refresh: () => backendProblem(503, "Unavailable") });
+    const response = await proxyModule.backendProxy(get(), "listCategories");
+    expect(response.status).toBe(502);
+    expect(response.headers.getSetCookie()).toEqual([]);
+    expect(upstreamCalls()).toHaveLength(2);
+  });
+
+  it("refreshes first, and calls the backend once, when the access cookie has expired", async () => {
+    backend();
+    const response = await proxyModule.backendProxy(get(sessionCookies(ADMIN_PROFILE, { access: null })), "listCategories");
+    expect(response.status).toBe(200);
+    expect(upstreamCalls().map((call) => call.url.pathname)).toEqual(["/api/staff/v1/auth/refresh", "/api/staff/v1/categories"]);
+  });
+
+  it("serializes parallel requests of one session into a single refresh", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    backend({
+      refresh: async () => {
+        await gate;
+        return jsonResponse(backendSession());
+      },
+    });
+
+    const pending = [1, 2, 3].map(() => proxyModule.backendProxy(get(), "listCategories"));
+    await vi.waitFor(() => expect(upstreamCalls().filter((call) => call.url.pathname.endsWith("/auth/refresh"))).toHaveLength(1));
+    release();
+    const responses = await Promise.all(pending);
+
+    expect(responses.map((response) => response.status)).toEqual([200, 200, 200]);
+    expect(upstreamCalls().filter((call) => call.url.pathname.endsWith("/auth/refresh"))).toHaveLength(1);
+    for (const response of responses) expect(setCookies(response).qd_staff_refresh).toContain(NEW_REFRESH_TOKEN);
+  });
+
+  it("reuses a just-finished refresh for a request that still carries the old refresh token, then forgets it", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    backend();
+    await proxyModule.backendProxy(get(), "listCategories");
+    const refreshCount = () => upstreamCalls().filter((call) => call.url.pathname.endsWith("/auth/refresh")).length;
+    expect(refreshCount()).toBe(1);
+
+    const late = await proxyModule.backendProxy(get(), "listCategories");
+    expect(late.status).toBe(200);
+    expect(refreshCount()).toBe(1);
+
+    const { REFRESH_REUSE_WINDOW_MS } = await import("./session-refresh");
+    vi.setSystemTime(Date.now() + REFRESH_REUSE_WINDOW_MS + 1);
+    await proxyModule.backendProxy(get(), "listCategories");
+    expect(refreshCount()).toBe(2);
+  });
+
+  it("keeps refreshes of different sessions apart", async () => {
+    backend();
+    const other = sessionCookies(ADMIN_PROFILE, { refresh: "another_users_refresh_token_0123456789_ABCDEFGHIJ" });
+    await Promise.all([proxyModule.backendProxy(get(), "listCategories"), proxyModule.backendProxy(get(other), "listCategories")]);
+    expect(upstreamCalls().filter((call) => call.url.pathname.endsWith("/auth/refresh"))).toHaveLength(2);
+  });
+
+  it("refreshes with the roles the backend returns, so a demoted user loses access on the next request", async () => {
+    backend({ refresh: () => jsonResponse(backendSession({ profile: KITCHEN_PROFILE })) });
+    const first = await proxyModule.backendProxy(get(), "listCategories");
+    const cookie = Object.values(setCookies(first)).map((header) => header.split(";")[0]).join("; ");
+    const second = await proxyModule.backendProxy(get(cookie), "listCategories");
+    expect(second.status).toBe(403);
+  });
+});

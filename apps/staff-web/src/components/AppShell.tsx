@@ -1,0 +1,35 @@
+import type { ReactNode } from "react";
+import { routesFor } from "../lib/staff-access";
+import type { StaffProfile } from "../lib/staff-access";
+import { PrimaryNav } from "./PrimaryNav";
+import { UserMenu } from "./UserMenu";
+
+/**
+ * The signed-in console frame: skip link, brand, role-filtered navigation, account menu and the page.
+ * It receives the profile from the verified session cookie and passes the client components only the
+ * non-secret text they show.
+ */
+export function AppShell({ profile, restaurantSlug, children }: Readonly<{ profile: StaffProfile; restaurantSlug: string; children: ReactNode }>) {
+  const items = routesFor(profile.roles).map(({ id, href, label }) => ({ id, href, label }));
+  return (
+    <div className="qs-shell">
+      <a className="qs-skip qd-focusable" href="#main">
+        Skip to content
+      </a>
+      <header className="qs-chrome">
+        <p className="qs-brand">
+          <span className="qs-brand__mark" aria-hidden="true">
+            Q
+          </span>
+          <span className="qs-brand__name">QuickDish</span>
+          <span className="qs-brand__product">Staff</span>
+        </p>
+        <PrimaryNav items={items} />
+        <UserMenu displayName={profile.displayName} email={profile.email} roles={profile.roles} restaurantSlug={restaurantSlug} />
+      </header>
+      <main id="main" className="qs-main" tabIndex={-1}>
+        {children}
+      </main>
+    </div>
+  );
+}

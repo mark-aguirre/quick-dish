@@ -1,0 +1,445 @@
+/*
+ * Staff console shell and sign-in ("qs-" classes). Colours, radii, the 44px target and the focus ring
+ * come from the @quickdish/ui tokens. Below 960px the console is a green top bar over a scrolling
+ * navigation strip; from 960px the same markup becomes a fixed green sidebar.
+ * Type scale (rem, 1.2 ratio): 0.875, 1, 1.2, 1.44, 1.75.
+ */
+:root {
+  --qs-sidebar: 248px;
+  --qs-gutter: 16px;
+  --qs-content-max: 1200px;
+}
+
+@media (min-width: 640px) {
+  :root {
+    --qs-gutter: 24px;
+  }
+}
+
+@media (min-width: 960px) {
+  :root {
+    --qs-gutter: 40px;
+  }
+}
+
+.qs-skip {
+  position: absolute;
+  top: -120px;
+  left: var(--qd-space-2);
+  z-index: 30;
+  padding: var(--qd-space-3) var(--qd-space-4);
+  border-radius: var(--qd-radius-control);
+  background: var(--qd-mango);
+  color: var(--qd-ink);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.qs-skip:focus {
+  top: var(--qd-space-2);
+}
+
+/* Shell */
+.qs-shell {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+.qs-chrome {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "brand user"
+    "nav nav";
+  align-items: center;
+  background: var(--qd-green);
+  color: var(--qd-on-green);
+}
+
+.qs-brand {
+  grid-area: brand;
+  display: flex;
+  align-items: center;
+  gap: var(--qd-space-2);
+  margin: 0;
+  padding: var(--qd-space-3) var(--qs-gutter);
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.qs-brand__mark {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--qd-mango);
+  color: var(--qd-green);
+  font-weight: 800;
+}
+
+.qs-brand__product {
+  font-weight: 500;
+  opacity: 0.85;
+}
+
+.qs-brand--light {
+  padding: 0;
+  color: var(--qd-green);
+}
+
+.qs-brand--light .qs-brand__mark {
+  background: var(--qd-green);
+  color: var(--qd-mango);
+}
+
+.qs-brand--light .qs-brand__product {
+  color: var(--qd-muted);
+  opacity: 1;
+}
+
+/* Navigation */
+.qs-nav {
+  grid-area: nav;
+  overflow-x: auto;
+  background: var(--qd-surface);
+  border-bottom: 1px solid var(--qd-line);
+  color: var(--qd-ink);
+  scrollbar-width: thin;
+}
+
+.qs-nav__list {
+  display: flex;
+  gap: var(--qd-space-1);
+  margin: 0;
+  padding: 0 calc(var(--qs-gutter) - var(--qd-space-3));
+  list-style: none;
+}
+
+.qs-nav__link {
+  display: flex;
+  align-items: center;
+  min-height: var(--qd-target-min);
+  padding: 0 var(--qd-space-3);
+  color: var(--qd-muted);
+  font-weight: 600;
+  white-space: nowrap;
+  text-decoration: none;
+}
+
+.qs-nav__link:hover {
+  color: var(--qd-ink);
+  background: var(--qd-mint);
+}
+
+.qs-nav__link[aria-current="page"] {
+  color: var(--qd-green);
+  font-weight: 700;
+  box-shadow: inset 0 -3px 0 var(--qd-green);
+}
+
+/* Account menu */
+.qs-user {
+  position: relative;
+  grid-area: user;
+  padding-right: var(--qs-gutter);
+}
+
+.qs-user__trigger {
+  display: flex;
+  align-items: center;
+  gap: var(--qd-space-2);
+  max-width: 100%;
+  min-height: var(--qd-target-min);
+  padding: 0 var(--qd-space-2);
+  border: 0;
+  border-radius: var(--qd-radius-control);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.qs-user__trigger:hover {
+  background: var(--qd-green-strong);
+}
+
+.qs-user__avatar {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--qd-mint);
+  color: var(--qd-green);
+  font-size: 0.875rem;
+  font-weight: 700;
+}
+
+.qs-user__name {
+  min-width: 0;
+  max-width: 14ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qs-user__chevron {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.qs-user__trigger[aria-expanded="true"] .qs-user__chevron {
+  transform: rotate(180deg);
+}
+
+.qs-user__panel {
+  position: absolute;
+  top: calc(100% + var(--qd-space-2));
+  right: var(--qs-gutter);
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: var(--qd-space-3);
+  width: min(300px, calc(100vw - 2 * var(--qd-space-4)));
+  padding: var(--qd-space-4);
+  border-radius: var(--qd-radius-card);
+  background: var(--qd-surface);
+  box-shadow: 0 8px 24px rgb(23 35 30 / 0.2);
+  color: var(--qd-ink);
+}
+
+.qs-user__panel-name {
+  margin: 0;
+  font-size: 1.2rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.qs-user__details {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--qd-space-1) var(--qd-space-3);
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.qs-user__details dt {
+  color: var(--qd-muted);
+}
+
+.qs-user__details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.qs-user__error {
+  margin: 0;
+  color: var(--qd-danger-fg);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+/* Content */
+.qs-main {
+  min-width: 0;
+  padding: var(--qd-space-4) var(--qs-gutter) 40px;
+}
+
+.qs-main:focus {
+  outline: none;
+}
+
+.qs-page {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--qd-space-2);
+  max-width: var(--qs-content-max);
+}
+
+.qs-page__title {
+  margin: var(--qd-space-4) 0 0;
+  font-size: 1.75rem;
+  line-height: 1.2;
+  font-weight: 700;
+  text-wrap: balance;
+}
+
+.qs-page__note {
+  max-width: 65ch;
+  margin: 0;
+  color: var(--qd-muted);
+}
+
+.qs-link {
+  margin-top: var(--qd-space-2);
+  color: var(--qd-green);
+  font-weight: 700;
+  text-underline-offset: 3px;
+}
+
+/* Sign-in */
+.qs-login {
+  display: grid;
+  place-items: start center;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: var(--qd-space-4);
+}
+
+.qs-login__panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--qd-space-4);
+  width: min(100%, 420px);
+  margin-top: clamp(16px, 10vh, 96px);
+  padding: 24px;
+  border: 1px solid var(--qd-line);
+  border-radius: var(--qd-radius-card);
+  background: var(--qd-surface);
+}
+
+.qs-login__title {
+  margin: 0;
+  font-size: 1.44rem;
+  line-height: 1.2;
+  font-weight: 700;
+  text-wrap: balance;
+}
+
+.qs-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--qd-space-4);
+}
+
+.qs-notice,
+.qs-alert {
+  margin: 0;
+  padding: var(--qd-space-3);
+  border-radius: var(--qd-radius-control);
+  font-weight: 600;
+}
+
+.qs-notice {
+  background: var(--qd-info-bg);
+  color: var(--qd-info-fg);
+}
+
+.qs-alert {
+  background: var(--qd-danger-bg);
+  color: var(--qd-danger-fg);
+}
+
+.qs-alert:focus-visible {
+  outline: 3px solid var(--qd-focus);
+  outline-offset: 2px;
+}
+
+/* Focus rings that sit on the dark green bar need the light ring. */
+.qs-user__trigger:focus-visible {
+  outline-color: var(--qd-focus-on-dark);
+}
+
+.qs-nav__link:focus-visible {
+  outline-offset: -3px;
+}
+
+/* From 960px the chrome is a fixed sidebar and the page scrolls beside it. */
+@media (min-width: 960px) {
+  .qs-shell {
+    grid-template-columns: var(--qs-sidebar) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .qs-chrome {
+    position: sticky;
+    top: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    height: 100vh;
+    height: 100dvh;
+    overflow-y: auto;
+  }
+
+  .qs-brand {
+    padding: var(--qd-space-4) var(--qd-space-4) var(--qd-space-3);
+  }
+
+  .qs-nav {
+    flex: 1 1 auto;
+    overflow: visible;
+    background: transparent;
+    border-bottom: 0;
+    color: inherit;
+  }
+
+  .qs-nav__list {
+    flex-direction: column;
+    gap: 2px;
+    padding: var(--qd-space-2) var(--qd-space-3);
+  }
+
+  .qs-nav__link {
+    border-radius: var(--qd-radius-control);
+    color: var(--qd-on-green);
+    box-shadow: none;
+  }
+
+  .qs-nav__link:hover {
+    background: var(--qd-green-strong);
+    color: var(--qd-on-green);
+  }
+
+  .qs-nav__link[aria-current="page"] {
+    background: var(--qd-mint);
+    color: var(--qd-green);
+    box-shadow: none;
+  }
+
+  .qs-nav__link:focus-visible {
+    outline-color: var(--qd-focus-on-dark);
+    outline-offset: 2px;
+  }
+
+  .qs-user {
+    padding: var(--qd-space-3);
+    border-top: 1px solid var(--qd-green-strong);
+  }
+
+  .qs-user__trigger {
+    width: 100%;
+  }
+
+  .qs-user__name {
+    flex: 1 1 auto;
+    max-width: none;
+    text-align: left;
+  }
+
+  .qs-user__panel {
+    top: auto;
+    bottom: calc(100% + var(--qd-space-2));
+    right: var(--qd-space-3);
+    left: var(--qd-space-3);
+    width: auto;
+  }
+
+  .qs-main {
+    padding-top: var(--qd-space-4);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qs-user__chevron {
+    transform: none !important;
+  }
+}

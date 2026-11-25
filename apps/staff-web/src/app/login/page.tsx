@@ -1,0 +1,30 @@
+import type { Metadata } from "next";
+import { redirect } from "next/navigation";
+import { LoginForm } from "../../components/LoginForm";
+import { homePathFor } from "../../lib/staff-access";
+import { getStaffSession } from "../../lib/staff-session";
+
+export const metadata: Metadata = { title: "Sign in" };
+
+export default async function LoginPage({ searchParams }: Readonly<{ searchParams: Promise<Record<string, string | string[] | undefined>> }>) {
+  const session = await getStaffSession();
+  const home = session ? homePathFor(session.profile.roles) : null;
+  if (home) redirect(home);
+
+  const { session: reason } = await searchParams;
+  return (
+    <main className="qs-login">
+      <div className="qs-login__panel">
+        <p className="qs-brand qs-brand--light">
+          <span className="qs-brand__mark" aria-hidden="true">
+            Q
+          </span>
+          <span className="qs-brand__name">QuickDish</span>
+          <span className="qs-brand__product">Staff</span>
+        </p>
+        <h1 className="qs-login__title">Sign in to QuickDish Staff</h1>
+        <LoginForm sessionEnded={reason === "ended"} />
+      </div>
+    </main>
+  );
+}

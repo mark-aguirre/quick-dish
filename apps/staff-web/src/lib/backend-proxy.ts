@@ -1,0 +1,287 @@
+import { ApiClientError, ApiHttpError, createApiClient } from "@quickdish/api-client";
+import type { ApiRawResult, ClientPath, HttpMethod, paths } from "@quickdish/api-client";
+import { NextResponse } from "next/server";
+import { isSameOriginMutation, parseRetryAfter, problemResponse, safeRequestId } from "./request-guards";
+import { refreshSession } from "./session-refresh";
+import type { StaffRole } from "./staff-access";
+import { StaffConfigError, staffApiBaseUrl } from "./staff-env";
+import { ACCESS_COOKIE, REFRESH_COOKIE, clearSessionCookies, readCookie, readRequestSession, setSessionCookies } from "./staff-session";
+import type { StaffCredentials } from "./staff-session";
+
+type StaffResourcePath = Exclude<Extract<ClientPath, `/api/staff/v1/${string}`>, `/api/staff/v1/auth/${string}`>;
+type MethodsOf<P extends StaffResourcePath> = { [M in HttpMethod]: [NonNullable<paths[P][M]>] extends [never] ? never : M }[HttpMethod];
+
+interface OperationSpec<P extends StaffResourcePath = StaffResourcePath, M extends HttpMethod = HttpMethod> {
+  method: M;
+  path: P;
+  /** Roles that may use the operation through this console. A person needs at least one. */
+  roles: readonly StaffRole[];
+  /** What the browser sends: nothing, a JSON document or a multipart upload. */
+  body: "none" | "json" | "multipart";
+  /** What the backend answers with: JSON, a binary file or a live event stream. */
+  response: "json" | "binary" | "stream";
+}
+
+/** Type-checks that the method exists for the path in the generated contract; regenerating the contract breaks the build, not production. */
+function operation<P extends StaffResourcePath, M extends MethodsOf<P>>(spec: OperationSpec<P, M>): OperationSpec<P, M> {
+  return spec;
+}
+
+const ADMIN: readonly StaffRole[] = ["ADMIN"];
+const ADMIN_OR_KITCHEN: readonly StaffRole[] = ["ADMIN", "KITCHEN"];
+
+/**
+ * The closed set of backend operations the console may reach, keyed by the contract's operation ids. A route
+ * handler names one of these; nothing in a request can choose another path, method or host. Roles are the
+ * console's own policy and are stricter than the contract where the console has no screen for a role: the
+ * order and payment lists are administrator-only here although the API also lets the kitchen read orders.
+ */
+export const STAFF_OPERATIONS = {
+  listCategories: operation({ method: "get", path: "/api/staff/v1/categories", roles: ADMIN, body: "none", response: "json" }),
+  createCategory: operation({ method: "post", path: "/api/staff/v1/categories", roles: ADMIN, body: "json", response: "json" }),
+  getCategory: operation({ method: "get", path: "/api/staff/v1/categories/{categoryId}", roles: ADMIN, body: "none", response: "json" }),
+  updateCategory: operation({ method: "put", path: "/api/staff/v1/categories/{categoryId}", roles: ADMIN, body: "json", response: "json" }),
+  deleteCategory: operation({ method: "delete", path: "/api/staff/v1/categories/{categoryId}", roles: ADMIN, body: "none", response: "json" }),
+  listProducts: operation({ method: "get", path: "/api/staff/v1/products", roles: ADMIN, body: "none", response: "json" }),
+  createProduct: operation({ method: "post", path: "/api/staff/v1/products", roles: ADMIN, body: "json", response: "json" }),
+  getProduct: operation({ method: "get", path: "/api/staff/v1/products/{productId}", roles: ADMIN, body: "none", response: "json" }),
+  updateProduct: operation({ method: "put", path: "/api/staff/v1/products/{productId}", roles: ADMIN, body: "json", response: "json" }),
+  deleteProduct: operation({ method: "delete", path: "/api/staff/v1/products/{productId}", roles: ADMIN, body: "none", response: "json" }),
+  setProductAvailability: operation({ method: "patch", path: "/api/staff/v1/products/{productId}/availability", roles: ADMIN, body: "json", response: "json" }),
+  uploadProductImage: operation({ method: "post", path: "/api/staff/v1/product-images", roles: ADMIN, body: "multipart", response: "json" }),
+  listTables: operation({ method: "get", path: "/api/staff/v1/tables", roles: ADMIN, body: "none", response: "json" }),
+  createTable: operation({ method: "post", path: "/api/staff/v1/tables", roles: ADMIN, body: "json", response: "json" }),
+  updateTable: operation({ method: "patch", path: "/api/staff/v1/tables/{tableId}", roles: ADMIN, body: "json", response: "json" }),
+  regenerateTableToken: operation({ method: "post", path: "/api/staff/v1/tables/{tableId}/regenerate-token", roles: ADMIN, body: "none", response: "json" }),
+  downloadTableQr: operation({ method: "get", path: "/api/staff/v1/tables/{tableId}/qr.svg", roles: ADMIN, body: "none", response: "binary" }),
+  listKitchenOrders: operation({ method: "get", path: "/api/staff/v1/kitchen/orders", roles: ADMIN_OR_KITCHEN, body: "none", response: "json" }),
+  transitionKitchenOrder: operation({ method: "post", path: "/api/staff/v1/kitchen/orders/{orderId}/transitions", roles: ADMIN_OR_KITCHEN, body: "json", response: "json" }),
+  streamKitchenEvents: operation({ method: "get", path: "/api/staff/v1/kitchen/events", roles: ADMIN_OR_KITCHEN, body: "none", response: "stream" }),
+  listStaffOrders: operation({ method: "get", path: "/api/staff/v1/orders", roles: ADMIN, body: "none", response: "json" }),
+  getStaffOrder: operation({ method: "get", path: "/api/staff/v1/orders/{orderId}", roles: ADMIN, body: "none", response: "json" }),
+  listStaffPayments: operation({ method: "get", path: "/api/staff/v1/payments", roles: ADMIN, body: "none", response: "json" }),
+} as const;
+
+export type StaffOperation = keyof typeof STAFF_OPERATIONS;
+
+export interface ProxyParams {
+  /** Values for the `{placeholders}` of the operation's path. The generated client encodes them as single segments. */
+  pathParams?: Record<string, string>;
+}
+
+const MAX_JSON_CHARS = 1024 * 1024;
+/** Contract: one image of at most 5 MiB, plus multipart framing. */
+const MAX_UPLOAD_BYTES = 6 * 1024 * 1024;
+const REQUEST_TIMEOUT_MS = 30_000;
+const ACCEPT: Record<OperationSpec["response"], string> = {
+  json: "application/json, application/problem+json",
+  binary: "image/svg+xml, image/png, image/jpeg, image/webp",
+  stream: "text/event-stream",
+};
+const RELAYED_CONTENT_TYPES = new Set(["application/json", "image/svg+xml", "image/png", "image/jpeg", "image/webp", "text/event-stream"]);
+const PROBLEM_TYPE = /^urn:quickdish:problem:[a-z0-9-]{1,64}$/;
+const MAX_TITLE_LENGTH = 200;
+const CLIENT_ERROR_TITLE = "The request couldn't be completed.";
+
+type Input = { kind: "ready"; body?: unknown; formData?: FormData } | { kind: "refused"; response: Response };
+
+type Upstream =
+  | { kind: "answered"; result: ApiRawResult }
+  | { kind: "failed"; error: ApiHttpError }
+  | { kind: "invalid-request" }
+  | { kind: "unreachable" };
+
+/** The generated client, typed loosely: the operation is chosen at runtime from the closed table above. */
+interface DynamicClient {
+  requestRaw(
+    method: HttpMethod,
+    path: string,
+    options: {
+      pathParams?: Record<string, string>;
+      query?: Record<string, string | string[]>;
+      body?: unknown;
+      formData?: FormData;
+      requestId: string;
+      signal: AbortSignal;
+      accept: string;
+    },
+  ): Promise<ApiRawResult>;
+}
+
+function noStoreFetch(input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]): Promise<Response> {
+  return fetch(input, { ...init, cache: "no-store" });
+}
+
+function unauthorized(requestId: string): NextResponse {
+  const response = problemResponse(401, "session-expired", "Your session has ended. Sign in again.", requestId);
+  clearSessionCookies(response);
+  return response;
+}
+
+function unavailable(requestId: string, status = 502): NextResponse {
+  return problemResponse(status, "staff-unavailable", "The restaurant service is unavailable right now. Try again in a moment.", requestId);
+}
+
+async function readInput(request: Request, spec: OperationSpec, requestId: string): Promise<Input> {
+  if (spec.body === "none") return { kind: "ready" };
+  if (spec.body === "multipart") {
+    const declared = Number(request.headers.get("content-length") ?? "0");
+    if (declared > MAX_UPLOAD_BYTES) return { kind: "refused", response: problemResponse(413, "payload-too-large", "That file is too large.", requestId) };
+    try {
+      return { kind: "ready", formData: await request.formData() };
+    } catch {
+      return { kind: "refused", response: problemResponse(400, "invalid-request", CLIENT_ERROR_TITLE, requestId) };
+    }
+  }
+  const text = await request.text();
+  if (text.length > MAX_JSON_CHARS) return { kind: "refused", response: problemResponse(413, "payload-too-large", "That request is too large.", requestId) };
+  if (text.trim() === "") return { kind: "ready" };
+  try {
+    return { kind: "ready", body: JSON.parse(text) as unknown };
+  } catch {
+    return { kind: "refused", response: problemResponse(400, "invalid-request", CLIENT_ERROR_TITLE, requestId) };
+  }
+}
+
+function readQuery(request: Request): Record<string, string | string[]> {
+  const query: Record<string, string | string[]> = {};
+  for (const [name, value] of new URL(request.url).searchParams) {
+    const existing = query[name];
+    if (existing === undefined) query[name] = value;
+    else query[name] = Array.isArray(existing) ? [...existing, value] : [existing, value];
+  }
+  return query;
+}
+
+async function callUpstream(
+  baseUrl: string,
+  spec: OperationSpec,
+  request: Request,
+  params: ProxyParams,
+  input: Extract<Input, { kind: "ready" }>,
+  accessToken: string,
+  requestId: string,
+): Promise<Upstream> {
+  const client = createApiClient({ baseUrl, fetchImpl: noStoreFetch, getAccessToken: () => accessToken }) as unknown as DynamicClient;
+  const signal = spec.response === "stream" ? request.signal : AbortSignal.any([request.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]);
+  try {
+    const result = await client.requestRaw(spec.method, spec.path, {
+      pathParams: params.pathParams,
+      query: readQuery(request),
+      body: input.body,
+      formData: input.formData,
+      requestId,
+      signal,
+      accept: ACCEPT[spec.response],
+    });
+    return { kind: "answered", result };
+  } catch (error) {
+    if (error instanceof ApiHttpError) return { kind: "failed", error };
+    if (error instanceof ApiClientError && (error.code === "invalid_path_param" || error.code === "invalid_query")) return { kind: "invalid-request" };
+    return { kind: "unreachable" };
+  }
+}
+
+function relay(upstream: Extract<Upstream, { kind: "answered" }>, spec: OperationSpec): NextResponse {
+  const { result } = upstream;
+  const contentType = result.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ?? "";
+  const hasBody = result.response.body !== null && result.status !== 204;
+  if (hasBody && !RELAYED_CONTENT_TYPES.has(contentType)) {
+    void result.response.body?.cancel();
+    return unavailable(result.requestId);
+  }
+  const headers = new Headers({ "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "X-Request-ID": result.requestId });
+  if (hasBody) headers.set("Content-Type", contentType);
+  if (spec.response !== "json") headers.set("Content-Security-Policy", "default-src 'none'; sandbox");
+  if (spec.response === "stream") headers.set("X-Accel-Buffering", "no");
+  return new NextResponse(hasBody ? result.response.body : null, { status: result.status, headers });
+}
+
+function failure(error: ApiHttpError): NextResponse {
+  const { status, requestId, problem } = error;
+  if (status < 400 || status >= 500) return unavailable(requestId);
+  const code = problem && PROBLEM_TYPE.test(problem.type) ? problem.type.slice("urn:quickdish:problem:".length) : "request-refused";
+  const title = problem ? problem.title.slice(0, MAX_TITLE_LENGTH) : CLIENT_ERROR_TITLE;
+  const errors = (status === 400 || status === 422) && problem?.errors ? problem.errors : undefined;
+  return problemResponse(status, code, title, requestId, { errors, retryAfterSeconds: status === 429 ? parseRetryAfter(error.headers.get("Retry-After")) : undefined });
+}
+
+async function refreshOrStop(restaurantSlug: string, refreshToken: string, requestId: string): Promise<{ credentials: StaffCredentials } | { stop: NextResponse }> {
+  const outcome = await refreshSession(restaurantSlug, refreshToken, requestId);
+  if (outcome.kind === "rejected") return { stop: unauthorized(requestId) };
+  if (outcome.kind === "unavailable") return { stop: unavailable(requestId) };
+  return { credentials: outcome.credentials };
+}
+
+/**
+ * Forwards one console request to the QuickDish API on behalf of the signed-in staff member.
+ *
+ * The caller names an operation from `STAFF_OPERATIONS`; the path, method and host come from that table and
+ * server configuration, never from the request. A mutation must come from this origin. The staff member must
+ * hold a role the operation allows. The access token comes from the HttpOnly cookie and is sent as the only
+ * credential; no browser header, cookie or CORS header is forwarded in either direction. When the backend
+ * answers 401 (or the access cookie has expired) the session is refreshed once, the cookies are replaced
+ * and the request is retried once. A second 401 ends the session.
+ */
+export async function backendProxy(request: Request, allowedOperation: StaffOperation, params: ProxyParams = {}): Promise<Response> {
+  const spec: OperationSpec | undefined = Object.hasOwn(STAFF_OPERATIONS, allowedOperation) ? STAFF_OPERATIONS[allowedOperation] : undefined;
+  if (!spec) throw new Error(`"${String(allowedOperation)}" is not an allowed staff operation.`);
+
+  const requestId = safeRequestId(request);
+  if (!isSameOriginMutation(request)) return problemResponse(403, "origin-not-allowed", "This request didn't come from the QuickDish console.", requestId);
+
+  let session: ReturnType<typeof readRequestSession>;
+  let baseUrl: string;
+  try {
+    session = readRequestSession(request);
+    baseUrl = staffApiBaseUrl();
+  } catch (error) {
+    if (error instanceof StaffConfigError) return unavailable(requestId, 503);
+    throw error;
+  }
+  const refreshToken = readCookie(request, REFRESH_COOKIE);
+  if (!session || !refreshToken) return unauthorized(requestId);
+  if (!spec.roles.some((role) => session.profile.roles.includes(role))) {
+    return problemResponse(403, "forbidden", "Your account can't do this.", requestId);
+  }
+
+  const input = await readInput(request, spec, requestId);
+  if (input.kind === "refused") return input.response;
+
+  let refreshed: StaffCredentials | undefined;
+  let accessToken = readCookie(request, ACCESS_COOKIE);
+  if (!accessToken) {
+    const outcome = await refreshOrStop(session.restaurantSlug, refreshToken, requestId);
+    if ("stop" in outcome) return outcome.stop;
+    refreshed = outcome.credentials;
+    accessToken = refreshed.accessToken;
+  }
+
+  let upstream = await callUpstream(baseUrl, spec, request, params, input, accessToken, requestId);
+  if (upstream.kind === "failed" && upstream.error.status === 401) {
+    if (refreshed) return unauthorized(requestId);
+    const outcome = await refreshOrStop(session.restaurantSlug, refreshToken, requestId);
+    if ("stop" in outcome) return outcome.stop;
+    refreshed = outcome.credentials;
+    upstream = await callUpstream(baseUrl, spec, request, params, input, refreshed.accessToken, requestId);
+    if (upstream.kind === "failed" && upstream.error.status === 401) return unauthorized(requestId);
+  }
+
+  let response: NextResponse;
+  switch (upstream.kind) {
+    case "answered":
+      response = relay(upstream, spec);
+      break;
+    case "failed":
+      response = failure(upstream.error);
+      break;
+    case "invalid-request":
+      response = problemResponse(400, "invalid-request", CLIENT_ERROR_TITLE, requestId);
+      break;
+    case "unreachable":
+      response = unavailable(requestId);
+      break;
+  }
+  if (refreshed) setSessionCookies(response, refreshed, session.restaurantSlug);
+  return response;
+}
