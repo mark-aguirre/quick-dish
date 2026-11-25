@@ -1,0 +1,28 @@
+@import "tailwindcss";
+@import "@quickdish/ui/tokens.css";
+@import "../styles/customer.css";
+
+:root {
+  color-scheme: light;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--qd-paper);
+  color: var(--qd-ink);
+  font-family: var(--qd-font-sans);
+  font-size: 15px;
+  -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+::selection {
+  background: var(--qd-mango);
+  color: var(--qd-ink);
+}
