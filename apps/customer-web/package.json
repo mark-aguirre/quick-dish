@@ -8,7 +8,8 @@
     "build": "next build",
     "lint": "eslint .",
     "typecheck": "node ../../node_modules/@typescript/native/bin/tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "check:landscape": "node scripts/check-landscape.mjs"
   },
   "dependencies": {
     "@quickdish/api-client": "workspace:*",

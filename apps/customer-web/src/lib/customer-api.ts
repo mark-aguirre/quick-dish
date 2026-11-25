@@ -31,6 +31,7 @@ export function isMenuEtag(value: string | null | undefined): value is string {
   return typeof value === "string" && ETAG.test(value);
 }
 
+/** The runtime API origin. Production never falls back to a local default. */
 function apiBaseUrl(): string {
   const configured = process.env.QUICKDISH_API_BASE_URL;
   if (configured) return configured;
@@ -47,7 +48,7 @@ export async function fetchPublicMenu(scene: string, request: MenuRequest = {}):
   if (!sceneSchema.safeParse(scene).success) return { kind: "not-found", requestId: undefined };
   const client = createApiClient({
     baseUrl: apiBaseUrl(),
-    fetchImpl: (input, init) => fetch(input, { ...init, cache: "no-store" }),
+    fetchImpl: noStoreFetch,
   });
   try {
     const result = await client.request("get", "/api/public/v1/tables/{scene}/menu", {
@@ -69,6 +70,53 @@ export async function fetchPublicMenu(scene: string, request: MenuRequest = {}):
     }
     if (error instanceof ApiClientError) return { kind: "unavailable", requestId: error.requestId };
     throw error;
+  }
+}
+
+const noStoreFetch: typeof fetch = (input, init) => fetch(input, { ...init, cache: "no-store" });
+
+/** The contract's image id: a lowercase UUID. */
+export const imageIdSchema = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+
+const IMAGE_CONTENT_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
+
+export type ImageResult =
+  | { kind: "image"; body: ReadableStream<Uint8Array>; contentType: string; requestId: string }
+  | { kind: "not-found"; requestId: string | undefined }
+  | { kind: "rate-limited"; retryAfterSeconds: number | undefined; requestId: string }
+  | { kind: "unavailable"; requestId: string | undefined };
+
+/**
+ * Reads one dish photo of the table's restaurant. The API origin is read from server configuration on
+ * every call; a missing or invalid value in production is reported as `unavailable` (never a local
+ * default). Only a 200 with a JPEG, PNG or WebP content type yields bytes; every other backend answer is
+ * reduced to a kind and its body is discarded.
+ */
+export async function fetchPublicProductImage(scene: string, imageId: string, request: Pick<MenuRequest, "requestId" | "signal"> = {}): Promise<ImageResult> {
+  if (!sceneSchema.safeParse(scene).success || !imageIdSchema.safeParse(imageId).success) return { kind: "not-found", requestId: undefined };
+  try {
+    const client = createApiClient({ baseUrl: apiBaseUrl(), fetchImpl: noStoreFetch });
+    const result = await client.requestRaw("get", "/api/public/v1/tables/{scene}/product-images/{imageId}", {
+      pathParams: { scene, imageId },
+      accept: "image/jpeg, image/png, image/webp",
+      requestId: request.requestId,
+      signal: request.signal,
+    });
+    const contentType = result.headers.get("Content-Type")?.split(";")[0]?.trim().toLowerCase() ?? "";
+    if (result.status !== 200 || !result.response.body || !IMAGE_CONTENT_TYPES.has(contentType)) {
+      await result.response.body?.cancel();
+      return { kind: "unavailable", requestId: result.requestId };
+    }
+    return { kind: "image", body: result.response.body, contentType, requestId: result.requestId };
+  } catch (error) {
+    if (error instanceof ApiHttpError) {
+      if (error.status === 404) return { kind: "not-found", requestId: error.requestId };
+      if (error.status === 429) return { kind: "rate-limited", retryAfterSeconds: parseRetryAfter(error.headers.get("Retry-After")), requestId: error.requestId };
+      return { kind: "unavailable", requestId: error.requestId };
+    }
+    if (error instanceof ApiClientError) return { kind: "unavailable", requestId: error.requestId };
+    if (error instanceof Error && error.name === "AbortError") throw error;
+    return { kind: "unavailable", requestId: undefined };
   }
 }
 

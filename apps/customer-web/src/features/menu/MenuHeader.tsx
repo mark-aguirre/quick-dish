@@ -16,7 +16,7 @@ export function MenuHeader({ restaurantName, tableLabel, query, onQueryChange }:
           <span className="cm-brand__mark" aria-hidden="true">
             Q
           </span>
-          QuickDish
+          <span className="cm-brand__name">QuickDish</span>
         </p>
         <p className="cm-table" title={tableLabel}>
           <TableIcon width={16} height={16} />

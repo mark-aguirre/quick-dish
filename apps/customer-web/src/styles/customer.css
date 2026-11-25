@@ -950,3 +950,100 @@
     transition: none;
   }
 }
+
+/*
+ * Short viewports (phones held sideways, 320-430px tall and wider than tall): the full header and dock
+ * would take about 260px and leave almost no dish list. Here the header is one row (brand mark, restaurant
+ * name, table chip, search), the "Dine-in menu" line and the QuickDish wordmark are dropped, and the dock,
+ * category heading and dish rows are tightened. The restaurant name, table label and search stay visible.
+ * Below 560px wide the search moves to a second header row.
+ */
+@media (max-height: 500px) {
+  :root {
+    --cm-photo: 80px;
+  }
+  .cm-header {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 42%);
+    grid-template-areas: "brand title table search";
+    align-items: center;
+    gap: 6px 10px;
+    padding-top: max(6px, env(safe-area-inset-top));
+    padding-bottom: 6px;
+  }
+  .cm-header__top {
+    display: contents;
+  }
+  .cm-brand {
+    grid-area: brand;
+  }
+  .cm-brand__name,
+  .cm-header__context {
+    display: none;
+  }
+  .cm-table {
+    grid-area: table;
+    max-width: 160px;
+  }
+  .cm-header__title {
+    grid-area: title;
+    -webkit-line-clamp: 1;
+    line-clamp: 1;
+    font-size: 18px;
+  }
+  .cm-search {
+    grid-area: search;
+    min-height: var(--qd-target-min);
+  }
+  .cm-search__input {
+    min-height: var(--qd-target-min);
+  }
+  .cm-menu__title {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    padding-top: 6px;
+    padding-bottom: 4px;
+  }
+  .cm-menu__title h2 {
+    font-size: 17px;
+  }
+  .cm-menu__title p {
+    margin: 0;
+    flex: none;
+  }
+  .cm-rail {
+    padding-top: 6px;
+  }
+  .cm-dish {
+    min-height: 0;
+  }
+  .cm-dock {
+    gap: 10px;
+    padding-top: 6px;
+    padding-bottom: calc(6px + env(safe-area-inset-bottom));
+  }
+  .cm-dock__icon {
+    width: 40px;
+    height: 40px;
+  }
+  .cm-dock__label {
+    margin: 0;
+    font-size: 12px;
+  }
+  .cm-dock__total {
+    font-size: 18px;
+  }
+  .cm-dock__button {
+    min-height: var(--qd-target-min);
+  }
+}
+@media (max-height: 500px) and (max-width: 559px) {
+  .cm-header {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "brand title table"
+      "search search search";
+  }
+}
