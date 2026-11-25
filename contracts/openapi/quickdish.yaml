@@ -24,6 +24,13 @@ info:
     stores it payment-pending, creates one payment and returns the restaurant's own PayMongo hosted checkout URL together
     with the order access token, which the BFF keeps in an `HttpOnly` cookie. Repeating a request with the same
     `clientRequestId` is always safe. No order reaches the kitchen until a verified PayMongo webhook says it was paid.
+    The **Webhooks** operations are called by PayMongo only. Each restaurant is its own PayMongo merchant with its own webhook
+    endpoint secret per environment (`TEST` and `LIVE`), so every request is verified with the secret of the restaurant
+    its checkout session belongs to, for the environment of the endpoint it arrived on, before anything is stored. The
+    `Paymongo-Signature` header is the only credential. A verified `checkout_session.payment.paid` event is stored in a
+    durable inbox before the `200`; a background worker then turns the payment `PAID` and the order `AWAITING_PAYMENT`
+    to `NEW` exactly once, in one transaction. Nothing else, including the browser returning from the hosted checkout,
+    can release an order.
 servers:
   - url: http://localhost:8080
     description: Local development
@@ -42,6 +49,8 @@ tags:
     description: Customer checkout at a table, called server to server by the customer BFF. Creates the payment-pending order and its PayMongo hosted checkout.
   - name: Orders
     description: Customer order status, read with the order's public id and its access token.
+  - name: Webhooks
+    description: PayMongo's server-to-server callbacks. Public routes verified by the Paymongo-Signature HMAC, never by a bearer token.
 paths:
   /api/internal/v1/restaurants:
     post:
@@ -1099,6 +1108,81 @@ paths:
                 $ref: '#/components/schemas/PublicOrder'
         '404':
           $ref: '#/components/responses/OrderNotFound'
+  /api/webhooks/paymongo/test:
+    post:
+      tags: [Webhooks]
+      operationId: receivePaymongoTestWebhook
+      summary: Receive a PayMongo test-mode webhook
+      description: |
+        Called by PayMongo, never by a browser or the BFF. Register this URL as the webhook endpoint of each restaurant's
+        PayMongo **test** account, subscribed to `checkout_session.payment.paid` only. No bearer token: the request is
+        verified by its `Paymongo-Signature` header (`t=<unix seconds>,te=<test signature>,li=<live signature>`).
+        The signature is the lowercase hex HMAC-SHA256, keyed with the restaurant's webhook endpoint secret, of the text
+        `{t}.{raw body}`, where the body is exactly the bytes received. This endpoint reads only `te`; a signature in
+        `li` never counts here. `t` must be within five minutes of the server's clock in either direction. The
+        comparison is constant time.
+        **Which secret.** The request is not trusted to say who it is for. The only thing read from it before it is
+        verified is the checkout session id (`data.attributes.data.id`), used to find that one payment's restaurant, and
+        the payment must be a PayMongo payment created for this environment. That restaurant's stored test webhook secret
+        then verifies the signature. Nothing from the payload is stored, changed or logged until the signature is valid.
+        Every request that cannot be verified (bad or missing signature, wrong mode, stale or future timestamp, unknown
+        session, unreadable body) gets the same `401`, which says nothing about whether the session or restaurant exists.
+        Because the restaurant is found from the checkout session, subscribe the endpoint only to events that carry one.
+        **After verification.** `checkout_session.payment.paid` is stored in the inbox, unique per restaurant and event id,
+        and answered `accepted` (`duplicate` for an event already stored: a retry or a concurrent delivery). An event
+        whose `livemode` flag does not match the endpoint, and every other event type, is acknowledged as `ignored`
+        and does nothing, so PayMongo never retries it. The `200` is sent only after the inbox row is committed.
+        **What a stored event does.** A worker settles it once: the amount, currency, checkout session and reference
+        (the order number) must agree with the payment and the order, then the payment becomes `PAID` and the order
+        `NEW` in one transaction and one domain event is raised. A repeat, a second event for the same session, or an
+        event that arrives after the order moved on changes nothing. A mismatch, or a payment that is already closed, is
+        kept as a `FAILED` inbox row for an operator and never releases the order. Unexpected errors are retried with a
+        bounded, doubling backoff.
+        The body is limited to 256 KiB. The payload is not stored (it holds customer details); only the fields settlement
+        needs and the SHA-256 of the received bytes are kept.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/PaymongoSignature'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PayMongoWebhookEvent'
+      responses:
+        '200':
+          $ref: '#/components/responses/WebhookAcknowledged'
+        '401':
+          $ref: '#/components/responses/WebhookUnverified'
+        '413':
+          $ref: '#/components/responses/WebhookTooLarge'
+  /api/webhooks/paymongo/live:
+    post:
+      tags: [Webhooks]
+      operationId: receivePaymongoLiveWebhook
+      summary: Receive a PayMongo live-mode webhook
+      description: |
+        The live-mode twin of `/api/webhooks/paymongo/test`, for each restaurant's PayMongo **live** account. It verifies
+        with the restaurant's stored **live** webhook secret and reads only the `li` part of `Paymongo-Signature`; a
+        `te` signature never counts here. It finds only payments created for the `LIVE` environment, so a test
+        session can never be released through it, and a live session can never be released through the test endpoint.
+        Everything else, including the `livemode` guard, the single `401` and the inbox, is as described there.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/PaymongoSignature'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PayMongoWebhookEvent'
+      responses:
+        '200':
+          $ref: '#/components/responses/WebhookAcknowledged'
+        '401':
+          $ref: '#/components/responses/WebhookUnverified'
+        '413':
+          $ref: '#/components/responses/WebhookTooLarge'
 components:
   securitySchemes:
     OperatorKey:
@@ -1117,6 +1201,17 @@ components:
         `roles` (`ADMIN`, `KITCHEN`). The restaurant is taken only from this token, never from the request.
         Endpoints that need a role answer `403` to staff without it and `401` without a valid token.
   parameters:
+    PaymongoSignature:
+      name: Paymongo-Signature
+      in: header
+      required: true
+      description: |
+        PayMongo's signature header: `t=<unix seconds>,te=<test signature>,li=<live signature>`. The signature for the
+        endpoint's mode is the lowercase hex HMAC-SHA256 of `{t}.{raw body}` under the webhook endpoint secret; the other
+        mode's field is empty. A missing, repeated or malformed header gets the single `401`.
+      schema:
+        type: string
+        maxLength: 512
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -1147,6 +1242,36 @@ components:
         maximum: 100
         default: 50
   responses:
+    WebhookAcknowledged:
+      description: |
+        The request was verified. `accepted`: a paid event was stored and will be settled by the worker. `duplicate`: that
+        event was already stored. `ignored`: a verified event this service does not act on (another type, or a `livemode`
+        flag that does not match the endpoint). All three mean "do not retry". The body carries nothing from the payload.
+      headers:
+        Cache-Control:
+          schema:
+            type: string
+            const: no-store
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/WebhookAcknowledgement'
+    WebhookUnverified:
+      description: |
+        The request could not be verified: no, repeated or malformed `Paymongo-Signature`, a signature for the other
+        mode, a timestamp more than five minutes from the server's clock, a signature that does not match the restaurant's
+        webhook secret, a body that is not a JSON object, or a checkout session this endpoint's environment does not know.
+        Every cause gets this one response. Nothing was stored or changed.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    WebhookTooLarge:
+      description: The body is larger than 256 KiB. Nothing was read or stored.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
     BadRequest:
       description: The request is malformed or fails validation. Nothing was stored.
       content:
@@ -2043,6 +2168,76 @@ components:
           items:
             type: string
             format: uuid
+    WebhookAcknowledgement:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [accepted, duplicate, ignored]
+    PayMongoWebhookEvent:
+      type: object
+      description: |
+        PayMongo's event envelope. Only the fields below are read, and only after the signature is verified (except the
+        checkout session id, which selects whose secret verifies it); every other field is ignored and never stored.
+        Unknown fields are allowed because PayMongo owns this shape. Only `checkout_session.payment.paid` changes
+        anything: the paid entry of `payments` must carry the session's amount in centavos and `PHP`, and
+        `reference_number` must be the order number QuickDish sent when it created the session.
+      additionalProperties: true
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [id, attributes]
+          properties:
+            id:
+              type: string
+              pattern: '^evt_[A-Za-z0-9_]{8,100}$'
+              description: The event id; the idempotency key of the inbox (unique per restaurant).
+            attributes:
+              type: object
+              required: [type, livemode, data]
+              properties:
+                type:
+                  type: string
+                  examples: [checkout_session.payment.paid]
+                livemode:
+                  type: boolean
+                  description: Must equal the endpoint (`true` on `/live`, `false` on `/test`), or the event is ignored.
+                data:
+                  type: object
+                  description: The checkout session.
+                  required: [id, attributes]
+                  properties:
+                    id:
+                      type: string
+                      pattern: '^cs_[A-Za-z0-9_]{8,100}$'
+                    attributes:
+                      type: object
+                      properties:
+                        reference_number:
+                          type: string
+                        payments:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              id:
+                                type: string
+                                pattern: '^pay_[A-Za-z0-9_]{8,100}$'
+                              attributes:
+                                type: object
+                                properties:
+                                  amount:
+                                    type: integer
+                                    format: int64
+                                    minimum: 1
+                                  currency:
+                                    type: string
+                                    const: PHP
+                                  status:
+                                    type: string
     CheckoutStart:
       type: object
       description: |

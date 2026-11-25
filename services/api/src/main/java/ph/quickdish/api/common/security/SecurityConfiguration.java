@@ -73,6 +73,11 @@ class SecurityConfiguration {
                         // Starting a checkout at a table: exactly one path segment (the scene token) under /tables, POST only.
                         // The controller resolves the scene (non-disclosing 404, rate limited) and the body can carry no price.
                         .requestMatchers(HttpMethod.POST, "/api/public/v1/tables/*/checkout").permitAll()
+                        // PayMongo's webhooks: exactly these two POST routes, one per environment. PayMongo sends no bearer
+                        // token; the controller verifies the Paymongo-Signature HMAC with the restaurant's own webhook secret
+                        // before it stores anything, and answers every unverifiable request with one 401.
+                        .requestMatchers(HttpMethod.POST, "/api/webhooks/paymongo/test",
+                                "/api/webhooks/paymongo/live").permitAll()
                         // Table and QR management is for restaurant administrators; the controller and service repeat the check.
                         .requestMatchers("/api/staff/v1/tables/**").hasRole("ADMIN")
                         // Staff catalog management is for restaurant administrators; the controllers and services repeat the check.

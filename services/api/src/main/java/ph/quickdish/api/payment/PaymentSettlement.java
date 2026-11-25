@@ -1,0 +1,96 @@
+package ph.quickdish.api.payment;
+
+import java.time.Clock;
+import org.springframework.stereotype.Component;
+import ph.quickdish.api.common.tenant.TenantId;
+import ph.quickdish.api.ordering.OrderPaymentRelease;
+import ph.quickdish.api.payment.WebhookInboxStore.InboxEvent;
+
+/**
+ * Decides what a stored, verified paid event does, and does it. The caller ({@link PaymentWebhookWorker}) runs this in
+ * one transaction that also holds the inbox row's lock, so the payment turning PAID, the order turning NEW, its
+ * timeline entry, the domain event and the inbox row's outcome commit together or not at all.
+ *
+ * <p>The payment is looked up by restaurant and id together and locked, so two events about one payment are settled
+ * one after the other. Before anything changes the event is checked against the payment and the order: the session,
+ * the environment, the amount and currency, and the order's number and total must all agree. Only a payment that is
+ * still {@code PENDING} is released; an event about a payment that is already {@code PAID} is a harmless repeat. A
+ * payment in any other state is never released: money was reported for a payment that was closed, which an operator has
+ * to look at. No branch here returns {@code PAID} or {@code NEW} for a mismatch.
+ *
+ * <p>A returned {@link Outcome} is final (the worker stores it); an exception means "try again" (the worker rolls
+ * back, counts the attempt and schedules a retry).
+ */
+@Component
+class PaymentSettlement {
+
+    /** The recorded result of settling one event. */
+    record Outcome(boolean processed, String code) {
+
+        static Outcome processed(String code) {
+            return new Outcome(true, code);
+        }
+
+        static Outcome failed(String code) {
+            return new Outcome(false, code);
+        }
+    }
+
+    private static final String PROVIDER = "PAYMONGO";
+    private static final String CURRENCY = "PHP";
+
+    private final PaymentRepository payments;
+    private final OrderPaymentRelease orders;
+    private final Clock clock;
+
+    PaymentSettlement(PaymentRepository payments, OrderPaymentRelease orders, Clock clock) {
+        this.payments = payments;
+        this.orders = orders;
+        this.clock = clock;
+    }
+
+    /** Must be called inside a transaction. */
+    Outcome settle(InboxEvent event) {
+        TenantId tenant = new TenantId(event.restaurantId());
+        Payment payment = payments.lockByRestaurantIdAndId(event.restaurantId(), event.paymentId()).orElse(null);
+        if (payment == null) {
+            return Outcome.failed("PAYMENT_NOT_FOUND");
+        }
+        if (!PROVIDER.equals(payment.getProvider()) || payment.getEnvironment() != event.environment()
+                || !event.sessionId().equals(payment.getProviderSessionId())) {
+            return Outcome.failed("SESSION_MISMATCH");
+        }
+        if (event.amountCentavos() == null || event.currency() == null || event.reference() == null) {
+            return Outcome.failed("MALFORMED_EVENT");
+        }
+        if (!CURRENCY.equals(event.currency()) || !CURRENCY.equals(payment.getCurrency())) {
+            return Outcome.failed("CURRENCY_MISMATCH");
+        }
+        if (event.amountCentavos() != payment.getAmountCentavos()) {
+            return Outcome.failed("AMOUNT_MISMATCH");
+        }
+        switch (payment.getStatus()) {
+            case PAID -> {
+                return Outcome.processed("ALREADY_PAID");
+            }
+            case PENDING -> {
+                // Continue below.
+            }
+            default -> {
+                return Outcome.failed("PAYMENT_NOT_PENDING");
+            }
+        }
+        OrderPaymentRelease.Result result = orders.release(tenant, payment.getOrderId(), event.reference(),
+                payment.getAmountCentavos());
+        return switch (result) {
+            case RELEASED -> {
+                payment.markPaid(event.providerPaymentId(), clock.instant());
+                yield Outcome.processed("RELEASED");
+            }
+            case ORDER_NOT_FOUND -> Outcome.failed("ORDER_NOT_FOUND");
+            case REFERENCE_MISMATCH -> Outcome.failed("REFERENCE_MISMATCH");
+            case AMOUNT_MISMATCH -> Outcome.failed("AMOUNT_MISMATCH");
+            case NOT_AWAITING_PAYMENT -> Outcome.failed("ORDER_NOT_AWAITING_PAYMENT");
+        };
+    }
+}

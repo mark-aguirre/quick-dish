@@ -404,4 +404,52 @@ class OpenApiContractTest {
         assertThat(at(schemas, "PaymentCredentialsRequest", "properties", "webhookSecret", "writeOnly"))
                 .isEqualTo(true);
     }
+
+    @Test
+    void documentsTheTaskNineWebhookRoutesAsPublicSignedPostsOnly() {
+        for (String environment : List.of("test", "live")) {
+            String path = "/api/webhooks/paymongo/" + environment;
+            Object route = at(document, "paths", path);
+            assertThat(route).as(path).isNotNull();
+            assertThat(map(route).keySet()).as(path).containsExactly("post");
+            Object operation = at(route, "post");
+            assertThat(at(operation, "operationId")).isEqualTo(
+                    environment.equals("test") ? "receivePaymongoTestWebhook" : "receivePaymongoLiveWebhook");
+            // Public by design: PayMongo carries no bearer token; the signature header is the credential.
+            assertThat(at(operation, "security")).isEqualTo(List.of());
+            assertThat(at(operation, "parameters")).isEqualTo(
+                    List.of(Map.of("$ref", "#/components/parameters/PaymongoSignature")));
+            assertThat(map(at(operation, "responses")).keySet()).containsExactlyInAnyOrder("200", "401", "413");
+        }
+        Object testDescription = at(document, "paths", "/api/webhooks/paymongo/test", "post", "description");
+        assertThat(String.valueOf(testDescription)).contains("five minutes")
+                .contains("checkout_session.payment.paid").contains("settles it once").contains("inbox");
+        assertThat(String.valueOf(at(document, "paths", "/api/webhooks/paymongo/test", "post", "description")))
+                .contains("`te`");
+        assertThat(String.valueOf(at(document, "paths", "/api/webhooks/paymongo/live", "post", "description")))
+                .contains("`li`");
+        Object signature = at(document, "components", "parameters", "PaymongoSignature");
+        assertThat(at(signature, "name")).isEqualTo("Paymongo-Signature");
+        assertThat(at(signature, "in")).isEqualTo("header");
+        assertThat(at(signature, "required")).isEqualTo(true);
+    }
+
+    @Test
+    void webhookAnswersCarryNothingFromThePayloadAndEveryFailureIsOneProblem() {
+        Map<String, Object> schemas = map(at(document, "components", "schemas"));
+        assertThat(at(schemas, "WebhookAcknowledgement", "additionalProperties")).isEqualTo(false);
+        assertThat(at(schemas, "WebhookAcknowledgement", "required")).isEqualTo(List.of("status"));
+        assertThat(at(schemas, "WebhookAcknowledgement", "properties", "status", "enum"))
+                .isEqualTo(List.of("accepted", "duplicate", "ignored"));
+        for (String response : List.of("WebhookUnverified", "WebhookTooLarge")) {
+            assertThat(at(document, "components", "responses", response, "content", "application/problem+json",
+                    "schema", "$ref")).isEqualTo("#/components/schemas/Problem");
+        }
+        assertThat(at(document, "components", "responses", "WebhookAcknowledged", "content", "application/json",
+                "schema", "$ref")).isEqualTo("#/components/schemas/WebhookAcknowledgement");
+        // The envelope is documented as PayMongo's shape: unknown fields are allowed and the ids keep their formats.
+        assertThat(at(schemas, "PayMongoWebhookEvent", "additionalProperties")).isEqualTo(true);
+        assertThat(at(schemas, "PayMongoWebhookEvent", "properties", "data", "properties", "id", "pattern"))
+                .isEqualTo("^evt_[A-Za-z0-9_]{8,100}$");
+    }
 }

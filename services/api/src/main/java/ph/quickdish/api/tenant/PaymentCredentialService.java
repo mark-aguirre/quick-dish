@@ -99,6 +99,20 @@ public class PaymentCredentialService {
                         credential.revealSecretKey(cipher), credential.getEnabledMethods()));
     }
 
+    /**
+     * The webhook signing secret of one restaurant and environment, or empty when none is stored. Like
+     * {@link #findForCheckout}, the lookup is by restaurant and environment together, so the secret of one restaurant
+     * (or of the other environment) is never returned for another. Used only to verify a signature.
+     */
+    @Transactional(readOnly = true)
+    public Optional<WebhookSigningSecret> findWebhookSigningSecret(UUID restaurantId, PaymentEnvironment environment) {
+        Objects.requireNonNull(restaurantId, "restaurantId");
+        Objects.requireNonNull(environment, "environment");
+        return credentials.findByRestaurantIdAndEnvironment(restaurantId, environment)
+                .map(credential -> new WebhookSigningSecret(restaurantId, environment,
+                        credential.revealWebhookSecret(cipher)));
+    }
+
     private static void requireSecretKey(String secretKey, PaymentEnvironment environment) {
         String prefix = environment.secretKeyPrefix();
         if (secretKey == null || !secretKey.startsWith(prefix)

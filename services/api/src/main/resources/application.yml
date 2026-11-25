@@ -69,3 +69,20 @@ quickdish:
     # localhost/127.0.0.1/[::1] only. PayMongo's checkout host is fixed and never read from here.
     fake:
       checkout-base-url: ${QUICKDISH_PAYMENT_FAKE_CHECKOUT_BASE_URL:}
+    # Verified webhook inbox. PayMongo posts to /api/webhooks/paymongo/test and /live (public routes; every request is
+    # verified with the restaurant's own webhook secret). A worker settles stored events; a reconciliation job only leaves
+    # notes on payments that wait too long, and never marks anything paid. Durations: ISO-8601 for the timers (PT2S),
+    # Spring style (5s, 5m, 24h) for the rest.
+    webhook:
+      scheduling: ${QUICKDISH_PAYMENT_WEBHOOK_SCHEDULING:true}
+      worker:
+        poll-interval: PT2S
+        batch-size: 20
+        max-attempts: 8
+        initial-backoff: 5s
+        max-backoff: 5m
+      reconciliation:
+        interval: PT5M
+        batch-size: 100
+        abandoned-after: 1h
+        stale-after: 24h

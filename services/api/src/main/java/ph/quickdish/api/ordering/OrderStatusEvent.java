@@ -54,6 +54,10 @@ class OrderStatusEvent implements TenantScoped {
         return new TenantId(restaurantId);
     }
 
+    int getSequence() {
+        return sequence;
+    }
+
     OrderStatus getStatus() {
         return status;
     }

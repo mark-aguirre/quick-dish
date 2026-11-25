@@ -70,6 +70,18 @@ class Payment implements TenantScoped {
     @Column(name = "last_failure_at")
     private Instant lastFailureAt;
 
+    @Column(name = "provider_payment_id")
+    private String providerPaymentId;
+
+    @Column(name = "paid_at")
+    private Instant paidAt;
+
+    @Column(name = "reconciliation_code")
+    private String reconciliationCode;
+
+    @Column(name = "reconciled_at")
+    private Instant reconciledAt;
+
     @Version
     @Column(nullable = false)
     private Long version;
@@ -111,6 +123,27 @@ class Payment implements TenantScoped {
         this.leaseExpiresAt = null;
         this.lastFailureCode = null;
         this.lastFailureAt = null;
+        this.reconciliationCode = null;
+        this.reconciledAt = null;
+        this.updatedAt = now;
+    }
+
+    /**
+     * The provider confirmed (by a verified webhook) that this payment was paid. Only a payment that is waiting for
+     * the customer can become paid; any note from the reconciliation job is cleared, because the wait is over.
+     *
+     * @param providerPaymentId PayMongo's payment id ({@code pay_...}), or null when the event carried none
+     */
+    void markPaid(String providerPaymentId, Instant now) {
+        requireStatus(PaymentStatus.PENDING);
+        this.status = PaymentStatus.PAID;
+        this.paidAt = now;
+        this.providerPaymentId = providerPaymentId;
+        this.leaseExpiresAt = null;
+        this.lastFailureCode = null;
+        this.lastFailureAt = null;
+        this.reconciliationCode = null;
+        this.reconciledAt = null;
         this.updatedAt = now;
     }
 
@@ -157,5 +190,21 @@ class Payment implements TenantScoped {
 
     String getProviderSessionId() {
         return providerSessionId;
+    }
+
+    String getProvider() {
+        return provider;
+    }
+
+    PaymentEnvironment getEnvironment() {
+        return environment;
+    }
+
+    long getAmountCentavos() {
+        return amountCentavos;
+    }
+
+    String getCurrency() {
+        return currency;
     }
 }

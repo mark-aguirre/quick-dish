@@ -119,6 +119,18 @@ class Order implements TenantScoped {
         return order;
     }
 
+    /**
+     * The payment was confirmed: the order enters the kitchen's queue as {@link OrderStatus#NEW}. Only an order that
+     * is still awaiting payment can be released, so a repeat cannot release it a second time.
+     */
+    void releaseToKitchen(Instant now) {
+        if (status != OrderStatus.AWAITING_PAYMENT) {
+            throw new IllegalStateException("Order is %s, expected AWAITING_PAYMENT".formatted(status));
+        }
+        this.status = OrderStatus.NEW;
+        this.updatedAt = now;
+    }
+
     @PreUpdate
     void onUpdate() {
         updatedAt = Instant.now();

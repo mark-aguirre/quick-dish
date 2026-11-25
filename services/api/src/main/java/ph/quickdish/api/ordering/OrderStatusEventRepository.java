@@ -1,6 +1,7 @@
 package ph.quickdish.api.ordering;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.repository.Repository;
 
@@ -10,4 +11,7 @@ interface OrderStatusEventRepository extends Repository<OrderStatusEvent, UUID> 
     OrderStatusEvent save(OrderStatusEvent event);
 
     List<OrderStatusEvent> findByRestaurantIdAndOrderIdOrderBySequenceAsc(UUID restaurantId, UUID orderId);
+
+    /** The latest timeline entry of an order, to number the next one. */
+    Optional<OrderStatusEvent> findFirstByRestaurantIdAndOrderIdOrderBySequenceDesc(UUID restaurantId, UUID orderId);
 }

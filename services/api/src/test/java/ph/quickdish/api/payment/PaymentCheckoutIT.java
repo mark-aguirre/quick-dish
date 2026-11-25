@@ -549,7 +549,9 @@ class PaymentCheckoutIT {
         assertThat(first.status()).isEqualTo(201);
 
         for (String status : List.of("PAID", "FAILED", "EXPIRED")) {
-            jdbc.update("update payments set status = ?", status);
+            // A paid payment records when it was paid (V8), as the webhook worker does.
+            jdbc.update("update payments set status = ?, paid_at = case when ?::varchar = 'PAID' then now() end",
+                    status, status);
             assertThat(checkout(casaScene, "req-1", item(adobo, 1, null)).status()).as(status).isEqualTo(409);
         }
 

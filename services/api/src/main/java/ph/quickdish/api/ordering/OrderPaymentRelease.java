@@ -1,0 +1,91 @@
+package ph.quickdish.api.ordering;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.util.Objects;
+import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import ph.quickdish.api.common.tenant.TenantId;
+
+/**
+ * The one place an order leaves {@code AWAITING_PAYMENT}: the payment step calls it after a verified provider webhook
+ * confirmed the payment. It must run inside the caller's transaction (the payment becomes PAID in the same transaction,
+ * so the two can never disagree), which {@link Propagation#MANDATORY} enforces.
+ *
+ * <p>The order is looked up by restaurant and id together, locked, and compared with what the provider says was paid
+ * (its total and its number) before anything changes. Only an order still {@code AWAITING_PAYMENT} moves, to
+ * {@code NEW}; the timeline gets its next entry and one {@link OrderReleasedEvent} is published. Any other state, or a
+ * mismatch, changes nothing and is reported, so a repeat can never release an order twice.
+ */
+@Service
+public class OrderPaymentRelease {
+
+    private static final Logger LOG = LoggerFactory.getLogger(OrderPaymentRelease.class);
+
+    /** What happened to the order. Only {@link #RELEASED} changed anything. */
+    public enum Result {
+        /** The order moved from AWAITING_PAYMENT to NEW. */
+        RELEASED,
+        /** This restaurant has no such order. */
+        ORDER_NOT_FOUND,
+        /** The provider's reference is not this order's number. */
+        REFERENCE_MISMATCH,
+        /** The amount paid is not this order's total. */
+        AMOUNT_MISMATCH,
+        /** The order is not waiting for payment (already released, failed or further along). */
+        NOT_AWAITING_PAYMENT
+    }
+
+    private final OrderRepository orders;
+    private final OrderStatusEventRepository timeline;
+    private final ApplicationEventPublisher events;
+    private final Clock clock;
+
+    OrderPaymentRelease(OrderRepository orders, OrderStatusEventRepository timeline,
+            ApplicationEventPublisher events, Clock clock) {
+        this.orders = orders;
+        this.timeline = timeline;
+        this.events = events;
+        this.clock = clock;
+    }
+
+    /**
+     * @param tenant the restaurant that owns the payment
+     * @param orderId the order the payment belongs to
+     * @param orderNumber the reference the provider reported; must equal the order's number
+     * @param paidCentavos the amount the provider reported; must equal the order's total
+     * @throws org.springframework.transaction.IllegalTransactionStateException when no transaction is active
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Result release(TenantId tenant, UUID orderId, String orderNumber, long paidCentavos) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(orderId, "orderId");
+        Objects.requireNonNull(orderNumber, "orderNumber");
+        Order order = orders.lockByIdAndRestaurantId(orderId, tenant.value()).orElse(null);
+        if (order == null) {
+            return Result.ORDER_NOT_FOUND;
+        }
+        if (!order.getOrderNumber().equals(orderNumber)) {
+            return Result.REFERENCE_MISMATCH;
+        }
+        if (order.getTotalCentavos() != paidCentavos) {
+            return Result.AMOUNT_MISMATCH;
+        }
+        if (order.getStatus() != OrderStatus.AWAITING_PAYMENT) {
+            return Result.NOT_AWAITING_PAYMENT;
+        }
+        Instant now = clock.instant();
+        int next = timeline.findFirstByRestaurantIdAndOrderIdOrderBySequenceDesc(tenant.value(), orderId)
+                .map(last -> last.getSequence() + 1).orElse(1);
+        order.releaseToKitchen(now);
+        timeline.save(new OrderStatusEvent(tenant, orderId, next, OrderStatus.NEW, now));
+        LOG.info("Order released to the kitchen orderNumber={}", order.getOrderNumber());
+        events.publishEvent(new OrderReleasedEvent(tenant, orderId, order.getPublicId(), order.getOrderNumber(), now));
+        return Result.RELEASED;
+    }
+}
