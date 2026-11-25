@@ -31,6 +31,14 @@ info:
     durable inbox before the `200`; a background worker then turns the payment `PAID` and the order `AWAITING_PAYMENT`
     to `NEW` exactly once, in one transaction. Nothing else, including the browser returning from the hosted checkout,
     can release an order.
+    The **Kitchen** operations are for staff with the `KITCHEN` or `ADMIN` role. The board lists only paid, unfinished
+    orders. An order moves along `NEW -> ACCEPTED -> PREPARING -> READY -> COMPLETED`, one step per request, with the
+    `version` the caller last saw as `expectedVersion` (a stale version or an illegal move is `409`). The live stream
+    (`text/event-stream`) starts with `snapshot-required`, then pushes committed changes of the signed-in restaurant only;
+    after any reconnect the client reads the board again. V1 runs one API replica, so the stream is held in that
+    process's memory. **Staff Orders** (`ADMIN` or `KITCHEN`) and **Staff Payments** (`ADMIN`) are paged, tenant-scoped
+    lists with bounded page size and allowlisted filters; provider identifiers are masked and no secret, token or
+    provider payload is ever returned.
 servers:
   - url: http://localhost:8080
     description: Local development
@@ -51,6 +59,12 @@ tags:
     description: Customer order status, read with the order's public id and its access token.
   - name: Webhooks
     description: PayMongo's server-to-server callbacks. Public routes verified by the Paymongo-Signature HMAC, never by a bearer token.
+  - name: Kitchen
+    description: The kitchen board, the one-step order workflow with optimistic concurrency, and the live event stream. Kitchen staff (KITCHEN) and administrators (ADMIN).
+  - name: Staff Orders
+    description: Paged, tenant-scoped order list and detail. Kitchen staff (KITCHEN) and administrators (ADMIN).
+  - name: Staff Payments
+    description: Paged, tenant-scoped payment list with masked provider identifiers. Restaurant administrators (ADMIN) only.
 paths:
   /api/internal/v1/restaurants:
     post:
@@ -1184,6 +1198,294 @@ paths:
           $ref: '#/components/responses/WebhookUnverified'
         '413':
           $ref: '#/components/responses/WebhookTooLarge'
+  /api/staff/v1/kitchen/orders:
+    get:
+      tags: [Kitchen]
+      operationId: listKitchenOrders
+      summary: Read the kitchen board
+      description: |
+        Requires the `ADMIN` or `KITCHEN` role. Returns every **paid, unfinished** order of the signed-in restaurant
+        (`NEW`, `ACCEPTED`, `PREPARING`, `READY`), the one that has waited longest first: ordered by when it reached the
+        kitchen (its `NEW` timeline entry), then by `orderNumber`, then id. Orders that are `AWAITING_PAYMENT` or
+        `PAYMENT_FAILED`, and `COMPLETED` orders, are never part of it. At most 300 orders are returned. The
+        restaurant comes only from the access token; there is no `restaurantId` parameter. A board order carries the
+        table, the lines with their options and notes, and the total that was paid; it carries no customer detail,
+        order token, payment or restaurant identifier. Responses are never cached.
+
+        **Recovery.** Read the board on page load and again whenever `GET /api/staff/v1/kitchen/events` says
+        `snapshot-required` (the first event of every connection). The board is the source of truth; the event stream only
+        tells a screen when to look.
+      security:
+        - StaffBearer: []
+      responses:
+        '200':
+          description: The board.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KitchenBoard'
+        '401':
+          $ref: '#/components/responses/StaffUnauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/staff/v1/kitchen/orders/{orderId}/transitions:
+    parameters:
+      - name: orderId
+        in: path
+        required: true
+        description: The order's id from the board.
+        schema:
+          type: string
+          format: uuid
+    post:
+      tags: [Kitchen]
+      operationId: transitionKitchenOrder
+      summary: Move an order one step along the kitchen workflow
+      description: |
+        Requires the `ADMIN` or `KITCHEN` role. The only legal path is
+        `NEW -> ACCEPTED -> PREPARING -> READY -> COMPLETED`: exactly one step forward. A skip, a repeat, a step back
+        and any move of an order that is not paid (`AWAITING_PAYMENT`, `PAYMENT_FAILED`) is a `409` that changes nothing.
+
+        **Optimistic concurrency.** Send the `version` you last saw as `expectedVersion`. If the order has changed since
+        (another screen moved it, or two requests raced), the answer is `409` and nothing changes; read the board again.
+        Of two requests that carry the same `expectedVersion`, exactly one succeeds. Each success appends one status
+        entry to the order's timeline, raises `version` by one and, after the change is committed, sends an
+        `order-status-changed` event to the restaurant's connected screens. Repeating a request that already succeeded is
+        a `409` (its `expectedVersion` is now stale), not a second step.
+
+        The restaurant comes only from the access token. An order of another restaurant and an unknown id both get the
+        same `404`. Responses are never cached.
+      security:
+        - StaffBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransitionRequest'
+      responses:
+        '200':
+          description: The order after the change, with its new `version`.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KitchenOrder'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/StaffUnauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/StaffOrderNotFound'
+        '409':
+          $ref: '#/components/responses/KitchenTransitionConflict'
+  /api/staff/v1/kitchen/events:
+    get:
+      tags: [Kitchen]
+      operationId: streamKitchenEvents
+      summary: Open the live kitchen event stream (server-sent events)
+      description: |
+        Requires the `ADMIN` or `KITCHEN` role. A `text/event-stream` of the signed-in restaurant's order changes. A
+        screen only ever receives its own restaurant's events: the restaurant comes from the access token, which is checked
+        when the connection opens.
+
+        **Events.** Each event has the SSE fields `id` (= `eventId`) and `event` (= `type`), and a JSON `data` object with
+        exactly the fields of `KitchenEvent`. The first event of every connection is `snapshot-required`: read
+        `GET /api/staff/v1/kitchen/orders` then. After that, `order-released` (a paid order reached the kitchen) and
+        `order-status-changed` (an order moved one step) arrive, each only after the change is committed; an order that
+        is awaiting payment, a payment that failed, and a change that rolled back are never announced. Events carry
+        `version`, so a screen can ignore one older than what it already has.
+
+        **Comments.** An idle connection receives a comment line (`:heartbeat`) every 15 seconds so a proxy does not close
+        it as idle. Comments carry no data. A reverse proxy must not buffer this route (`X-Accel-Buffering: no` is sent;
+        for nginx also `proxy_buffering off` and a `proxy_read_timeout` above the heartbeat interval).
+
+        **Reconnecting.** There is no replay and `Last-Event-ID` is ignored. After any disconnect, open the stream again,
+        wait for `snapshot-required` and read the board; no order can be lost this way, because orders are always read
+        from the database. The server ends a connection after 15 minutes (the access-token lifetime) and when a client
+        cannot keep up; reconnect with a current token. Each restaurant may hold at most 50 connections; more get `429`
+        with `Retry-After`.
+
+        **Deployment limit.** V1 runs a single API replica: clients are held in that process's memory. Running several
+        replicas needs a shared fan-out (Redis pub/sub or Postgres LISTEN/NOTIFY) first, or screens connected to one
+        replica would miss changes made through another.
+      security:
+        - StaffBearer: []
+      responses:
+        '200':
+          description: The event stream. It stays open until the client disconnects or the server ends it.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-cache, no-store
+            X-Accel-Buffering:
+              schema:
+                type: string
+                const: 'no'
+          content:
+            text/event-stream:
+              schema:
+                $ref: '#/components/schemas/KitchenEvent'
+              examples:
+                firstEvent:
+                  summary: The first event of every connection
+                  value: |
+                    id: 6f1c2f4e-0d0b-4f55-8f3e-0e1f6a9d2a11
+                    event: snapshot-required
+                    data: {"eventId":"6f1c2f4e-0d0b-4f55-8f3e-0e1f6a9d2a11","type":"snapshot-required","orderId":null,"orderNumber":null,"tableNumber":null,"status":null,"version":null,"occurredAt":"2026-03-23T02:00:00Z"}
+
+                orderReleased:
+                  summary: A paid order reached the kitchen
+                  value: |
+                    id: 0b7d86d4-6a52-4a53-9c0f-3d8c6f8c2b10
+                    event: order-released
+                    data: {"eventId":"0b7d86d4-6a52-4a53-9c0f-3d8c6f8c2b10","type":"order-released","orderId":"9a4f1d2e-5b6c-4c7d-8e9f-0a1b2c3d4e5f","orderNumber":"20260323-0007","tableNumber":"Table 7","status":"NEW","version":1,"occurredAt":"2026-03-23T02:00:05Z"}
+
+                heartbeat:
+                  summary: A heartbeat comment (not an event)
+                  value: |
+                    :heartbeat
+
+        '401':
+          $ref: '#/components/responses/StaffUnauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/KitchenStreamLimit'
+  /api/staff/v1/orders:
+    get:
+      tags: [Staff Orders]
+      operationId: listStaffOrders
+      summary: List the restaurant's orders
+      description: |
+        Requires the `ADMIN` or `KITCHEN` role. One page of the signed-in restaurant's orders of every status, newest
+        first (created time, then id, so paging never repeats or skips a row while nothing changes). Filters:
+        `status`, and `from`/`to` (inclusive dates in the restaurant's local time, Asia/Manila, matching the date in
+        the order number). Any other query parameter is ignored; none can select a restaurant. A page size above 100,
+        an unknown `status`, a malformed date or `from` after `to` is a `400`. Responses are never cached.
+      security:
+        - StaffBearer: []
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: Only orders in this status.
+          schema:
+            $ref: '#/components/schemas/OrderStatus'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: One page of orders.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StaffOrderPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/StaffUnauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/staff/v1/orders/{orderId}:
+    parameters:
+      - name: orderId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      tags: [Staff Orders]
+      operationId: getStaffOrder
+      summary: Read one order with its lines and timeline
+      description: |
+        Requires the `ADMIN` or `KITCHEN` role. The order as sold (names and prices are the snapshot taken at checkout)
+        and its status timeline, oldest first. It carries no customer access token or hash, no public id and no payment
+        detail. An order of another restaurant and an unknown id get the same `404`. Responses are never cached.
+      security:
+        - StaffBearer: []
+      responses:
+        '200':
+          description: The order.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StaffOrderDetail'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/StaffUnauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/StaffOrderNotFound'
+  /api/staff/v1/payments:
+    get:
+      tags: [Staff Payments]
+      operationId: listStaffPayments
+      summary: List the restaurant's payments
+      description: |
+        Requires the `ADMIN` role. One page of the signed-in restaurant's payments, newest first (created time, then id).
+        Filters: `status`, and `from`/`to` (inclusive dates in the restaurant's local time, Asia/Manila, of the day the
+        payment was created). Any other query parameter is ignored; none can select a restaurant. Provider identifiers
+        are masked (`cs_****1a2b`: the prefix and the last four characters). A payment never exposes its checkout URL,
+        any credential or webhook secret, or any provider or webhook payload. Responses are never cached.
+      security:
+        - StaffBearer: []
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: Only payments in this status.
+          schema:
+            $ref: '#/components/schemas/StaffPaymentStatus'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: One page of payments.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StaffPaymentPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/StaffUnauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
 components:
   securitySchemes:
     OperatorKey:
@@ -1242,7 +1544,52 @@ components:
         minimum: 1
         maximum: 100
         default: 50
+    From:
+      name: from
+      in: query
+      required: false
+      description: Only rows on or after this date (inclusive, ISO `YYYY-MM-DD`, in the restaurant's local time, Asia/Manila).
+      schema:
+        type: string
+        format: date
+    To:
+      name: to
+      in: query
+      required: false
+      description: Only rows on or before this date (inclusive, ISO `YYYY-MM-DD`, in the restaurant's local time, Asia/Manila). Must not be before `from`.
+      schema:
+        type: string
+        format: date
   responses:
+    StaffOrderNotFound:
+      description: |
+        The restaurant has no order with this id. An order of another restaurant and an id that does not exist get this
+        same response, so nothing is revealed about which applied.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    KitchenTransitionConflict:
+      description: |
+        Nothing was changed. Either `expectedVersion` is not the order's current version (someone else changed it, or a
+        concurrent request won: read the board again), or the order cannot make this move (not paid, already completed,
+        or `targetStatus` is not the next step of `NEW -> ACCEPTED -> PREPARING -> READY -> COMPLETED`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    KitchenStreamLimit:
+      description: This restaurant already holds the most live connections it may (50). Close one and try again.
+      headers:
+        Retry-After:
+          description: Seconds to wait before trying again.
+          schema:
+            type: integer
+            minimum: 1
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
     WebhookAcknowledged:
       description: |
         The request was verified. `accepted`: a paid event was stored and will be settled by the worker. `duplicate`: that
@@ -2374,3 +2721,293 @@ components:
         at:
           type: string
           format: date-time
+    KitchenBoard:
+      type: object
+      description: |
+        Every paid, unfinished order of the restaurant (NEW, ACCEPTED, PREPARING, READY), the one that has waited longest
+        first. At most 300 orders.
+      required: [orders]
+      properties:
+        orders:
+          type: array
+          items:
+            $ref: '#/components/schemas/KitchenOrder'
+    KitchenOrder:
+      type: object
+      description: |
+        An order as the kitchen works it. It carries no customer detail, order token, payment or restaurant identifier and
+        no unit price.
+      required: [id, orderNumber, tableNumber, status, version, totalCentavos, currency, releasedAt, statusChangedAt, items]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The order's id; use it in the transition route.
+        orderNumber:
+          type: string
+          description: Readable number, YYYYMMDD-NNNN, counted per restaurant per day in Asia/Manila.
+          examples: ['20260323-0007']
+        tableNumber:
+          type: string
+          description: The table's label as the customer saw it when ordering.
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+        version:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Send this as `expectedVersion` in the next transition. It grows by one with every change of the order.
+        totalCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+          description: What the customer paid.
+        currency:
+          type: string
+          const: PHP
+        releasedAt:
+          type: [string, 'null']
+          format: date-time
+          description: When the paid order reached the kitchen (entered NEW). The board is ordered by it.
+        statusChangedAt:
+          type: [string, 'null']
+          format: date-time
+          description: When the order entered its current status.
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/KitchenOrderItem'
+    KitchenOrderItem:
+      type: object
+      required: [name, quantity, note, modifiers]
+      properties:
+        name:
+          type: string
+        quantity:
+          type: integer
+          minimum: 1
+          maximum: 99
+        note:
+          type: [string, 'null']
+          maxLength: 500
+        modifiers:
+          type: array
+          items:
+            $ref: '#/components/schemas/KitchenOrderModifier'
+    KitchenOrderModifier:
+      type: object
+      required: [group, name]
+      properties:
+        group:
+          type: string
+        name:
+          type: string
+    TransitionRequest:
+      type: object
+      description: |
+        Moves an order one step. No restaurant can be named and unknown properties are rejected.
+      additionalProperties: false
+      required: [expectedVersion, targetStatus]
+      properties:
+        expectedVersion:
+          type: integer
+          format: int64
+          minimum: 0
+          description: The `version` of the order as last read. A different value is a `409`.
+        targetStatus:
+          $ref: '#/components/schemas/OrderStatus'
+          description: |
+            The next status. Only ACCEPTED (from NEW), PREPARING (from ACCEPTED), READY (from PREPARING) and COMPLETED (from
+            READY) can ever succeed; any other value is a `409`.
+    KitchenEvent:
+      type: object
+      description: |
+        The JSON `data` of one server-sent event. All eight fields are always present; the order fields are `null` for
+        `snapshot-required`. It carries no customer, payment, token or restaurant identifier.
+      required: [eventId, type, orderId, orderNumber, tableNumber, status, version, occurredAt]
+      properties:
+        eventId:
+          type: string
+          description: Unique id of the event; also the SSE `id` field.
+        type:
+          type: string
+          enum: [snapshot-required, order-released, order-status-changed]
+          description: |
+            `snapshot-required`: read the board (first event of every connection). `order-released`: a paid order reached
+            the kitchen (status NEW). `order-status-changed`: an order moved one step. Also the SSE `event` field.
+        orderId:
+          type: [string, 'null']
+          format: uuid
+        orderNumber:
+          type: [string, 'null']
+        tableNumber:
+          type: [string, 'null']
+        status:
+          oneOf:
+            - $ref: '#/components/schemas/OrderStatus'
+            - type: 'null'
+          description: The status the order has just entered.
+        version:
+          type: [integer, 'null']
+          format: int64
+          description: The order's version after the change; ignore an event older than the version already held.
+        occurredAt:
+          type: string
+          format: date-time
+    StaffOrderSummary:
+      type: object
+      required: [id, orderNumber, tableNumber, status, version, totalCentavos, currency, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        orderNumber:
+          type: string
+        tableNumber:
+          type: string
+          description: The table's label as the customer saw it when ordering.
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+        version:
+          type: integer
+          format: int64
+          minimum: 0
+        totalCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        currency:
+          type: string
+          const: PHP
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    StaffOrderPage:
+      type: object
+      description: One page of orders, newest first (created time, then id).
+      required: [items, page, size, totalElements, totalPages]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/StaffOrderSummary'
+        page:
+          type: integer
+        size:
+          type: integer
+        totalElements:
+          type: integer
+        totalPages:
+          type: integer
+    StaffOrderDetail:
+      type: object
+      description: An order with its lines (as sold) and its status timeline. No token, hash, public id or payment detail.
+      required: [id, orderNumber, tableNumber, status, version, totalCentavos, currency, createdAt, updatedAt, items, timeline]
+      properties:
+        id:
+          type: string
+          format: uuid
+        orderNumber:
+          type: string
+        tableNumber:
+          type: string
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+        version:
+          type: integer
+          format: int64
+          minimum: 0
+        totalCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        currency:
+          type: string
+          const: PHP
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PublicOrderItem'
+        timeline:
+          type: array
+          description: Every status the order has entered, oldest first.
+          items:
+            $ref: '#/components/schemas/PublicOrderTimelineEntry'
+    StaffPaymentStatus:
+      type: string
+      enum: [CREATING, PENDING, PAID, FAILED, EXPIRED]
+      description: |
+        CREATING: reserved, the provider has not given a checkout yet. PENDING: waiting for the customer. PAID: the
+        provider confirmed payment by a verified webhook. FAILED and EXPIRED: closed without payment.
+    StaffPayment:
+      type: object
+      description: |
+        A payment of one order. Provider identifiers are masked (prefix and last four characters). No checkout URL, no
+        credential, no webhook secret and no provider or webhook payload is ever included.
+      required: [id, orderId, provider, environment, status, amountCentavos, currency, providerSessionId,
+        providerPaymentId, paidAt, reconciliationCode, lastFailureCode, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        orderId:
+          type: string
+          format: uuid
+        provider:
+          type: string
+          enum: [PAYMONGO, FAKE]
+          description: FAKE exists only in test and local end-to-end setups.
+        environment:
+          type: string
+          enum: [TEST, LIVE]
+        status:
+          $ref: '#/components/schemas/StaffPaymentStatus'
+        amountCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        currency:
+          type: string
+          const: PHP
+        providerSessionId:
+          type: [string, 'null']
+          description: The provider's checkout session id, masked, such as `cs_****1a2b`; null until the provider answered.
+          examples: ['cs_****1a2b']
+        providerPaymentId:
+          type: [string, 'null']
+          description: The provider's payment id, masked, such as `pay_****9f3c`; null until the payment is paid.
+          examples: ['pay_****9f3c']
+        paidAt:
+          type: [string, 'null']
+          format: date-time
+        reconciliationCode:
+          type: [string, 'null']
+          enum: [STALE_UNPAID, ABANDONED_CREATING, null]
+          description: A note left by the reconciliation job for a payment that waited too long. A note only; it never changes the status.
+        lastFailureCode:
+          type: [string, 'null']
+          description: Stable code of the last failed attempt to create the checkout, such as `HTTP_401` or `TIMEOUT`.
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    StaffPaymentPage:
+      type: object
+      description: One page of payments, newest first (created time, then id).
+      required: [items, page, size, totalElements, totalPages]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/StaffPayment'
+        page:
+          type: integer
+        size:
+          type: integer
+        totalElements:
+          type: integer
+        totalPages:
+          type: integer

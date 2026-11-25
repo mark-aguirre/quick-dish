@@ -10,6 +10,8 @@ interface OrderStatusEventRepository extends Repository<OrderStatusEvent, UUID> 
 
     OrderStatusEvent save(OrderStatusEvent event);
 
+    OrderStatusEvent saveAndFlush(OrderStatusEvent event);
+
     List<OrderStatusEvent> findByRestaurantIdAndOrderIdOrderBySequenceAsc(UUID restaurantId, UUID orderId);
 
     /** The latest timeline entry of an order, to number the next one. */

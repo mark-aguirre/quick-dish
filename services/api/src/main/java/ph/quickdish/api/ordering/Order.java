@@ -131,6 +131,18 @@ class Order implements TenantScoped {
         this.updatedAt = now;
     }
 
+    /**
+     * The kitchen moves the order one step: only to the {@linkplain OrderStatus#kitchenSuccessor() next state of its
+     * workflow}. An order that is not paid has no successor, so it can never be moved here.
+     */
+    void advanceTo(OrderStatus target, Instant now) {
+        if (!status.kitchenSuccessor().filter(target::equals).isPresent()) {
+            throw new IllegalStateException("Order is %s, it cannot move to %s".formatted(status, target));
+        }
+        this.status = target;
+        this.updatedAt = now;
+    }
+
     @PreUpdate
     void onUpdate() {
         updatedAt = Instant.now();
@@ -165,6 +177,11 @@ class Order implements TenantScoped {
         return status;
     }
 
+    /** The optimistic-lock version: it grows by one with every committed change of this row. */
+    long getVersion() {
+        return version;
+    }
+
     long getTotalCentavos() {
         return totalCentavos;
     }
@@ -184,5 +201,9 @@ class Order implements TenantScoped {
 
     Instant getCreatedAt() {
         return createdAt;
+    }
+
+    Instant getUpdatedAt() {
+        return updatedAt;
     }
 }

@@ -86,3 +86,16 @@ quickdish:
         batch-size: 100
         abandoned-after: 1h
         stale-after: 24h
+  # Live kitchen stream (GET /api/staff/v1/kitchen/events). Clients are held in this JVM's memory, which is correct for
+  # the V1 deployment of ONE API replica; more replicas need a shared fan-out first (see TenantOrderEventBroker).
+  kitchen:
+    events:
+      # A comment line on every idle connection so a proxy does not close it as idle; keep well below the shortest idle
+      # timeout on the path (commonly 60s).
+      heartbeat-interval: 15s
+      # A connection is ended after this long and the client reconnects with a fresh access token (the staff member is
+      # authenticated only when connecting). Matches the 15-minute access-token lifetime.
+      max-connection-age: 15m
+      max-clients-per-tenant: 50
+      # Events that may wait for one slow client before it is dropped (it reconnects and re-reads the board).
+      client-buffer: 64

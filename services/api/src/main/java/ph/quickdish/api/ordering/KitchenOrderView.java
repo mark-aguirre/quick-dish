@@ -1,0 +1,43 @@
+package ph.quickdish.api.ordering;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * An order as the kitchen works it: where it is, what to cook and what was paid. It has no customer, payment or
+ * restaurant identifier, no token and no unit prices; {@code id} is the order's internal id, which the kitchen uses to
+ * address a transition. {@code version} is the value the next transition must send as {@code expectedVersion}.
+ * {@code totalCentavos} is the amount the customer paid, in whole PHP centavos.
+ *
+ * @param id the order's id
+ * @param orderNumber readable number such as {@code 20260323-0007}
+ * @param tableNumber the table's label as the customer saw it when ordering
+ * @param status where the order is in the kitchen workflow
+ * @param version optimistic-lock version of the order
+ * @param totalCentavos what was paid
+ * @param currency always {@code PHP}
+ * @param releasedAt when the paid order reached the kitchen (entered {@code NEW}); the board is ordered by it
+ * @param statusChangedAt when the order entered its current status
+ * @param items what to prepare, in the order the customer chose it
+ */
+public record KitchenOrderView(
+        UUID id,
+        String orderNumber,
+        String tableNumber,
+        OrderStatus status,
+        long version,
+        long totalCentavos,
+        String currency,
+        Instant releasedAt,
+        Instant statusChangedAt,
+        List<Item> items) {
+
+    /** One line: the product, how many, the customer's note (or null) and the chosen options. */
+    public record Item(String name, int quantity, String note, List<Modifier> modifiers) {
+    }
+
+    /** One chosen option, with the group it belongs to. */
+    public record Modifier(String group, String name) {
+    }
+}

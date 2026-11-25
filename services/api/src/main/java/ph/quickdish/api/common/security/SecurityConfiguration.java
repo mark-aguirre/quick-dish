@@ -83,6 +83,12 @@ class SecurityConfiguration {
                         // Staff catalog management is for restaurant administrators; the controllers and services repeat the check.
                         .requestMatchers("/api/staff/v1/categories/**", "/api/staff/v1/products/**",
                                 "/api/staff/v1/product-images/**").hasRole("ADMIN")
+                        // The kitchen board, its transitions and live stream, and the staff order list and detail, are for
+                        // kitchen staff and administrators; the controllers and services repeat the check.
+                        .requestMatchers("/api/staff/v1/kitchen/**", "/api/staff/v1/orders/**")
+                        .hasAnyRole("ADMIN", "KITCHEN")
+                        // The staff payment list is for restaurant administrators; the controller and service repeat the check.
+                        .requestMatchers("/api/staff/v1/payments/**").hasRole("ADMIN")
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(resource -> resource
                         .authenticationEntryPoint(problems)

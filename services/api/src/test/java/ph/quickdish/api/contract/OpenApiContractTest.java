@@ -452,4 +452,84 @@ class OpenApiContractTest {
         assertThat(at(schemas, "PayMongoWebhookEvent", "properties", "data", "properties", "id", "pattern"))
                 .isEqualTo("^evt_[A-Za-z0-9_]{8,100}$");
     }
+
+    @Test
+    void documentsTheTaskTenKitchenAndStaffQueryOperationsWithTheirRoles() {
+        Map<String, String> operations = Map.of(
+                "get /api/staff/v1/kitchen/orders", "listKitchenOrders",
+                "post /api/staff/v1/kitchen/orders/{orderId}/transitions", "transitionKitchenOrder",
+                "get /api/staff/v1/kitchen/events", "streamKitchenEvents",
+                "get /api/staff/v1/orders", "listStaffOrders",
+                "get /api/staff/v1/orders/{orderId}", "getStaffOrder",
+                "get /api/staff/v1/payments", "listStaffPayments");
+        operations.forEach((route, operationId) -> {
+            String[] parts = route.split(" ");
+            Object operation = at(document, "paths", parts[1], parts[0]);
+            assertThat(operation).as(route).isNotNull();
+            assertThat(at(operation, "operationId")).as(route).isEqualTo(operationId);
+            assertThat(at(operation, "security")).as(route).isEqualTo(List.of(Map.of("StaffBearer", List.of())));
+            assertThat(map(at(operation, "responses")).keySet()).as(route).contains("401", "403");
+            String role = route.contains("/payments") ? "`ADMIN` role" : "`ADMIN` or `KITCHEN` role";
+            assertThat(String.valueOf(at(operation, "description"))).as(route).contains(role);
+        });
+        assertThat(map(at(document, "paths", "/api/staff/v1/kitchen/orders/{orderId}/transitions", "post",
+                "responses")).keySet()).contains("200", "400", "404", "409");
+        assertThat(map(at(document, "paths", "/api/staff/v1/kitchen/events", "get", "responses")).keySet())
+                .contains("200", "429");
+        for (String list : List.of("/api/staff/v1/orders", "/api/staff/v1/payments")) {
+            Object parameters = at(document, "paths", list, "get", "parameters");
+            assertThat(String.valueOf(parameters)).contains("#/components/parameters/Page")
+                    .contains("#/components/parameters/PageSize").contains("#/components/parameters/From")
+                    .contains("#/components/parameters/To").contains("status");
+            assertThat(at(document, "paths", list, "get", "responses", "200", "headers", "Cache-Control", "schema",
+                    "const")).isEqualTo("no-store");
+        }
+        assertThat(at(document, "components", "parameters", "PageSize", "schema", "maximum")).isEqualTo(100);
+    }
+
+    @Test
+    void theKitchenStreamIsDocumentedAsServerSentEventsWithTheExactEventFields() {
+        Object ok = at(document, "paths", "/api/staff/v1/kitchen/events", "get", "responses", "200");
+        assertThat(map(at(ok, "content")).keySet()).containsExactly("text/event-stream");
+        assertThat(at(ok, "content", "text/event-stream", "schema", "$ref"))
+                .isEqualTo("#/components/schemas/KitchenEvent");
+        String description = String.valueOf(at(document, "paths", "/api/staff/v1/kitchen/events", "get",
+                "description"));
+        assertThat(description).contains("snapshot-required").contains("heartbeat").contains("Last-Event-ID")
+                .contains("single API replica");
+        Map<String, Object> schemas = map(at(document, "components", "schemas"));
+        assertThat(map(at(schemas, "KitchenEvent", "properties")).keySet()).containsExactlyInAnyOrder(
+                "eventId", "type", "orderId", "orderNumber", "tableNumber", "status", "version", "occurredAt");
+        assertThat((List<Object>) at(schemas, "KitchenEvent", "required")).containsExactlyInAnyOrder(
+                "eventId", "type", "orderId", "orderNumber", "tableNumber", "status", "version", "occurredAt");
+        assertThat(at(schemas, "KitchenEvent", "properties", "type", "enum"))
+                .isEqualTo(List.of("snapshot-required", "order-released", "order-status-changed"));
+    }
+
+    @Test
+    void theTransitionRequestIsTheDocumentedPairAndNothingElse() {
+        Map<String, Object> schemas = map(at(document, "components", "schemas"));
+        assertThat(at(schemas, "TransitionRequest", "additionalProperties")).isEqualTo(false);
+        assertThat(at(schemas, "TransitionRequest", "required")).isEqualTo(List.of("expectedVersion", "targetStatus"));
+        assertThat(map(at(schemas, "TransitionRequest", "properties")).keySet())
+                .containsExactlyInAnyOrder("expectedVersion", "targetStatus");
+    }
+
+    @Test
+    void staffReadSchemasLeakNoCredentialTokenOrCheckoutDetail() {
+        Map<String, Object> schemas = map(at(document, "components", "schemas"));
+        for (String name : List.of("KitchenOrder", "KitchenOrderItem", "StaffOrderSummary", "StaffOrderDetail",
+                "StaffPayment", "KitchenEvent")) {
+            assertThat(map(at(schemas, name, "properties")).keySet()).as(name).noneMatch(property -> property
+                    .toLowerCase().matches(".*(token|hash|secret|password|credential|checkout|payload|signature"
+                            + "|restaurantid|publicid).*"));
+        }
+        assertThat(map(at(schemas, "StaffPayment", "properties")).keySet()).containsExactlyInAnyOrder(
+                "id", "orderId", "provider", "environment", "status", "amountCentavos", "currency",
+                "providerSessionId", "providerPaymentId", "paidAt", "reconciliationCode", "lastFailureCode",
+                "createdAt", "updatedAt");
+        assertThat(String.valueOf(at(schemas, "StaffPayment", "properties", "providerSessionId", "description")))
+                .contains("masked");
+        assertThat(String.valueOf(at(schemas, "StaffPayment", "description"))).contains("masked");
+    }
 }

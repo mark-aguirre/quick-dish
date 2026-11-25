@@ -36,6 +36,26 @@ final class OrderRules {
         return new ApiProblemException(HttpStatus.NOT_FOUND, "The requested resource was not found.");
     }
 
+    /**
+     * No such order for the signed-in restaurant. An order of another restaurant and an id that does not exist look
+     * exactly alike.
+     */
+    static ApiProblemException orderNotFound() {
+        return new ApiProblemException(HttpStatus.NOT_FOUND, "The requested resource was not found.");
+    }
+
+    /** Someone else changed the order since the caller read it. */
+    static ApiProblemException orderChanged() {
+        return new ApiProblemException(HttpStatus.CONFLICT,
+                "The order was changed since you loaded it. Refresh the board and try again.");
+    }
+
+    /** The requested status is not the next step of the kitchen workflow for this order. */
+    static ApiProblemException illegalTransition(OrderStatus from, OrderStatus to) {
+        return new ApiProblemException(HttpStatus.CONFLICT,
+                "An order that is %s cannot be moved to %s.".formatted(from, to));
+    }
+
     static ApiProblemException requestKeyReused() {
         return new ApiProblemException(HttpStatus.CONFLICT,
                 "This request key was already used for a different request.");

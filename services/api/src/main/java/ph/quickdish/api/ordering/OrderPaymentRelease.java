@@ -83,9 +83,12 @@ public class OrderPaymentRelease {
         int next = timeline.findFirstByRestaurantIdAndOrderIdOrderBySequenceDesc(tenant.value(), orderId)
                 .map(last -> last.getSequence() + 1).orElse(1);
         order.releaseToKitchen(now);
+        // Flushed so the event can carry the version the order has once this transaction commits.
+        orders.saveAndFlush(order);
         timeline.save(new OrderStatusEvent(tenant, orderId, next, OrderStatus.NEW, now));
         LOG.info("Order released to the kitchen orderNumber={}", order.getOrderNumber());
-        events.publishEvent(new OrderReleasedEvent(tenant, orderId, order.getPublicId(), order.getOrderNumber(), now));
+        events.publishEvent(new OrderReleasedEvent(tenant, orderId, order.getPublicId(), order.getOrderNumber(),
+                order.getTableLabel(), order.getVersion(), now));
         return Result.RELEASED;
     }
 }

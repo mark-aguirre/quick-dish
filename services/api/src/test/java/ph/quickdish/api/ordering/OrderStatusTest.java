@@ -1,0 +1,74 @@
+package ph.quickdish.api.ordering;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.time.Instant;
+import java.util.EnumSet;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import ph.quickdish.api.common.tenant.TenantId;
+
+class OrderStatusTest {
+
+    @Test
+    void theKitchenWorkflowIsExactlyOneChainAndNothingElseHasASuccessor() {
+        assertThat(OrderStatus.NEW.kitchenSuccessor()).contains(OrderStatus.ACCEPTED);
+        assertThat(OrderStatus.ACCEPTED.kitchenSuccessor()).contains(OrderStatus.PREPARING);
+        assertThat(OrderStatus.PREPARING.kitchenSuccessor()).contains(OrderStatus.READY);
+        assertThat(OrderStatus.READY.kitchenSuccessor()).contains(OrderStatus.COMPLETED);
+        assertThat(OrderStatus.COMPLETED.kitchenSuccessor()).isEqualTo(Optional.empty());
+        assertThat(OrderStatus.AWAITING_PAYMENT.kitchenSuccessor()).isEqualTo(Optional.empty());
+        assertThat(OrderStatus.PAYMENT_FAILED.kitchenSuccessor()).isEqualTo(Optional.empty());
+    }
+
+    @Test
+    void theBoardShowsPaidUnfinishedOrdersOnly() {
+        Set<OrderStatus> board = EnumSet.noneOf(OrderStatus.class);
+        for (OrderStatus status : OrderStatus.values()) {
+            if (status.isOnKitchenBoard()) {
+                board.add(status);
+            }
+        }
+        assertThat(board).containsExactlyInAnyOrder(
+                OrderStatus.NEW, OrderStatus.ACCEPTED, OrderStatus.PREPARING, OrderStatus.READY);
+    }
+
+    @Test
+    void anOrderRefusesEveryMoveExceptTheNextStep() {
+        Instant now = Instant.parse("2026-03-23T02:00:00Z");
+        for (OrderStatus from : OrderStatus.values()) {
+            for (OrderStatus to : OrderStatus.values()) {
+                Order order = Order.pending(new TenantId(UUID.randomUUID()), UUID.randomUUID(), UUID.randomUUID(),
+                        "Table 1", "Casa", "20260323-0001", now.atZone(java.time.ZoneOffset.UTC).toLocalDate(), 1000,
+                        UUID.randomUUID(), new byte[32], new byte[32],
+                        new ph.quickdish.api.common.crypto.EncryptedValue(1, new byte[12], new byte[59]), now);
+                walkTo(order, from, now);
+                if (from.kitchenSuccessor().filter(to::equals).isPresent()) {
+                    order.advanceTo(to, now);
+                    assertThat(order.getStatus()).isEqualTo(to);
+                } else {
+                    assertThatThrownBy(() -> order.advanceTo(to, now)).isInstanceOf(IllegalStateException.class);
+                    assertThat(order.getStatus()).isEqualTo(from);
+                }
+            }
+        }
+    }
+
+    private static void walkTo(Order order, OrderStatus target, Instant now) {
+        if (target == OrderStatus.AWAITING_PAYMENT) {
+            return;
+        }
+        if (target == OrderStatus.PAYMENT_FAILED) {
+            // Nothing in the kitchen produces it, so a failed order is only reachable by a later payment task.
+            org.springframework.test.util.ReflectionTestUtils.setField(order, "status", OrderStatus.PAYMENT_FAILED);
+            return;
+        }
+        order.releaseToKitchen(now);
+        while (order.getStatus() != target) {
+            order.advanceTo(order.getStatus().kitchenSuccessor().orElseThrow(), now);
+        }
+    }
+}
