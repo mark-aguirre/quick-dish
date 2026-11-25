@@ -69,7 +69,7 @@ export function MenuScreen({ scene, menu, etag }: MenuScreenProps) {
       </main>
       <CartDock onViewOrder={() => setCartOpen(true)} />
       {product ? <ModifierSheet key={product.id} product={product} onClose={() => setProduct(null)} /> : null}
-      {cartOpen ? <CartSheet onClose={() => setCartOpen(false)} /> : null}
+      {cartOpen ? <CartSheet scene={scene} onClose={() => setCartOpen(false)} /> : null}
     </div>
   );
 }

@@ -1,6 +1,8 @@
 import { ApiClientError, ApiHttpError, createApiClient } from "@quickdish/api-client";
 import type { components } from "@quickdish/api-client";
 import { z } from "zod";
+import { publicOrderSchema } from "../features/order/order-schema";
+import type { PublicOrder } from "../features/order/order-schema";
 
 export type PublicMenu = components["schemas"]["PublicMenu"];
 
@@ -12,6 +14,7 @@ const ETAG = /^"[0-9]+-[0-9a-f]{8}"$/;
 const MAX_RETRY_AFTER_SECONDS = 3600;
 const LOCAL_API_BASE_URL = "http://localhost:8080";
 
+export type { PublicOrder };
 export type MenuResult =
   | { kind: "menu"; menu: PublicMenu; etag: string; requestId: string }
   | { kind: "not-modified"; etag: string; requestId: string }
@@ -120,6 +123,112 @@ export async function fetchPublicProductImage(scene: string, imageId: string, re
   }
 }
 
+export type CheckoutRequestBody = components["schemas"]["CheckoutRequest"];
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** The contract's order token: 43 URL-safe Base64 characters. */
+export const ORDER_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+export const orderIdSchema = z.string().regex(UUID);
+
+const checkoutStartSchema = z.object({
+  orderPublicId: z.string().regex(UUID),
+  orderAccessToken: z.string().regex(ORDER_TOKEN_PATTERN),
+  checkoutUrl: z.string().min(1).max(2048),
+  amountCentavos: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
+  currency: z.literal("PHP"),
+});
+export type CheckoutStart = z.infer<typeof checkoutStartSchema>;
+
+export type CheckoutResult =
+  | { kind: "started"; checkout: CheckoutStart; requestId: string }
+  | { kind: "invalid-request"; requestId: string | undefined }
+  | { kind: "not-found"; requestId: string | undefined }
+  | { kind: "conflict"; requestId: string | undefined }
+  | { kind: "payment-unavailable"; requestId: string | undefined }
+  | { kind: "rate-limited"; retryAfterSeconds: number | undefined; requestId: string | undefined }
+  | { kind: "busy"; retryAfterSeconds: number | undefined; requestId: string | undefined }
+  | { kind: "unavailable"; requestId: string | undefined };
+
+/**
+ * Places the payment-pending order and opens its hosted checkout, through the generated checkout operation
+ * only. The body carries no price. A repeat with the same `clientRequestId` returns the same order, token and
+ * checkout URL. Backend text is never passed on; failures are reduced to a kind.
+ */
+export async function startCheckout(scene: string, body: CheckoutRequestBody, request: Pick<MenuRequest, "requestId" | "signal"> = {}): Promise<CheckoutResult> {
+  if (!sceneSchema.safeParse(scene).success) return { kind: "not-found", requestId: undefined };
+  try {
+    const client = createApiClient({ baseUrl: apiBaseUrl(), fetchImpl: noStoreFetch });
+    const result = await client.request("post", "/api/public/v1/tables/{scene}/checkout", {
+      pathParams: { scene },
+      body,
+      requestId: request.requestId,
+      signal: request.signal,
+    });
+    const parsed = checkoutStartSchema.safeParse(result.data);
+    if (!parsed.success) return { kind: "unavailable", requestId: result.requestId };
+    return { kind: "started", checkout: parsed.data, requestId: result.requestId };
+  } catch (error) {
+    if (error instanceof ApiHttpError) return checkoutFailure(error);
+    if (error instanceof ApiClientError) return { kind: "unavailable", requestId: error.requestId };
+    if (error instanceof Error && error.name === "AbortError") throw error;
+    return { kind: "unavailable", requestId: undefined };
+  }
+}
+
+function checkoutFailure(error: ApiHttpError): CheckoutResult {
+  const requestId = error.requestId;
+  const retryAfterSeconds = parseRetryAfter(error.headers.get("Retry-After"));
+  switch (error.status) {
+    case 400:
+      return { kind: "invalid-request", requestId };
+    case 404:
+      return { kind: "not-found", requestId };
+    case 409:
+      return { kind: "conflict", requestId };
+    case 422:
+      return { kind: "payment-unavailable", requestId };
+    case 429:
+      return { kind: "rate-limited", retryAfterSeconds, requestId };
+    case 503:
+      return { kind: "busy", retryAfterSeconds, requestId };
+    default:
+      return { kind: "unavailable", requestId };
+  }
+}
+
+export type OrderResult =
+  | { kind: "order"; order: PublicOrder; requestId: string }
+  | { kind: "not-found"; requestId: string | undefined }
+  | { kind: "unavailable"; requestId: string | undefined };
+
+/**
+ * Reads one order with its access token, through the generated public order operation only. The token goes
+ * out as the `X-Order-Token` header and nowhere else. The answer is cut down to the contract's public
+ * fields; an unknown order and a wrong token are the same `not-found`.
+ */
+export async function fetchPublicOrder(orderId: string, token: string, request: Pick<MenuRequest, "requestId" | "signal"> = {}): Promise<OrderResult> {
+  if (!orderIdSchema.safeParse(orderId).success || !ORDER_TOKEN_PATTERN.test(token)) return { kind: "not-found", requestId: undefined };
+  try {
+    const client = createApiClient({ baseUrl: apiBaseUrl(), fetchImpl: noStoreFetch });
+    const result = await client.request("get", "/api/public/v1/orders/{publicId}", {
+      pathParams: { publicId: orderId.toLowerCase() },
+      headers: { "X-Order-Token": token },
+      requestId: request.requestId,
+      signal: request.signal,
+    });
+    const parsed = publicOrderSchema.safeParse(result.data);
+    if (!parsed.success) return { kind: "unavailable", requestId: result.requestId };
+    return { kind: "order", order: parsed.data, requestId: result.requestId };
+  } catch (error) {
+    if (error instanceof ApiHttpError) {
+      if (error.status === 404) return { kind: "not-found", requestId: error.requestId };
+      return { kind: "unavailable", requestId: error.requestId };
+    }
+    if (error instanceof ApiClientError) return { kind: "unavailable", requestId: error.requestId };
+    if (error instanceof Error && error.name === "AbortError") throw error;
+    return { kind: "unavailable", requestId: undefined };
+  }
+}
 function parseRetryAfter(value: string | null): number | undefined {
   if (value === null || !/^\d{1,5}$/.test(value)) return undefined;
   const seconds = Number(value);

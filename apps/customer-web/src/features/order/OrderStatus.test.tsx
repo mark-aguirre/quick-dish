@@ -1,0 +1,454 @@
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cartStorageKey, loadCart, saveCart } from "../cart/cart-storage";
+import { buildCheckoutRequest, checkoutFingerprint } from "../checkout/checkout-request";
+import { getClientRequestId, saveOrderRecord } from "../checkout/checkout-storage";
+import { CHECKOUT_URL, MENU_VERSION, ORDER_ID, SCENE, bffProblem, bffStarted, cartItems, publicOrder } from "../checkout/checkout.fixture";
+import { OrderStatus } from "./OrderStatus";
+
+const POLICY = { fakeCheckoutBase: null };
+const ORDER_URL = `/api/orders/${ORDER_ID}`;
+const CHECKOUT_PATH = `/api/checkout/${SCENE}`;
+
+let visibility: DocumentVisibilityState = "visible";
+
+function setVisibility(next: DocumentVisibilityState) {
+  visibility = next;
+  document.dispatchEvent(new Event("visibilitychange"));
+}
+
+type OrderReply = Response | Error | (() => Response | Error);
+
+/** Routes the page's two same-origin calls: the order poll and the resume-payment checkout. */
+function stubApi({ order, checkout }: { order: OrderReply[] | OrderReply; checkout?: OrderReply }) {
+  const orders = Array.isArray(order) ? [...order] : [order];
+  const answer = (reply: OrderReply | undefined) => {
+    const value = typeof reply === "function" ? reply() : reply;
+    if (value instanceof Error) return Promise.reject(value);
+    return Promise.resolve(value instanceof Response ? value.clone() : new Response("{}", { status: 500 }));
+  };
+  const fetchMock = vi.fn().mockImplementation((url: string) => {
+    if (url === ORDER_URL) return answer(orders.length > 1 ? orders.shift() : orders[0]);
+    if (url === CHECKOUT_PATH) return answer(checkout);
+    return Promise.reject(new Error(`unexpected request ${url}`));
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+const orderCalls = (fetchMock: ReturnType<typeof vi.fn>) => fetchMock.mock.calls.filter(([url]) => url === ORDER_URL);
+const ok = (status: string, extra: Record<string, unknown> = {}) => Response.json(publicOrder(status, extra));
+
+/** The order the diner placed from this browser tab: cart still saved, request id and order record stored. */
+function placeOrderHere() {
+  const storage = window.sessionStorage;
+  saveCart(storage, SCENE, MENU_VERSION, cartItems());
+  const clientRequestId = getClientRequestId(storage, SCENE, checkoutFingerprint(cartItems()));
+  const request = buildCheckoutRequest(cartItems(), clientRequestId);
+  saveOrderRecord(storage, ORDER_ID, { scene: SCENE, menuVersion: MENU_VERSION, request });
+  return request;
+}
+
+function renderOrder(variant: "status" | "return" = "status") {
+  const navigate = vi.fn();
+  const view = render(<OrderStatus orderId={ORDER_ID} variant={variant} policy={POLICY} navigate={navigate} />);
+  return { navigate, ...view };
+}
+
+async function flush(ms = 0) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  visibility = "visible";
+  Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  window.history.replaceState(null, "", "/");
+});
+
+describe("loading and first-load failures", () => {
+  it("shows a busy status while the first answer is on its way", () => {
+    stubApi({ order: new Promise<Response>(() => undefined) as never });
+    renderOrder();
+    const loading = screen.getByRole("status");
+    expect(loading).toHaveAttribute("aria-busy", "true");
+    expect(loading).toHaveTextContent(/checking your order/i);
+  });
+
+  it("says the order cannot be opened on this device for a 404, and stops asking", async () => {
+    const fetchMock = stubApi({ order: bffProblem(404, "order-not-found") });
+    renderOrder();
+    await flush();
+    expect(screen.getByRole("heading", { name: /can.t open this order/i })).toBeInTheDocument();
+    expect(screen.getByText(/same browser/i)).toBeInTheDocument();
+    await flush(60_000);
+    expect(orderCalls(fetchMock)).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("offers Try again when the first check fails, then shows the order", async () => {
+    const fetchMock = stubApi({ order: [bffProblem(502, "order-unavailable"), ok("NEW")] });
+    renderOrder();
+    await flush();
+    expect(screen.getByRole("alert")).toHaveTextContent(/can.t check your order/i);
+    expect(screen.queryByText(/502|urn:quickdish/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /try again/i }));
+    await flush();
+    expect(screen.getByRole("heading", { name: "Order received" })).toBeInTheDocument();
+    expect(orderCalls(fetchMock).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("keeps showing the last status and says so when a later refresh fails", async () => {
+    stubApi({ order: [ok("PREPARING"), new TypeError("Failed to fetch"), ok("READY")] });
+    renderOrder();
+    await flush();
+    expect(screen.getByRole("heading", { name: "Being prepared" })).toBeInTheDocument();
+    await flush(5000);
+    expect(screen.getByRole("heading", { name: "Being prepared" })).toBeInTheDocument();
+    expect(screen.getByText(/couldn.t refresh/i)).toBeInTheDocument();
+    await flush(5000);
+    expect(screen.getByRole("heading", { name: "Ready" })).toBeInTheDocument();
+    expect(screen.queryByText(/couldn.t refresh/i)).toBeNull();
+  });
+});
+
+describe("payment pending: the page never decides from the redirect", () => {
+  it("shows Payment pending on the return page even when the URL claims success", async () => {
+    window.history.replaceState(null, "", `/order/${ORDER_ID}/return?outcome=success&status=paid&payment_intent_status=succeeded`);
+    placeOrderHere();
+    stubApi({ order: ok("AWAITING_PAYMENT") });
+    renderOrder("return");
+    await flush();
+    expect(screen.getByRole("heading", { name: "Payment pending" })).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/successful|payment received|payment confirmed|thank you|\bpaid\b/i);
+    expect(loadCart(window.sessionStorage, SCENE, MENU_VERSION)).toEqual(cartItems());
+  });
+
+  it("explains on the return page that only a confirmation counts", async () => {
+    stubApi({ order: ok("AWAITING_PAYMENT") });
+    renderOrder("return");
+    await flush();
+    expect(screen.getByText(/back from the payment page/i)).toBeInTheDocument();
+  });
+
+  it("keeps the cart while the payment is pending", async () => {
+    placeOrderHere();
+    stubApi({ order: ok("AWAITING_PAYMENT") });
+    renderOrder();
+    await flush(30_000);
+    expect(loadCart(window.sessionStorage, SCENE, MENU_VERSION)).toEqual(cartItems());
+  });
+
+  it("updates to Order received only when the status API says so, and then clears the cart", async () => {
+    placeOrderHere();
+    stubApi({ order: [ok("AWAITING_PAYMENT"), ok("AWAITING_PAYMENT"), ok("NEW", { timeline: [{ status: "AWAITING_PAYMENT", at: "2026-11-24T04:15:00Z" }, { status: "NEW", at: "2026-11-24T04:16:10Z" }] })] });
+    renderOrder("return");
+    await flush();
+    expect(screen.getByRole("heading", { name: "Payment pending" })).toBeInTheDocument();
+    await flush(5000);
+    expect(window.sessionStorage.getItem(cartStorageKey(SCENE, MENU_VERSION))).not.toBeNull();
+    await flush(5000);
+    expect(screen.getByRole("heading", { name: "Order received" })).toBeInTheDocument();
+    expect(window.sessionStorage.getItem(cartStorageKey(SCENE, MENU_VERSION))).toBeNull();
+    expect(window.sessionStorage.getItem(`quickdish.checkout.${SCENE}`)).toBeNull();
+  });
+
+  it("announces the change in a polite live region", async () => {
+    stubApi({ order: [ok("AWAITING_PAYMENT"), ok("NEW")] });
+    renderOrder();
+    await flush();
+    const live = document.querySelector("[aria-live]");
+    expect(live).toHaveAttribute("aria-live", "polite");
+    expect(live).toHaveAttribute("role", "status");
+    expect(live).toHaveTextContent("Payment pending");
+    await flush(5000);
+    expect(live).toHaveTextContent("Order received");
+  });
+});
+
+describe("Resume payment", () => {
+  it("offers it for a pending order, reuses the stored request and goes to the same checkout", async () => {
+    const request = placeOrderHere();
+    const fetchMock = stubApi({ order: ok("AWAITING_PAYMENT"), checkout: bffStarted() });
+    const { navigate } = renderOrder("return");
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: /resume payment/i }));
+    await flush();
+    const checkoutCalls = fetchMock.mock.calls.filter(([url]) => url === CHECKOUT_PATH);
+    expect(checkoutCalls).toHaveLength(1);
+    const [, init] = checkoutCalls[0] as [string, RequestInit];
+    expect(JSON.parse(String(init.body))).toEqual(request);
+    expect((JSON.parse(String(init.body)) as { clientRequestId: string }).clientRequestId).toBe(request.clientRequestId);
+    expect(navigate).toHaveBeenCalledOnce();
+    expect(navigate).toHaveBeenCalledWith(CHECKOUT_URL);
+    expect(loadCart(window.sessionStorage, SCENE, MENU_VERSION)).toEqual(cartItems());
+  });
+
+  it("sends one request for repeated taps", async () => {
+    placeOrderHere();
+    const fetchMock = stubApi({ order: ok("AWAITING_PAYMENT"), checkout: bffStarted() });
+    renderOrder();
+    await flush();
+    const button = screen.getByRole("button", { name: /resume payment/i });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await flush();
+    expect(fetchMock.mock.calls.filter(([url]) => url === CHECKOUT_PATH)).toHaveLength(1);
+  });
+
+  it("does not redirect to a checkout URL that is not approved", async () => {
+    placeOrderHere();
+    stubApi({ order: ok("AWAITING_PAYMENT"), checkout: bffStarted({ checkoutUrl: "https://evil.example/pay" }) });
+    const { navigate } = renderOrder();
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: /resume payment/i }));
+    await flush();
+    expect(navigate).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent(/couldn.t open the payment page/i);
+  });
+
+  it("explains a conflict and refreshes the status instead of creating anything", async () => {
+    placeOrderHere();
+    const fetchMock = stubApi({ order: [ok("AWAITING_PAYMENT"), ok("AWAITING_PAYMENT"), ok("NEW")], checkout: bffProblem(409, "checkout-conflict") });
+    const { navigate } = renderOrder();
+    await flush();
+    const before = orderCalls(fetchMock).length;
+    fireEvent.click(screen.getByRole("button", { name: /resume payment/i }));
+    await flush();
+    expect(navigate).not.toHaveBeenCalled();
+    expect(orderCalls(fetchMock).length).toBeGreaterThan(before);
+  });
+
+  it("does not offer it when this browser did not place the order", async () => {
+    stubApi({ order: ok("AWAITING_PAYMENT") });
+    renderOrder();
+    await flush();
+    expect(screen.queryByRole("button", { name: /resume payment/i })).toBeNull();
+    expect(screen.getByText(/browser you ordered with|ask your server/i)).toBeInTheDocument();
+  });
+
+  it("is not offered once the order is paid", async () => {
+    placeOrderHere();
+    stubApi({ order: ok("NEW") });
+    renderOrder();
+    await flush();
+    expect(screen.queryByRole("button", { name: /resume payment/i })).toBeNull();
+  });
+});
+
+describe("status copy and cart rules", () => {
+  it.each([
+    ["NEW", "Order received", /kitchen/i],
+    ["ACCEPTED", "Order accepted", /kitchen/i],
+    ["PREPARING", "Being prepared", /prepar/i],
+    ["READY", "Ready", /ready/i],
+    ["COMPLETED", "Order completed", /enjoy/i],
+  ])("%s: shows %s and clears the cart that was paid for", async (status, heading, body) => {
+    placeOrderHere();
+    stubApi({ order: ok(status) });
+    renderOrder();
+    await flush();
+    expect(screen.getByRole("heading", { name: heading })).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(body);
+    expect(document.body).not.toHaveTextContent(new RegExp(`\\b${status}\\b`));
+    expect(window.sessionStorage.getItem(cartStorageKey(SCENE, MENU_VERSION))).toBeNull();
+  });
+
+  it("does not wipe a cart the diner changed after ordering", async () => {
+    placeOrderHere();
+    const changed = cartItems().map((line, i) => (i === 0 ? { ...line, quantity: 6 } : line));
+    saveCart(window.sessionStorage, SCENE, MENU_VERSION, changed);
+    stubApi({ order: ok("NEW") });
+    renderOrder();
+    await flush();
+    expect(loadCart(window.sessionStorage, SCENE, MENU_VERSION)).toEqual(changed);
+  });
+
+  it("PAYMENT_FAILED: names the next step, keeps the cart and frees the request id for a new order", async () => {
+    const request = placeOrderHere();
+    stubApi({ order: ok("PAYMENT_FAILED") });
+    renderOrder();
+    await flush();
+    expect(screen.getByRole("heading", { name: /payment didn.t go through/i })).toBeInTheDocument();
+    expect(screen.getByText(/nothing was sent to the kitchen/i)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /back to your order/i })).toHaveAttribute("href", `/t/${SCENE}/checkout`);
+    expect(screen.queryByRole("button", { name: /resume payment/i })).toBeNull();
+    expect(loadCart(window.sessionStorage, SCENE, MENU_VERSION)).toEqual(cartItems());
+    expect(window.sessionStorage.getItem(`quickdish.checkout.${SCENE}`)).toBeNull();
+    expect(request.clientRequestId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(document.body).not.toHaveTextContent(/PAYMENT_FAILED/);
+  });
+
+  it("COMPLETED offers a new order at the same table", async () => {
+    placeOrderHere();
+    stubApi({ order: ok("COMPLETED") });
+    renderOrder();
+    await flush();
+    expect(screen.getByRole("link", { name: /order again/i })).toHaveAttribute("href", `/t/${SCENE}`);
+  });
+
+  it("shows the restaurant, table, order number, items with options and notes, and the total", async () => {
+    stubApi({ order: ok("ACCEPTED") });
+    renderOrder();
+    await flush();
+    expect(screen.getByText(/Mang Tomas Grill/)).toBeInTheDocument();
+    expect(screen.getByText(/Table 12/)).toBeInTheDocument();
+    expect(screen.getByText(/20261124-0007/)).toBeInTheDocument();
+    expect(screen.getByText("Pork sisig")).toBeInTheDocument();
+    expect(screen.getByText(/Large/)).toBeInTheDocument();
+    expect(screen.getByText(/No onions/)).toBeInTheDocument();
+    expect(screen.getAllByText("₱400.00").length).toBeGreaterThan(0);
+  });
+});
+
+describe("timeline", () => {
+  it("marks finished steps, the current step and the steps to come", async () => {
+    stubApi({
+      order: ok("PREPARING", {
+        timeline: [
+          { status: "AWAITING_PAYMENT", at: "2026-11-24T04:15:00Z" },
+          { status: "NEW", at: "2026-11-24T04:16:00Z" },
+          { status: "ACCEPTED", at: "2026-11-24T04:17:00Z" },
+          { status: "PREPARING", at: "2026-11-24T04:18:00Z" },
+        ],
+      }),
+    });
+    renderOrder();
+    await flush();
+    const list = screen.getByRole("list", { name: /order progress/i });
+    const steps = within(list).getAllByRole("listitem");
+    expect(steps.map((step) => step.textContent)).toEqual([
+      expect.stringMatching(/payment.*done/i),
+      expect.stringMatching(/sent to the kitchen.*done.*12:16/i),
+      expect.stringMatching(/accepted.*done.*12:17/i),
+      expect.stringMatching(/being prepared.*current.*12:18/i),
+      expect.stringMatching(/ready.*to come/i),
+      expect.stringMatching(/completed.*to come/i),
+    ]);
+    expect(steps[3]).toHaveAttribute("aria-current", "step");
+    expect(steps.filter((step) => step.hasAttribute("aria-current"))).toHaveLength(1);
+  });
+
+  it("marks the payment step as failed and nothing after it", async () => {
+    stubApi({ order: ok("PAYMENT_FAILED") });
+    renderOrder();
+    await flush();
+    const steps = within(screen.getByRole("list", { name: /order progress/i })).getAllByRole("listitem");
+    expect(steps[0]).toHaveTextContent(/payment.*didn.t go through/i);
+    expect(steps[0]).toHaveAttribute("aria-current", "step");
+    expect(steps.slice(1).every((step) => /to come/i.test(step.textContent ?? ""))).toBe(true);
+  });
+});
+
+describe("polling", () => {
+  it("checks every 5 seconds, then every 15 seconds after 2 minutes", async () => {
+    const fetchMock = stubApi({ order: ok("AWAITING_PAYMENT") });
+    renderOrder();
+    await flush();
+    expect(orderCalls(fetchMock)).toHaveLength(1);
+    await flush(4999);
+    expect(orderCalls(fetchMock)).toHaveLength(1);
+    await flush(1);
+    expect(orderCalls(fetchMock)).toHaveLength(2);
+    await flush(115_000);
+    expect(orderCalls(fetchMock)).toHaveLength(25);
+    await flush(14_999);
+    expect(orderCalls(fetchMock)).toHaveLength(25);
+    await flush(1);
+    expect(orderCalls(fetchMock)).toHaveLength(26);
+    await flush(15_000);
+    expect(orderCalls(fetchMock)).toHaveLength(27);
+  });
+
+  it("sends no cache hints and no credentials beyond the same-origin cookie", async () => {
+    const fetchMock = stubApi({ order: ok("NEW") });
+    renderOrder();
+    await flush();
+    const [url, init] = orderCalls(fetchMock)[0] as [string, RequestInit];
+    expect(url).toBe(ORDER_URL);
+    expect(init.cache).toBe("no-store");
+    expect(init.credentials).toBe("same-origin");
+    expect(new Headers(init.headers).get("X-Order-Token")).toBeNull();
+  });
+
+  it.each(["COMPLETED", "PAYMENT_FAILED"])("stops at %s and leaves no timer behind", async (status) => {
+    const fetchMock = stubApi({ order: ok(status) });
+    renderOrder();
+    await flush();
+    await flush(300_000);
+    expect(orderCalls(fetchMock)).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("keeps polling through every paid, non-final status", async () => {
+    const fetchMock = stubApi({ order: ok("READY") });
+    renderOrder();
+    await flush();
+    await flush(10_000);
+    expect(orderCalls(fetchMock)).toHaveLength(3);
+  });
+
+  it("does not poll while the page is hidden and refetches at once when it is shown again", async () => {
+    const fetchMock = stubApi({ order: ok("AWAITING_PAYMENT") });
+    renderOrder();
+    await flush();
+    act(() => setVisibility("hidden"));
+    await flush(120_000);
+    expect(orderCalls(fetchMock)).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
+    act(() => setVisibility("visible"));
+    await flush();
+    expect(orderCalls(fetchMock)).toHaveLength(2);
+    await flush(5000);
+    expect(orderCalls(fetchMock)).toHaveLength(3);
+  });
+
+  it("ignores a visibility change while a check is already running", async () => {
+    let finish!: (response: Response) => void;
+    const slow = new Promise<Response>((done) => (finish = done));
+    const fetchMock = vi.fn().mockReturnValue(slow);
+    vi.stubGlobal("fetch", fetchMock);
+    renderOrder();
+    act(() => setVisibility("hidden"));
+    act(() => setVisibility("visible"));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await act(async () => finish(ok("NEW")));
+    expect(screen.getByRole("heading", { name: "Order received" })).toBeInTheDocument();
+  });
+
+  it("clears its timer, its listener and any request in flight when the page goes away", async () => {
+    const signals: AbortSignal[] = [];
+    const fetchMock = vi.fn().mockImplementation((_url: string, init: RequestInit) => {
+      signals.push(init.signal as AbortSignal);
+      return new Promise<Response>(() => undefined);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const { unmount } = renderOrder();
+    expect(signals[0]?.aborted).toBe(false);
+    unmount();
+    expect(signals[0]?.aborted).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+    act(() => setVisibility("hidden"));
+    act(() => setVisibility("visible"));
+    await flush(60_000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves no timer after unmounting between polls", async () => {
+    const fetchMock = stubApi({ order: ok("PREPARING") });
+    const { unmount } = renderOrder();
+    await flush();
+    expect(vi.getTimerCount()).toBe(1);
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
+    await flush(60_000);
+    expect(orderCalls(fetchMock)).toHaveLength(1);
+  });
+});

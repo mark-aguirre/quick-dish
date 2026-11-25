@@ -1,0 +1,223 @@
+"use client";
+
+import { useEffect, useMemo, useSyncExternalStore } from "react";
+import Link from "next/link";
+import { Button, Money } from "@quickdish/ui";
+import type { CheckoutPolicy } from "../../lib/checkout-policy";
+import { checkoutFailureMessage } from "../checkout/checkout-messages";
+import { getSessionStorage, orderRecordKey, parseOrderRecord, releaseFailedOrder, settlePaidOrder } from "../checkout/checkout-storage";
+import type { OrderRecord } from "../checkout/checkout-storage";
+import { PaymentRedirect } from "../checkout/PaymentRedirect";
+import { useCheckoutStart } from "../checkout/use-checkout-start";
+import { isPaidStatus, STATUS_COPY } from "./order-model";
+import type { PublicOrder } from "./order-schema";
+import { OrderTimeline } from "./OrderTimeline";
+import { useOrderStatus } from "./use-order-status";
+
+interface OrderStatusProps {
+  orderId: string;
+  /** `return` is the page the hosted checkout sends the diner back to; it decides nothing from the URL. */
+  variant: "status" | "return";
+  policy: CheckoutPolicy;
+  /** Opens the hosted checkout when the diner resumes payment; tests replace it. */
+  navigate?: (url: string) => void;
+}
+
+const noSubscription = () => () => undefined;
+
+/** The order's own page: the real status from the status API, the way forward for each status, and the items. */
+export function OrderStatus({ orderId, variant, policy, navigate }: OrderStatusProps) {
+  const { state, refresh } = useOrderStatus(orderId);
+  const recordText = useSyncExternalStore(
+    noSubscription,
+    () => getSessionStorage()?.getItem(orderRecordKey(orderId)) ?? null,
+    () => null,
+  );
+  const record = useMemo(() => parseOrderRecord(recordText), [recordText]);
+  const status = state.kind === "ready" ? state.order.status : undefined;
+
+  // The status API is the only thing that clears the cart (paid) or frees the request id (failed).
+  useEffect(() => {
+    const storage = getSessionStorage();
+    if (!storage || !record || status === undefined) return;
+    if (isPaidStatus(status)) settlePaidOrder(storage, record);
+    else if (status === "PAYMENT_FAILED") releaseFailedOrder(storage, record);
+  }, [record, status]);
+
+  if (state.kind === "loading") {
+    return (
+      <main className="cm-order">
+        <div className="cm-order__card cm-order__loading" role="status" aria-busy="true">
+          <div className="cm-skeleton cm-skeleton--title" aria-hidden="true" />
+          <div className="cm-skeleton cm-skeleton--line" aria-hidden="true" />
+          <p>{variant === "return" ? "Checking your payment…" : "Checking your order…"}</p>
+        </div>
+      </main>
+    );
+  }
+  if (state.kind === "not-found") {
+    return (
+      <main className="cm-order">
+        <section className="cm-order__card" aria-labelledby="cm-order-title">
+          <h1 id="cm-order-title" className="cm-order__headline">
+            We can’t open this order
+          </h1>
+          <p>Orders open only in the same browser that placed them, for 24 hours. If you just paid, ask your server to check your order.</p>
+        </section>
+      </main>
+    );
+  }
+  if (state.kind === "error") {
+    return (
+      <main className="cm-order">
+        <section className="cm-order__card" aria-labelledby="cm-order-title">
+          <h1 id="cm-order-title" className="cm-order__headline">
+            Order status unavailable
+          </h1>
+          <p role="alert">We can’t check your order right now. Your payment is not affected. Check your connection and try again.</p>
+          <Button onClick={refresh}>Try again</Button>
+        </section>
+      </main>
+    );
+  }
+
+  const { order } = state;
+  const copy = STATUS_COPY[order.status];
+  return (
+    <main className="cm-order">
+      <header className="cm-order__top">
+        <p className="cm-order__where">
+          {order.restaurant.name} · {order.table.label}
+        </p>
+        <p className="cm-order__number">Order {order.orderNumber}</p>
+      </header>
+      <section className={`cm-order__card cm-order__card--${copy.tone}`} aria-labelledby="cm-order-title">
+        <div role="status" aria-live="polite" aria-atomic="true">
+          <h1 id="cm-order-title" className="cm-order__headline">
+            {copy.headline}
+          </h1>
+          <p className="cm-order__body">{copy.body}</p>
+        </div>
+        {variant === "return" && order.status === "AWAITING_PAYMENT" ? (
+          <p className="cm-order__body">You’re back from the payment page. We only count a payment when PayMongo confirms it to us, so this page keeps checking.</p>
+        ) : null}
+        {state.refreshFailed ? <p className="cm-order__stale">We couldn’t refresh just now. Showing the last update. We’ll keep trying.</p> : null}
+        <OrderActions order={order} record={record} policy={policy} navigate={navigate} refresh={refresh} />
+      </section>
+      <section className="cm-order__card" aria-labelledby="cm-progress-title">
+        <h2 id="cm-progress-title" className="cm-order__subhead">
+          Progress
+        </h2>
+        <OrderTimeline status={order.status} timeline={order.timeline} />
+      </section>
+      <section className="cm-order__card" aria-labelledby="cm-items-title">
+        <h2 id="cm-items-title" className="cm-order__subhead">
+          Your order
+        </h2>
+        <ul className="cm-co__lines">
+          {order.items.map((item, index) => (
+            <li key={`${index}:${item.name}`} className="cm-co__line">
+              <span className="cm-co__qty">{item.quantity} ×</span>
+              <div className="cm-co__copy">
+                <p className="cm-line__name">{item.name}</p>
+                {item.modifiers.length > 0 ? <p className="cm-line__detail">{item.modifiers.map((modifier) => modifier.name).join(", ")}</p> : null}
+                {item.note ? <p className="cm-line__detail">Note: {item.note}</p> : null}
+              </div>
+              <Money centavos={item.lineTotalCentavos} className="cm-co__price" />
+            </li>
+          ))}
+        </ul>
+        <p className="cm-cart__total">
+          <span>Total</span>
+          <Money centavos={order.totalCentavos} />
+        </p>
+      </section>
+    </main>
+  );
+}
+
+interface OrderActionsProps {
+  order: PublicOrder;
+  record: OrderRecord | null;
+  policy: CheckoutPolicy;
+  navigate?: (url: string) => void;
+  refresh: () => void;
+}
+
+/** The one next step for the order's status. */
+function OrderActions({ order, record, policy, navigate, refresh }: OrderActionsProps) {
+  switch (order.status) {
+    case "AWAITING_PAYMENT":
+      return record ? (
+        <ResumePayment orderTotalCentavos={order.totalCentavos} record={record} policy={policy} navigate={navigate} refresh={refresh} />
+      ) : (
+        <p className="cm-order__body">To continue paying, open this page in the browser you ordered with, or ask your server for help.</p>
+      );
+    case "PAYMENT_FAILED":
+      return record ? (
+        <Link className="qd-button qd-button--primary qd-focusable cm-order__action" href={`/t/${record.scene}/checkout`} prefetch={false}>
+          Back to your order
+        </Link>
+      ) : (
+        <p className="cm-order__body">Scan the QR code on your table to order again.</p>
+      );
+    case "COMPLETED":
+      return record ? (
+        <Link className="qd-button qd-button--secondary qd-focusable cm-order__action" href={`/t/${record.scene}`} prefetch={false}>
+          Order again
+        </Link>
+      ) : null;
+    default:
+      return null;
+  }
+}
+
+interface ResumePaymentProps {
+  orderTotalCentavos: number;
+  record: OrderRecord;
+  policy: CheckoutPolicy;
+  navigate?: (url: string) => void;
+  refresh: () => void;
+}
+
+/**
+ * Continues paying for this same order. It repeats the exact request that created the order (same
+ * clientRequestId and content), so the server answers with the existing order and checkout URL and never
+ * creates a second order.
+ */
+function ResumePayment({ orderTotalCentavos, record, policy, navigate, refresh }: ResumePaymentProps) {
+  const { phase, start, confirm } = useCheckoutStart({ scene: record.scene, menuVersion: record.menuVersion, policy });
+  const conflict = phase.kind === "failed" && phase.failure === "conflict";
+
+  useEffect(() => {
+    if (conflict) refresh();
+  }, [conflict, refresh]);
+
+  return (
+    <div className="cm-order__resume">
+      {phase.kind === "failed" ? (
+        <p className="cm-notice-card cm-notice-card--danger" role="alert">
+          {checkoutFailureMessage(phase.failure, { retryAfterSeconds: phase.retryAfterSeconds, context: "resume" })}
+        </p>
+      ) : null}
+      {phase.kind === "confirm-total" ? (
+        <p className="cm-notice-card cm-notice-card--warning" role="alert">
+          The total changed. This order now comes to <Money centavos={phase.started.amountCentavos} className="cm-co__strong" />. You saw <Money centavos={phase.displayedCentavos} />.
+        </p>
+      ) : null}
+      {phase.kind === "redirecting" ? <PaymentRedirect checkoutUrl={phase.checkoutUrl} policy={policy} navigate={navigate} /> : null}
+      {phase.kind === "confirm-total" ? (
+        <Button className="cm-order__action" onClick={confirm}>
+          Continue to payment
+        </Button>
+      ) : phase.kind === "redirecting" ? null : (
+        <>
+          <p className="cm-order__body">Left the payment page? Resume payment to continue with this same order.</p>
+          <Button className="cm-order__action" loading={phase.kind === "starting"} onClick={() => void start(record.request, orderTotalCentavos)}>
+            {phase.kind === "starting" ? "Starting payment…" : "Resume payment"}
+          </Button>
+        </>
+      )}
+    </div>
+  );
+}

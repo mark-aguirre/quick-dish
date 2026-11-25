@@ -1,0 +1,90 @@
+import type { CartItem } from "../cart/cart-reducer";
+
+export const SCENE = "Ab1_-".repeat(6) + "Ab";
+export const MENU_VERSION = 7;
+export const ORDER_ID = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+export const ORDER_TOKEN = "Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MDEyMzQ1Njc4OTA";
+export const CLIENT_REQUEST_ID = "0b7e4a52-3c1d-4f6a-9d0e-5a8c2b1f7e90";
+export const CHECKOUT_URL = "https://checkout.paymongo.com/cs_test_1234#c2tfdGVzdF9zZWNyZXQ";
+
+const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+export const SISIG_ID = id(1);
+export const RICE_ID = id(2);
+export const SIZE_GROUP_ID = id(50);
+export const LARGE_OPTION_ID = id(51);
+export const EGG_GROUP_ID = id(53);
+export const EGG_OPTION_ID = id(52);
+
+/** Two lines: a dish with a modifier and a note, and a plain one. Local total: 2 x 18500 + 1 x 3000 = 40000. */
+export function cartItems(): CartItem[] {
+  return [
+    {
+      productId: SISIG_ID,
+      productName: "Pork sisig",
+      unitPriceCentavos: 18500,
+      quantity: 2,
+      note: "No onions",
+      selectedModifiers: [
+        { groupId: SIZE_GROUP_ID, optionId: LARGE_OPTION_ID, name: "Large", priceDeltaCentavos: 2000 },
+        { groupId: EGG_GROUP_ID, optionId: EGG_OPTION_ID, name: "Egg", priceDeltaCentavos: 0 },
+      ],
+    },
+    { productId: RICE_ID, productName: "Garlic rice", unitPriceCentavos: 3000, quantity: 1, note: "", selectedModifiers: [] },
+  ];
+}
+
+export const LOCAL_TOTAL = 40000;
+
+export function checkoutStart(overrides: Partial<{ amountCentavos: number; checkoutUrl: string }> = {}) {
+  return {
+    orderPublicId: ORDER_ID,
+    orderAccessToken: ORDER_TOKEN,
+    checkoutUrl: overrides.checkoutUrl ?? CHECKOUT_URL,
+    amountCentavos: overrides.amountCentavos ?? LOCAL_TOTAL,
+    currency: "PHP",
+  };
+}
+
+export function publicOrder(status: string, overrides: Record<string, unknown> = {}) {
+  return {
+    id: ORDER_ID,
+    orderNumber: "20261124-0007",
+    status,
+    totalCentavos: LOCAL_TOTAL,
+    currency: "PHP",
+    restaurant: { name: "Mang Tomas Grill" },
+    table: { label: "Table 12" },
+    createdAt: "2026-11-24T04:15:00Z",
+    items: [
+      {
+        name: "Pork sisig",
+        quantity: 2,
+        unitPriceCentavos: 16500,
+        note: "No onions",
+        lineTotalCentavos: 37000,
+        modifiers: [{ group: "Size", name: "Large", priceDeltaCentavos: 2000 }],
+      },
+      { name: "Garlic rice", quantity: 1, unitPriceCentavos: 3000, note: null, lineTotalCentavos: 3000, modifiers: [] },
+    ],
+    timeline: [{ status: "AWAITING_PAYMENT", at: "2026-11-24T04:15:00Z" }],
+    ...overrides,
+  };
+}
+
+/** What the same-origin checkout route answers the browser on success. */
+export function bffStarted(overrides: Partial<{ amountCentavos: number; checkoutUrl: string; orderId: string }> = {}): Response {
+  return Response.json({
+    orderId: overrides.orderId ?? ORDER_ID,
+    checkoutUrl: overrides.checkoutUrl ?? CHECKOUT_URL,
+    amountCentavos: overrides.amountCentavos ?? LOCAL_TOTAL,
+    currency: "PHP",
+  });
+}
+
+/** A fixed problem document like the ones the BFF routes send. */
+export function bffProblem(status: number, code: string, headers: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify({ type: `urn:quickdish:problem:${code}`, title: "Fixed title", status, requestId: "req-1" }), {
+    status,
+    headers: { "Content-Type": "application/problem+json", ...headers },
+  });
+}

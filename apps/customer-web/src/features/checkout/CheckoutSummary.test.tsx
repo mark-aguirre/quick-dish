@@ -1,0 +1,294 @@
+import { StrictMode } from "react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { CartProvider } from "../cart/CartProvider";
+import { cartStorageKey, loadCart, saveCart } from "../cart/cart-storage";
+import { CheckoutSummary } from "./CheckoutSummary";
+import { orderRecordKey, parseOrderRecord } from "./checkout-storage";
+import { CHECKOUT_URL, LOCAL_TOTAL, MENU_VERSION, ORDER_ID, SCENE, bffProblem, bffStarted, cartItems } from "./checkout.fixture";
+
+const POLICY = { fakeCheckoutBase: null };
+const loadOrderRecord = (storage: Storage, id: string) => parseOrderRecord(storage.getItem(orderRecordKey(id)));
+
+function renderCheckout(items = cartItems(), { strict = false } = {}) {
+  if (items.length > 0) saveCart(window.sessionStorage, SCENE, MENU_VERSION, items);
+  const navigate = vi.fn();
+  const tree = (
+    <CartProvider scene={SCENE} menuVersion={MENU_VERSION}>
+      <CheckoutSummary scene={SCENE} menuVersion={MENU_VERSION} restaurantName="Mang Tomas Grill" tableLabel="Table 12" policy={POLICY} navigate={navigate} />
+    </CartProvider>
+  );
+  const view = render(strict ? <StrictMode>{tree}</StrictMode> : tree);
+  return { navigate, ...view };
+}
+
+function stubFetch(...responses: Array<Response | Error | Promise<Response>>) {
+  const queue = [...responses];
+  const fetchMock = vi.fn().mockImplementation(() => {
+    const next = queue.length > 1 ? queue.shift() : queue[0];
+    return next instanceof Error ? Promise.reject(next) : Promise.resolve(next instanceof Response ? next.clone() : next);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+const bodyOf = (fetchMock: ReturnType<typeof vi.fn>, call = 0) => JSON.parse(String((fetchMock.mock.calls[call] as [string, RequestInit])[1].body)) as { clientRequestId: string; items: unknown[] };
+/** A tap, flushed so state updates and resolved promises settle before the next assertion. */
+async function tap(element: Element) {
+  await act(async () => {
+    fireEvent.click(element);
+  });
+}
+const payButton = () => screen.getByRole("button", { name: /^pay/i });
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("CheckoutSummary", () => {
+  it("shows the table, every line with its options and note, and the total the diner will be asked to confirm", () => {
+    renderCheckout();
+    expect(screen.getByRole("heading", { name: "Review and pay" })).toBeInTheDocument();
+    expect(screen.getByText(/Mang Tomas Grill/)).toBeInTheDocument();
+    expect(screen.getByText(/Table 12/)).toBeInTheDocument();
+    const lines = screen.getAllByRole("listitem");
+    expect(lines).toHaveLength(2);
+    expect(within(lines[0]!).getByText("Pork sisig")).toBeInTheDocument();
+    expect(within(lines[0]!).getByText(/Large, Egg/)).toBeInTheDocument();
+    expect(within(lines[0]!).getByText(/No onions/)).toBeInTheDocument();
+    expect(within(lines[0]!).getByText("2 ×")).toBeInTheDocument();
+    expect(screen.getByText(/final price is confirmed/i)).toBeInTheDocument();
+    expect(payButton()).toHaveTextContent("₱400.00");
+    expect(screen.getByRole("link", { name: /back to menu/i })).toHaveAttribute("href", `/t/${SCENE}`);
+  });
+
+  it("starts checkout with ids, quantities, notes and modifier option ids only, then redirects when the total matches", async () => {
+    const fetchMock = stubFetch(bffStarted());
+    const { navigate } = renderCheckout();
+    await tap(payButton());
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith(CHECKOUT_URL));
+    expect(fetchMock).toHaveBeenCalledOnce();
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe(`/api/checkout/${SCENE}`);
+    expect(init.method).toBe("POST");
+    expect(new Headers(init.headers).get("Content-Type")).toBe("application/json");
+    expect(init.credentials).toBe("same-origin");
+    const sent = bodyOf(fetchMock);
+    expect(sent.clientRequestId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    const text = JSON.stringify(sent);
+    for (const forbidden of ["Centavos", "price", "total", "Pork sisig", "groupId"]) expect(text).not.toContain(forbidden);
+    expect(Object.keys(sent).sort()).toEqual(["clientRequestId", "items"]);
+    expect(navigate).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the cart after the redirect starts: only the status API may clear it", async () => {
+    stubFetch(bffStarted());
+    const { navigate } = renderCheckout();
+    await tap(payButton());
+    await waitFor(() => expect(navigate).toHaveBeenCalled());
+    expect(loadCart(window.sessionStorage, SCENE, MENU_VERSION)).toEqual(cartItems());
+    expect(window.sessionStorage.getItem(cartStorageKey(SCENE, MENU_VERSION))).not.toBeNull();
+  });
+
+  it("remembers the order (scene, menu version and exact request) so the order page can resume or settle it", async () => {
+    const fetchMock = stubFetch(bffStarted());
+    const { navigate } = renderCheckout();
+    await tap(payButton());
+    await waitFor(() => expect(navigate).toHaveBeenCalled());
+    expect(loadOrderRecord(window.sessionStorage, ORDER_ID)).toEqual({ scene: SCENE, menuVersion: MENU_VERSION, request: bodyOf(fetchMock) });
+  });
+
+  it("ignores a second tap while the first request is in flight and sends one clientRequestId", async () => {
+    let resolve!: (response: Response) => void;
+    const pending = new Promise<Response>((done) => (resolve = done));
+    const fetchMock = stubFetch(pending);
+    const { navigate } = renderCheckout();
+    const button = payButton();
+    fireEvent.click(button);
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(button).toHaveAttribute("aria-busy", "true");
+    expect(button).toHaveTextContent(/starting payment/i);
+    expect(screen.getByRole("status")).toHaveTextContent(/starting payment/i);
+    await act(async () => resolve(bffStarted()));
+    await waitFor(() => expect(navigate).toHaveBeenCalledOnce());
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it("sends one request in StrictMode too", async () => {
+    const fetchMock = stubFetch(bffStarted());
+    const { navigate } = renderCheckout(cartItems(), { strict: true });
+    await tap(payButton());
+    await waitFor(() => expect(navigate).toHaveBeenCalledOnce());
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it("reuses the same clientRequestId for a retry and after the page is reopened", async () => {
+    const fetchMock = stubFetch(bffProblem(503, "checkout-busy", { "Retry-After": "3" }), bffProblem(503, "checkout-busy"), bffStarted());
+    const first = renderCheckout();
+    await tap(payButton());
+    expect(await screen.findByRole("alert")).toHaveTextContent(/payment is busy/i);
+    await tap(payButton());
+    await screen.findByRole("alert");
+    first.unmount();
+    const second = renderCheckout();
+    await tap(payButton());
+    await waitFor(() => expect(second.navigate).toHaveBeenCalled());
+    const ids = [0, 1, 2].map((call) => bodyOf(fetchMock, call).clientRequestId);
+    expect(new Set(ids).size).toBe(1);
+  });
+
+  it("uses a new clientRequestId once the cart changes", async () => {
+    const fetchMock = stubFetch(bffProblem(503, "checkout-busy"), bffStarted({ amountCentavos: LOCAL_TOTAL + 3000 }));
+    const first = renderCheckout();
+    await tap(payButton());
+    await screen.findByRole("alert");
+    first.unmount();
+    const changed = cartItems().map((line, i) => (i === 1 ? { ...line, quantity: 2 } : line));
+    const second = renderCheckout(changed);
+    await tap(payButton());
+    await waitFor(() => expect(second.navigate).toHaveBeenCalled());
+    expect(bodyOf(fetchMock, 1).clientRequestId).not.toBe(bodyOf(fetchMock, 0).clientRequestId);
+  });
+
+  it("gives the Pay button back when the browser restores the page after the diner came back from payment", async () => {
+    stubFetch(bffStarted());
+    const { navigate } = renderCheckout();
+    await tap(payButton());
+    await waitFor(() => expect(navigate).toHaveBeenCalledOnce());
+    expect(payButton()).toBeDisabled();
+    act(() => {
+      const event = new Event("pageshow") as PageTransitionEvent;
+      Object.defineProperty(event, "persisted", { value: true });
+      window.dispatchEvent(event);
+    });
+    expect(payButton()).toBeEnabled();
+  });
+  describe("when the server prices the order differently", () => {
+    it("shows the server total, does not redirect, and redirects only after an explicit continue", async () => {
+      stubFetch(bffStarted({ amountCentavos: 42500 }));
+      const { navigate } = renderCheckout();
+      await tap(payButton());
+      const notice = await screen.findByRole("alert");
+      expect(notice).toHaveTextContent(/total changed/i);
+      expect(notice).toHaveTextContent("₱425.00");
+      expect(notice).toHaveTextContent("₱400.00");
+      expect(navigate).not.toHaveBeenCalled();
+      expect(screen.getByRole("link", { name: /back to menu/i })).toBeInTheDocument();
+      await tap(screen.getByRole("button", { name: /continue to payment/i }));
+      expect(navigate).toHaveBeenCalledOnce();
+      expect(navigate).toHaveBeenCalledWith(CHECKOUT_URL);
+    });
+
+    it("keeps the cart untouched and the lines visible", async () => {
+      stubFetch(bffStarted({ amountCentavos: 41000 }));
+      const { navigate } = renderCheckout();
+      await tap(payButton());
+      await screen.findByRole("button", { name: /continue to payment/i });
+      expect(loadCart(window.sessionStorage, SCENE, MENU_VERSION)).toEqual(cartItems());
+      expect(screen.getByText("Pork sisig")).toBeInTheDocument();
+      expect(navigate).not.toHaveBeenCalled();
+    });
+
+    it("also catches a cheaper total", async () => {
+      stubFetch(bffStarted({ amountCentavos: LOCAL_TOTAL - 100 }));
+      renderCheckout();
+      await tap(payButton());
+      expect(await screen.findByText(/total changed/i)).toBeInTheDocument();
+    });
+  });
+
+  describe("when payment cannot start", () => {
+    it.each([
+      [422, "payment-unavailable", /can.t start payment/i],
+      [502, "checkout-unavailable", /couldn.t open the payment page|couldn.t start/i],
+      [429, "too-many-requests", /too many attempts/i],
+      [404, "scene-not-found", /table link/i],
+      [409, "checkout-conflict", /changed|no longer/i],
+      [400, "invalid-request", /couldn.t place|check your order/i],
+    ])("shows a recovery message for %i, keeps the cart and allows another try", async (status, code, message) => {
+      stubFetch(bffProblem(status, code));
+      const { navigate } = renderCheckout();
+      await tap(payButton());
+      expect(await screen.findByRole("alert")).toHaveTextContent(message);
+      expect(navigate).not.toHaveBeenCalled();
+      expect(loadCart(window.sessionStorage, SCENE, MENU_VERSION)).toEqual(cartItems());
+      expect(payButton()).toBeEnabled();
+      expect(payButton()).not.toHaveAttribute("aria-busy", "true");
+    });
+
+    it("never shows backend or internal text", async () => {
+      stubFetch(new Response(JSON.stringify({ type: "urn:quickdish:problem:payment-unavailable", title: "sk_test_SECRET stack trace", status: 422, requestId: "r" }), { status: 422, headers: { "Content-Type": "application/problem+json" } }));
+      renderCheckout();
+      await tap(payButton());
+      const alert = await screen.findByRole("alert");
+      expect(alert).not.toHaveTextContent(/sk_test|stack|urn:quickdish|422/);
+    });
+
+    it("explains a lost connection and recovers on retry with the same request id", async () => {
+      const fetchMock = stubFetch(new TypeError("Failed to fetch"), bffStarted());
+      const { navigate } = renderCheckout();
+      await tap(payButton());
+      expect(await screen.findByRole("alert")).toHaveTextContent(/connection/i);
+      await tap(payButton());
+      await waitFor(() => expect(navigate).toHaveBeenCalled());
+      expect(bodyOf(fetchMock, 1).clientRequestId).toBe(bodyOf(fetchMock, 0).clientRequestId);
+    });
+
+    it("treats an unreadable success body as a failure", async () => {
+      stubFetch(Response.json({ orderId: "nope" }));
+      const { navigate } = renderCheckout();
+      await tap(payButton());
+      expect(await screen.findByRole("alert")).toBeInTheDocument();
+      expect(navigate).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("checkout URL safety", () => {
+    it.each(["https://evil.example/pay", "http://checkout.paymongo.com/cs_1", "javascript:alert(1)", "https://checkout.paymongo.com.evil.example/x", "http://localhost:3000/fake-checkout/cs_1"])("does not redirect to %s", async (checkoutUrl) => {
+      stubFetch(bffStarted({ checkoutUrl }));
+      const { navigate } = renderCheckout();
+      await tap(payButton());
+      expect(await screen.findByRole("alert")).toHaveTextContent(/couldn.t open the payment page/i);
+      expect(navigate).not.toHaveBeenCalled();
+      expect(screen.queryByRole("link", { name: /continue to payment/i })).toBeNull();
+      expect(loadCart(window.sessionStorage, SCENE, MENU_VERSION)).toEqual(cartItems());
+    });
+
+    it("does not redirect to an unsafe URL even after a changed-total confirmation", async () => {
+      stubFetch(bffStarted({ checkoutUrl: "https://evil.example/pay", amountCentavos: 50000 }));
+      const { navigate } = renderCheckout();
+      await tap(payButton());
+      await screen.findByRole("alert");
+      expect(screen.queryByRole("button", { name: /continue to payment/i })).toBeNull();
+      expect(navigate).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("empty and oversized orders", () => {
+    it("offers the menu instead of a pay button when the cart is empty", () => {
+      renderCheckout([]);
+      expect(screen.getByText(/your order is empty/i)).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /^pay/i })).toBeNull();
+      expect(screen.getByRole("link", { name: /back to menu/i })).toHaveAttribute("href", `/t/${SCENE}`);
+    });
+
+    it("disables payment above 50 lines and says why, without calling the API", async () => {
+      const fetchMock = stubFetch(bffStarted());
+      const many = Array.from({ length: 51 }, (_, i) => ({
+        productId: `00000000-0000-4000-8000-${String(1000 + i).padStart(12, "0")}`,
+        productName: `Dish ${i}`,
+        unitPriceCentavos: 100,
+        quantity: 1,
+        note: "",
+        selectedModifiers: [],
+      }));
+      renderCheckout(many);
+      expect(screen.getByText(/up to 50 different items/i)).toBeInTheDocument();
+      expect(payButton()).toBeDisabled();
+      await tap(payButton());
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+  });
+});

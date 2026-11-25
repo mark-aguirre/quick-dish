@@ -157,6 +157,7 @@ describe("MenuScreen ordering", () => {
     expect(lines[1]).toHaveTextContent("Large");
     expect(within(cart).getByText("Total")).toBeInTheDocument();
     expect(cart).toHaveTextContent("₱360.00");
+    expect(within(cart).getByRole("link", { name: "Checkout" })).toHaveAttribute("href", `/t/${SCENE}/checkout`);
   });
 
   it("limits the note to 500 characters and shows it in the order", () => {

@@ -1,17 +1,20 @@
 "use client";
 
+import Link from "next/link";
 import { Button, Money } from "@quickdish/ui";
+import { ChevronRightIcon } from "../../components/icons";
 import { QuantityStepper } from "../../components/QuantityStepper";
 import { Sheet } from "../../components/Sheet";
 import { useCart } from "./CartProvider";
 import { lineKey } from "./cart-reducer";
 
 interface CartSheetProps {
+  scene: string;
   onClose(): void;
 }
 
-/** Every line of the order with its options and note, quantity controls and the total. */
-export function CartSheet({ onClose }: CartSheetProps) {
+/** Every line of the order with its options and note, quantity controls, the total and the way to pay. */
+export function CartSheet({ scene, onClose }: CartSheetProps) {
   const cart = useCart();
   return (
     <Sheet
@@ -23,10 +26,16 @@ export function CartSheet({ onClose }: CartSheetProps) {
             Back to menu
           </Button>
         ) : (
-          <p className="cm-cart__total">
-            <span>Total</span>
-            <Money centavos={cart.totalCentavos} />
-          </p>
+          <>
+            <p className="cm-cart__total">
+              <span>Total</span>
+              <Money centavos={cart.totalCentavos} />
+            </p>
+            <Link className="qd-button qd-button--primary qd-focusable cm-cart__checkout" href={`/t/${scene}/checkout`} prefetch={false}>
+              Checkout
+              <ChevronRightIcon width={16} height={16} />
+            </Link>
+          </>
         )
       }
     >

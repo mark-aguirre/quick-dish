@@ -1,0 +1,78 @@
+import { checkoutRequestSchema } from "../../../../features/checkout/checkout-request";
+import { isApprovedCheckoutUrl, readCheckoutPolicy } from "../../../../lib/checkout-policy";
+import { sceneSchema, startCheckout } from "../../../../lib/customer-api";
+import type { CheckoutResult } from "../../../../lib/customer-api";
+import { problemResponse, retryAfterHeader } from "../../../../lib/problem";
+
+export const dynamic = "force-dynamic";
+
+/** A 50-line order with 500-character notes and 100 modifiers per line stays far below this. */
+const MAX_BODY_CHARACTERS = 64_000;
+/** The order token cookie lives for one day, as long as the order is worth watching. */
+const ORDER_COOKIE_MAX_AGE_SECONDS = 86_400;
+
+interface RouteContext {
+  params: Promise<{ scene: string }>;
+}
+
+/**
+ * Starts a checkout for the browser. It validates the body, calls only the generated checkout operation,
+ * keeps the order token in an HttpOnly cookie named after the order, and answers with the order id, the
+ * approved hosted-checkout URL, the server's amount and the currency. The token is never put in the body,
+ * a header other than Set-Cookie, a log line or an error.
+ */
+export async function POST(request: Request, context: RouteContext): Promise<Response> {
+  const { scene } = await context.params;
+  const requestId = request.headers.get("x-request-id") ?? undefined;
+  if (!sceneSchema.safeParse(scene).success) return problemResponse(404, "scene-not-found", "This table link is not valid.", requestId);
+  const site = request.headers.get("sec-fetch-site");
+  if (site !== null && site !== "same-origin") return problemResponse(403, "cross-site-request", "This request is not allowed.", requestId);
+  if (!/^application\/json\b/i.test(request.headers.get("content-type") ?? "")) return problemResponse(415, "unsupported-media-type", "Send the order as JSON.", requestId);
+  const body = await readBody(request);
+  const parsed = checkoutRequestSchema.safeParse(body);
+  if (!parsed.success) return problemResponse(400, "invalid-request", "The order could not be read.", requestId);
+  const result = await startCheckout(scene, parsed.data, { requestId, signal: request.signal });
+  return respond(result, requestId);
+}
+
+async function readBody(request: Request): Promise<unknown> {
+  try {
+    const text = await request.text();
+    if (text.length > MAX_BODY_CHARACTERS) return undefined;
+    return JSON.parse(text) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+function respond(result: CheckoutResult, requestId: string | undefined): Response {
+  switch (result.kind) {
+    case "started":
+      return started(result, requestId);
+    case "invalid-request":
+      return problemResponse(400, "invalid-request", "The order could not be read.", result.requestId);
+    case "not-found":
+      return problemResponse(404, "scene-not-found", "This table link is not valid.", result.requestId);
+    case "conflict":
+      return problemResponse(409, "checkout-conflict", "The order has changed or can no longer be paid.", result.requestId);
+    case "payment-unavailable":
+      return problemResponse(422, "payment-unavailable", "Payment cannot start for this order right now.", result.requestId);
+    case "rate-limited":
+      return problemResponse(429, "too-many-requests", "Too many attempts. Try again shortly.", result.requestId, retryAfterHeader(result.retryAfterSeconds));
+    case "busy":
+      return problemResponse(503, "checkout-busy", "Payment is busy. Try again shortly.", result.requestId, retryAfterHeader(result.retryAfterSeconds));
+    case "unavailable":
+      return problemResponse(502, "checkout-unavailable", "Checkout is unavailable right now.", result.requestId);
+  }
+}
+
+function started(result: Extract<CheckoutResult, { kind: "started" }>, requestId: string | undefined): Response {
+  const { checkout } = result;
+  if (!isApprovedCheckoutUrl(checkout.checkoutUrl, readCheckoutPolicy(process.env))) {
+    return problemResponse(502, "checkout-unavailable", "Checkout is unavailable right now.", result.requestId ?? requestId);
+  }
+  const orderId = checkout.orderPublicId.toLowerCase();
+  const headers = new Headers({ "Content-Type": "application/json", "Cache-Control": "no-store", "X-Request-ID": result.requestId });
+  headers.append("Set-Cookie", `qd_order_${orderId}=${checkout.orderAccessToken}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${ORDER_COOKIE_MAX_AGE_SECONDS}`);
+  return new Response(JSON.stringify({ orderId, checkoutUrl: checkout.checkoutUrl, amountCentavos: checkout.amountCentavos, currency: checkout.currency }), { status: 200, headers });
+}

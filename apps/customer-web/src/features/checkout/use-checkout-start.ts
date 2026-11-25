@@ -1,0 +1,75 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { isApprovedCheckoutUrl } from "../../lib/checkout-policy";
+import type { CheckoutPolicy } from "../../lib/checkout-policy";
+import { requestCheckout } from "./checkout-client";
+import type { CheckoutFailure, StartedCheckout } from "./checkout-client";
+import type { CheckoutRequest } from "./checkout-request";
+import { getSessionStorage, saveOrderRecord } from "./checkout-storage";
+
+export type StartPhase =
+  | { kind: "idle" }
+  | { kind: "starting" }
+  /** The server priced the order differently from what the diner saw; nothing happens until they confirm. */
+  | { kind: "confirm-total"; started: StartedCheckout; displayedCentavos: number }
+  | { kind: "redirecting"; checkoutUrl: string }
+  | { kind: "failed"; failure: CheckoutFailure; retryAfterSeconds?: number };
+
+interface Options {
+  scene: string;
+  menuVersion: number;
+  policy: CheckoutPolicy;
+}
+
+/**
+ * Starts (or recovers) a hosted checkout and decides what the diner must do next. Only one request runs at a
+ * time, so repeated taps cannot send a second one. The cart is never touched here: only the order status
+ * decides when it is cleared.
+ */
+export function useCheckoutStart({ scene, menuVersion, policy }: Options) {
+  const [phase, setPhase] = useState<StartPhase>({ kind: "idle" });
+  const running = useRef(false);
+
+  const start = useCallback(
+    async (request: CheckoutRequest, displayedCentavos: number) => {
+      if (running.current) return;
+      running.current = true;
+      setPhase({ kind: "starting" });
+      try {
+        const outcome = await requestCheckout(scene, request);
+        if (!outcome.ok) {
+          setPhase({ kind: "failed", failure: outcome.failure, ...(outcome.retryAfterSeconds === undefined ? {} : { retryAfterSeconds: outcome.retryAfterSeconds }) });
+          return;
+        }
+        const { started } = outcome;
+        if (!isApprovedCheckoutUrl(started.checkoutUrl, policy)) {
+          setPhase({ kind: "failed", failure: "unsafe-url" });
+          return;
+        }
+        const storage = getSessionStorage();
+        if (storage) saveOrderRecord(storage, started.orderId, { scene, menuVersion, request });
+        setPhase(started.amountCentavos === displayedCentavos ? { kind: "redirecting", checkoutUrl: started.checkoutUrl } : { kind: "confirm-total", started, displayedCentavos });
+      } finally {
+        running.current = false;
+      }
+    },
+    [scene, menuVersion, policy],
+  );
+
+  // Coming back from the hosted checkout with the browser's Back button can restore this page as it was left, so give the diner their Pay button again.
+  useEffect(() => {
+    function restore(event: PageTransitionEvent) {
+      if (event.persisted) setPhase((current) => (current.kind === "redirecting" ? { kind: "idle" } : current));
+    }
+    window.addEventListener("pageshow", restore);
+    return () => window.removeEventListener("pageshow", restore);
+  }, []);
+
+  /** The diner accepted the server's total. */
+  const confirm = useCallback(() => {
+    setPhase((current) => (current.kind === "confirm-total" ? { kind: "redirecting", checkoutUrl: current.started.checkoutUrl } : current));
+  }, []);
+
+  return { phase, start, confirm };
+}
