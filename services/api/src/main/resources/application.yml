@@ -65,3 +65,7 @@ quickdish:
     environment: ${QUICKDISH_PAYMENT_ENVIRONMENT:}
     # 'paymongo' (default). 'fake' exists only under the test and local-e2e profiles and cannot load in production.
     gateway: ${QUICKDISH_PAYMENT_GATEWAY:paymongo}
+    # Required only when gateway=fake: where the fake sends the customer, as <base>/<sessionId>. https, or http on
+    # localhost/127.0.0.1/[::1] only. PayMongo's checkout host is fixed and never read from here.
+    fake:
+      checkout-base-url: ${QUICKDISH_PAYMENT_FAKE_CHECKOUT_BASE_URL:}

@@ -14,9 +14,11 @@ import org.springframework.stereotype.Component;
  * {@code production} profile is active, and {@code quickdish.payment.gateway=fake} is set. In any other run (production
  * included) the bean is not created, so there is no switch that can turn a fake on there.
  *
- * <p>Like the real gateway it is idempotent per order: the same order always gets the same session, and the checkout
- * URL passes the same approved-host validation. It uses no credentials, so a restaurant without PayMongo keys can
- * still be exercised; nothing it returns can be paid.
+ * <p>Like the real gateway it is idempotent per order: the same order always gets the same session. The checkout URL
+ * is {@code ${quickdish.payment.fake.checkout-base-url}/{sessionId}}, so a local page can play the hosted checkout;
+ * the base is required (the bean refuses to start without it) and must be https, or http on a loopback host only.
+ * It uses no credentials, so a restaurant without PayMongo keys can still be exercised; nothing it returns can be
+ * paid. PayMongo's own checkout host stays fixed and is never affected by this setting.
  */
 @Component
 @Profile("(test | local-e2e) & !prod & !production")
@@ -24,6 +26,16 @@ import org.springframework.stereotype.Component;
 final class FakePaymentGateway implements PaymentGateway {
 
     static final String PROVIDER = "FAKE";
+
+    private final String checkoutBaseUrl;
+
+    FakePaymentGateway(PaymentProperties properties) {
+        this.checkoutBaseUrl = properties.fake().checkoutBaseUrl();
+        if (checkoutBaseUrl == null) {
+            throw new IllegalStateException("quickdish.payment.fake.checkout-base-url is required when "
+                    + "quickdish.payment.gateway=fake");
+        }
+    }
 
     @Override
     public String provider() {
@@ -33,8 +45,7 @@ final class FakePaymentGateway implements PaymentGateway {
     @Override
     public HostedCheckoutSession createHostedCheckout(CreateHostedCheckoutCommand command) {
         String id = "cs_fake_" + fingerprint(command.orderId().toString());
-        return new HostedCheckoutSession(id, "https://" + HostedCheckoutSession.APPROVED_HOST + "/" + id + "#fake",
-                null);
+        return new HostedCheckoutSession(id, checkoutBaseUrl + "/" + id, null, PROVIDER);
     }
 
     private static String fingerprint(String value) {

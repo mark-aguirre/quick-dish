@@ -1000,8 +1000,10 @@ paths:
 
         **BFF duties.** `orderAccessToken` is the credential for reading the order later (`X-Order-Token`). The BFF stores
         it in an `HttpOnly` cookie and must not put it in browser JSON; send the browser only the order's public id and
-        `checkoutUrl`. `checkoutUrl` is always `https` on exactly `checkout.paymongo.com`; the BFF should still check the
-        host before redirecting.
+        `checkoutUrl`. `checkoutUrl` is `https` on exactly `checkout.paymongo.com`; the BFF should still check the
+        host before redirecting. The only exception is a test or `local-e2e` run with the fake gateway, which answers
+        `{quickdish.payment.fake.checkout-base-url}/{sessionId}` (`https`, or `http` on a loopback host); the BFF must
+        accept that origin only when it runs in that same mode, never in production.
 
         Scene failures are throttled like the menu routes: an unusable token gets one identical `404`, and repeated
         failures from one client address get `429`. The response is never cached.
@@ -2065,8 +2067,10 @@ components:
           format: uri
           pattern: '^https://checkout\.paymongo\.com/'
           description: |
-            PayMongo's hosted checkout page, always `https` on exactly `checkout.paymongo.com`. It may carry a fragment
-            that is a key to the page, so do not log it.
+            PayMongo's hosted checkout page, `https` on exactly `checkout.paymongo.com` (the schema pattern). It may carry a
+            fragment that is a key to the page, so do not log it. Exception for test and `local-e2e` runs only: the fake
+            gateway returns the configured local checkout base plus the session id, which does not match the pattern;
+            production never does this.
         amountCentavos:
           type: integer
           format: int64

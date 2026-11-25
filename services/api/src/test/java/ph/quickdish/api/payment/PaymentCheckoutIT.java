@@ -392,6 +392,58 @@ class PaymentCheckoutIT {
     }
 
     @Test
+    void aLocalOrPlainHttpCheckoutUrlFromPayMongoIsNeverStoredOrReturned() {
+        for (String url : List.of("http://localhost:4173/fake-checkout/cs_LocalSession00001",
+                "http://127.0.0.1:4173/cs_LocalSession00001", "https://localhost/cs_LocalSession00001")) {
+            PROVIDER.resetAll();
+            PROVIDER.stubFor(post(urlEqualTo(PATH)).atPriority(1).willReturn(aResponse().withStatus(200).withBody(
+                    "{\"data\":{\"id\":\"cs_LocalSession00001\",\"attributes\":{\"checkout_url\":\"" + url + "\"}}}")));
+
+            Response response = checkout(casaScene, "req-local", item(adobo, 1, null));
+
+            assertThat(response.status()).as(url).isEqualTo(422);
+            assertThat(response.body()).doesNotContain("localhost").doesNotContain("127.0.0.1");
+            Map<String, Object> payment = onlyPayment();
+            assertThat(payment.get("provider")).isEqualTo("PAYMONGO");
+            assertThat(payment.get("status")).isEqualTo("CREATING");
+            assertThat(payment.get("checkout_url")).isNull();
+            assertThat(payment.get("last_failure_code")).isEqualTo("UNSAFE_RESPONSE");
+        }
+    }
+
+    @Test
+    void theDatabaseAcceptsOnlyThatProvidersCheckoutUrls() {
+        checkout(casaScene, "req-1", item(adobo, 1, null));
+        List<String> payMongoOk = List.of("https://checkout.paymongo.com/cs_AbCdEf1234567890#a2V5",
+                "HTTPS://Checkout.PayMongo.com:443/cs_AbCdEf1234567890", "https://checkout.paymongo.com");
+        List<String> payMongoRefused = List.of("http://localhost:3000/cs_AbCdEf1234567890",
+                "http://127.0.0.1/cs_AbCdEf1234567890", "http://[::1]:3000/cs_AbCdEf1234567890",
+                "https://localhost/cs_AbCdEf1234567890", "http://checkout.paymongo.com/cs_AbCdEf1234567890",
+                "https://checkout.paymongo.com.evil.example/cs_AbCdEf1234567890",
+                "https://checkout.paymongo.com@evil.example/cs_AbCdEf1234567890",
+                "https://user@checkout.paymongo.com/cs_AbCdEf1234567890",
+                "https://checkout.paymongo.com:8443/cs_AbCdEf1234567890", "https://evil.example/cs_AbCdEf1234567890",
+                "https://checkout.paymongo.com/ cs");
+        List<String> fakeOk = List.of("http://localhost:3000/fake-checkout/cs_AbCdEf1234567890",
+                "http://127.0.0.1:4173/cs_AbCdEf1234567890", "http://[::1]:4173/cs_AbCdEf1234567890",
+                "https://pay.example.com/cs_AbCdEf1234567890", "https://checkout.paymongo.com/cs_AbCdEf1234567890");
+        List<String> fakeRefused = List.of("http://example.com/cs_AbCdEf1234567890",
+                "http://localhost.evil.example/cs_AbCdEf1234567890", "http://user@localhost/cs_AbCdEf1234567890",
+                "javascript:alert(1)", "ftp://localhost/cs_AbCdEf1234567890", "http://localhost/ cs");
+
+        payMongoOk.forEach(url -> assertThat(storesSession("PAYMONGO", url)).as("PAYMONGO " + url).isTrue());
+        payMongoRefused.forEach(url -> assertThat(storesSession("PAYMONGO", url)).as("PAYMONGO " + url).isFalse());
+        fakeOk.forEach(url -> assertThat(storesSession("FAKE", url)).as("FAKE " + url).isTrue());
+        fakeRefused.forEach(url -> assertThat(storesSession("FAKE", url)).as("FAKE " + url).isFalse());
+        assertThat(storesSession("PAYMONGO", "http://localhost:3000/x"))
+                .as("a row cannot become PAYMONGO while it holds a local URL").isFalse();
+        jdbc.update("update payments set provider = 'FAKE', status = 'PENDING', "
+                + "provider_session_id = 'cs_AbCdEf1234567890', checkout_url = 'http://localhost:3000/x'");
+        assertThatThrownBy(() -> jdbc.update("update payments set provider = 'PAYMONGO'"))
+                .as("switching a local FAKE row to PAYMONGO keeps the URL rule").isInstanceOf(DataAccessException.class);
+    }
+
+    @Test
     void aRestaurantWithoutCredentialsGetsA422AndNothingIsSentToTheProvider() {
         UUID bareId = restaurant("casa-bare", "Casa Bare");
         String bareScene = table(bareId, "Table 1");
@@ -735,6 +787,19 @@ class PaymentCheckoutIT {
 
     private int count(String sql, Object... args) {
         return jdbc.queryForObject(sql, Integer.class, args);
+    }
+
+    /** Whether the database lets the only payment hold this provider's session with this checkout URL. */
+    private boolean storesSession(String provider, String url) {
+        jdbc.update("update payments set provider = 'PAYMONGO', status = 'CREATING', provider_session_id = null, "
+                + "checkout_url = null");
+        try {
+            jdbc.update("update payments set provider = ?, status = 'PENDING', "
+                    + "provider_session_id = 'cs_AbCdEf1234567890', checkout_url = ?", provider, url);
+            return true;
+        } catch (DataIntegrityViolationException e) {
+            return false;
+        }
     }
 
     private void insertPayment(UUID restaurantId, UUID orderId, String status, String sessionId, String url) {

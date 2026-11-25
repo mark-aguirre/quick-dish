@@ -101,6 +101,9 @@ class Payment implements TenantScoped {
     /** Records the provider's session: the payment now waits for the customer. */
     void markPending(HostedCheckoutSession session, Instant now) {
         requireStatus(PaymentStatus.CREATING);
+        if (!provider.equals(session.provider())) {
+            throw new IllegalStateException("The session was created by a different provider than the payment's");
+        }
         this.providerSessionId = session.providerSessionId();
         this.checkoutUrl = session.checkoutUrl();
         this.checkoutExpiresAt = session.expiresAt();
@@ -122,7 +125,7 @@ class Payment implements TenantScoped {
 
     /** The session this payment holds; only valid when it has one. */
     HostedCheckoutSession session() {
-        return new HostedCheckoutSession(providerSessionId, checkoutUrl, checkoutExpiresAt);
+        return new HostedCheckoutSession(providerSessionId, checkoutUrl, checkoutExpiresAt, provider);
     }
 
     private void requireStatus(PaymentStatus expected) {

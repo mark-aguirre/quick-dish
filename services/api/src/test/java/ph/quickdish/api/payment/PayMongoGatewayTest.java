@@ -74,7 +74,7 @@ class PayMongoGatewayTest {
                         List.of("gcash", "qrph"))));
         gateway = new PayMongoGateway(credentials, new PaymentProperties(PaymentEnvironment.TEST,
                 new PayMongo("http://localhost:" + provider.port(), Duration.ofSeconds(2), Duration.ofMillis(1500)),
-                Reservation.defaults()));
+                Reservation.defaults(), PaymentProperties.Fake.none()));
         provider.stubFor(post(urlEqualTo(PATH)).willReturn(created(CHECKOUT_URL, "cs_AbCdEf1234567890")));
     }
 
@@ -184,6 +184,11 @@ class PayMongoGatewayTest {
             "https://checkout.paymongo.com:8443/cs_AbCdEf1234567890",
             "https://api.paymongo.com/cs_AbCdEf1234567890",
             "https://paymongo.com/cs_AbCdEf1234567890",
+            "http://localhost:3000/fake-checkout/cs_AbCdEf1234567890",
+            "http://127.0.0.1:3000/cs_AbCdEf1234567890",
+            "http://[::1]:3000/cs_AbCdEf1234567890",
+            "https://localhost/cs_AbCdEf1234567890",
+            "https://127.0.0.1/cs_AbCdEf1234567890",
             "https://sub.checkout.paymongo.com/cs_AbCdEf1234567890",
             "javascript:alert(1)",
             "//checkout.paymongo.com/cs_AbCdEf1234567890",

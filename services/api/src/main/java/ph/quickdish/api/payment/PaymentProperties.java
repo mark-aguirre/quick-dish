@@ -18,12 +18,17 @@ import ph.quickdish.api.tenant.PaymentEnvironment;
  *        default, so a deployment can never charge real money (or silently run in test mode) by omission
  * @param paymongo how the PayMongo API is reached
  * @param reservation how concurrent callers of one order's checkout share the single provider call
+ * @param fake settings of the fake gateway; read only when {@code quickdish.payment.gateway=fake}, which exists only
+ *        under the {@code test} or {@code local-e2e} profile
  */
 @ConfigurationProperties("quickdish.payment")
 public record PaymentProperties(
         PaymentEnvironment environment,
         @DefaultValue PayMongo paymongo,
-        @DefaultValue Reservation reservation) {
+        @DefaultValue Reservation reservation,
+        @DefaultValue Fake fake) {
+
+    private static final Set<String> LOOPBACK = Set.of("localhost", "127.0.0.1", "[::1]");
 
     public PaymentProperties {
         if (environment == null) {
@@ -31,6 +36,7 @@ public record PaymentProperties(
         }
         Objects.requireNonNull(paymongo, "paymongo");
         Objects.requireNonNull(reservation, "reservation");
+        Objects.requireNonNull(fake, "fake");
         if (reservation.lease().compareTo(paymongo.connectTimeout().plus(paymongo.readTimeout())) <= 0) {
             throw new IllegalArgumentException("quickdish.payment.reservation.lease must be longer than the "
                     + "PayMongo connect and read timeouts together, or a second caller could call PayMongo while "
@@ -50,7 +56,6 @@ public record PaymentProperties(
             @DefaultValue("3s") Duration connectTimeout,
             @DefaultValue("10s") Duration readTimeout) {
 
-        private static final Set<String> LOOPBACK = Set.of("localhost", "127.0.0.1", "[::1]");
 
         public PayMongo {
             baseUrl = validateBaseUrl(baseUrl);
@@ -105,6 +110,45 @@ public record PaymentProperties(
         /** The production defaults. */
         public static Reservation defaults() {
             return new Reservation(Duration.ofSeconds(30), Duration.ofMillis(150), Duration.ofSeconds(15));
+        }
+    }
+
+    /**
+     * Where the fake gateway sends the customer: {@code ${checkoutBaseUrl}/{sessionId}}, so a local page can play the
+     * hosted checkout. This never affects PayMongo, whose checkout host is fixed.
+     *
+     * @param checkoutBaseUrl the origin (and optional path) of the local checkout page, for example
+     *        {@code http://localhost:3000/fake-checkout}. {@code https}, or plain {@code http} only for a loopback host,
+     *        without credentials, query or fragment. Absent unless set; the fake gateway refuses to start without it
+     */
+    public record Fake(String checkoutBaseUrl) {
+        private static final String PROBLEM = "quickdish.payment.fake.checkout-base-url must be an https URL, or an "
+                + "http URL on localhost, 127.0.0.1 or [::1], with no credentials, query or fragment";
+
+        public Fake {
+            checkoutBaseUrl = checkoutBaseUrl == null || checkoutBaseUrl.isBlank() ? null : validate(checkoutBaseUrl);
+        }
+
+        /** No fake checkout page configured. */
+        public static Fake none() {
+            return new Fake(null);
+        }
+
+        private static String validate(String configured) {
+            URI uri;
+            try {
+                uri = new URI(configured.strip());
+            } catch (URISyntaxException e) {
+                throw new IllegalArgumentException(PROBLEM);
+            }
+            String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
+            String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.ROOT);
+            boolean schemeOk = scheme.equals("https") || (scheme.equals("http") && LOOPBACK.contains(host));
+            if (!schemeOk || host.isEmpty() || uri.getRawUserInfo() != null || uri.getRawQuery() != null
+                    || uri.getRawFragment() != null || configured.chars().anyMatch(c -> c <= 0x20 || c >= 0x7F)) {
+                throw new IllegalArgumentException(PROBLEM);
+            }
+            return configured.strip().replaceAll("/+$", "");
         }
     }
 
