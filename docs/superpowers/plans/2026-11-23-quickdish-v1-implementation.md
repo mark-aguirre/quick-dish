@@ -347,7 +347,7 @@ The backend is a modular monolith, not a collection of microservices. Package bo
 ### Task 9: Verified Webhook Inbox and Exactly-Once Payment Release
 
 **Files:**
-- Create: `services/api/src/main/resources/db/migration/V7__payment_webhook_inbox.sql`
+- Create: `services/api/src/main/resources/db/migration/V8__payment_webhook_inbox.sql`
 - Create: `services/api/src/main/java/ph/quickdish/api/payment/PayMongoSignatureVerifier.java`
 - Create: `services/api/src/main/java/ph/quickdish/api/payment/PayMongoWebhookController.java`
 - Create: `services/api/src/main/java/ph/quickdish/api/payment/PaymentWebhookInboxService.java`
