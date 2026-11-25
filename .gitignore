@@ -19,6 +19,7 @@ services/api/target/
 # Node.js
 node_modules/
 .next/
+.next-boundary/
 dist/
 coverage/
 *.tsbuildinfo

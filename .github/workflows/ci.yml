@@ -63,3 +63,5 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Build production apps and packages
         run: pnpm build
+      - name: Check shared UI renders from Server Components
+        run: pnpm --filter @quickdish/ui test:boundary
