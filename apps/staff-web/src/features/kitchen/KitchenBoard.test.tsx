@@ -128,6 +128,27 @@ it("updates only after accepted transitions and refetches conflicts", async () =
   await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
 });
 
+it("does not let a stale transition response regress a newer visible version", async () => {
+  const transition = deferredResponse();
+  fetchMock
+    .mockImplementationOnce(() => response(board([order("NEW")])))
+    .mockImplementationOnce(() => transition.promise);
+  render(<KitchenBoard />);
+
+  fireEvent.click(await screen.findByRole("button", { name: /Accept order/ }));
+  act(() => Events.instance.emit("order-status-changed", JSON.stringify({
+    orderId: ids.NEW,
+    status: "PREPARING",
+    version: 3,
+  })));
+  expect(await screen.findByRole("button", { name: /Mark ready/ })).toBeInTheDocument();
+
+  transition.resolve(order("ACCEPTED", { id: ids.NEW, version: 2 }));
+
+  await waitFor(() => expect(screen.getByRole("button", { name: /Mark ready/ })).toBeInTheDocument());
+  expect(screen.queryByRole("button", { name: /Start preparing/ })).not.toBeInTheDocument();
+});
+
 it("coalesces a snapshot dirtied by an event and applies the later response", async () => {
   const first = deferredResponse();
   fetchMock

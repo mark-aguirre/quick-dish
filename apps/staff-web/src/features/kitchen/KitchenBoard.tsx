@@ -181,7 +181,9 @@ export function KitchenBoard() {
         const data: unknown = await response.json();
         const parsed = kitchenOrderSchema.safeParse(data);
         if (!parsed.success) throw new AdminApiError(502);
-        const next = ordersRef.current.map((item) => item.id === order.id ? parsed.data : item);
+        const next = ordersRef.current.map((item) => item.id === order.id
+          ? (item.version > parsed.data.version ? item : parsed.data)
+          : item);
         ordersRef.current = next;
         setOrders(next);
         focusOrderAction(order.id);
