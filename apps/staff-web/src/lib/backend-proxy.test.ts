@@ -390,6 +390,55 @@ describe("refresh and retry", () => {
     expect(setCookies(proxyResponse).qd_staff_refresh).not.toContain(NEW_REFRESH_TOKEN);
   });
 
+  it("does not let a second old-cookie request restore cookies after logout through the rotated token", async () => {
+    let releaseRefresh!: () => void;
+    const refreshGate = new Promise<void>((resolve) => (releaseRefresh = resolve));
+    let releaseSecondRetry!: () => void;
+    const secondRetryGate = new Promise<void>((resolve) => (releaseSecondRetry = resolve));
+    let refreshStarted = false;
+    let retriedRequests = 0;
+    let secondRetryPaused = false;
+    fetchMock.mockImplementation(async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      if (path.endsWith("/auth/refresh")) {
+        refreshStarted = true;
+        await refreshGate;
+        return jsonResponse(backendSession());
+      }
+      if (path.endsWith("/auth/logout")) return new Response(null, { status: 204 });
+      const authorization = new Headers(init?.headers).get("Authorization");
+      if (authorization === `Bearer ${NEW_ACCESS_TOKEN}`) {
+        retriedRequests += 1;
+        if (retriedRequests === 2) {
+          secondRetryPaused = true;
+          await secondRetryGate;
+        }
+        return jsonResponse({ ok: true });
+      }
+      return backendProblem(401, "Unauthorized");
+    });
+
+    const pending = [proxyModule.backendProxy(get(), "listCategories"), proxyModule.backendProxy(get(), "listCategories")];
+    await vi.waitFor(() => expect(refreshStarted).toBe(true));
+    releaseRefresh();
+    const firstResponse = await Promise.race(pending);
+    await vi.waitFor(() => expect(secondRetryPaused).toBe(true));
+
+    const rotatedCookies = Object.values(setCookies(firstResponse))
+      .map((header) => header.split(";")[0])
+      .join("; ");
+    const logoutRoute = await import("../app/api/auth/logout/route");
+    const logoutResponse = await logoutRoute.POST(new Request(`${STAFF_ORIGIN}/api/auth/logout`, sameOriginInit("POST", rotatedCookies)));
+    expect(logoutResponse.status).toBe(204);
+    releaseSecondRetry();
+
+    const responses = await Promise.all(pending);
+    const lateResponse = responses.find((response) => response !== firstResponse);
+    expect(lateResponse).toBeDefined();
+    expect(setCookies(lateResponse!).qd_staff_refresh).toMatch(/Max-Age=0|Expires=Thu, 01 Jan 1970/i);
+    expect(setCookies(lateResponse!).qd_staff_refresh).not.toContain(NEW_REFRESH_TOKEN);
+  });
+
   it("gives up after one retry: a second 401 ends the session without another refresh", async () => {
     backend({ accepted: "token-nobody-has" });
     const response = await proxyModule.backendProxy(get(), "listCategories");

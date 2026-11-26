@@ -156,6 +156,8 @@ export async function refreshSession(restaurantSlug: string, refreshToken: strin
     if (generation.invalidated || generations.get(key) !== generation || isLoggedOut(key)) return { kind: "logged-out" };
     if (outcome.kind !== "refreshed") return outcome;
 
+    const rotatedKey = sessionKey(restaurantSlug, outcome.credentials.refreshToken);
+    generations.set(rotatedKey, generation);
     leaseCreated = true;
     return { ...outcome, lease: { key, generation, consumed: false } };
   } finally {
@@ -172,7 +174,6 @@ export async function logoutSession(restaurantSlug: string, refreshToken: string
   const key = sessionKey(restaurantSlug, refreshToken);
   const now = Date.now();
   forgetExpired(now);
-  loggedOut.set(key, now + LOGOUT_INVALIDATION_WINDOW_MS);
 
   let generation = generations.get(key);
   if (!generation) {
@@ -184,7 +185,12 @@ export async function logoutSession(restaurantSlug: string, refreshToken: string
   }
 
   const pendingOutcome = inFlight.get(key) ?? Promise.resolve(remembered.get(key)?.outcome);
-  remembered.delete(key);
+  for (const [alias, candidate] of generations) {
+    if (candidate !== generation) continue;
+    loggedOut.set(alias, now + LOGOUT_INVALIDATION_WINDOW_MS);
+    remembered.delete(alias);
+  }
+
   const [, outcome] = await Promise.all([logoutWithBackend(restaurantSlug, refreshToken, requestId), pendingOutcome]);
   if (outcome?.kind === "refreshed" && outcome.credentials.refreshToken !== refreshToken) {
     await logoutWithBackend(restaurantSlug, outcome.credentials.refreshToken, requestId);
