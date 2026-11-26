@@ -8,7 +8,6 @@ x-api-environment: &api-environment
   QUICKDISH_STORAGE_BUCKET: ${QUICKDISH_STORAGE_BUCKET:-quickdish-media}
   QUICKDISH_STORAGE_ACCESS_KEY: ${QUICKDISH_STORAGE_ACCESS_KEY:-}
   QUICKDISH_STORAGE_SECRET_KEY: ${QUICKDISH_STORAGE_SECRET_KEY:-}
-  QUICKDISH_PAYMENT_ENVIRONMENT: ${QUICKDISH_PAYMENT_ENVIRONMENT:-TEST}
 
 services:
   postgres-e2e:
@@ -59,6 +58,7 @@ services:
       QUICKDISH_STORAGE_ENDPOINT: http://storage-e2e:9000
       QUICKDISH_STORAGE_ACCESS_KEY: ${MINIO_ROOT_USER:-quickdish}
       QUICKDISH_STORAGE_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-quickdish_local_password}
+      QUICKDISH_PAYMENT_ENVIRONMENT: TEST
       CUSTOMER_BASE_URL: https://order.localtest.me:8443
       QUICKDISH_PAYMENT_GATEWAY: fake
       QUICKDISH_PAYMENT_FAKE_CHECKOUT_BASE_URL: https://order.localtest.me:8443/test-payments
@@ -160,6 +160,7 @@ services:
       <<: *api-environment
       SPRING_PROFILES_ACTIVE: production
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-quickdish}
+      QUICKDISH_PAYMENT_ENVIRONMENT: ${QUICKDISH_PAYMENT_ENVIRONMENT:-}
       QUICKDISH_STORAGE_ENDPOINT: http://storage:9000
       CUSTOMER_BASE_URL: https://order.${DOMAIN:-example.com}
       QUICKDISH_OPERATOR_KEY: ${QUICKDISH_OPERATOR_KEY:-}

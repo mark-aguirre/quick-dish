@@ -23,7 +23,7 @@ Prerequisites: Java 21, Node 24, pnpm 12.21.0, Docker, and Docker Compose.
 4. Run acceptance tests: `pnpm e2e`.
 5. Stop it and erase test data: `docker compose --profile e2e down --volumes`.
 
-The E2E profile serves `https://order.localtest.me:8443` and `https://app.localtest.me:8443`; its API fixture port is `18080`. `POSTGRES_PORT`, `MINIO_PORT`, `API_E2E_PORT`, and `HTTPS_PORT` can resolve host conflicts. The fake payment completion endpoint exists only with `local-e2e` and a server-only E2E secret. Startup refuses `local-e2e` together with `prod` or `production`.
+The E2E profile serves `https://order.localtest.me:8443` and `https://app.localtest.me:8443`; its API fixture port is `18080`. `POSTGRES_PORT`, `MINIO_PORT`, `API_E2E_PORT`, and `E2E_HTTPS_PORT` can resolve host conflicts. The fake payment completion endpoint exists only with `local-e2e` and a server-only E2E secret. Startup refuses `local-e2e` together with `prod` or `production`.
 
 ## Release checks
 

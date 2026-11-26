@@ -67,11 +67,12 @@ jobs:
             -v "$PWD/infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" \
             -v "$PWD/infra/caddy/tls.production.conf:/etc/caddy/tls.conf:ro" \
             quickdish-caddy caddy validate --config /etc/caddy/Caddyfile
-      - name: Verify application images use an unprivileged user
+      - name: Verify production images use unprivileged users
         run: |
           test "$(docker image inspect quickdish-api --format '{{.Config.User}}')" = "10001:10001"
           test "$(docker image inspect quickdish-customer-web --format '{{.Config.User}}')" = "10001:10001"
           test "$(docker image inspect quickdish-staff-web --format '{{.Config.User}}')" = "10001:10001"
+          node scripts/verify-caddy-image.mjs
       - name: Smoke production topology and ingress boundaries
         shell: bash
         run: |
@@ -90,6 +91,8 @@ jobs:
           trap cleanup EXIT
 
           docker compose --profile production up -d --no-build --wait --wait-timeout 240
+          test "$(docker compose exec -T caddy id -u)" = "10001"
+          test "$(docker compose exec -T caddy id -g)" = "10001"
           readiness="$(docker compose exec -T api wget -qO- http://localhost:8080/actuator/health/readiness)"
           grep -q '"status":"UP"' <<<"$readiness"
           metrics="$(docker compose exec -T api wget -qO- http://localhost:8080/actuator/prometheus)"

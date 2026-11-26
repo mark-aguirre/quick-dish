@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 
@@ -9,14 +11,15 @@ const environment = { ...process.env, QUICKDISH_OPERATOR_KEY: operatorKey };
 delete environment.E2E_HTTPS_PORT;
 delete environment.HTTPS_PORT;
 delete environment.PRODUCTION_HTTPS_PORT;
+delete environment.QUICKDISH_PAYMENT_ENVIRONMENT;
 
-function renderCompose(profile) {
+function renderCompose(profile, envFile = ".env.example") {
   const output = execFileSync(
     "docker",
     [
       "compose",
       "--env-file",
-      ".env.example",
+      envFile,
       "--profile",
       profile,
       "config",
@@ -46,7 +49,30 @@ assert.equal(
   "production API must receive an explicitly configured operator key",
 );
 
+const temporaryDirectory = mkdtempSync(path.join(tmpdir(), "quickdish-compose-"));
+const emptyEnvironmentFile = path.join(temporaryDirectory, ".env");
+writeFileSync(emptyEnvironmentFile, "", "utf8");
+try {
+  const productionWithoutPaymentMode = renderCompose(
+    "production",
+    emptyEnvironmentFile,
+  );
+  assert.equal(
+    productionWithoutPaymentMode.services.api.environment
+      .QUICKDISH_PAYMENT_ENVIRONMENT,
+    "",
+    "production API must preserve an omitted payment environment so startup fails closed",
+  );
+} finally {
+  rmSync(temporaryDirectory, { recursive: true, force: true });
+}
+
 const e2e = renderCompose("e2e");
+assert.equal(
+  e2e.services["api-e2e"].environment.QUICKDISH_PAYMENT_ENVIRONMENT,
+  "TEST",
+  "E2E API must select TEST explicitly without supplying a production default",
+);
 assert.equal(
   publishedHttpsPort(e2e.services["caddy-e2e"]),
   "8443",
