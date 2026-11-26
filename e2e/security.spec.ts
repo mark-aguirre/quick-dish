@@ -6,11 +6,13 @@ async function signIn(page: Page) {
   const { tenantA } = fixture();
   await page.goto(`${staffUrl}/login`);
   await page.waitForLoadState("networkidle");
-  await page.getByLabel("Restaurant code").fill(tenantA.slug);
-  await page.getByLabel("Email").fill(tenantA.email);
-  await page.getByLabel("Password").fill(tenantA.password);
-  await expect(page.getByLabel("Restaurant code")).toHaveValue(tenantA.slug);
-  await expect(page.getByLabel("Email")).toHaveValue(tenantA.email);
+  await expect(async () => {
+    await page.getByLabel("Restaurant code").fill(tenantA.slug);
+    await page.getByLabel("Email").fill(tenantA.email);
+    await page.getByLabel("Password").fill(tenantA.password);
+    await expect(page.getByLabel("Restaurant code")).toHaveValue(tenantA.slug);
+    await expect(page.getByLabel("Email")).toHaveValue(tenantA.email);
+  }).toPass({ timeout: 10_000 });
   await Promise.all([
     page.waitForURL(`${staffUrl}/menu`, { waitUntil: "domcontentloaded" }),
     page.getByRole("button", { name: "Sign in" }).click(),
