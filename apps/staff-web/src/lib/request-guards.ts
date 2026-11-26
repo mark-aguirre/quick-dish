@@ -13,7 +13,7 @@ export function safeRequestId(request: Request): string {
 
 /**
  * True when a request may change state: it is a GET or HEAD (never state-changing here), or it comes from
- * this origin. A mutation needs an `Origin` header whose host is the host the request was sent to, and a
+ * this origin. A mutation needs an `Origin` header whose scheme and host match the request, and a
  * `Sec-Fetch-Site` of `same-origin` whenever the browser sends one. Cookies are SameSite=Strict as well;
  * this is the second layer.
  */
@@ -23,14 +23,12 @@ export function isSameOriginMutation(request: Request): boolean {
   if (fetchSite !== null && fetchSite !== "same-origin") return false;
   const origin = request.headers.get("origin");
   if (origin === null) return false;
-  let originHost: string;
+  const expectedHost = request.headers.get("host") ?? new URL(request.url).host;
   try {
-    originHost = new URL(origin).host;
+    return new URL(origin).origin === new URL(`${new URL(request.url).protocol}//${expectedHost}`).origin;
   } catch {
     return false;
   }
-  const expectedHost = request.headers.get("host") ?? new URL(request.url).host;
-  return originHost === expectedHost;
 }
 
 export interface ProblemOptions {

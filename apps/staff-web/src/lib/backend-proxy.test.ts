@@ -243,6 +243,7 @@ describe("same-origin checks", () => {
   it.each([
     ["a foreign Origin", { origin: "https://evil.test" }],
     ["a null Origin", { origin: "null" }],
+    ["an Origin on another scheme", { origin: "http://staff.quickdish.test" }],
     ["an Origin on another port", { origin: "https://staff.quickdish.test:8443" }],
     ["a cross-site fetch", { "sec-fetch-site": "cross-site" }],
     ["a same-site fetch", { "sec-fetch-site": "same-site" }],
