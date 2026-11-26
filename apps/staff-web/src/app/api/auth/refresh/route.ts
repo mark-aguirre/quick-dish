@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { isSameOriginMutation, problemResponse, safeRequestId } from "../../../../lib/request-guards";
-import { refreshSession } from "../../../../lib/session-refresh";
+import { refreshSession, withValidSessionRefreshLease } from "../../../../lib/session-refresh";
 import { StaffConfigError, assertStaffConfig } from "../../../../lib/staff-env";
 import { REFRESH_COOKIE, clearSessionCookies, readCookie, readRequestSession, setSessionCookies } from "../../../../lib/staff-session";
 
@@ -35,7 +35,9 @@ export async function POST(request: Request): Promise<Response> {
       return problemResponse(502, "staff-unavailable", "The restaurant service is unavailable right now.", requestId);
     case "refreshed": {
       const response = new NextResponse(null, { status: 204, headers: { "Cache-Control": "no-store", "X-Request-ID": requestId } });
-      setSessionCookies(response, outcome.credentials, session.restaurantSlug);
+      if (!withValidSessionRefreshLease(outcome.lease, () => setSessionCookies(response, outcome.credentials, session.restaurantSlug))) {
+        return ended(requestId);
+      }
       return response;
     }
   }

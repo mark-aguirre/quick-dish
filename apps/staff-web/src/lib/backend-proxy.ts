@@ -2,7 +2,8 @@ import { ApiClientError, ApiHttpError, createApiClient } from "@quickdish/api-cl
 import type { ApiRawResult, ClientPath, HttpMethod, paths } from "@quickdish/api-client";
 import { NextResponse } from "next/server";
 import { isSameOriginMutation, parseRetryAfter, problemResponse, readBoundedBody, safeRequestId } from "./request-guards";
-import { refreshSession } from "./session-refresh";
+import { refreshSession, withValidSessionRefreshLease } from "./session-refresh";
+import type { SessionRefreshLease } from "./session-refresh";
 import type { StaffRole } from "./staff-access";
 import { StaffConfigError, staffApiBaseUrl } from "./staff-env";
 import { ACCESS_COOKIE, REFRESH_COOKIE, clearSessionCookies, readCookie, readRequestSession, setSessionCookies } from "./staff-session";
@@ -220,11 +221,15 @@ function failure(error: ApiHttpError): NextResponse {
   return problemResponse(status, code, title, requestId, { errors, retryAfterSeconds: status === 429 ? parseRetryAfter(error.headers.get("Retry-After")) : undefined });
 }
 
-async function refreshOrStop(restaurantSlug: string, refreshToken: string, requestId: string): Promise<{ credentials: StaffCredentials } | { stop: NextResponse }> {
+async function refreshOrStop(
+  restaurantSlug: string,
+  refreshToken: string,
+  requestId: string,
+): Promise<{ credentials: StaffCredentials; lease: SessionRefreshLease } | { stop: NextResponse }> {
   const outcome = await refreshSession(restaurantSlug, refreshToken, requestId);
   if (outcome.kind === "rejected" || outcome.kind === "logged-out") return { stop: unauthorized(requestId) };
   if (outcome.kind === "unavailable") return { stop: unavailable(requestId) };
-  return { credentials: outcome.credentials };
+  return { credentials: outcome.credentials, lease: outcome.lease };
 }
 
 /**
@@ -262,23 +267,29 @@ export async function backendProxy(request: Request, allowedOperation: StaffOper
   const input = await readInput(request, spec, requestId);
   if (input.kind === "refused") return input.response;
 
-  let refreshed: StaffCredentials | undefined;
+  let refreshed: { credentials: StaffCredentials; lease: SessionRefreshLease } | undefined;
   let accessToken = readCookie(request, ACCESS_COOKIE);
   if (!accessToken) {
     const outcome = await refreshOrStop(session.restaurantSlug, refreshToken, requestId);
     if ("stop" in outcome) return outcome.stop;
-    refreshed = outcome.credentials;
-    accessToken = refreshed.accessToken;
+    refreshed = outcome;
+    accessToken = refreshed.credentials.accessToken;
   }
 
   let upstream = await callUpstream(baseUrl, spec, request, params, input, accessToken, requestId);
   if (upstream.kind === "failed" && upstream.error.status === 401) {
-    if (refreshed) return unauthorized(requestId);
+    if (refreshed) {
+      withValidSessionRefreshLease(refreshed.lease, () => undefined);
+      return unauthorized(requestId);
+    }
     const outcome = await refreshOrStop(session.restaurantSlug, refreshToken, requestId);
     if ("stop" in outcome) return outcome.stop;
-    refreshed = outcome.credentials;
-    upstream = await callUpstream(baseUrl, spec, request, params, input, refreshed.accessToken, requestId);
-    if (upstream.kind === "failed" && upstream.error.status === 401) return unauthorized(requestId);
+    refreshed = outcome;
+    upstream = await callUpstream(baseUrl, spec, request, params, input, refreshed.credentials.accessToken, requestId);
+    if (upstream.kind === "failed" && upstream.error.status === 401) {
+      withValidSessionRefreshLease(refreshed.lease, () => undefined);
+      return unauthorized(requestId);
+    }
   }
 
   let response: NextResponse;
@@ -296,6 +307,9 @@ export async function backendProxy(request: Request, allowedOperation: StaffOper
       response = unavailable(requestId);
       break;
   }
-  if (refreshed) setSessionCookies(response, refreshed, session.restaurantSlug);
+  if (refreshed) {
+    const committed = withValidSessionRefreshLease(refreshed.lease, () => setSessionCookies(response, refreshed.credentials, session.restaurantSlug));
+    if (!committed) clearSessionCookies(response);
+  }
   return response;
 }
