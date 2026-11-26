@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TableList } from "./TableList";
 const fetchMock = vi.fn<typeof fetch>();
@@ -48,6 +48,28 @@ describe("TableList", () => {
     fetchMock.mockImplementationOnce(() => json({ ...table, tokenIssuedAt: "2026-11-23T02:00:00Z" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirm regeneration" }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+  });
+  it("prevents overlapping regeneration requests and retries errors inside the dialog", async () => {
+    let resolveRegeneration: ((response: Response) => void) | undefined;
+    fetchMock.mockImplementationOnce(() => json({ items: [table], page: 0, size: 50, totalElements: 1, totalPages: 1 }));
+    render(<TableList />);
+    fireEvent.click(await screen.findByRole("button", { name: "Regenerate QR for Patio 1" }));
+    fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveRegeneration = resolve; }));
+
+    const confirm = screen.getByRole("button", { name: "Confirm regeneration" });
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+
+    expect(confirm).toBeDisabled();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    resolveRegeneration?.(new Response(JSON.stringify({ title: "Unavailable" }), { status: 503, headers: { "content-type": "application/json" } }));
+    const dialog = screen.getByRole("dialog");
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("couldn't regenerate");
+    fetchMock.mockImplementationOnce(() => json({ ...table, tokenIssuedAt: "2026-11-23T02:00:00Z" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Try regeneration again" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.getByRole("status")).toHaveTextContent("QR token regenerated");
   });
   it("shows loading, error, retry, and empty states", async () => {
     fetchMock.mockImplementationOnce(() => json({}, 503));

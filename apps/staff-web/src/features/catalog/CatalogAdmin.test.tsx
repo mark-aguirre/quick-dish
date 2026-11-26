@@ -36,3 +36,25 @@ it("loads the selected product draft before submitting an edit", async () => {
   const request = fetchMock.mock.calls.find(([input, init]) => String(input) === `/api/catalog/products/${productB.id}` && init?.method === "PUT");
   expect(JSON.parse(String(request?.[1]?.body))).toMatchObject({ name: "Sinigang", priceCentavos: 28000, position: 2 });
 });
+
+it("retries category loading in place after a bootstrap failure", async () => {
+  let categoryRequests = 0;
+  fetchMock.mockImplementation((input) => {
+    const url = String(input);
+    if (url.includes("/api/catalog/categories")) {
+      categoryRequests += 1;
+      return categoryRequests === 1
+        ? json({}, 503)
+        : json({ items: [category], page: 0, size: 100, totalElements: 1, totalPages: 1 });
+    }
+    if (url.includes("/api/catalog/products?")) return json({ items: [], page: 0, size: 100, totalElements: 0, totalPages: 0 });
+    throw new Error(`Unexpected request: GET ${url}`);
+  });
+
+  render(<CatalogAdmin />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("couldn't load categories");
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+
+  expect(await screen.findByRole("button", { name: "Add product" })).toBeInTheDocument();
+  expect(categoryRequests).toBe(2);
+});

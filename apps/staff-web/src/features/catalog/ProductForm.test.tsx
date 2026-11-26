@@ -40,4 +40,38 @@ describe("ProductForm", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("couldn't save");
     expect(screen.getByLabelText("Product name")).toHaveValue("Sinigang special");
   });
+  it("removes one existing modifier option without removing the remaining option ID", async () => {
+    const product = {
+      id: "44444444-4444-4444-8444-444444444444",
+      categoryId: category.id,
+      name: "Sinigang",
+      description: null,
+      priceCentavos: 28000,
+      currency: "PHP" as const,
+      position: 1,
+      available: true,
+      imageId: null,
+      imageUrl: null,
+      modifierGroups: [{
+        id: "66666666-6666-4666-8666-666666666666",
+        name: "Extras",
+        required: false,
+        minSelections: 0,
+        maxSelections: 2,
+        position: 0,
+        options: [
+          { id: "77777777-7777-4777-8777-777777777777", name: "Extra rice", priceDeltaCentavos: 2500, position: 0, available: true },
+          { id: "88888888-8888-4888-8888-888888888888", name: "Extra egg", priceDeltaCentavos: 3000, position: 1, available: true },
+        ],
+      }],
+    };
+    render(<ProductForm categories={[category]} product={product} />);
+    fireEvent.click(screen.getByRole("button", { name: "Remove Extra egg" }));
+    fetchMock.mockImplementationOnce((_input, init) => json({ ...product, ...JSON.parse(String(init?.body)), currency: "PHP", imageUrl: null }));
+    fireEvent.click(screen.getByRole("button", { name: "Save product" }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    const payload = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    expect(payload.modifierGroups[0].options).toEqual([expect.objectContaining({ id: "77777777-7777-4777-8777-777777777777", name: "Extra rice" })]);
+  });
 });

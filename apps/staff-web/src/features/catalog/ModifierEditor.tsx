@@ -5,6 +5,7 @@ export interface GroupDraft { id?: string; name: string; required: boolean; maxS
 export function ModifierEditor({ groups, onChange }: { groups: GroupDraft[]; onChange: (groups: GroupDraft[]) => void }) {
   function patchGroup(index: number, patch: Partial<GroupDraft>) { onChange(groups.map((group, itemIndex) => itemIndex === index ? { ...group, ...patch } : group)); }
   function patchOption(groupIndex: number, optionIndex: number, patch: Partial<OptionDraft>) { patchGroup(groupIndex, { options: groups[groupIndex].options.map((option, index) => index === optionIndex ? { ...option, ...patch } : option) }); }
+  function removeOption(groupIndex: number, optionIndex: number) { patchGroup(groupIndex, { options: groups[groupIndex].options.filter((_, index) => index !== optionIndex) }); }
   return <fieldset className="qa-modifiers"><legend>Modifier groups</legend>
     {groups.map((group, groupIndex) => <div className="qa-card" key={group.id ?? groupIndex}>
       <label>Modifier group name<input value={group.name} onChange={(event) => patchGroup(groupIndex, { name: event.target.value })} /></label>
@@ -14,6 +15,7 @@ export function ModifierEditor({ groups, onChange }: { groups: GroupDraft[]; onC
         <label>Option name<input value={option.name} onChange={(event) => patchOption(groupIndex, optionIndex, { name: event.target.value })} /></label>
         <label>Option price in pesos<input inputMode="decimal" value={option.price} onChange={(event) => patchOption(groupIndex, optionIndex, { price: event.target.value })} /></label>
         <label className="qa-check"><input type="checkbox" checked={option.available} onChange={(event) => patchOption(groupIndex, optionIndex, { available: event.target.checked })} /> Available</label>
+        <button type="button" aria-label={`Remove ${option.name || `option ${optionIndex + 1}`}`} onClick={() => removeOption(groupIndex, optionIndex)}>Remove option</button>
       </div>)}
       <button type="button" onClick={() => patchGroup(groupIndex, { options: [...group.options, { name: "", price: "0.00", position: group.options.length, available: true }] })}>Add option</button>
       <button type="button" onClick={() => onChange(groups.filter((_, index) => index !== groupIndex))}>Remove group</button>
