@@ -24,6 +24,22 @@ describe("TableList", () => {
     fireEvent.click(screen.getByRole("button", { name: "Deactivate Patio A" }));
     expect(await screen.findByText("Inactive")).toBeInTheDocument();
   });
+  it("loads the selected table label before submitting an edit", async () => {
+    const tableB = { ...table, id: "66666666-6666-4666-8666-666666666666", label: "Window 2" };
+    fetchMock.mockImplementationOnce(() => json({ items: [table, tableB], page: 0, size: 50, totalElements: 2, totalPages: 1 }));
+    render(<TableList />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Patio 1" }));
+    fireEvent.change(screen.getAllByLabelText("Table label").at(-1)!, { target: { value: "Unsaved Patio" } });
+    fireEvent.click(screen.getByRole("button", { name: "Edit Window 2" }));
+
+    expect(screen.getAllByLabelText("Table label").at(-1)).toHaveValue("Window 2");
+    fetchMock.mockImplementationOnce((_input, init) => json({ ...tableB, ...JSON.parse(String(init?.body)) }));
+    fireEvent.click(screen.getByRole("button", { name: "Save table" }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(`/api/tables/${tableB.id}`, expect.objectContaining({ method: "PATCH" })));
+    const request = fetchMock.mock.calls.at(-1);
+    expect(JSON.parse(String(request?.[1]?.body))).toEqual({ label: "Window 2" });
+  });
   it("warns that regeneration invalidates the old QR and requires confirmation", async () => {
     fetchMock.mockImplementationOnce(() => json({ items: [table], page: 0, size: 50, totalElements: 1, totalPages: 1 }));
     render(<TableList />);
