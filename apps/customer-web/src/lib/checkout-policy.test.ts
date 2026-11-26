@@ -103,5 +103,6 @@ describe("readCheckoutPolicy", () => {
     const env = { QUICKDISH_PROFILE: "local-e2e" };
     expect(readCheckoutPolicy({ ...env, QUICKDISH_PAYMENT_FAKE_CHECKOUT_BASE_URL: "http://127.0.0.1:4010/fake/" })).toEqual({ fakeCheckoutBase: "http://127.0.0.1:4010/fake" });
     expect(readCheckoutPolicy({ ...env, QUICKDISH_PAYMENT_FAKE_CHECKOUT_BASE_URL: "http://[::1]:4010/fake" })).toEqual({ fakeCheckoutBase: "http://[::1]:4010/fake" });
+    expect(readCheckoutPolicy({ ...env, QUICKDISH_PAYMENT_FAKE_CHECKOUT_BASE_URL: "https://order.localtest.me:8443/fake" })).toEqual({ fakeCheckoutBase: "https://order.localtest.me:8443/fake" });
   });
 });

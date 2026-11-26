@@ -1,43 +1,220 @@
 name: quickdish
+x-api-environment: &api-environment
+  SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-quickdish}
+  SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-quickdish_local_password}
+  QUICKDISH_CREDENTIAL_MASTER_KEY: ${QUICKDISH_CREDENTIAL_MASTER_KEY:-}
+  QUICKDISH_JWT_SECRET: ${QUICKDISH_JWT_SECRET:-}
+  QUICKDISH_STORAGE_REGION: ${QUICKDISH_STORAGE_REGION:-us-east-1}
+  QUICKDISH_STORAGE_BUCKET: ${QUICKDISH_STORAGE_BUCKET:-quickdish-media}
+  QUICKDISH_STORAGE_ACCESS_KEY: ${QUICKDISH_STORAGE_ACCESS_KEY:-}
+  QUICKDISH_STORAGE_SECRET_KEY: ${QUICKDISH_STORAGE_SECRET_KEY:-}
+  QUICKDISH_PAYMENT_ENVIRONMENT: ${QUICKDISH_PAYMENT_ENVIRONMENT:-TEST}
 
 services:
-  postgres:
+  postgres-e2e:
+    profiles: [e2e]
     image: postgres:17-alpine
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-quickdish}
       POSTGRES_USER: ${POSTGRES_USER:-quickdish}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-quickdish_local_password}
-    ports:
-      - "5432:5432"
+    ports: ["${POSTGRES_PORT:-15432}:5432"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
-      retries: 10
-      start_period: 5s
-    volumes:
-      - postgres-data:/var/lib/postgresql/data
+      retries: 20
+    volumes: [postgres-e2e-data:/var/lib/postgresql/data]
 
-  minio:
+  storage-e2e:
+    profiles: [e2e]
     image: rustfs/rustfs@sha256:ee717072290bec9b11abfc0365f8310b00df1cd9b3639943edae47bdef05044a
     environment:
       RUSTFS_ADDRESS: ":9000"
-      RUSTFS_CONSOLE_ADDRESS: ":9001"
-      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_CONSOLE_ENABLE: "false"
       RUSTFS_ACCESS_KEY: ${MINIO_ROOT_USER:-quickdish}
       RUSTFS_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-quickdish_local_password}
-    ports:
-      - "${MINIO_PORT:-9000}:9000"
-      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+    ports: ["${MINIO_PORT:-19000}:9000"]
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:9000/health"]
       interval: 5s
       timeout: 5s
-      retries: 10
+      retries: 20
       start_period: 15s
+    volumes: [storage-e2e-data:/data]
+
+  api-e2e:
+    profiles: [e2e]
+    build:
+      context: .
+      dockerfile: services/api/Dockerfile
+    environment:
+      <<: *api-environment
+      SPRING_PROFILES_ACTIVE: local-e2e
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres-e2e:5432/${POSTGRES_DB:-quickdish}
+      QUICKDISH_PROFILE: local-e2e
+      QUICKDISH_OPERATOR_KEY: ${QUICKDISH_OPERATOR_KEY:-e2e-operator-key-at-least-32-characters}
+      QUICKDISH_CREDENTIAL_MASTER_KEY: ${QUICKDISH_CREDENTIAL_MASTER_KEY:-1:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=}
+      QUICKDISH_JWT_SECRET: ${QUICKDISH_JWT_SECRET:-YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXpBQkNERUY=}
+      QUICKDISH_STORAGE_ENDPOINT: http://storage-e2e:9000
+      QUICKDISH_STORAGE_ACCESS_KEY: ${MINIO_ROOT_USER:-quickdish}
+      QUICKDISH_STORAGE_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-quickdish_local_password}
+      CUSTOMER_BASE_URL: https://order.localtest.me:8443
+      QUICKDISH_PAYMENT_GATEWAY: fake
+      QUICKDISH_PAYMENT_FAKE_CHECKOUT_BASE_URL: https://order.localtest.me:8443/test-payments
+      QUICKDISH_E2E_SERVER_SECRET: ${QUICKDISH_E2E_SERVER_SECRET:-e2e-server-secret-at-least-24-characters}
+    depends_on:
+      postgres-e2e: { condition: service_healthy }
+      storage-e2e: { condition: service_healthy }
+    ports: ["${API_E2E_PORT:-18080}:8080"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8080/actuator/health/readiness"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  customer-e2e:
+    profiles: [e2e]
+    build:
+      context: .
+      dockerfile: apps/customer-web/Dockerfile
+    environment:
+      QUICKDISH_PROFILE: local-e2e
+      QUICKDISH_API_BASE_URL: http://api-e2e:8080
+      QUICKDISH_PAYMENT_FAKE_CHECKOUT_BASE_URL: https://order.localtest.me:8443/test-payments
+      QUICKDISH_E2E_SERVER_SECRET: ${QUICKDISH_E2E_SERVER_SECRET:-e2e-server-secret-at-least-24-characters}
+    depends_on:
+      api-e2e: { condition: service_healthy }
+
+  staff-e2e:
+    profiles: [e2e]
+    build:
+      context: .
+      dockerfile: apps/staff-web/Dockerfile
+    environment:
+      QUICKDISH_API_BASE_URL: http://api-e2e:8080
+      QUICKDISH_STAFF_SESSION_SECRET: ${QUICKDISH_STAFF_SESSION_SECRET:-R0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWZnaGlqa2xtbg==}
+    depends_on:
+      api-e2e: { condition: service_healthy }
+
+  caddy-e2e:
+    profiles: [e2e]
+    build:
+      context: ./infra/caddy
+    environment:
+      DOMAIN: localtest.me
+      API_UPSTREAM: api-e2e:8080
+      CUSTOMER_UPSTREAM: customer-e2e:3000
+      STAFF_UPSTREAM: staff-e2e:3000
+    ports: ["${HTTPS_PORT:-8443}:443"]
     volumes:
-      - minio-data:/data
+      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-e2e-data:/data
+    depends_on: [customer-e2e, staff-e2e]
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "443"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  postgres:
+    profiles: [production]
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-quickdish}
+      POSTGRES_USER: ${POSTGRES_USER:-quickdish}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+    volumes: [postgres-data:/var/lib/postgresql/data]
+    restart: unless-stopped
+
+  storage:
+    profiles: [production]
+    image: rustfs/rustfs@sha256:ee717072290bec9b11abfc0365f8310b00df1cd9b3639943edae47bdef05044a
+    environment:
+      RUSTFS_ADDRESS: ":9000"
+      RUSTFS_CONSOLE_ENABLE: "false"
+      RUSTFS_ACCESS_KEY: ${QUICKDISH_STORAGE_ACCESS_KEY:-}
+      RUSTFS_SECRET_KEY: ${QUICKDISH_STORAGE_SECRET_KEY:-}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+    volumes: [storage-data:/data]
+    restart: unless-stopped
+
+  api:
+    profiles: [production]
+    deploy: { replicas: 1 }
+    build:
+      context: .
+      dockerfile: services/api/Dockerfile
+    environment:
+      <<: *api-environment
+      SPRING_PROFILES_ACTIVE: production
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-quickdish}
+      QUICKDISH_STORAGE_ENDPOINT: http://storage:9000
+      CUSTOMER_BASE_URL: https://order.${DOMAIN:-example.com}
+      QUICKDISH_OPERATOR_KEY: ""
+    depends_on:
+      postgres: { condition: service_healthy }
+      storage: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8080/actuator/health/readiness"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+    restart: unless-stopped
+
+  customer-web:
+    profiles: [production]
+    build:
+      context: .
+      dockerfile: apps/customer-web/Dockerfile
+    environment:
+      QUICKDISH_API_BASE_URL: http://api:8080
+    depends_on: { api: { condition: service_healthy } }
+    restart: unless-stopped
+
+  staff-web:
+    profiles: [production]
+    deploy: { replicas: 1 }
+    build:
+      context: .
+      dockerfile: apps/staff-web/Dockerfile
+    environment:
+      QUICKDISH_API_BASE_URL: http://api:8080
+      QUICKDISH_STAFF_SESSION_SECRET: ${QUICKDISH_STAFF_SESSION_SECRET:-}
+    depends_on: { api: { condition: service_healthy } }
+    restart: unless-stopped
+
+  caddy:
+    profiles: [production]
+    build:
+      context: ./infra/caddy
+    environment:
+      DOMAIN: ${DOMAIN:-example.com}
+      API_UPSTREAM: api:8080
+      CUSTOMER_UPSTREAM: customer-web:3000
+      STAFF_UPSTREAM: staff-web:3000
+    ports: ["${HTTPS_PORT:-8443}:443"]
+    volumes:
+      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    depends_on: [customer-web, staff-web]
+    restart: unless-stopped
 
 volumes:
+  postgres-e2e-data:
+  storage-e2e-data:
+  caddy-e2e-data:
   postgres-data:
-  minio-data:
+  storage-data:
+  caddy-data:

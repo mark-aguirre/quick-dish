@@ -10,6 +10,7 @@ const uiBoundaryFixture = process.env.QD_UI_BOUNDARY_FIXTURE === "1";
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   transpilePackages: ["@quickdish/ui"],
+  output: "standalone",
   ...(uiBoundaryFixture
     ? {
         distDir: ".next-boundary",

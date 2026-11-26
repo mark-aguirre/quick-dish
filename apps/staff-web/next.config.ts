@@ -10,6 +10,7 @@ const nextConfig: NextConfig = {
   // `forbidden()` answers a signed-in person who opens an area their role does not include with a real 403.
   experimental: { authInterrupts: true },
   poweredByHeader: false,
+  output: "standalone",
   transpilePackages: ["@quickdish/ui"],
   ...(uiBoundaryFixture
     ? {

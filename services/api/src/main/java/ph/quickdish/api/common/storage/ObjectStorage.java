@@ -31,4 +31,9 @@ public interface ObjectStorage {
      * @throws ObjectStorageException when the store could not be reached or refused the request
      */
     Optional<InputStream> open(String key);
+
+    /** Performs a bounded metadata call used by readiness. */
+    default void checkHealth() {
+        // In-memory test adapters are healthy unless they override this method.
+    }
 }

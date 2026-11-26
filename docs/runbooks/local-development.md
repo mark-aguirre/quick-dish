@@ -1,0 +1,20 @@
+# Local development
+
+## Purpose
+Run the complete HTTPS browser journey with deterministic payment completion.
+
+## Prerequisites
+Java 21, Node 24, pnpm 12.21.0, Docker, and Compose.
+
+## Steps
+1. Copy `.env.example` to `.env`; generate unrelated API, staff-session, credential-encryption, operator, storage, and E2E secrets.
+2. If host ports conflict, set `POSTGRES_PORT`, `MINIO_PORT`, `API_E2E_PORT`, or `HTTPS_PORT`. The defaults are 15432, 19000, 18080, and 8443.
+3. Run `docker compose --profile e2e up -d --build`.
+4. Verify `http://127.0.0.1:18080/actuator/health/readiness` and open `https://order.localtest.me:8443` after accepting the local Caddy CA.
+5. Run `pnpm e2e:install` once, then `pnpm e2e`.
+6. Run `docker compose --profile e2e down --volumes`.
+
+`QUICKDISH_PROFILE=local-e2e`, `SPRING_PROFILES_ACTIVE=local-e2e`, `QUICKDISH_PAYMENT_GATEWAY=fake`, and `QUICKDISH_E2E_SERVER_SECRET` must align. Never reuse the E2E secret elsewhere. Secure cookies require HTTPS in Chromium and WebKit; plain LAN HTTP is unsupported.
+
+## Troubleshooting
+The pinned RustFS image health check uses `curl http://localhost:9000/health`. If a future digest removes `curl`, pin a verified replacement digest or add a purpose-built health-check image. Do not silently change object storage.

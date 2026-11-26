@@ -134,6 +134,8 @@ class JwtServiceTest {
         assertThatThrownBy(() -> decoder.decode(signed(base().expiresAt(NOW.plusSeconds(60))
                 .claim(JwtService.CLAIM_ROLES, List.of()).build()))).isInstanceOf(JwtException.class);
         assertThatThrownBy(() -> decoder.decode(signed(base().expiresAt(NOW.plusSeconds(60))
+                .claim(JwtService.CLAIM_ROLES, List.of("SUPER_ADMIN")).build()))).isInstanceOf(JwtException.class);
+        assertThatThrownBy(() -> decoder.decode(signed(base().expiresAt(NOW.plusSeconds(60))
                 .subject("not-a-uuid").build()))).isInstanceOf(JwtException.class);
         // The well-formed control case passes, so the failures above are due to the single defect each.
         assertThat(decoder.decode(signed(base().expiresAt(NOW.plusSeconds(60)).build()))).isNotNull();

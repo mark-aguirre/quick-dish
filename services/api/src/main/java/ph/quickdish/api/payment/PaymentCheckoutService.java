@@ -8,6 +8,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import ph.quickdish.api.common.observability.QuickDishMetrics;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.common.web.ApiProblemException;
 import ph.quickdish.api.common.web.ServiceUnavailableException;
@@ -54,15 +55,17 @@ public class PaymentCheckoutService {
     private final PaymentGateway gateway;
     private final PaymentProperties properties;
     private final CustomerLinks links;
+    private final QuickDishMetrics metrics;
 
     PaymentCheckoutService(CheckoutService checkouts, PayableOrderService orders, PaymentStore store,
-            PaymentGateway gateway, PaymentProperties properties, CustomerLinks links) {
+            PaymentGateway gateway, PaymentProperties properties, CustomerLinks links, QuickDishMetrics metrics) {
         this.checkouts = checkouts;
         this.orders = orders;
         this.store = store;
         this.gateway = gateway;
         this.properties = properties;
         this.links = links;
+        this.metrics = metrics;
     }
 
     /** The outcome for the controller: the response and whether this request created the order. */
@@ -134,9 +137,11 @@ public class PaymentCheckoutService {
             session = gateway.createHostedCheckout(command);
         } catch (PaymentGatewayException e) {
             store.release(tenant, order.orderId(), e.failureCode());
+            metrics.paymentStartFailed(e.kind() == PaymentGatewayException.Kind.RETRYABLE ? "timeout" : "provider");
             throw e.kind() == PaymentGatewayException.Kind.RETRYABLE ? busyException() : paymentUnavailable();
         } catch (RuntimeException e) {
             store.release(tenant, order.orderId(), "INTERNAL_ERROR");
+            metrics.paymentStartFailed("other");
             throw e;
         }
         Claim stored = store.complete(tenant, order.orderId(), session);

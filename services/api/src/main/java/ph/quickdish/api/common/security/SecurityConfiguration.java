@@ -5,6 +5,7 @@ import java.util.Collection;
 import java.util.List;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -44,7 +45,7 @@ class SecurityConfiguration {
     }
 
     @Bean
-    SecurityFilterChain apiSecurity(HttpSecurity http, JwtDecoder jwtDecoder) throws Exception {
+    SecurityFilterChain apiSecurity(HttpSecurity http, JwtDecoder jwtDecoder, Environment environment) throws Exception {
         ProblemAuthenticationHandlers problems = new ProblemAuthenticationHandlers();
         http
                 .csrf(AbstractHttpConfigurer::disable)
@@ -56,12 +57,17 @@ class SecurityConfiguration {
                 .exceptionHandling(errors -> errors
                         .authenticationEntryPoint(problems)
                         .accessDeniedHandler(problems))
-                .authorizeHttpRequests(requests -> requests
+                .authorizeHttpRequests(requests -> {
+                    if (environment.matchesProfiles("local-e2e")
+                            && !environment.matchesProfiles("prod", "production")) {
+                        requests.requestMatchers(HttpMethod.POST, "/api/test/v1/payments/*/complete").permitAll();
+                    }
+                    requests
                         // Guarded by OperatorKeyFilter, which runs before this chain.
                         .requestMatchers("/api/internal/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/staff/v1/auth/login", "/api/staff/v1/auth/refresh",
                                 "/api/staff/v1/auth/logout").permitAll()
-                        .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
+                        .requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/prometheus").permitAll()
                         // The table routes: the table menu and its product images, both addressed by the
                         // table's scene token. Nothing else under /api/public is open except the order status below, and every other method on
                         // these paths still needs a token. The controller and PublicRateLimitFilter guard the scene.
@@ -89,7 +95,8 @@ class SecurityConfiguration {
                         .hasAnyRole("ADMIN", "KITCHEN")
                         // The staff payment list is for restaurant administrators; the controller and service repeat the check.
                         .requestMatchers("/api/staff/v1/payments/**").hasRole("ADMIN")
-                        .anyRequest().authenticated())
+                        .anyRequest().authenticated();
+                })
                 .oauth2ResourceServer(resource -> resource
                         .authenticationEntryPoint(problems)
                         .accessDeniedHandler(problems)

@@ -7,7 +7,7 @@
 const PAYMONGO_CHECKOUT_HOST = "checkout.paymongo.com";
 const LOCAL_E2E_PROFILE = "local-e2e";
 const PRODUCTION_PROFILES = new Set(["prod", "production"]);
-const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "order.localtest.me"]);
 
 export interface CheckoutPolicy {
   /**

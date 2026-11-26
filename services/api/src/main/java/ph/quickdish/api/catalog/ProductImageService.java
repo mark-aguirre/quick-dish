@@ -42,10 +42,15 @@ public class ProductImageService {
 
     private final ProductImageRepository images;
     private final ObjectStorage storage;
+    private final ProductImageQuota quota;
+    private final ObjectDeletionQueue deletions;
 
-    ProductImageService(ProductImageRepository images, ObjectStorage storage) {
+    ProductImageService(ProductImageRepository images, ObjectStorage storage, ProductImageQuota quota,
+            ObjectDeletionQueue deletions) {
         this.images = images;
         this.storage = storage;
+        this.quota = quota;
+        this.deletions = deletions;
     }
 
     /** The application URL of an image: opaque, free of storage details, stable for the image's life. */
@@ -77,6 +82,7 @@ public class ProductImageService {
         if (inspected.type() != declared) {
             throw unsupported("The declared content type does not match the file.");
         }
+        quota.requireCapacity(tenant.value(), content.length);
 
         ProductImage image = images.saveAndFlush(ProductImage.create(tenant, inspected.type(), content.length));
         String key = image.getObjectKey();
@@ -142,8 +148,9 @@ public class ProductImageService {
         if (!key.startsWith(ProductImage.keyPrefixFor(tenant))) {
             throw new IllegalStateException("Stored object key is outside the restaurant prefix");
         }
+        deletions.enqueue(tenant.value(), imageId, key);
         images.deleteByIdAndRestaurantId(imageId, tenant.value());
-        afterCommit(() -> deleteQuietly(key, imageId));
+        afterCommit(() -> deletions.processNow(key));
     }
 
     private static InspectedImage inspect(byte[] content) {

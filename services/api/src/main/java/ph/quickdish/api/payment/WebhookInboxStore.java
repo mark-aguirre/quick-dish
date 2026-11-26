@@ -130,6 +130,11 @@ class WebhookInboxStore {
                 .query(Long.class).single();
     }
 
+    long countPending() {
+        return jdbc.sql("select count(*) from payment_webhook_events where status = 'PENDING'")
+                .query(Long.class).single();
+    }
+
     private static OffsetDateTime utc(Instant instant) {
         return instant == null ? null : OffsetDateTime.ofInstant(instant, ZoneOffset.UTC);
     }

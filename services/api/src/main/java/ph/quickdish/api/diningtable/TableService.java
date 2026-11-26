@@ -131,6 +131,14 @@ public class TableService {
                 QrSvg.render(links.sceneUrl(scene), table.getLabel()));
     }
 
+    /** Returns a scene only to the profile-gated, keyed E2E fixture controller. */
+    @Transactional(readOnly = true)
+    public String sceneForLocalE2e(UUID id) {
+        TenantId tenant = TenantContext.requireTenantId();
+        DiningTable table = find(tenant, id);
+        return scenes.open(table.sealedToken(), tenant, id);
+    }
+
     private DiningTable find(TenantId tenant, UUID id) {
         return tables.findByIdAndRestaurantId(Objects.requireNonNull(id, "id"), tenant.value())
                 .orElseThrow(TableRules::notFound);

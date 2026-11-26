@@ -1,0 +1,16 @@
+FROM node:24-alpine AS build
+RUN corepack enable && corepack prepare pnpm@12.21.0 --activate
+WORKDIR /workspace
+COPY . .
+RUN pnpm install --frozen-lockfile
+RUN pnpm --filter @quickdish/staff-web build
+
+FROM node:24-alpine
+RUN addgroup -S quickdish && adduser -S -G quickdish -u 10001 quickdish
+WORKDIR /app
+ENV NODE_ENV=production PORT=3000 HOSTNAME=0.0.0.0
+COPY --from=build --chown=quickdish:quickdish /workspace/apps/staff-web/.next/standalone ./
+COPY --from=build --chown=quickdish:quickdish /workspace/apps/staff-web/.next/static ./apps/staff-web/.next/static
+USER 10001:10001
+EXPOSE 3000
+CMD ["node","apps/staff-web/server.js"]

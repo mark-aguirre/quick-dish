@@ -23,12 +23,14 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import ph.quickdish.api.common.observability.QuickDishMetrics;
 import ph.quickdish.api.common.tenant.TenantContext;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.common.web.TooManyRequestsException;
@@ -78,6 +80,7 @@ class TenantOrderEventBroker {
 
     private final KitchenEventProperties properties;
     private final Clock clock;
+    private final QuickDishMetrics metrics;
     private final Map<UUID, Set<Client>> clientsByTenant = new ConcurrentHashMap<>();
     private final ExecutorService delivery =
             Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("kitchen-sse-", 0).factory());
@@ -87,11 +90,17 @@ class TenantOrderEventBroker {
         return thread;
     });
 
-    TenantOrderEventBroker(KitchenEventProperties properties, Clock clock) {
+    @Autowired
+    TenantOrderEventBroker(KitchenEventProperties properties, Clock clock, QuickDishMetrics metrics) {
         this.properties = Objects.requireNonNull(properties, "properties");
         this.clock = Objects.requireNonNull(clock, "clock");
+        this.metrics = Objects.requireNonNull(metrics, "metrics");
         long interval = properties.heartbeatInterval().toMillis();
         heartbeats.scheduleWithFixedDelay(this::heartbeatAll, interval, interval, TimeUnit.MILLISECONDS);
+    }
+
+    TenantOrderEventBroker(KitchenEventProperties properties, Clock clock) {
+        this(properties, clock, new QuickDishMetrics(new io.micrometer.core.instrument.simple.SimpleMeterRegistry()));
     }
 
     // ------------------------------------------------------------------------------------------ connecting
@@ -132,6 +141,7 @@ class TenantOrderEventBroker {
                         + "try again.", RETRY_AFTER_SECONDS);
             }
             clients.add(client);
+            metrics.sseConnected();
             return clients;
         });
         LOG.debug("Kitchen stream connected");
@@ -293,6 +303,7 @@ class TenantOrderEventBroker {
             }
             clientsByTenant.computeIfPresent(tenant.value(), (id, clients) -> {
                 clients.remove(this);
+                metrics.sseDisconnected();
                 return clients.isEmpty() ? null : clients;
             });
             queue.clear();

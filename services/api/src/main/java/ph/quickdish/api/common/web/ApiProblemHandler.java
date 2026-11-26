@@ -9,6 +9,7 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpHeaders;
@@ -29,6 +30,7 @@ import org.springframework.web.context.request.ServletWebRequest;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
+import ph.quickdish.api.common.observability.RequestIdFilter;
 
 /**
  * Renders every error as an RFC 9457 {@code application/problem+json} body with
@@ -188,7 +190,8 @@ public class ApiProblemHandler extends ResponseEntityExceptionHandler {
         if (existing instanceof String id) {
             return id;
         }
-        String id = safeRequestId(request.getHeader(REQUEST_ID_HEADER));
+        String correlated = MDC.get(RequestIdFilter.MDC_KEY);
+        String id = correlated != null ? correlated : safeRequestId(request.getHeader(REQUEST_ID_HEADER));
         request.setAttribute(REQUEST_ID_ATTRIBUTE, id, RequestAttributes.SCOPE_REQUEST);
         return id;
     }

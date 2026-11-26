@@ -1,16 +1,21 @@
 name: CI
-
 on:
   push:
     branches: [main]
   pull_request:
-
+concurrency:
+  group: quickdish-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 
+env:
+  CI: "true"
+
 jobs:
-  backend-test:
+  backend:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: services/api
@@ -21,11 +26,12 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: maven
-      - name: Test API
-        run: ./mvnw --batch-mode --no-transfer-progress test
+      - name: Verify API
+        run: ./mvnw --batch-mode --no-transfer-progress verify
 
-  frontend-quality:
+  frontend:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v5
@@ -36,19 +42,34 @@ jobs:
         with:
           node-version: "24"
           cache: pnpm
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-      - name: Lint
-        run: pnpm lint
-      - name: Type-check
-        run: pnpm typecheck
-      - name: Check generated API client is current
-        run: pnpm check:api
-      - name: Run unit tests
-        run: pnpm test
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm check:api
+      - run: pnpm test
+      - run: pnpm build
+      - run: pnpm scan:secrets
 
-  frontend-build:
+  production-images:
     runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+      - name: Validate Compose
+        run: docker compose config >/dev/null
+      - name: Build production images
+        run: docker compose --profile production build api customer-web staff-web caddy
+      - name: Validate Caddy policy
+        run: docker run --rm -v "$PWD/infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" quickdish-caddy caddy validate --config /etc/caddy/Caddyfile
+      - name: Verify application images use an unprivileged user
+        run: |
+          test "$(docker image inspect quickdish-api --format '{{.Config.User}}')" = "10001:10001"
+          test "$(docker image inspect quickdish-customer-web --format '{{.Config.User}}')" = "10001:10001"
+          test "$(docker image inspect quickdish-staff-web --format '{{.Config.User}}')" = "10001:10001"
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v5
@@ -59,9 +80,23 @@ jobs:
         with:
           node-version: "24"
           cache: pnpm
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-      - name: Build production apps and packages
-        run: pnpm build
-      - name: Check shared UI renders from Server Components
-        run: pnpm --filter @quickdish/ui test:boundary
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium webkit
+      - name: Start deterministic HTTPS stack
+        run: docker compose --profile e2e up -d --build --wait
+      - name: Run Chromium and WebKit acceptance
+        run: pnpm e2e
+      - name: Capture service logs
+        if: failure()
+        run: docker compose --profile e2e logs --no-color > test-results/compose.log
+      - name: Stop E2E stack
+        if: always()
+        run: docker compose --profile e2e down --volumes
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: playwright-${{ github.run_id }}
+          path: |
+            playwright-report
+            test-results
+          retention-days: 7

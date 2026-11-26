@@ -18,6 +18,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import ph.quickdish.api.common.observability.QuickDishMetrics;
 import ph.quickdish.api.common.tenant.TenantContext;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.ordering.KitchenOrderView.Item;
@@ -65,14 +66,16 @@ public class KitchenOrderService {
     private final OrderStatusEventRepository timeline;
     private final ApplicationEventPublisher events;
     private final Clock clock;
+    private final QuickDishMetrics metrics;
 
     KitchenOrderService(JdbcClient jdbc, OrderRepository orders, OrderStatusEventRepository timeline,
-            ApplicationEventPublisher events, Clock clock) {
+            ApplicationEventPublisher events, Clock clock, QuickDishMetrics metrics) {
         this.jdbc = jdbc;
         this.orders = orders;
         this.timeline = timeline;
         this.events = events;
         this.clock = clock;
+        this.metrics = metrics;
     }
 
     /** The signed-in restaurant's board, longest-waiting order first. */
@@ -113,12 +116,17 @@ public class KitchenOrderService {
         Objects.requireNonNull(orderId, "orderId");
         Objects.requireNonNull(target, "target");
         Order order = orders.findByIdAndRestaurantId(orderId, tenant.value())
-                .orElseThrow(OrderRules::orderNotFound);
+                .orElseThrow(() -> {
+                    metrics.transitionRefused("missing");
+                    return OrderRules.orderNotFound();
+                });
         if (order.getVersion() != expectedVersion) {
+            metrics.transitionRefused("conflict");
             throw OrderRules.orderChanged();
         }
         OrderStatus from = order.getStatus();
         if (from.kitchenSuccessor().filter(target::equals).isEmpty()) {
+            metrics.transitionRefused("invalid");
             throw OrderRules.illegalTransition(from, target);
         }
         Instant now = clock.instant();
@@ -128,6 +136,7 @@ public class KitchenOrderService {
             // It runs before the timeline insert so that the loser fails here, not on the timeline's unique key.
             orders.saveAndFlush(order);
         } catch (OptimisticLockingFailureException e) {
+            metrics.transitionRefused("conflict");
             throw OrderRules.orderChanged();
         }
         int next = timeline.findFirstByRestaurantIdAndOrderIdOrderBySequenceDesc(tenant.value(), orderId)

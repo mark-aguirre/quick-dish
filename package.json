@@ -13,9 +13,14 @@
     "test": "pnpm --recursive --if-present test",
     "build": "pnpm --recursive --if-present build",
     "generate:api": "pnpm --filter @quickdish/api-client generate:api",
-    "check:api": "pnpm --filter @quickdish/api-client check:api"
+    "check:api": "pnpm --filter @quickdish/api-client check:api",
+    "scan:secrets": "node scripts/scan-secrets.mjs",
+    "e2e": "playwright test",
+    "e2e:install": "playwright install --with-deps chromium webkit"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.11.0",
+    "@playwright/test": "1.65.1",
     "@tailwindcss/postcss": "4.3.5",
     "@testing-library/jest-dom": "8.0.0",
     "@testing-library/react": "16.3.3",

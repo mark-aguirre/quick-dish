@@ -23,9 +23,13 @@ export function isSameOriginMutation(request: Request): boolean {
   if (fetchSite !== null && fetchSite !== "same-origin") return false;
   const origin = request.headers.get("origin");
   if (origin === null) return false;
-  const expectedHost = request.headers.get("host") ?? new URL(request.url).host;
+  const expectedHost = request.headers.get("x-forwarded-host") ?? request.headers.get("host") ?? new URL(request.url).host;
+  const forwardedProtocol = request.headers.get("x-forwarded-proto");
+  const expectedProtocol = forwardedProtocol === "http" || forwardedProtocol === "https"
+    ? `${forwardedProtocol}:`
+    : new URL(request.url).protocol;
   try {
-    return new URL(origin).origin === new URL(`${new URL(request.url).protocol}//${expectedHost}`).origin;
+    return new URL(origin).origin === new URL(`${expectedProtocol}//${expectedHost}`).origin;
   } catch {
     return false;
   }

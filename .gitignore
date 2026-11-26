@@ -26,6 +26,7 @@ coverage/
 pnpm-debug.log*
 playwright-report/
 test-results/
+e2e/.state/
 
 # Local infrastructure data
 .data/

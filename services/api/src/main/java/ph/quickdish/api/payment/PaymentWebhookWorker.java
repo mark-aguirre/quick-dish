@@ -5,10 +5,12 @@ import java.time.Instant;
 import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import ph.quickdish.api.common.observability.QuickDishMetrics;
 import ph.quickdish.api.payment.PaymentSettlement.Outcome;
 import ph.quickdish.api.payment.WebhookInboxStore.InboxEvent;
 
@@ -35,14 +37,24 @@ class PaymentWebhookWorker {
     private final TransactionTemplate transaction;
     private final PaymentWebhookProperties.Worker settings;
     private final Clock clock;
+    private final QuickDishMetrics metrics;
 
+    @Autowired
     PaymentWebhookWorker(WebhookInboxStore store, PaymentSettlement settlement,
-            PlatformTransactionManager transactionManager, PaymentWebhookProperties properties, Clock clock) {
+            PlatformTransactionManager transactionManager, PaymentWebhookProperties properties, Clock clock,
+            QuickDishMetrics metrics) {
         this.store = store;
         this.settlement = settlement;
         this.transaction = new TransactionTemplate(transactionManager);
         this.settings = properties.worker();
         this.clock = clock;
+        this.metrics = metrics;
+    }
+
+    PaymentWebhookWorker(WebhookInboxStore store, PaymentSettlement settlement,
+            PlatformTransactionManager transactionManager, PaymentWebhookProperties properties, Clock clock) {
+        this(store, settlement, transactionManager, properties, clock,
+                new QuickDishMetrics(new io.micrometer.core.instrument.simple.SimpleMeterRegistry()));
     }
 
     /** The timer: handles whatever is due, bounded by the batch size. Never throws, so the timer keeps running. */
@@ -59,10 +71,14 @@ class PaymentWebhookWorker {
     /** Handles due events until none is left or the batch size is reached. @return how many events were handled */
     int drain() {
         int handled = 0;
-        while (handled < settings.batchSize() && processNext()) {
-            handled++;
+        try {
+            while (handled < settings.batchSize() && processNext()) {
+                handled++;
+            }
+            return handled;
+        } finally {
+            metrics.webhookBacklog(store.countPending(), store.countFailed());
         }
-        return handled;
     }
 
     /** Claims and settles the next due event. @return false when nothing was due (or all due rows are being worked) */

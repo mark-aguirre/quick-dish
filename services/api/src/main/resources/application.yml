@@ -26,11 +26,17 @@ management:
   endpoints:
     web:
       exposure:
-        include: health
+        include: health,prometheus
   endpoint:
     health:
       probes:
         enabled: true
+      group:
+        readiness:
+          include: readinessState,db,objectStorage
+  health:
+    db:
+      enabled: true
 quickdish:
   # Internal operator API (restaurant provisioning). Absent/blank disables it entirely.
   operator:
@@ -42,6 +48,9 @@ quickdish:
   # Staff authentication. The JWT secret is required: base64 of at least 32 random bytes; startup fails when
   # it is missing or weak. Generate with: openssl rand -base64 32
   security:
+    refresh-cleanup:
+      interval: ${QUICKDISH_REFRESH_CLEANUP_INTERVAL:PT1H}
+      batch-size: ${QUICKDISH_REFRESH_CLEANUP_BATCH_SIZE:200}
     jwt:
       secret: ${QUICKDISH_JWT_SECRET:}
       issuer: quickdish-api
@@ -56,6 +65,16 @@ quickdish:
     bucket: ${QUICKDISH_STORAGE_BUCKET:quickdish-media}
     access-key: ${QUICKDISH_STORAGE_ACCESS_KEY:}
     secret-key: ${QUICKDISH_STORAGE_SECRET_KEY:}
+    product-images:
+      max-count-per-tenant: ${QUICKDISH_IMAGE_MAX_COUNT:500}
+      max-bytes-per-tenant: ${QUICKDISH_IMAGE_MAX_BYTES:524288000}
+      cleanup:
+        batch-size: ${QUICKDISH_IMAGE_CLEANUP_BATCH_SIZE:50}
+        unattached-after: ${QUICKDISH_IMAGE_UNATTACHED_AFTER:PT24H}
+        interval: ${QUICKDISH_IMAGE_DELETE_INTERVAL:PT1M}
+        sweep-interval: ${QUICKDISH_IMAGE_SWEEP_INTERVAL:PT1H}
+  e2e:
+    server-secret: ${QUICKDISH_E2E_SERVER_SECRET:}
   # Customer PWA origin that table QR codes point to: <base>/t/<scene>. Required; startup fails when missing or unsafe.
   # It must be https (http only for localhost) and carry no credentials, query or fragment.
   customer-base-url: ${CUSTOMER_BASE_URL:}

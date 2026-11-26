@@ -94,6 +94,16 @@ public final class S3ObjectStorage implements ObjectStorage, AutoCloseable {
         }
     }
 
+    @Override
+    public void checkHealth() {
+        try {
+            ensureBucket();
+            client.headBucket(HeadBucketRequest.builder().bucket(bucket).build());
+        } catch (SdkException e) {
+            throw new ObjectStorageException("Could not check object storage health", e);
+        }
+    }
+
     /** Creates the bucket the first time it is needed; concurrent creators are tolerated. */
     private void ensureBucket() {
         if (bucketReady) {

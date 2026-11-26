@@ -54,7 +54,7 @@ public class JwtService {
     private static final int MIN_DISTINCT_BYTES = 16;
     private static final String ENV_NAME = "QUICKDISH_JWT_SECRET";
     private static final Duration CLOCK_SKEW = Duration.ofSeconds(5);
-    private static final Pattern ROLE_NAME = Pattern.compile("[A-Z][A-Z_]{0,31}");
+    private static final List<String> ALLOWED_ROLES = List.of("ADMIN", "KITCHEN");
 
     private final Clock clock;
     private final String issuer;
@@ -176,7 +176,7 @@ public class JwtService {
         Object claim = jwt.getClaim(CLAIM_ROLES);
         return claim instanceof List<?> roles
                 && !roles.isEmpty()
-                && roles.stream().allMatch(role -> role instanceof String name && ROLE_NAME.matcher(name).matches());
+                && roles.stream().allMatch(role -> role instanceof String name && ALLOWED_ROLES.contains(name));
     }
 
     private static boolean isUuid(String value) {

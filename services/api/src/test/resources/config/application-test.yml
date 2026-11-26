@@ -7,8 +7,11 @@ quickdish:
       # Test-only 256-bit secret (random bytes, base64). Never use outside automated tests.
       secret: "q7mV3n0ZtKf1yH8sD2xRwP5uBcJe9LaGoXiYvNk4TQE="
 
+  e2e:
+    server-secret: test-e2e-server-secret-123456789
   # Test-only storage settings. Nothing listens here; tests that need a store override these.
   storage:
+    health-check-enabled: false
     endpoint: http://127.0.0.1:1
     bucket: quickdish-test
     access-key: test-access-key
