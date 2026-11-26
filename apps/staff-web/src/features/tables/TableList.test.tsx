@@ -1,0 +1,45 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { TableList } from "./TableList";
+const fetchMock = vi.fn<typeof fetch>();
+const table = { id: "55555555-5555-4555-8555-555555555555", label: "Patio 1", active: true, tokenIssuedAt: "2026-11-23T01:00:00Z", tokenExpiresAt: null, createdAt: "2026-11-23T01:00:00Z" };
+const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }));
+beforeEach(() => { fetchMock.mockReset(); vi.stubGlobal("fetch", fetchMock); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+describe("TableList", () => {
+  it("creates, renames, and changes table active state", async () => {
+    fetchMock.mockImplementationOnce(() => json({ items: [table], page: 0, size: 50, totalElements: 1, totalPages: 1 }));
+    render(<TableList />);
+    expect(await screen.findByText("Patio 1")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Table label"), { target: { value: "Window 2" } });
+    fetchMock.mockImplementationOnce(() => json({ ...table, id: "66666666-6666-4666-8666-666666666666", label: "Window 2" }, 201));
+    fireEvent.click(screen.getByRole("button", { name: "Add table" }));
+    expect(await screen.findByText("Window 2")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Edit Patio 1" }));
+    fireEvent.change(screen.getAllByLabelText("Table label").at(-1)!, { target: { value: "Patio A" } });
+    fetchMock.mockImplementationOnce(() => json({ ...table, label: "Patio A" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save table" }));
+    expect(await screen.findByText("Patio A")).toBeInTheDocument();
+    fetchMock.mockImplementationOnce(() => json({ ...table, label: "Patio A", active: false }));
+    fireEvent.click(screen.getByRole("button", { name: "Deactivate Patio A" }));
+    expect(await screen.findByText("Inactive")).toBeInTheDocument();
+  });
+  it("warns that regeneration invalidates the old QR and requires confirmation", async () => {
+    fetchMock.mockImplementationOnce(() => json({ items: [table], page: 0, size: 50, totalElements: 1, totalPages: 1 }));
+    render(<TableList />);
+    fireEvent.click(await screen.findByRole("button", { name: "Regenerate QR for Patio 1" }));
+    expect(screen.getByRole("dialog")).toHaveTextContent("old printed QR will stop working");
+    fetchMock.mockImplementationOnce(() => json({ ...table, tokenIssuedAt: "2026-11-23T02:00:00Z" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm regeneration" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+  });
+  it("shows loading, error, retry, and empty states", async () => {
+    fetchMock.mockImplementationOnce(() => json({}, 503));
+    render(<TableList />);
+    expect(screen.getByRole("status")).toHaveTextContent("Loading tables");
+    expect(await screen.findByRole("alert")).toHaveTextContent("couldn't load tables");
+    fetchMock.mockImplementationOnce(() => json({ items: [], page: 0, size: 50, totalElements: 0, totalPages: 0 }));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("No tables yet.")).toBeInTheDocument();
+  });
+});

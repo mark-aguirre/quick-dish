@@ -25,10 +25,10 @@ describe("server-only code stays out of the browser bundle", () => {
 
   it("keeps client components from importing session, proxy, auth, environment or generated API client code", () => {
     for (const file of files.filter((candidate) => isClient(candidate.text))) {
-      const imports = [...file.text.matchAll(/from\s+["']([^"']+)["']/g)].map((match) => match[1]);
-      for (const specifier of imports) {
+      const imports = [...file.text.matchAll(/import\s+(type\s+)?[\s\S]*?from\s+["']([^"']+)["']/g)].map((match) => ({ typeOnly: Boolean(match[1]), specifier: match[2] }));
+      for (const { typeOnly, specifier } of imports) {
         expect(SERVER_ONLY.some((name) => specifier.includes(name)), `${file.name} imports ${specifier}`).toBe(false);
-        expect(specifier.startsWith("@quickdish/api-client"), `${file.name} imports ${specifier}`).toBe(false);
+        if (!typeOnly) expect(specifier.startsWith("@quickdish/api-client"), `${file.name} imports ${specifier}`).toBe(false);
         expect(specifier, `${file.name} imports ${specifier}`).not.toBe("next/headers");
         expect(specifier, `${file.name} imports ${specifier}`).not.toMatch(/^node:/);
       }
@@ -36,7 +36,7 @@ describe("server-only code stays out of the browser bundle", () => {
   });
 
   it("imports the generated API client only from server modules", () => {
-    const importers = files.filter((file) => /from\s+["']@quickdish\/api-client/.test(file.text)).map((file) => file.name);
+    const importers = files.filter((file) => /import\s+(?!type\b)[\s\S]*?from\s+["']@quickdish\/api-client/.test(file.text)).map((file) => file.name);
     expect(importers.sort()).toEqual(["lib/backend-proxy.ts", "lib/staff-auth.ts"]);
   });
 

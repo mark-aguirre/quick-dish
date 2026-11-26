@@ -1,0 +1,57 @@
+"use client";
+import type { components } from "@quickdish/api-client";
+import { FormEvent, useEffect, useState } from "react";
+import { adminRequest } from "../shared/admin-api";
+import { productImageSchema, productSchema } from "../shared/admin-schemas";
+import { centavosToPesos, pesosToCentavos } from "../shared/format";
+import { GroupDraft, ModifierEditor, groupsFromProduct, groupsToPayload } from "./ModifierEditor";
+type Category = components["schemas"]["Category"];
+type Product = components["schemas"]["Product"];
+type ProductRequest = components["schemas"]["ProductRequest"];
+export function ProductForm({ categories, product, onSaved, onCancel }: { categories: Category[]; product?: Product; onSaved?: (product: Product) => void; onCancel?: () => void }) {
+  const [categoryId, setCategoryId] = useState(product?.categoryId ?? categories[0]?.id ?? "");
+  const [name, setName] = useState(product?.name ?? "");
+  const [description, setDescription] = useState(product?.description ?? "");
+  const [price, setPrice] = useState(product ? centavosToPesos(product.priceCentavos) : "0.00");
+  const [position, setPosition] = useState(String(product?.position ?? 0));
+  const [available, setAvailable] = useState(product?.available ?? true);
+  const [groups, setGroups] = useState<GroupDraft[]>(product ? groupsFromProduct(product.modifierGroups) : []);
+  const [file, setFile] = useState<File>();
+  const [preview, setPreview] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
+  function selectFile(selected?: File) { if (preview) URL.revokeObjectURL(preview); setFile(selected); setPreview(selected ? URL.createObjectURL(selected) : undefined); }
+  async function submit(event: FormEvent) {
+    event.preventDefault(); setMessage("");
+    const priceCentavos = pesosToCentavos(price); const numericPosition = Number(position); const modifierGroups = groupsToPayload(groups);
+    if (!categoryId || !name.trim() || priceCentavos === undefined || !Number.isInteger(numericPosition) || modifierGroups.some((group) => !group.name || group.maxSelections < group.minSelections || group.options.length === 0 || group.options.some((option) => !option.name || option.priceDeltaCentavos === undefined))) { setMessage("Check the product and modifier details."); return; }
+    setBusy(true);
+    try {
+      let imageId = product?.imageId ?? null;
+      if (file) { const form = new FormData(); form.set("file", file); imageId = (await adminRequest("/api/catalog/product-images", productImageSchema, { method: "POST", body: form })).id; }
+      const payload: ProductRequest = { categoryId, name: name.trim(), description: description.trim() || null, priceCentavos, position: numericPosition, available, imageId, modifierGroups: modifierGroups as ProductRequest["modifierGroups"] };
+      const saved = await adminRequest(product ? `/api/catalog/products/${product.id}` : "/api/catalog/products", productSchema, { method: product ? "PUT" : "POST", body: JSON.stringify(payload) });
+      setMessage("Product saved."); onSaved?.(saved);
+    } catch { setMessage("We couldn't save the product. Your entries are still here."); }
+    finally { setBusy(false); }
+  }
+  return <form className="qa-form qa-product-form" onSubmit={submit}>
+    <div className="qa-form-grid">
+      <label>Category<select value={categoryId} onChange={(event) => setCategoryId(event.target.value)}>{categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
+      <label>Product name<input value={name} onChange={(event) => setName(event.target.value)} /></label>
+      <label className="qa-span">Description<textarea value={description ?? ""} onChange={(event) => setDescription(event.target.value)} /></label>
+      <label>Price in pesos<input inputMode="decimal" value={price} onChange={(event) => setPrice(event.target.value)} /></label>
+      <label>Product position<input type="number" step="1" value={position} onChange={(event) => setPosition(event.target.value)} /></label>
+      <label className="qa-check"><input type="checkbox" checked={available} onChange={(event) => setAvailable(event.target.checked)} /> Available</label>
+      <label className="qa-span">Product image<input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => selectFile(event.target.files?.[0])} /></label>
+      {preview ? <>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img className="qa-image-preview" src={preview} alt="New product image preview" />
+      </> : product?.imageId ? <p className="qa-attachment">Image attached</p> : <p className="qa-attachment">No image attached</p>}
+    </div>
+    <ModifierEditor groups={groups} onChange={setGroups} />
+    <div className="qa-actions"><button className="qa-primary" type="submit" disabled={busy}>{busy ? "Saving…" : "Save product"}</button>{onCancel && <button type="button" onClick={onCancel}>Cancel</button>}</div>
+    {message && <p role={message.includes("couldn't") || message.startsWith("Check") ? "alert" : "status"} aria-live="polite">{message}</p>}
+  </form>;
+}

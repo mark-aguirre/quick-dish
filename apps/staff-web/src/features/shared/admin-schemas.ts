@@ -1,0 +1,21 @@
+import type { components } from "@quickdish/api-client";
+import { z } from "zod";
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const uuid = z.string().regex(UUID);
+const pageFields = { page: z.number().int().min(0), size: z.number().int().min(1), totalElements: z.number().int().min(0), totalPages: z.number().int().min(0) };
+export const categorySchema: z.ZodType<components["schemas"]["Category"]> = z.object({ id: uuid, name: z.string(), position: z.number().int(), available: z.boolean() });
+export const categoryPageSchema: z.ZodType<components["schemas"]["CategoryPage"]> = z.object({ items: z.array(categorySchema), ...pageFields });
+const optionSchema = z.object({ id: uuid, name: z.string(), priceDeltaCentavos: z.number().int().min(0), position: z.number().int(), available: z.boolean() });
+const groupSchema = z.object({ id: uuid, name: z.string(), minSelections: z.number().int().min(0), maxSelections: z.number().int().min(1), required: z.boolean(), position: z.number().int(), options: z.array(optionSchema) });
+export const productSchema: z.ZodType<components["schemas"]["Product"]> = z.object({ id: uuid, categoryId: uuid, name: z.string(), description: z.string().nullable().optional(), priceCentavos: z.number().int().min(0), currency: z.literal("PHP"), position: z.number().int(), available: z.boolean(), imageId: uuid.nullable().optional(), imageUrl: z.string().nullable().optional(), modifierGroups: z.array(groupSchema) });
+export const productPageSchema: z.ZodType<components["schemas"]["ProductPage"]> = z.object({ items: z.array(productSchema), ...pageFields });
+export const productImageSchema: z.ZodType<components["schemas"]["ProductImage"]> = z.object({ id: uuid, url: z.string(), contentType: z.enum(["image/jpeg", "image/png", "image/webp"]), sizeBytes: z.number().int().min(0), width: z.number().int().min(1), height: z.number().int().min(1) });
+export const tableSchema: z.ZodType<components["schemas"]["Table"]> = z.object({ id: uuid, label: z.string(), active: z.boolean(), tokenIssuedAt: z.string(), tokenExpiresAt: z.string().nullable(), createdAt: z.string() });
+export const tablePageSchema: z.ZodType<components["schemas"]["TablePage"]> = z.object({ items: z.array(tableSchema), ...pageFields });
+const orderStatus = z.enum(["AWAITING_PAYMENT", "PAYMENT_FAILED", "NEW", "ACCEPTED", "PREPARING", "READY", "COMPLETED"]);
+const orderSummarySchema = z.object({ id: uuid, orderNumber: z.string(), tableNumber: z.string(), status: orderStatus, version: z.number().int(), totalCentavos: z.number().int().min(0), currency: z.literal("PHP"), createdAt: z.string(), updatedAt: z.string() });
+export const staffOrderPageSchema: z.ZodType<components["schemas"]["StaffOrderPage"]> = z.object({ items: z.array(orderSummarySchema), ...pageFields });
+export const staffOrderDetailSchema: z.ZodType<components["schemas"]["StaffOrderDetail"]> = orderSummarySchema.extend({ items: z.array(z.object({ name: z.string(), quantity: z.number().int().min(1), unitPriceCentavos: z.number().int().min(0), note: z.string().nullable(), lineTotalCentavos: z.number().int().min(0), modifiers: z.array(z.object({ group: z.string(), name: z.string(), priceDeltaCentavos: z.number().int().min(0) })) })), timeline: z.array(z.object({ status: orderStatus, at: z.string() })) });
+const paymentSchema = z.object({ id: uuid, orderId: uuid, provider: z.enum(["PAYMONGO", "FAKE"]), environment: z.enum(["TEST", "LIVE"]), status: z.enum(["CREATING", "PENDING", "PAID", "FAILED", "EXPIRED"]), amountCentavos: z.number().int().min(0), currency: z.literal("PHP"), providerSessionId: z.string().nullable(), providerPaymentId: z.string().nullable(), paidAt: z.string().nullable(), reconciliationCode: z.enum(["STALE_UNPAID", "ABANDONED_CREATING"]).nullable(), lastFailureCode: z.string().nullable(), createdAt: z.string(), updatedAt: z.string() });
+export const staffPaymentPageSchema: z.ZodType<components["schemas"]["StaffPaymentPage"]> = z.object({ items: z.array(paymentSchema), ...pageFields });
