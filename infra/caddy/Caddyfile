@@ -4,28 +4,26 @@
 }
 
 https://order.{$DOMAIN:localhost} {
-    tls internal
+    import /etc/caddy/tls.conf
     encode zstd gzip
     reverse_proxy {$CUSTOMER_UPSTREAM:customer-web:3000} {
-        header_up Host {http.request.header.Host}
-        header_up X-Forwarded-Host {http.request.header.Host}
+        header_up X-Forwarded-Host {hostport}
         header_up X-Forwarded-Proto https
     }
 }
 
 https://app.{$DOMAIN:localhost} {
-    tls internal
+    import /etc/caddy/tls.conf
     encode zstd gzip
     reverse_proxy {$STAFF_UPSTREAM:staff-web:3000} {
-        header_up Host {http.request.header.Host}
-        header_up X-Forwarded-Host {http.request.header.Host}
+        header_up X-Forwarded-Host {hostport}
         header_up X-Forwarded-Proto https
         flush_interval -1
     }
 }
 
 https://api.{$DOMAIN:localhost} {
-    tls internal
+    import /etc/caddy/tls.conf
     @webhooks path /api/webhooks/paymongo/test /api/webhooks/paymongo/live
     handle @webhooks {
         rate_limit {
@@ -40,9 +38,8 @@ https://api.{$DOMAIN:localhost} {
             max_size 256KB
         }
         reverse_proxy {$API_UPSTREAM:api:8080} {
-            header_up Host {http.request.header.Host}
-        header_up X-Forwarded-Host {http.request.header.Host}
-        header_up X-Forwarded-Proto https
+            header_up X-Forwarded-Host {hostport}
+            header_up X-Forwarded-Proto https
         }
     }
     respond 404

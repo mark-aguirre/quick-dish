@@ -110,6 +110,7 @@ services:
     ports: ["${HTTPS_PORT:-8443}:443"]
     volumes:
       - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./infra/caddy/tls.local-e2e.conf:/etc/caddy/tls.conf:ro
       - caddy-e2e-data:/data
     depends_on: [customer-e2e, staff-e2e]
     healthcheck:
@@ -207,8 +208,14 @@ services:
     ports: ["${HTTPS_PORT:-8443}:443"]
     volumes:
       - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./infra/caddy/${CADDY_TLS_CONFIG:-tls.production.conf}:/etc/caddy/tls.conf:ro
       - caddy-data:/data
     depends_on: [customer-web, staff-web]
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "443"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
     restart: unless-stopped
 
 volumes:

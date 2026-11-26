@@ -52,20 +52,71 @@ jobs:
 
   production-images:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v6
       - name: Validate Compose
         run: docker compose config >/dev/null
       - name: Build production images
         run: docker compose --profile production build api customer-web staff-web caddy
-      - name: Validate Caddy policy
-        run: docker run --rm -v "$PWD/infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" quickdish-caddy caddy validate --config /etc/caddy/Caddyfile
+      - name: Validate production Caddy policy
+        run: |
+          docker run --rm \
+            -v "$PWD/infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" \
+            -v "$PWD/infra/caddy/tls.production.conf:/etc/caddy/tls.conf:ro" \
+            quickdish-caddy caddy validate --config /etc/caddy/Caddyfile
       - name: Verify application images use an unprivileged user
         run: |
           test "$(docker image inspect quickdish-api --format '{{.Config.User}}')" = "10001:10001"
           test "$(docker image inspect quickdish-customer-web --format '{{.Config.User}}')" = "10001:10001"
           test "$(docker image inspect quickdish-staff-web --format '{{.Config.User}}')" = "10001:10001"
+      - name: Smoke production topology and ingress boundaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DOMAIN=localtest.me
+          export HTTPS_PORT=18443
+          export CADDY_TLS_CONFIG=tls.local-e2e.conf
+          export POSTGRES_PASSWORD=ci-postgres-password
+          export QUICKDISH_CREDENTIAL_MASTER_KEY='1:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY='
+          export QUICKDISH_JWT_SECRET='YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXpBQkNERUY='
+          export QUICKDISH_STORAGE_ACCESS_KEY=ci-storage-access
+          export QUICKDISH_STORAGE_SECRET_KEY=ci-storage-secret
+          export QUICKDISH_STAFF_SESSION_SECRET='R0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWZnaGlqa2xtbg=='
+          export QUICKDISH_PAYMENT_ENVIRONMENT=TEST
+          cleanup() { docker compose --profile production down --volumes --remove-orphans; }
+          trap cleanup EXIT
+
+          docker compose --profile production up -d --no-build --wait --wait-timeout 240
+          readiness="$(docker compose exec -T api wget -qO- http://localhost:8080/actuator/health/readiness)"
+          grep -q '"status":"UP"' <<<"$readiness"
+          metrics="$(docker compose exec -T api wget -qO- http://localhost:8080/actuator/prometheus)"
+          grep -q '^# HELP' <<<"$metrics"
+
+          mapfile -t published < <(docker ps \
+            --filter label=com.docker.compose.project=quickdish \
+            --format '{{.Names}} {{.Ports}}' | grep -E '0\.0\.0\.0|:::' || true)
+          test "${#published[@]}" -eq 1
+          [[ "${published[0]}" == quickdish-caddy-* ]]
+
+          status() {
+            local host="$1" path="$2"
+            shift 2
+            curl --silent --show-error --insecure --resolve "$host:18443:127.0.0.1" \
+              --output /dev/null --write-out '%{http_code}' "$@" "https://$host:18443$path"
+          }
+          test "$(status order.localtest.me /)" = 200
+          test "$(status app.localtest.me /login)" = 200
+          test "$(status api.localtest.me /api/webhooks/paymongo/test -X POST -H 'Content-Type: application/json' --data '{}')" = 401
+          test "$(status api.localtest.me /api/webhooks/paymongo/live -X POST -H 'Content-Type: application/json' --data '{}')" = 401
+          test "$(status api.localtest.me /api/webhooks/paymongo/test/extra -X POST --data '{}')" = 404
+          test "$(status api.localtest.me /api/test/v1/payments/cs_fake_canary/complete -X POST)" = 404
+          test "$(status api.localtest.me /api/internal/v1/restaurants -X POST)" = 404
+          test "$(status api.localtest.me /actuator/health/readiness)" = 404
+          test "$(status api.localtest.me /actuator/prometheus)" = 404
+
+          cleanup
+          trap - EXIT
 
   e2e:
     runs-on: ubuntu-latest

@@ -142,7 +142,7 @@ public class StaffAuthService {
         }
         StaffSession session = transactions.execute(status ->
                 startSession(tenant.get(), account.get(), UUID.randomUUID()));
-        LOG.info("Staff login succeeded userId={} restaurantId={}", account.get().id(), tenant.get().value());
+        LOG.info("Staff login succeeded");
         return Optional.ofNullable(session);
     }
 
@@ -155,8 +155,7 @@ public class StaffAuthService {
         StaffRefreshToken token = found.get();
         if (token.isUsed() || token.isRevoked()) {
             refreshTokens.revokeFamilyByRestaurantId(tenant.value(), token.getFamilyId(), now);
-            LOG.warn("Refresh token reuse detected; session family revoked userId={} restaurantId={}",
-                    token.getUserId(), tenant.value());
+            LOG.warn("Refresh token reuse detected; session family revoked");
             return Optional.empty();
         }
         if (token.isExpired(now)) {
@@ -165,8 +164,7 @@ public class StaffAuthService {
         Optional<StaffUser> user = users.findByIdAndRestaurantId(token.getUserId(), tenant.value());
         if (user.isEmpty() || !user.get().isEnabled()) {
             refreshTokens.revokeFamilyByRestaurantId(tenant.value(), token.getFamilyId(), now);
-            LOG.info("Refresh rejected for a disabled or missing user; session family revoked userId={} "
-                    + "restaurantId={}", token.getUserId(), tenant.value());
+            LOG.info("Refresh rejected for a disabled or missing user; session family revoked");
             return Optional.empty();
         }
         token.markUsed(now);

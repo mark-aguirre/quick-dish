@@ -1,9 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <configuration>
+    <conversionRule conversionWord="redact"
+                    class="ph.quickdish.api.common.observability.SensitiveLogValueConverter"/>
     <springProfile name="prod | production">
         <appender name="JSON" class="ch.qos.logback.core.ConsoleAppender">
             <encoder>
-                <pattern>{"timestamp":"%date{ISO8601,UTC}","level":"%level","logger":"%logger{36}","requestId":"%X{requestId:-}","message":"%replace(%msg){'[\\r\\n\"\\\\]','_'}"}%n</pattern>
+                <pattern>{"timestamp":"%date{ISO8601,UTC}","level":"%level","logger":"%logger{36}","requestId":"%X{requestId:-}","message":"%redact(%msg)"}%n</pattern>
             </encoder>
         </appender>
         <root level="INFO"><appender-ref ref="JSON"/></root>

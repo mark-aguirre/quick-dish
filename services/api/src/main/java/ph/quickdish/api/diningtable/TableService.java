@@ -73,7 +73,7 @@ public class TableService {
         SceneToken token = scenes.issue();
         EncryptedValue sealed = scenes.seal(token, tenant, id);
         DiningTable table = save(DiningTable.create(tenant, id, label, token, sealed, now, expiresAt));
-        LOG.info("Created dining table restaurantId={} tableId={}", tenant.value(), id);
+        LOG.info("Created dining table");
         return toView(table);
     }
 
@@ -95,8 +95,7 @@ public class TableService {
         }
         if (request.active() != null && request.active() != table.isActive()) {
             table.setActive(request.active());
-            LOG.info("Dining table {} restaurantId={} tableId={}", request.active() ? "activated" : "deactivated",
-                    tenant.value(), id);
+            LOG.info("Dining table {}", request.active() ? "activated" : "deactivated");
         }
         return toView(save(table));
     }
@@ -114,7 +113,7 @@ public class TableService {
                 .orElseThrow(TableRules::notFound);
         SceneToken token = scenes.issue();
         table.replaceToken(token, scenes.seal(token, tenant, id), now, expiresAt);
-        LOG.info("Regenerated scene token restaurantId={} tableId={}", tenant.value(), id);
+        LOG.info("Regenerated scene token");
         return toView(save(table));
     }
 

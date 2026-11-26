@@ -1,9 +1,12 @@
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test } from "@playwright/test";
-import { fixture } from "./fixtures";
+import { apiUrl, e2eSecret, fixture } from "./fixtures";
 
-const apiUrl = process.env.E2E_API_URL ?? "http://127.0.0.1:18080";
+const PNG = readFileSync(join(process.cwd(), "apps", "customer-web", "public", "icons", "icon-192.png"));
 
-test("tenant-owned catalog objects and kitchen streams cannot cross tenants", async ({ request }) => {
+test("tenant-owned catalog objects, images, and kitchen snapshots cannot cross tenants", async ({ request }) => {
   const { tenantA, tenantB } = fixture();
   const foreignProduct = await request.get(`${apiUrl}/api/staff/v1/products/${tenantB.productId}`, {
     headers: { Authorization: `Bearer ${tenantA.token}` },
@@ -14,6 +17,62 @@ test("tenant-owned catalog objects and kitchen streams cannot cross tenants", as
   });
   expect(board.status()).toBe(200);
   expect(await board.text()).not.toContain(tenantB.restaurantId);
+
+  const upload = await request.post(`${apiUrl}/api/staff/v1/product-images`, {
+    headers: { Authorization: `Bearer ${tenantB.token}` },
+    multipart: { file: { name: "tenant-b.png", mimeType: "image/png", buffer: PNG } },
+  });
+  expect(upload.status()).toBe(201);
+  const image = await upload.json() as { id: string };
+  const ownedImage = await request.get(
+    `${apiUrl}/api/public/v1/tables/${tenantB.scene}/product-images/${image.id}`,
+  );
+  expect(ownedImage.status()).toBe(200);
+  const foreignImage = await request.get(
+    `${apiUrl}/api/public/v1/tables/${tenantA.scene}/product-images/${image.id}`,
+  );
+  expect(foreignImage.status()).toBe(404);
+});
+
+test("a live kitchen stream never receives a foreign tenant order", async ({ request }) => {
+  const { tenantA, tenantB } = fixture();
+  const controller = new AbortController();
+  const stream = await fetch(`${apiUrl}/api/staff/v1/kitchen/events`, {
+    headers: { Authorization: `Bearer ${tenantA.token}` },
+    signal: controller.signal,
+  });
+  expect(stream.status).toBe(200);
+  const reader = stream.body!.getReader();
+  const decoder = new TextDecoder();
+  const initial = await readFor(reader, decoder, 2_000, "snapshot-required");
+  expect(initial).toContain("snapshot-required");
+
+  const menuResponse = await request.get(`${apiUrl}/api/public/v1/tables/${tenantB.scene}/menu`);
+  expect(menuResponse.status()).toBe(200);
+  const menu = await menuResponse.json() as {
+    categories: Array<{ products: Array<{ id: string; modifierGroups: Array<{ options: Array<{ id: string }> }> }> }>;
+  };
+  const product = menu.categories.flatMap((category) => category.products)
+    .find((item) => item.id === tenantB.productId)!;
+  const optionId = product.modifierGroups[0]!.options[0]!.id;
+  const checkout = await request.post(`${apiUrl}/api/public/v1/tables/${tenantB.scene}/checkout`, {
+    data: {
+      clientRequestId: randomUUID(),
+      items: [{ productId: tenantB.productId, quantity: 1, modifierOptionIds: [optionId] }],
+    },
+  });
+  expect([200, 201]).toContain(checkout.status());
+  const started = await checkout.json() as { checkoutUrl: string; orderPublicId: string };
+  const sessionId = new URL(started.checkoutUrl).pathname.split("/").at(-1)!;
+  const completed = await request.post(`${apiUrl}/api/test/v1/payments/${sessionId}/complete`, {
+    headers: { "X-E2E-Secret": e2eSecret },
+  });
+  expect(completed.status()).toBe(200);
+
+  const received = await readFor(reader, decoder, 1_500);
+  controller.abort();
+  expect(received).not.toContain("event: order");
+  expect(received).not.toContain(started.orderPublicId);
 });
 
 test("guessed scene and order ids disclose nothing", async ({ request }) => {
@@ -24,3 +83,23 @@ test("guessed scene and order ids disclose nothing", async ({ request }) => {
   });
   expect(order.status()).toBe(404);
 });
+
+async function readFor(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  decoder: TextDecoder,
+  timeout: number,
+  until?: string,
+): Promise<string> {
+  const deadline = Date.now() + timeout;
+  let text = "";
+  while (Date.now() < deadline && (!until || !text.includes(until))) {
+    const remaining = deadline - Date.now();
+    const result = await Promise.race([
+      reader.read().catch(() => ({ done: true, value: undefined })),
+      new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), remaining)),
+    ]);
+    if (!result || result.done) break;
+    text += decoder.decode(result.value, { stream: true });
+  }
+  return text;
+}

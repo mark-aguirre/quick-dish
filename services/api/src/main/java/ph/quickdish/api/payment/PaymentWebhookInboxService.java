@@ -133,8 +133,8 @@ class PaymentWebhookInboxService {
         }
         boolean stored = store.insertIfNew(candidate.tenant().value(), candidate.paymentId(), environment, event,
                 sha256(rawBody), clock.instant());
-        LOG.info("Webhook {} environment={} restaurantId={} eventId={}", stored ? "stored" : "repeat", environment,
-                candidate.tenant().value(), event.eventId());
+        LOG.info("Webhook {} environment={} eventId={}", stored ? "stored" : "repeat", environment,
+                event.eventId());
         return stored ? Receipt.ACCEPTED : Receipt.DUPLICATE;
     }
 

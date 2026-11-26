@@ -9,19 +9,33 @@ async function signIn(page: import("@playwright/test").Page) {
   await page.getByLabel("Restaurant code").fill(tenantA.slug);
   await page.getByLabel("Email").fill(tenantA.email);
   await page.getByLabel("Password").fill(tenantA.password);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await page.waitForURL(`${staffUrl}/menu`, { waitUntil: "networkidle" });
+  await expect(page.getByLabel("Restaurant code")).toHaveValue(tenantA.slug);
+  await expect(page.getByLabel("Email")).toHaveValue(tenantA.email);
+  await Promise.all([
+    page.waitForURL(`${staffUrl}/menu`, { waitUntil: "domcontentloaded" }),
+    page.getByRole("button", { name: "Sign in" }).click(),
+  ]);
 }
 
-test("administrator can create a category and download a labeled QR", async ({ page }) => {
+test("administrator can create, update, and delete a project-unique category and download a labeled QR", async ({ page }, testInfo) => {
   await signIn(page);
   await page.goto(`${staffUrl}/categories`);
   const axe = await new AxeBuilder({ page }).analyze();
   expect(axe.violations.filter((item) => item.impact === "critical")).toEqual([]);
-  await page.getByLabel("Category name").fill("Desserts");
-  await page.getByLabel("Category position").fill("2");
+  const suffix = `${testInfo.project.name}-${fixture().tenantA.slug.slice(-6)}`;
+  const createdName = `Desserts ${suffix}`;
+  const updatedName = `Sweets ${suffix}`;
+  await page.getByLabel("Category name").fill(createdName);
+  await page.getByLabel("Category position").fill(testInfo.project.name === "webkit" ? "32" : "31");
   await page.getByRole("button", { name: "Add category" }).click();
-  await expect(page.getByText("Desserts")).toBeVisible();
+  await expect(page.getByText(createdName, { exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: `Edit ${createdName}` }).click();
+  await page.getByLabel("Category name").fill(updatedName);
+  await page.getByRole("button", { name: "Save category" }).click();
+  await expect(page.getByText(updatedName, { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: `Delete ${updatedName}` }).click();
+  await expect(page.getByText(updatedName, { exact: true })).toHaveCount(0);
 
   await page.goto(`${staffUrl}/tables`);
   await page.getByRole("button", { name: "Download QR", exact: true }).click();

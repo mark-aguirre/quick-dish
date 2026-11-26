@@ -91,8 +91,7 @@ public class RestaurantProvisioningService {
             throw new InvalidProvisioningRequestException(clientMessage(e));
         }
         ledger.complete(key, restaurant.getId());
-        LOG.info("Provisioned restaurant id={} slug={} adminId={}", restaurant.getId(), restaurant.getSlug(),
-                admin.id());
+        LOG.info("Provisioned restaurant");
         return new ProvisionedRestaurant(
                 restaurant.getId(), restaurant.getSlug(), restaurant.getName(), restaurant.isActive(), admin, false);
     }
@@ -107,7 +106,7 @@ public class RestaurantProvisioningService {
                 .orElseThrow(() -> new IllegalStateException("Provisioned restaurant is missing"));
         StaffAccount admin = accounts.verifyPassword(restaurant.tenantId(), email, password)
                 .orElseThrow(() -> new ProvisioningConflictException(KEY_CONFLICT));
-        LOG.info("Replayed provisioning for restaurant id={}", restaurant.getId());
+        LOG.info("Replayed restaurant provisioning");
         return new ProvisionedRestaurant(
                 restaurant.getId(), restaurant.getSlug(), restaurant.getName(), restaurant.isActive(), admin, true);
     }

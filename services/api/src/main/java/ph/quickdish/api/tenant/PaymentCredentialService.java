@@ -76,8 +76,8 @@ public class PaymentCredentialService {
                         restaurantId, environment, secretKey, command.webhookEndpointId(), webhookSecret, methods));
         try {
             RestaurantPaymentCredential saved = credentials.saveAndFlush(credential);
-            LOG.info("Stored payment credentials restaurantId={} environment={} keyVersion={}",
-                    restaurantId, environment, saved.getMasterKeyVersion());
+            LOG.info("Stored payment credentials environment={} keyVersion={}",
+                    environment, saved.getMasterKeyVersion());
             return new PaymentCredentialSummary(restaurantId, environment, saved.getEnabledMethods(),
                     saved.getWebhookEndpointId(), saved.getMasterKeyVersion(), saved.getUpdatedAt());
         } catch (DataIntegrityViolationException e) {

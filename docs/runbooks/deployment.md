@@ -1,7 +1,7 @@
 # Deployment and rollback
 
 ## Constraints
-V1 runs exactly one API replica because SSE fan-out is process-local, and one staff-web replica because refresh singleflight is process-local. Caddy is the only published service. PostgreSQL, object storage, API, actuator, `/api/internal/**`, and `/api/test/**` remain private. Caddy does not buffer the staff stream and preserves `Host`.
+V1 runs exactly one API replica because SSE fan-out is process-local, and one staff-web replica because refresh singleflight is process-local. Caddy is the only published service. PostgreSQL, object storage, API, actuator, `/api/internal/**`, and `/api/test/**` remain private. Caddy does not buffer the staff stream and preserves `Host`. Production uses Caddy automatic HTTPS with publicly trusted ACME certificates. The `tls.local-e2e.conf` internal-CA policy is only for local and CI smoke profiles and must never be mounted in a public deployment.
 
 ## Deploy
 1. Run the complete release gate from a clean commit.
