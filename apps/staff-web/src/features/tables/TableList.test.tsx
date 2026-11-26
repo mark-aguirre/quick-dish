@@ -71,6 +71,26 @@ describe("TableList", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(screen.getByRole("status")).toHaveTextContent("QR token regenerated");
   });
+  it("keeps regeneration locked after dismissing and reopening the dialog", async () => {
+    let resolveRegeneration: ((response: Response) => void) | undefined;
+    fetchMock.mockImplementationOnce(() => json({ items: [table], page: 0, size: 50, totalElements: 1, totalPages: 1 }));
+    render(<TableList />);
+    fireEvent.click(await screen.findByRole("button", { name: "Regenerate QR for Patio 1" }));
+    fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveRegeneration = resolve; }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm regeneration" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Keep current QR" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate QR for Patio 1" }));
+
+    const pending = await screen.findByRole("button", { name: "Regenerating…" });
+    expect(pending).toBeDisabled();
+    fireEvent.click(pending);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    resolveRegeneration?.(await json({ ...table, tokenIssuedAt: "2026-11-23T02:00:00Z" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
   it("shows loading, error, retry, and empty states", async () => {
     fetchMock.mockImplementationOnce(() => json({}, 503));
     render(<TableList />);
