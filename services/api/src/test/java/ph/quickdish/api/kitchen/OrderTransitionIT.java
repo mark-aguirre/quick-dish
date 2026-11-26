@@ -275,6 +275,7 @@ class OrderTransitionIT {
 
         assertThat(response.status()).isEqualTo(200);
         assertThat(response.header("Cache-Control")).contains("no-store");
+        assertThat((Boolean) response.json("$.truncated")).isFalse();
         List<String> numbers = response.json("$.orders[*].orderNumber");
         // Ordered by when each order reached the kitchen (its NEW timeline entry), then by order number.
         assertThat(numbers).containsExactly(ready.orderNumber(), preparing.orderNumber(), accepted.orderNumber(),
@@ -282,6 +283,19 @@ class OrderTransitionIT {
         // The same order for the other role and on a repeat read: the order is deterministic.
         assertThat(http.get("/api/staff/v1/kitchen/orders", casaAdmin).<List<String>>json("$.orders[*].orderNumber"))
                 .isEqualTo(numbers);
+    }
+
+    @Test
+    void theBoardReportsWhenMoreThanThreeHundredOrdersWereTruncated() {
+        for (int i = 0; i < 301; i++) {
+            casaOrder("NEW", BASE.plusSeconds(i));
+        }
+
+        Response response = http.get("/api/staff/v1/kitchen/orders", casaKitchen);
+
+        assertThat(response.status()).isEqualTo(200);
+        assertThat(response.<List<String>>json("$.orders[*].id")).hasSize(300);
+        assertThat((Boolean) response.json("$.truncated")).isTrue();
     }
 
     @Test

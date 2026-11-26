@@ -230,6 +230,20 @@ class TenantOrderEventBrokerTest {
     }
 
     @Test
+    void connectionTimeoutIsBoundedByTheVerifiedTokensRemainingLifetime() {
+        Instant now = Instant.parse("2026-11-23T10:00:00Z");
+        TenantOrderEventBroker bounded = new TenantOrderEventBroker(
+                new KitchenEventProperties(Duration.ofMinutes(1), Duration.ofMinutes(15), 2, 3),
+                Clock.fixed(now, java.time.ZoneOffset.UTC));
+        try {
+            assertThat(bounded.connectionTimeout(now.plusSeconds(40))).isEqualTo(Duration.ofSeconds(40));
+            assertThat(bounded.connectionTimeout(now.plusSeconds(1800))).isEqualTo(Duration.ofMinutes(15));
+        } finally {
+            bounded.shutdown();
+        }
+    }
+
+    @Test
     void shutdownEndsEveryConnection() {
         RecordingSink casa = new RecordingSink();
         RecordingSink azul = new RecordingSink();

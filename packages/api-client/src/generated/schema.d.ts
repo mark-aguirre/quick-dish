@@ -1328,10 +1328,12 @@ export interface components {
         };
         /**
          * @description Every paid, unfinished order of the restaurant (NEW, ACCEPTED, PREPARING, READY), the one that has waited longest
-         *     first. At most 300 orders.
+         *     first. At most 300 orders. `truncated` is true when additional orders were omitted.
          */
         KitchenBoard: {
             orders: components["schemas"]["KitchenOrder"][];
+            /** @description True when more than 300 paid unfinished orders existed and were omitted. */
+            truncated: boolean;
         };
         /**
          * @description An order as the kitchen works it. It carries no customer detail, order token, payment or restaurant identifier and

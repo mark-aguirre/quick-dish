@@ -1,0 +1,8 @@
+import { z } from "zod";
+export const kitchenStatusSchema = z.enum(["NEW", "ACCEPTED", "PREPARING", "READY"]);
+const modifier = z.object({ group: z.string(), name: z.string() });
+const item = z.object({ name: z.string(), quantity: z.number().int().positive(), note: z.string().nullable(), modifiers: z.array(modifier) });
+export const kitchenOrderSchema = z.object({ id: z.string().uuid(), orderNumber: z.string(), tableNumber: z.string(), status: kitchenStatusSchema, version: z.number().int().nonnegative(), totalCentavos: z.number().int().nonnegative(), currency: z.literal("PHP"), releasedAt: z.string().nullable(), statusChangedAt: z.string().nullable(), items: z.array(item) });
+export const kitchenBoardSchema = z.object({ orders: z.array(kitchenOrderSchema), truncated: z.boolean() });
+export const kitchenEventSchema = z.object({ orderId: z.string().uuid(), status: kitchenStatusSchema, version: z.number().int().nonnegative() });
+export type KitchenOrder = z.infer<typeof kitchenOrderSchema>;

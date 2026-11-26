@@ -2726,13 +2726,16 @@ components:
       type: object
       description: |
         Every paid, unfinished order of the restaurant (NEW, ACCEPTED, PREPARING, READY), the one that has waited longest
-        first. At most 300 orders.
-      required: [orders]
+        first. At most 300 orders. `truncated` is true when additional orders were omitted.
+      required: [orders, truncated]
       properties:
         orders:
           type: array
           items:
             $ref: '#/components/schemas/KitchenOrder'
+        truncated:
+          type: boolean
+          description: True when more than 300 paid unfinished orders existed and were omitted.
     KitchenOrder:
       type: object
       description: |

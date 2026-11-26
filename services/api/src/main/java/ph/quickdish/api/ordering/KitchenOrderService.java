@@ -86,13 +86,15 @@ public class KitchenOrderService {
                 """)
                 .param("restaurantId", tenant.value())
                 .param("statuses", BOARD_STATUSES)
-                .param("limit", BOARD_LIMIT)
+                .param("limit", BOARD_LIMIT + 1)
                 .query(KitchenOrderService::row)
                 .list();
-        if (rows.size() == BOARD_LIMIT) {
+        boolean truncated = rows.size() > BOARD_LIMIT;
+        if (truncated) {
             LOG.warn("Kitchen board hit its limit of {} orders", BOARD_LIMIT);
+            rows = rows.subList(0, BOARD_LIMIT);
         }
-        return new KitchenBoardView(withItems(tenant, rows));
+        return new KitchenBoardView(withItems(tenant, rows), truncated);
     }
 
     /**

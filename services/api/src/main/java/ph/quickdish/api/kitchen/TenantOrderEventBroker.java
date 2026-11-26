@@ -3,6 +3,8 @@ package ph.quickdish.api.kitchen;
 import jakarta.annotation.PreDestroy;
 import java.io.IOException;
 import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -100,13 +102,21 @@ class TenantOrderEventBroker {
      * @return the emitter to return from the controller; its first event is {@code snapshot-required}
      * @throws TooManyRequestsException when the restaurant already holds the most clients it may
      */
-    SseEmitter connect(TenantId tenant) {
-        SseEmitter emitter = new SseEmitter(properties.maxConnectionAge().toMillis());
+    SseEmitter connect(TenantId tenant, Instant tokenExpiresAt) {
+        SseEmitter emitter = new SseEmitter(connectionTimeout(tokenExpiresAt).toMillis());
         Client client = register(tenant, new EmitterSink(emitter));
         emitter.onCompletion(client::remove);
         emitter.onError(error -> client.remove());
         emitter.onTimeout(emitter::complete);
         return emitter;
+    }
+
+    Duration connectionTimeout(Instant tokenExpiresAt) {
+        Duration remaining = Duration.between(clock.instant(), Objects.requireNonNull(tokenExpiresAt, "tokenExpiresAt"));
+        if (remaining.isNegative()) {
+            return Duration.ZERO;
+        }
+        return remaining.compareTo(properties.maxConnectionAge()) < 0 ? remaining : properties.maxConnectionAge();
     }
 
     /** Registers a client; its first queued event is {@code snapshot-required}, ahead of anything published later. */

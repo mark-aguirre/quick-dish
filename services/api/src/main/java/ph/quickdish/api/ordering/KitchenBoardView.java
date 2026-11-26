@@ -8,6 +8,7 @@ import java.util.List;
  * whose payment failed are never part of it.
  *
  * @param orders the orders, ordered by when each reached the kitchen, then by order number
+ * @param truncated whether more paid unfinished orders existed than the 300 returned
  */
-public record KitchenBoardView(List<KitchenOrderView> orders) {
+public record KitchenBoardView(List<KitchenOrderView> orders, boolean truncated) {
 }
