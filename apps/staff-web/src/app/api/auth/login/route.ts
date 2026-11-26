@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
-import { isSameOriginMutation, problemResponse, safeRequestId } from "../../../../lib/request-guards";
+import { isSameOriginMutation, problemResponse, readBoundedBody, safeRequestId } from "../../../../lib/request-guards";
 import { loginInputSchema, loginWithBackend, logoutWithBackend, normalizeSlug } from "../../../../lib/staff-auth";
 import { StaffConfigError, assertStaffConfig } from "../../../../lib/staff-env";
 import { setSessionCookies } from "../../../../lib/staff-session";
 
 export const dynamic = "force-dynamic";
 
-const MAX_BODY_CHARS = 4096;
+const MAX_BODY_BYTES = 4096;
 
 /**
  * Same-origin staff sign-in. It calls only the generated login operation, answers `204` with the three
@@ -23,10 +23,13 @@ export async function POST(request: Request): Promise<Response> {
     throw error;
   }
 
-  const text = await request.text();
+  const body = await readBoundedBody(request, MAX_BODY_BYTES);
+  if (body.kind === "too-large") return problemResponse(413, "payload-too-large", "That request is too large.", requestId);
+  if (body.kind === "invalid") return problemResponse(400, "invalid-request", "Enter your restaurant code, email and password.", requestId);
+
   let json: unknown;
   try {
-    json = text.length <= MAX_BODY_CHARS ? JSON.parse(text) : undefined;
+    json = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body.bytes));
   } catch {
     json = undefined;
   }

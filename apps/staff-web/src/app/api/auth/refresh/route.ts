@@ -28,6 +28,7 @@ export async function POST(request: Request): Promise<Response> {
 
   const outcome = await refreshSession(session.restaurantSlug, refreshToken, requestId);
   switch (outcome.kind) {
+    case "logged-out":
     case "rejected":
       return ended(requestId);
     case "unavailable":

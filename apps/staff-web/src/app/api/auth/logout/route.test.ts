@@ -1,6 +1,17 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { REFRESH_TOKEN, STAFF_ORIGIN, backendProblem, sameOriginInit, sessionCookies, setCookies, useStaffEnvironment } from "../../../../test/session-fixtures";
+import {
+  NEW_REFRESH_TOKEN,
+  REFRESH_TOKEN,
+  STAFF_ORIGIN,
+  backendProblem,
+  backendSession,
+  jsonResponse,
+  sameOriginInit,
+  sessionCookies,
+  setCookies,
+  useStaffEnvironment,
+} from "../../../../test/session-fixtures";
 import { POST } from "./route";
 
 const fetchMock = vi.fn<typeof fetch>();
@@ -70,6 +81,40 @@ describe("POST /api/auth/logout", () => {
     expect(response.status).toBe(204);
     cleared(response);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("invalidates an overlapping refresh and revokes its rotated credentials", async () => {
+    const oldRefreshToken = "overlapping_refresh_token_0123456789_ABCDE";
+    const cookie = sessionCookies(undefined, { refresh: oldRefreshToken });
+    let releaseRefresh!: () => void;
+    const refreshGate = new Promise<void>((resolve) => (releaseRefresh = resolve));
+    fetchMock.mockImplementation(async (input) => {
+      const path = new URL(String(input)).pathname;
+      if (path.endsWith("/auth/refresh")) {
+        await refreshGate;
+        return jsonResponse(backendSession());
+      }
+      if (path.endsWith("/auth/logout")) return new Response(null, { status: 204 });
+      throw new Error(`Unexpected backend request: ${path}`);
+    });
+
+    const refreshRoute = await import("../refresh/route");
+    const pendingRefresh = refreshRoute.POST(new Request(`${STAFF_ORIGIN}/api/auth/refresh`, sameOriginInit("POST", cookie)));
+    await vi.waitFor(() => expect(fetchMock.mock.calls.some(([input]) => new URL(String(input)).pathname.endsWith("/auth/refresh"))).toBe(true));
+
+    const pendingLogout = POST(logoutRequest(cookie));
+    await vi.waitFor(() => expect(fetchMock.mock.calls.some(([input]) => new URL(String(input)).pathname.endsWith("/auth/logout"))).toBe(true));
+    releaseRefresh();
+
+    const [refreshResponse, logoutResponse] = await Promise.all([pendingRefresh, pendingLogout]);
+    expect(logoutResponse.status).toBe(204);
+    expect(refreshResponse.status).toBe(401);
+    expect(setCookies(refreshResponse).qd_staff_refresh).toMatch(/Max-Age=0|Expires=Thu, 01 Jan 1970/i);
+    expect(setCookies(refreshResponse).qd_staff_refresh).not.toContain(NEW_REFRESH_TOKEN);
+    const revokedTokens = fetchMock.mock.calls
+      .filter(([input]) => new URL(String(input)).pathname.endsWith("/auth/logout"))
+      .map(([, init]) => JSON.parse(String(init?.body)).refreshToken);
+    expect(revokedTokens).toEqual(expect.arrayContaining([oldRefreshToken, NEW_REFRESH_TOKEN]));
   });
 
   it("refuses a cross-origin call and keeps the session", async () => {

@@ -36,6 +36,53 @@ export interface ProblemOptions {
   errors?: ReadonlyArray<{ field: string; message: string }>;
 }
 
+export type BoundedBodyResult = { kind: "read"; bytes: ArrayBuffer } | { kind: "too-large" } | { kind: "invalid" };
+
+const CONTENT_LENGTH = /^(0|[1-9]\d*)$/;
+
+/** Reads at most `maxBytes`, rejecting malformed length metadata and any mismatch with the bytes received. */
+export async function readBoundedBody(request: Request, maxBytes: number): Promise<BoundedBodyResult> {
+  const contentLength = request.headers.get("content-length");
+  let declaredLength: number | undefined;
+  if (contentLength !== null) {
+    if (!CONTENT_LENGTH.test(contentLength)) return { kind: "invalid" };
+    declaredLength = Number(contentLength);
+    if (!Number.isSafeInteger(declaredLength)) return { kind: "invalid" };
+    if (declaredLength > maxBytes) return { kind: "too-large" };
+  }
+
+  if (request.body === null) {
+    return declaredLength === undefined || declaredLength === 0 ? { kind: "read", bytes: new ArrayBuffer(0) } : { kind: "invalid" };
+  }
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let received = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      received += value.byteLength;
+      if (received > maxBytes) {
+        await reader.cancel();
+        return { kind: "too-large" };
+      }
+      chunks.push(value);
+    }
+  } catch {
+    return { kind: "invalid" };
+  }
+
+  if (declaredLength !== undefined && declaredLength !== received) return { kind: "invalid" };
+  const bytes = new Uint8Array(received);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { kind: "read", bytes: bytes.buffer };
+}
+
 /** A fixed, safe problem document: it carries only the text written here, never backend text. */
 export function problemResponse(status: number, code: string, title: string, requestId: string, options: ProblemOptions = {}): NextResponse {
   const body: Record<string, unknown> = { type: `${PROBLEM_TYPE_PREFIX}${code}`, title, status, requestId };

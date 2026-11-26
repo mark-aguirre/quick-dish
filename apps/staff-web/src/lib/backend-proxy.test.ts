@@ -188,6 +188,21 @@ describe("forwarding", () => {
     expect(upstreamCalls()).toHaveLength(1);
   });
 
+  it("rejects a declared oversized JSON body before parsing it", async () => {
+    const response = await proxyModule.backendProxy(post("{}", sessionCookies(), { "content-length": String(1024 * 1024 + 1) }), "createCategory");
+    expect(response.status).toBe(413);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("bounds a lengthless oversized multipart body before parsing it", async () => {
+    const form = new FormData();
+    form.set("file", new Blob([new Uint8Array(6 * 1024 * 1024)], { type: "image/png" }), "dish.png");
+    const request = new Request(`${STAFF_ORIGIN}/api/catalog/product-images`, { ...sameOriginInit("POST", sessionCookies()), body: form });
+    const response = await proxyModule.backendProxy(request, "uploadProductImage");
+    expect(response.status).toBe(413);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("forwards a multipart upload", async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({ imageId: "i1" }, 201));
     const form = new FormData();

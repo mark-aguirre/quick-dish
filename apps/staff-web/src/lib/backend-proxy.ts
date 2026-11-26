@@ -1,7 +1,7 @@
 import { ApiClientError, ApiHttpError, createApiClient } from "@quickdish/api-client";
 import type { ApiRawResult, ClientPath, HttpMethod, paths } from "@quickdish/api-client";
 import { NextResponse } from "next/server";
-import { isSameOriginMutation, parseRetryAfter, problemResponse, safeRequestId } from "./request-guards";
+import { isSameOriginMutation, parseRetryAfter, problemResponse, readBoundedBody, safeRequestId } from "./request-guards";
 import { refreshSession } from "./session-refresh";
 import type { StaffRole } from "./staff-access";
 import { StaffConfigError, staffApiBaseUrl } from "./staff-env";
@@ -69,7 +69,7 @@ export interface ProxyParams {
   pathParams?: Record<string, string>;
 }
 
-const MAX_JSON_CHARS = 1024 * 1024;
+const MAX_JSON_BYTES = 1024 * 1024;
 /** Contract: one image of at most 5 MiB, plus multipart framing. */
 const MAX_UPLOAD_BYTES = 6 * 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -124,17 +124,31 @@ function unavailable(requestId: string, status = 502): NextResponse {
 
 async function readInput(request: Request, spec: OperationSpec, requestId: string): Promise<Input> {
   if (spec.body === "none") return { kind: "ready" };
+  const maxBytes = spec.body === "multipart" ? MAX_UPLOAD_BYTES : MAX_JSON_BYTES;
+  const body = await readBoundedBody(request, maxBytes);
+  if (body.kind === "too-large") {
+    const title = spec.body === "multipart" ? "That file is too large." : "That request is too large.";
+    return { kind: "refused", response: problemResponse(413, "payload-too-large", title, requestId) };
+  }
+  if (body.kind === "invalid") return { kind: "refused", response: problemResponse(400, "invalid-request", CLIENT_ERROR_TITLE, requestId) };
+
   if (spec.body === "multipart") {
-    const declared = Number(request.headers.get("content-length") ?? "0");
-    if (declared > MAX_UPLOAD_BYTES) return { kind: "refused", response: problemResponse(413, "payload-too-large", "That file is too large.", requestId) };
     try {
-      return { kind: "ready", formData: await request.formData() };
+      const contentType = request.headers.get("content-type");
+      if (contentType === null) throw new TypeError("Missing content type");
+      const parsed = new Response(body.bytes, { headers: { "Content-Type": contentType } });
+      return { kind: "ready", formData: await parsed.formData() };
     } catch {
       return { kind: "refused", response: problemResponse(400, "invalid-request", CLIENT_ERROR_TITLE, requestId) };
     }
   }
-  const text = await request.text();
-  if (text.length > MAX_JSON_CHARS) return { kind: "refused", response: problemResponse(413, "payload-too-large", "That request is too large.", requestId) };
+
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(body.bytes);
+  } catch {
+    return { kind: "refused", response: problemResponse(400, "invalid-request", CLIENT_ERROR_TITLE, requestId) };
+  }
   if (text.trim() === "") return { kind: "ready" };
   try {
     return { kind: "ready", body: JSON.parse(text) as unknown };
@@ -208,7 +222,7 @@ function failure(error: ApiHttpError): NextResponse {
 
 async function refreshOrStop(restaurantSlug: string, refreshToken: string, requestId: string): Promise<{ credentials: StaffCredentials } | { stop: NextResponse }> {
   const outcome = await refreshSession(restaurantSlug, refreshToken, requestId);
-  if (outcome.kind === "rejected") return { stop: unauthorized(requestId) };
+  if (outcome.kind === "rejected" || outcome.kind === "logged-out") return { stop: unauthorized(requestId) };
   if (outcome.kind === "unavailable") return { stop: unavailable(requestId) };
   return { credentials: outcome.credentials };
 }

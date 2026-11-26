@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { isSameOriginMutation, problemResponse, safeRequestId } from "../../../../lib/request-guards";
-import { logoutWithBackend } from "../../../../lib/staff-auth";
+import { logoutSession } from "../../../../lib/session-refresh";
 import { REFRESH_COOKIE, clearSessionCookies, readCookie, readRequestSession } from "../../../../lib/staff-session";
 
 export const dynamic = "force-dynamic";
@@ -18,7 +18,7 @@ export async function POST(request: Request): Promise<Response> {
   if (refreshToken) {
     try {
       const session = readRequestSession(request);
-      if (session) await logoutWithBackend(session.restaurantSlug, refreshToken, requestId);
+      if (session) await logoutSession(session.restaurantSlug, refreshToken, requestId);
     } catch {
       // A broken configuration cannot identify the session; the cookies are cleared below regardless.
     }

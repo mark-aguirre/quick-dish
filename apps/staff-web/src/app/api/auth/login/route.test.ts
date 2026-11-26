@@ -140,6 +140,18 @@ describe("POST /api/auth/login", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("rejects a declared oversized body before parsing it", async () => {
+    const response = await POST(loginRequest("{}", { "content-length": "4097" }));
+    expect(response.status).toBe(413);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("bounds a lengthless oversized body while reading it", async () => {
+    const response = await POST(loginRequest("x".repeat(4097)));
+    expect(response.status).toBe(413);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("refuses a cross-origin sign-in before reading the body", async () => {
     const response = await POST(loginRequest(credentials, { origin: "https://evil.test" }));
     expect(response.status).toBe(403);
