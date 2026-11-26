@@ -1,8 +1,37 @@
 # Tenant onboarding and credential rotation
 
+## Controlled production maintenance access
+The operator API stays disabled unless `QUICKDISH_OPERATOR_KEY` is set, and public Caddy never routes `/api/internal/**`. Enable it only for a provisioning or rotation window:
+
+1. Generate a new 32+ character operator key in the deployment secret store. Do not put the value in a command, Compose file, or shell history. Make the secret available to Compose as `QUICKDISH_OPERATOR_KEY`.
+2. Recreate only the private API, then verify that the key reached the container without printing it:
+   ```sh
+   docker compose --profile production up -d --no-deps --force-recreate api
+   docker compose exec -T api sh -c 'test -n "$QUICKDISH_OPERATOR_KEY"'
+   ```
+3. On the deployment host, start a temporary proxy bound only to loopback. It joins the private Compose network but does not change public Caddy:
+   ```sh
+   docker run --detach --rm --name quickdish-operator-loopback \
+     --network quickdish_default --publish 127.0.0.1:18080:18080 \
+     quickdish-caddy caddy reverse-proxy --from :18080 --to http://api:8080
+   ```
+4. Run the provisioning helper on that host. It prompts securely for the same operator key:
+   ```powershell
+   pwsh ./scripts/provision-restaurant.ps1 `
+     -ApiBaseUrl http://127.0.0.1:18080 -AllowLoopbackHttp
+   ```
+   For remote operation, first create an SSH local forward to the deployment host's `127.0.0.1:18080`; never bind the maintenance proxy to a non-loopback address.
+5. Verify the helper reports the intended restaurant or credential update. Also verify `https://api.<domain>/api/internal/v1/restaurants` still returns 404 through public Caddy.
+6. Stop the proxy, remove `QUICKDISH_OPERATOR_KEY` from the deployment secret source, recreate the API, and verify the key is absent. This disables the internal endpoints again:
+   ```sh
+   docker stop quickdish-operator-loopback
+   docker compose --profile production up -d --no-deps --force-recreate api
+   docker compose exec -T api sh -c 'test -z "$QUICKDISH_OPERATOR_KEY"'
+   ```
+
 ## Onboarding
 1. Confirm the restaurant owns separate PayMongo test and live accounts and approved payment methods.
-2. Generate a 32+ character operator key and run `scripts/provision-restaurant.ps1` over HTTPS. The script does not echo credentials and refuses cross-origin redirects.
+2. Open the controlled production maintenance path above and run `scripts/provision-restaurant.ps1` through its loopback endpoint. The script does not echo credentials and refuses cross-origin redirects.
 3. Store TEST credentials first. Configure the PayMongo test webhook for `https://api.<domain>/api/webhooks/paymongo/test` and subscribe only to `checkout_session.payment.paid`.
 4. Verify table QR, menu, test payment, webhook release, kitchen workflow, and tenant isolation.
 5. Store LIVE credentials and configure `https://api.<domain>/api/webhooks/paymongo/live`. Switch `QUICKDISH_PAYMENT_ENVIRONMENT=LIVE` only during an approved deployment.

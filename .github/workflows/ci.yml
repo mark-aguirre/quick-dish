@@ -56,7 +56,9 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - name: Validate Compose
-        run: docker compose config >/dev/null
+        run: |
+          docker compose config >/dev/null
+          node scripts/verify-production-compose.mjs
       - name: Build production images
         run: docker compose --profile production build api customer-web staff-web caddy
       - name: Validate production Caddy policy
@@ -75,7 +77,7 @@ jobs:
         run: |
           set -euo pipefail
           export DOMAIN=localtest.me
-          export HTTPS_PORT=18443
+          export PRODUCTION_HTTPS_PORT=18443
           export CADDY_TLS_CONFIG=tls.local-e2e.conf
           export POSTGRES_PASSWORD=ci-postgres-password
           export QUICKDISH_CREDENTIAL_MASTER_KEY='1:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY='

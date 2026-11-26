@@ -8,7 +8,7 @@ Java 21, Node 24, pnpm 12.21.0, Docker, and Compose.
 
 ## Steps
 1. Copy `.env.example` to `.env`; generate unrelated API, staff-session, credential-encryption, operator, storage, and E2E secrets.
-2. If host ports conflict, set `POSTGRES_PORT`, `MINIO_PORT`, `API_E2E_PORT`, or `HTTPS_PORT`. The defaults are 15432, 19000, 18080, and 8443.
+2. If host ports conflict, set `POSTGRES_PORT`, `MINIO_PORT`, `API_E2E_PORT`, or `E2E_HTTPS_PORT`. The defaults are 15432, 19000, 18080, and 8443.
 3. Run `docker compose --profile e2e up -d --build`.
 4. Verify `http://127.0.0.1:18080/actuator/health/readiness` and open `https://order.localtest.me:8443` after accepting the local Caddy CA.
 5. Run `pnpm e2e:install` once, then `pnpm e2e`.
