@@ -17,6 +17,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import ph.quickdish.api.common.tenant.TenantContext;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.common.web.TooManyRequestsException;
@@ -238,6 +241,32 @@ class TenantOrderEventBrokerTest {
         try {
             assertThat(bounded.connectionTimeout(now.plusSeconds(40))).isEqualTo(Duration.ofSeconds(40));
             assertThat(bounded.connectionTimeout(now.plusSeconds(1800))).isEqualTo(Duration.ofMinutes(15));
+            assertThatThrownBy(() -> bounded.connectionTimeout(now))
+                    .isInstanceOf(BadCredentialsException.class);
+            assertThatThrownBy(() -> bounded.connectionTimeout(now.plusNanos(999_999)))
+                    .isInstanceOf(BadCredentialsException.class);
+        } finally {
+            bounded.shutdown();
+        }
+    }
+
+    @Test
+    void controllerPassesTheVerifiedTokenExpiryToTheEmitterAndRejectsExpiredTokens() {
+        Instant now = Instant.parse("2026-11-23T10:00:00Z");
+        TenantOrderEventBroker bounded = new TenantOrderEventBroker(
+                new KitchenEventProperties(Duration.ofMinutes(1), Duration.ofMinutes(15), 2, 3),
+                Clock.fixed(now, java.time.ZoneOffset.UTC));
+        KitchenEventController controller = new KitchenEventController(bounded);
+        try {
+            SseEmitter emitter = TenantContext.runAs(CASA,
+                    () -> controller.events(jwt(now, now.plusSeconds(40))).getBody());
+            assertThat(emitter).isNotNull();
+            assertThat(emitter.getTimeout()).isEqualTo(40_000L);
+            emitter.complete();
+
+            assertThatThrownBy(() -> TenantContext.runAs(CASA,
+                    () -> controller.events(jwt(now.minusSeconds(5), now.minusSeconds(1)))))
+                    .isInstanceOf(BadCredentialsException.class);
         } finally {
             bounded.shutdown();
         }
@@ -258,6 +287,15 @@ class TenantOrderEventBrokerTest {
     }
 
     // ------------------------------------------------------------------------------------------ helpers
+
+    private static Jwt jwt(Instant issuedAt, Instant expiresAt) {
+        return Jwt.withTokenValue("verified-token")
+                .header("alg", "HS256")
+                .subject(UUID.randomUUID().toString())
+                .issuedAt(issuedAt)
+                .expiresAt(expiresAt)
+                .build();
+    }
 
     private static KitchenEvent event(String orderNumber) {
         return KitchenEvent.orderStatusChanged(UUID.randomUUID(), orderNumber, "Table 7", OrderStatus.ACCEPTED, 1,

@@ -712,9 +712,10 @@ export interface paths {
          *
          *     **Reconnecting.** There is no replay and `Last-Event-ID` is ignored. After any disconnect, open the stream again,
          *     wait for `snapshot-required` and read the board; no order can be lost this way, because orders are always read
-         *     from the database. The server ends a connection after 15 minutes (the access-token lifetime) and when a client
-         *     cannot keep up; reconnect with a current token. Each restaurant may hold at most 50 connections; more get `429`
-         *     with `Retry-After`.
+         *     from the database. The server ends a connection at the smaller of the configured 15-minute maximum age and the
+         *     verified access token's remaining lifetime; a token without any remaining lifetime cannot open a stream.
+         *     When the stream ends, reconnect with a current token. A client that cannot keep up is also disconnected. Each
+         *     restaurant may hold at most 50 connections; more get `429` with `Retry-After`.
          *
          *     **Deployment limit.** V1 runs a single API replica: clients are held in that process's memory. Running several
          *     replicas needs a shared fan-out (Redis pub/sub or Postgres LISTEN/NOTIFY) first, or screens connected to one
@@ -2769,7 +2770,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The event stream. It stays open until the client disconnects or the server ends it. */
+            /** @description The event stream. It stays open until the client disconnects, the verified access token expires, or the configured maximum age is reached. */
             200: {
                 headers: {
                     "Cache-Control"?: "no-cache, no-store";

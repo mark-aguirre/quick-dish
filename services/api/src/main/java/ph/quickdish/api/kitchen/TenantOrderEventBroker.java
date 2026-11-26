@@ -24,6 +24,7 @@ import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
@@ -113,8 +114,8 @@ class TenantOrderEventBroker {
 
     Duration connectionTimeout(Instant tokenExpiresAt) {
         Duration remaining = Duration.between(clock.instant(), Objects.requireNonNull(tokenExpiresAt, "tokenExpiresAt"));
-        if (remaining.isNegative()) {
-            return Duration.ZERO;
+        if (remaining.toMillis() <= 0) {
+            throw new BadCredentialsException("The access token has no remaining lifetime.");
         }
         return remaining.compareTo(properties.maxConnectionAge()) < 0 ? remaining : properties.maxConnectionAge();
     }
