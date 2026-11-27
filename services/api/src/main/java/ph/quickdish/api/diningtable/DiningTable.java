@@ -42,19 +42,19 @@ class DiningTable implements TenantScoped, Persistable<UUID> {
     @Column(nullable = false)
     private boolean active;
 
-    @Column(name = "scene_token_hash", nullable = false)
+    @Column(name = "scene_token_hash")
     private byte[] sceneTokenHash;
 
-    @Column(name = "scene_token_key_version", nullable = false)
-    private int sceneTokenKeyVersion;
+    @Column(name = "scene_token_key_version")
+    private Integer sceneTokenKeyVersion;
 
-    @Column(name = "scene_token_nonce", nullable = false)
+    @Column(name = "scene_token_nonce")
     private byte[] sceneTokenNonce;
 
-    @Column(name = "scene_token_ciphertext", nullable = false)
+    @Column(name = "scene_token_ciphertext")
     private byte[] sceneTokenCiphertext;
 
-    @Column(name = "scene_token_issued_at", nullable = false)
+    @Column(name = "scene_token_issued_at")
     private Instant sceneTokenIssuedAt;
 
     @Column(name = "scene_token_expires_at")
@@ -76,7 +76,13 @@ class DiningTable implements TenantScoped, Persistable<UUID> {
         this.active = true;
     }
 
-    /** Creates an active table holding its first token. The label must already be validated and trimmed. */
+    /** Creates an active table. Chair records own all guest-ordering tokens. */
+    static DiningTable create(TenantId tenantId, UUID id, String label) {
+        return new DiningTable(Objects.requireNonNull(id, "id"),
+                Objects.requireNonNull(tenantId, "tenantId").value(), label);
+    }
+
+    /** Legacy constructor retained while the table-token migration remains readable in one release. */
     static DiningTable create(TenantId tenantId, UUID id, String label, SceneToken token, EncryptedValue sealed,
             Instant issuedAt, Instant expiresAt) {
         DiningTable table = new DiningTable(Objects.requireNonNull(id, "id"),

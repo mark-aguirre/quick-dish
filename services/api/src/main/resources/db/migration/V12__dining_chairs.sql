@@ -50,6 +50,15 @@ select id, restaurant_id, id, 'Chair 01', 0, active,
        scene_token_issued_at, scene_token_expires_at, created_at, updated_at
 from dining_tables;
 
+-- Keep the legacy columns nullable for one compatibility release. New tables no longer write them; all live token
+-- operations use dining_chairs. Retaining the columns avoids breaking older fixture/import tooling while the migration
+-- is rolling out, and a later cleanup migration can remove them once no previous application version is supported.
+alter table dining_tables alter column scene_token_hash drop not null;
+alter table dining_tables alter column scene_token_key_version drop not null;
+alter table dining_tables alter column scene_token_nonce drop not null;
+alter table dining_tables alter column scene_token_ciphertext drop not null;
+alter table dining_tables alter column scene_token_issued_at drop not null;
+
 -- Null/null means an order predates chair-specific ordering. New application writes always provide both fields.
 alter table orders add column chair_id uuid;
 alter table orders add column chair_label varchar(40);

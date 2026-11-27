@@ -4,6 +4,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import java.net.URI;
+import java.util.List;
 import java.util.UUID;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ContentDisposition;
@@ -19,19 +20,20 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import ph.quickdish.api.diningtable.TableRequests.AddChairRequest;
+import ph.quickdish.api.diningtable.TableRequests.ArchiveChairsRequest;
 import ph.quickdish.api.diningtable.TableRequests.CreateTableRequest;
 import ph.quickdish.api.diningtable.TableRequests.RegenerateTokenRequest;
+import ph.quickdish.api.diningtable.TableRequests.ReorderChairsRequest;
+import ph.quickdish.api.diningtable.TableRequests.UpdateChairRequest;
 import ph.quickdish.api.diningtable.TableRequests.UpdateTableRequest;
+import ph.quickdish.api.diningtable.TableViews.ChairView;
+import ph.quickdish.api.diningtable.TableViews.OrderingLink;
 import ph.quickdish.api.diningtable.TableViews.QrDownload;
 import ph.quickdish.api.diningtable.TableViews.TablePage;
 import ph.quickdish.api.diningtable.TableViews.TableView;
 
-/**
- * Staff table endpoints for the signed-in restaurant's administrators. Transport only: request validation, status
- * codes, headers and the {@code Location} of a new table. The restaurant is never read from the request; it comes
- * from the access token through {@link TableService}. Responses never contain a scene token; the token leaves the
- * server only inside the QR download, which is never cached.
- */
+/** HTTP transport for tenant-scoped table and chair administration. */
 @RestController
 @RequestMapping("/api/staff/v1/tables")
 @PreAuthorize("hasRole('ADMIN')")
@@ -41,9 +43,11 @@ class StaffTableController {
     private static final MediaType SVG = MediaType.parseMediaType("image/svg+xml");
 
     private final TableService tables;
+    private final ChairService chairs;
 
-    StaffTableController(TableService tables) {
+    StaffTableController(TableService tables, ChairService chairs) {
         this.tables = tables;
+        this.chairs = chairs;
     }
 
     @GetMapping
@@ -66,6 +70,53 @@ class StaffTableController {
         return tables.update(tableId, request);
     }
 
+    @GetMapping("/{tableId}/chairs")
+    List<ChairView> listChairs(@PathVariable UUID tableId) {
+        return chairs.list(tableId);
+    }
+
+    @PostMapping("/{tableId}/chairs")
+    ResponseEntity<ChairView> addChair(@PathVariable UUID tableId, @Valid @RequestBody AddChairRequest request) {
+        ChairView created = chairs.add(tableId, request);
+        return ResponseEntity.created(URI.create(TABLES + tableId + "/chairs/" + created.id()))
+                .cacheControl(CacheControl.noStore()).body(created);
+    }
+
+    @PatchMapping("/{tableId}/chairs/{chairId}")
+    ChairView updateChair(@PathVariable UUID tableId, @PathVariable UUID chairId,
+            @Valid @RequestBody UpdateChairRequest request) {
+        return chairs.update(tableId, chairId, request);
+    }
+
+    @PostMapping("/{tableId}/chairs/reorder")
+    List<ChairView> reorderChairs(@PathVariable UUID tableId,
+            @Valid @RequestBody ReorderChairsRequest request) {
+        return chairs.reorder(tableId, request);
+    }
+
+    @PostMapping("/{tableId}/chairs/archive")
+    List<ChairView> archiveChairs(@PathVariable UUID tableId,
+            @Valid @RequestBody ArchiveChairsRequest request) {
+        return chairs.archive(tableId, request);
+    }
+
+    @PostMapping("/{tableId}/chairs/{chairId}/regenerate-token")
+    ResponseEntity<ChairView> regenerateChairToken(@PathVariable UUID tableId, @PathVariable UUID chairId,
+            @Valid @RequestBody(required = false) RegenerateTokenRequest request) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(chairs.regenerateToken(tableId, chairId, request));
+    }
+
+    @GetMapping("/{tableId}/chairs/{chairId}/qr.svg")
+    ResponseEntity<String> downloadChairQr(@PathVariable UUID tableId, @PathVariable UUID chairId) {
+        return qrResponse(chairs.qr(tableId, chairId));
+    }
+
+    @GetMapping("/{tableId}/chairs/{chairId}/ordering-link")
+    ResponseEntity<OrderingLink> chairOrderingLink(@PathVariable UUID tableId, @PathVariable UUID chairId) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(chairs.orderingLink(tableId, chairId));
+    }
+
     @PostMapping("/{tableId}/regenerate-token")
     ResponseEntity<TableView> regenerateToken(@PathVariable UUID tableId,
             @Valid @RequestBody(required = false) RegenerateTokenRequest request) {
@@ -74,7 +125,10 @@ class StaffTableController {
 
     @GetMapping("/{tableId}/qr.svg")
     ResponseEntity<String> downloadQr(@PathVariable UUID tableId) {
-        QrDownload qr = tables.qr(tableId);
+        return qrResponse(tables.qr(tableId));
+    }
+
+    private static ResponseEntity<String> qrResponse(QrDownload qr) {
         return ResponseEntity.ok()
                 .contentType(SVG)
                 .cacheControl(CacheControl.noStore())

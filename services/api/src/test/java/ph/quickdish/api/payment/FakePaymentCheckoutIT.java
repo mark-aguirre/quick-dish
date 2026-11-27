@@ -79,10 +79,16 @@ class FakePaymentCheckoutIT {
         jdbc.update("insert into restaurants (id, slug, name, active) values (?, 'casa-verde', 'Casa Verde', true)",
                 restaurantId);
         SceneToken token = scenes.issue();
+        UUID tableId = UUID.randomUUID();
         jdbc.update("insert into dining_tables (id, restaurant_id, label, scene_token_hash, scene_token_key_version, "
                 + "scene_token_nonce, scene_token_ciphertext) values (?, ?, 'Table 7', ?, 1, "
                 + "decode('000000000000000000000000', 'hex'), '\\x01'::bytea)",
-                UUID.randomUUID(), restaurantId, token.hash());
+                tableId, restaurantId, token.hash());
+        jdbc.update("insert into dining_chairs (id, restaurant_id, table_id, label, display_order, ordering_enabled, "
+                + "scene_token_hash, scene_token_key_version, scene_token_nonce, scene_token_ciphertext, "
+                + "scene_token_issued_at) values (?, ?, ?, 'Chair 01', 0, true, ?, 1, "
+                + "decode('000000000000000000000000', 'hex'), '\\x01'::bytea, now())",
+                UUID.randomUUID(), restaurantId, tableId, token.hash());
         scene = token.value();
         UUID category = UUID.randomUUID();
         jdbc.update("insert into categories (id, restaurant_id, name, display_position, available) "

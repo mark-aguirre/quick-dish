@@ -846,10 +846,16 @@ class PaymentCheckoutIT {
     /** A table with a real, resolvable scene token; returns the scene value. */
     private String table(UUID restaurantId, String label) {
         SceneToken token = scenes.issue();
+        UUID tableId = UUID.randomUUID();
         jdbc.update("insert into dining_tables (id, restaurant_id, label, scene_token_hash, scene_token_key_version, "
                 + "scene_token_nonce, scene_token_ciphertext) values (?, ?, ?, ?, 1, "
                 + "decode('000000000000000000000000', 'hex'), '\\x01'::bytea)",
-                UUID.randomUUID(), restaurantId, label, token.hash());
+                tableId, restaurantId, label, token.hash());
+        jdbc.update("insert into dining_chairs (id, restaurant_id, table_id, label, display_order, ordering_enabled, "
+                + "scene_token_hash, scene_token_key_version, scene_token_nonce, scene_token_ciphertext, "
+                + "scene_token_issued_at) values (?, ?, ?, 'Chair 01', 0, true, ?, 1, "
+                + "decode('000000000000000000000000', 'hex'), '\\x01'::bytea, now())",
+                UUID.randomUUID(), restaurantId, tableId, token.hash());
         return token.value();
     }
 

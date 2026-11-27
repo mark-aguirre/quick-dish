@@ -66,6 +66,14 @@ class QrSvgTest {
     }
 
     @Test
+    void printsReadableTableAndChairLabelsWithoutChangingThePayload() throws Exception {
+        String svg = QrSvg.render(URL, "Table 01", "Chair 03");
+
+        assertThat(svg).contains(">Table 01</text>").contains(">Chair 03</text>");
+        assertThat(decode(svg).getText()).isEqualTo(URL);
+    }
+
+    @Test
     void escapesTheLabelSoItCanNeverInjectMarkup() {
         String svg = QrSvg.render(URL, "<script>alert(1)</script>&\"'");
 
