@@ -220,7 +220,7 @@ class OpenApiContractTest {
         assertThat(at(image, "operationId")).isEqualTo("getPublicProductImage");
         assertThat(at(menu, "security")).isEqualTo(List.of());
         assertThat(at(image, "security")).isEqualTo(List.of());
-        assertThat(map(at(menu, "responses")).keySet()).contains("200", "304", "404", "429");
+        assertThat(map(at(menu, "responses")).keySet()).contains("200", "304", "404", "423", "429");
         assertThat(map(at(image, "responses")).keySet()).contains("200", "404", "429", "503");
         assertThat(map(at(menu, "responses", "200", "headers")).keySet()).contains("ETag", "Cache-Control");
         assertThat(map(at(image, "responses", "200", "headers")).keySet())
@@ -242,15 +242,17 @@ class OpenApiContractTest {
         for (String name : List.of("CreateTableRequest", "UpdateTableRequest", "RegenerateTokenRequest")) {
             assertThat(at(schemas, name, "additionalProperties")).as(name).isEqualTo(false);
         }
-        assertThat(at(schemas, "CreateTableRequest", "required")).isEqualTo(List.of("label"));
+        assertThat(at(schemas, "CreateTableRequest", "required")).isEqualTo(List.of("label", "chairLabels"));
         assertThat(map(at(schemas, "Table", "properties")).keySet())
-                .containsExactlyInAnyOrder("id", "label", "active", "tokenIssuedAt", "tokenExpiresAt", "createdAt")
+                .containsExactlyInAnyOrder("id", "label", "active", "tokenIssuedAt", "tokenExpiresAt", "createdAt",
+                        "chairCount", "enabledChairCount", "chairs")
                 .noneMatch(property -> property.toLowerCase().matches(".*(hash|cipher|nonce|secret|restaurant).*"));
         assertThat(map(at(schemas, "PublicMenu", "properties")).keySet())
-                .containsExactlyInAnyOrder("restaurant", "table", "menuVersion", "categories");
+                .containsExactlyInAnyOrder("restaurant", "table", "chair", "menuVersion", "categories");
         assertThat(map(at(schemas, "PublicRestaurant", "properties")).keySet())
                 .containsExactlyInAnyOrder("name", "slug");
         assertThat(map(at(schemas, "PublicTable", "properties")).keySet()).containsExactly("label");
+        assertThat(map(at(schemas, "PublicChair", "properties")).keySet()).containsExactly("label");
         assertThat(map(at(schemas, "PublicProduct", "properties")).keySet())
                 .doesNotContain("imageId", "available", "restaurantId", "objectKey");
         assertThat(String.valueOf(at(schemas, "PublicProduct", "properties", "imageUrl", "pattern")))
@@ -282,7 +284,7 @@ class OpenApiContractTest {
         assertThat(at(schemas, "OrderStatus", "enum")).isEqualTo(List.of("AWAITING_PAYMENT", "PAYMENT_FAILED", "NEW",
                 "ACCEPTED", "PREPARING", "READY", "COMPLETED"));
         assertThat(map(at(schemas, "PublicOrder", "properties")).keySet()).containsExactlyInAnyOrder("id",
-                "orderNumber", "status", "totalCentavos", "currency", "restaurant", "table", "createdAt", "items",
+                "orderNumber", "status", "totalCentavos", "currency", "restaurant", "table", "chair", "createdAt", "items",
                 "timeline");
         assertThat(map(at(schemas, "PublicOrderRestaurant", "properties")).keySet()).containsExactly("name");
         assertThat(map(at(schemas, "PublicOrderItem", "properties")).keySet()).containsExactlyInAnyOrder("name",
@@ -528,7 +530,7 @@ class OpenApiContractTest {
                             + "|restaurantid|publicid).*"));
         }
         assertThat(map(at(schemas, "StaffPayment", "properties")).keySet()).containsExactlyInAnyOrder(
-                "id", "orderId", "orderNumber", "tableNumber", "restaurantName", "provider", "environment",
+                "id", "orderId", "orderNumber", "tableNumber", "chairNumber", "restaurantName", "provider", "environment",
                 "status", "amountCentavos", "currency", "paymentMethod", "providerSessionId", "providerPaymentId",
                 "paidAt", "reconciliationCode", "lastFailureCode", "createdAt", "updatedAt");
         assertThat(map(at(schemas, "StaffPaymentSummary", "properties")).keySet()).containsExactlyInAnyOrder(

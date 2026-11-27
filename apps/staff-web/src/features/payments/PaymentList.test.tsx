@@ -21,6 +21,7 @@ function makePayment(overrides: Partial<Payment>): Payment {
     orderId: ids.paidOrder,
     orderNumber: "20261127-1042",
     tableNumber: "Table 02",
+    chairNumber: "Chair 01",
     restaurantName: "QuickDish Demo",
     provider: "PAYMONGO",
     environment: "TEST",

@@ -13,6 +13,7 @@ export const kitchenOrderSchema = z.object({
   id: z.string().uuid(),
   orderNumber: z.string(),
   tableNumber: z.string(),
+  chairNumber: z.string().nullable(),
   status: kitchenStatusSchema,
   version: z.number().int().nonnegative(),
   totalCentavos: z.number().int().nonnegative(),

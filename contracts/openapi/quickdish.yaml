@@ -812,6 +812,216 @@ paths:
           $ref: '#/components/responses/TableNotFound'
         '409':
           $ref: '#/components/responses/TableConflict'
+  /api/staff/v1/tables/{tableId}/chairs:
+    parameters:
+      - name: tableId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Tables]
+      operationId: listTableChairs
+      summary: List active chairs of a table
+      security: [{ StaffBearer: [] }]
+      responses:
+        '200':
+          description: Chairs in saved display order.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Chair' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/TableNotFound' }
+    post:
+      tags: [Tables]
+      operationId: addTableChair
+      summary: Add a chair with a new opaque QR identity
+      security: [{ StaffBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AddChairRequest' }
+      responses:
+        '201':
+          description: The new chair.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Chair' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/TableNotFound' }
+        '409': { $ref: '#/components/responses/TableConflict' }
+  /api/staff/v1/tables/{tableId}/chairs/{chairId}:
+    parameters:
+      - name: tableId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - name: chairId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    patch:
+      tags: [Tables]
+      operationId: updateTableChair
+      summary: Rename a chair or change its ordering configuration
+      security: [{ StaffBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateChairRequest' }
+      responses:
+        '200':
+          description: The updated chair.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Chair' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/TableNotFound' }
+        '409': { $ref: '#/components/responses/TableConflict' }
+  /api/staff/v1/tables/{tableId}/chairs/reorder:
+    parameters:
+      - name: tableId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [Tables]
+      operationId: reorderTableChairs
+      summary: Save the complete accessible chair order
+      security: [{ StaffBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChairIdsRequest' }
+      responses:
+        '200':
+          description: Chairs in their new order.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Chair' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/TableNotFound' }
+  /api/staff/v1/tables/{tableId}/chairs/archive:
+    parameters:
+      - name: tableId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [Tables]
+      operationId: archiveTableChairs
+      summary: Archive explicitly selected chairs
+      description: Refuses chairs with active or unpaid orders and always leaves at least one active chair.
+      security: [{ StaffBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChairIdsRequest' }
+      responses:
+        '200':
+          description: Remaining active chairs.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Chair' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/TableNotFound' }
+        '409': { $ref: '#/components/responses/TableConflict' }
+  /api/staff/v1/tables/{tableId}/chairs/{chairId}/regenerate-token:
+    parameters:
+      - name: tableId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - name: chairId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [Tables]
+      operationId: regenerateChairToken
+      summary: Replace one chair's opaque QR token
+      security: [{ StaffBearer: [] }]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegenerateTokenRequest' }
+      responses:
+        '200':
+          description: Chair with new token metadata.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Chair' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/TableNotFound' }
+  /api/staff/v1/tables/{tableId}/chairs/{chairId}/qr.svg:
+    parameters:
+      - name: tableId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - name: chairId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Tables]
+      operationId: downloadChairQr
+      summary: Download one chair's labeled QR card as SVG
+      security: [{ StaffBearer: [] }]
+      responses:
+        '200':
+          description: Self-contained SVG with table and chair labels.
+          content:
+            image/svg+xml:
+              schema: { type: string }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/TableNotFound' }
+  /api/staff/v1/tables/{tableId}/chairs/{chairId}/ordering-link:
+    parameters:
+      - name: tableId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - name: chairId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Tables]
+      operationId: getChairOrderingLink
+      summary: Copy one chair's opaque guest ordering link
+      security: [{ StaffBearer: [] }]
+      responses:
+        '200':
+          description: No-store ordering link.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderingLink' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/TableNotFound' }
   /api/staff/v1/tables/{tableId}/regenerate-token:
     parameters:
       - name: tableId
@@ -915,15 +1125,16 @@ paths:
       operationId: getPublicMenu
       summary: Read the menu of the table behind a scene token
       description: |
-        No authentication. The scene token alone selects the restaurant and table; nothing else in the request can.
-        Returns the restaurant and table display names, the current `menuVersion`, and only what a customer can order
+        No authentication. The scene token alone selects the restaurant, table, and chair; nothing else in the request can.
+        Returns the restaurant, table, and chair display names, the current `menuVersion`, and only what a customer can order
         (available categories, products and options). `menuVersion` changes only when the restaurant's catalog changes,
         never when the menu is read, so the PWA can compare it with its cart. The `ETag` is that version plus a short
         digest of the restaurant and table names, so a rename also invalidates caches; send it back as `If-None-Match`
         to get `304`. Product `imageUrl` values belong to the same scene.
 
-        Every unusable token gets the same `404`: malformed, never issued, replaced by a regenerated token, expired,
-        table switched off, or restaurant inactive. Repeated failures from one client address are
+        A current token for a chair whose ordering switch is off returns `423` with only public table/chair labels so
+        the guest can ask staff for help. Every other unusable token gets the same `404`: malformed, never issued,
+        replaced by a regenerated token, expired, table switched off, archived, or restaurant inactive. Repeated failures from one client address are
         throttled with `429`: 5 failures for the same token, or 30 failures across any tokens, within 5 minutes. The
         block lifts when the oldest counted failure is 5 minutes old, and valid scans never count. The client address is the socket address unless the request comes through a configured
         trusted proxy.
@@ -958,6 +1169,12 @@ paths:
             ETag:
               schema:
                 type: string
+        '423':
+          description: The chair QR is valid but guest ordering is disabled for that chair.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicOrderingUnavailable'
         '404':
           $ref: '#/components/responses/SceneNotFound'
         '429':
@@ -2364,13 +2581,22 @@ components:
     CreateTableRequest:
       type: object
       additionalProperties: false
-      required: [label]
+      required: [label, chairLabels]
       properties:
         label:
           type: string
           minLength: 1
           maxLength: 40
           description: What staff and customers call the table. Trimmed; no control characters; unique per restaurant ignoring case.
+        chairLabels:
+          type: array
+          minItems: 1
+          maxItems: 20
+          description: Ordered chair labels, unique within this table ignoring case. Each chair receives an independent QR identity.
+          items:
+            type: string
+            minLength: 1
+            maxLength: 40
         tokenExpiresAt:
           type:
             - string
@@ -2392,6 +2618,56 @@ components:
           type:
             - boolean
             - 'null'
+    AddChairRequest:
+      type: object
+      additionalProperties: false
+      required: [label]
+      properties:
+        label:
+          type: string
+          minLength: 1
+          maxLength: 40
+        orderingEnabled:
+          type: boolean
+          default: true
+        internalNote:
+          type:
+            - string
+            - 'null'
+          maxLength: 500
+    UpdateChairRequest:
+      type: object
+      additionalProperties: false
+      description: At least one field is required. An empty internal note clears the stored note.
+      properties:
+        label:
+          type:
+            - string
+            - 'null'
+          minLength: 1
+          maxLength: 40
+        orderingEnabled:
+          type:
+            - boolean
+            - 'null'
+        internalNote:
+          type:
+            - string
+            - 'null'
+          maxLength: 500
+    ChairIdsRequest:
+      type: object
+      additionalProperties: false
+      required: [chairIds]
+      properties:
+        chairIds:
+          type: array
+          minItems: 1
+          maxItems: 20
+          uniqueItems: true
+          items:
+            type: string
+            format: uuid
     RegenerateTokenRequest:
       type: object
       additionalProperties: false
@@ -2402,10 +2678,42 @@ components:
             - 'null'
           format: date-time
           description: Optional instant after which the new scene token stops working. Must be in the future.
+    Chair:
+      type: object
+      description: One physical chair and its QR metadata. Plaintext token material is never returned.
+      required: [id, label, displayOrder, orderingEnabled, archived, tokenIssuedAt, tokenExpiresAt, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        label:
+          type: string
+        displayOrder:
+          type: integer
+          minimum: 0
+        orderingEnabled:
+          type: boolean
+        internalNote:
+          type:
+            - string
+            - 'null'
+        archived:
+          type: boolean
+        tokenIssuedAt:
+          type: string
+          format: date-time
+        tokenExpiresAt:
+          type:
+            - string
+            - 'null'
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
     Table:
       type: object
-      description: A table. It never carries the scene token, its hash or any restaurant identifier.
-      required: [id, label, active, tokenIssuedAt, tokenExpiresAt, createdAt]
+      description: A table with ordered chair summaries. It never carries token text, hashes or restaurant identifiers.
+      required: [id, label, active, tokenIssuedAt, tokenExpiresAt, createdAt, chairCount, enabledChairCount, chairs]
       properties:
         id:
           type: string
@@ -2417,16 +2725,35 @@ components:
         tokenIssuedAt:
           type: string
           format: date-time
-          description: When the current token was issued.
+          description: Compatibility metadata for the first chair's current token.
         tokenExpiresAt:
           type:
             - string
             - 'null'
           format: date-time
-          description: When the current token stops working; null if it does not expire.
         createdAt:
           type: string
           format: date-time
+        chairCount:
+          type: integer
+          minimum: 1
+          maximum: 20
+        enabledChairCount:
+          type: integer
+          minimum: 0
+          maximum: 20
+        chairs:
+          type: array
+          items:
+            $ref: '#/components/schemas/Chair'
+    OrderingLink:
+      type: object
+      required: [url]
+      properties:
+        url:
+          type: string
+          format: uri
+          description: Authorized no-store copy of the opaque guest ordering link.
     TablePage:
       type: object
       required: [items, page, size, totalElements, totalPages]
@@ -2446,12 +2773,14 @@ components:
     PublicMenu:
       type: object
       description: The orderable menu behind a scene token. It carries no restaurant or table identifier.
-      required: [restaurant, table, menuVersion, categories]
+      required: [restaurant, table, chair, menuVersion, categories]
       properties:
         restaurant:
           $ref: '#/components/schemas/PublicRestaurant'
         table:
           $ref: '#/components/schemas/PublicTable'
+        chair:
+          $ref: '#/components/schemas/PublicChair'
         menuVersion:
           type: integer
           format: int64
@@ -2474,6 +2803,22 @@ components:
       required: [label]
       properties:
         label:
+          type: string
+    PublicChair:
+      type: object
+      required: [label]
+      properties:
+        label:
+          type: string
+    PublicOrderingUnavailable:
+      type: object
+      required: [tableLabel, chairLabel, message]
+      properties:
+        tableLabel:
+          type: string
+        chairLabel:
+          type: string
+        message:
           type: string
     PublicCategory:
       type: object
@@ -2721,7 +3066,7 @@ components:
     PublicOrder:
       type: object
       description: An order as its holder sees it. It carries no restaurant, table, product or option identifier.
-      required: [id, orderNumber, status, totalCentavos, currency, restaurant, table, createdAt, items, timeline]
+      required: [id, orderNumber, status, totalCentavos, currency, restaurant, table, chair, createdAt, items, timeline]
       properties:
         id:
           type: string
@@ -2743,6 +3088,11 @@ components:
           $ref: '#/components/schemas/PublicOrderRestaurant'
         table:
           $ref: '#/components/schemas/PublicTable'
+        chair:
+          oneOf:
+            - $ref: '#/components/schemas/PublicChair'
+            - type: 'null'
+          description: Chair label snapshot, or null only for a legacy order created before chair ordering.
         createdAt:
           type: string
           format: date-time
@@ -2825,7 +3175,7 @@ components:
       description: |
         An order as the kitchen works it. It carries no customer detail, order token, payment or restaurant identifier and
         no unit price.
-      required: [id, orderNumber, tableNumber, status, version, totalCentavos, currency, releasedAt, statusChangedAt, items]
+      required: [id, orderNumber, tableNumber, chairNumber, status, version, totalCentavos, currency, releasedAt, statusChangedAt, items]
       properties:
         id:
           type: string
@@ -2838,6 +3188,9 @@ components:
         tableNumber:
           type: string
           description: The table's label as the customer saw it when ordering.
+        chairNumber:
+          type: [string, 'null']
+          description: The chair's label as the customer saw it, or null for a legacy table order.
         status:
           $ref: '#/components/schemas/OrderStatus'
         version:
@@ -2942,7 +3295,7 @@ components:
           format: date-time
     StaffOrderSummary:
       type: object
-      required: [id, orderNumber, tableNumber, status, version, totalCentavos, currency, createdAt, updatedAt]
+      required: [id, orderNumber, tableNumber, chairNumber, status, version, totalCentavos, currency, createdAt, updatedAt]
       properties:
         id:
           type: string
@@ -2952,6 +3305,9 @@ components:
         tableNumber:
           type: string
           description: The table's label as the customer saw it when ordering.
+        chairNumber:
+          type: [string, 'null']
+          description: The chair's label snapshot, or null for a legacy table order.
         status:
           $ref: '#/components/schemas/OrderStatus'
         version:
@@ -2989,7 +3345,7 @@ components:
     StaffOrderDetail:
       type: object
       description: An order with its lines (as sold) and its status timeline. No token, hash, public id or payment detail.
-      required: [id, orderNumber, tableNumber, status, version, totalCentavos, currency, createdAt, updatedAt, items, timeline]
+      required: [id, orderNumber, tableNumber, chairNumber, status, version, totalCentavos, currency, createdAt, updatedAt, items, timeline]
       properties:
         id:
           type: string
@@ -2998,6 +3354,9 @@ components:
           type: string
         tableNumber:
           type: string
+        chairNumber:
+          type: [string, 'null']
+          description: The chair's label snapshot, or null for a legacy table order.
         status:
           $ref: '#/components/schemas/OrderStatus'
         version:
@@ -3039,7 +3398,7 @@ components:
       description: |
         A payment of one order. Provider identifiers are masked (prefix and last four characters). No checkout URL, no
         credential, no webhook secret and no provider or webhook payload is ever included.
-      required: [id, orderId, orderNumber, tableNumber, restaurantName, provider, environment, status,
+      required: [id, orderId, orderNumber, tableNumber, chairNumber, restaurantName, provider, environment, status,
         amountCentavos, currency, paymentMethod, providerSessionId, providerPaymentId, paidAt, reconciliationCode,
         lastFailureCode, createdAt, updatedAt]
       properties:
@@ -3053,6 +3412,9 @@ components:
           type: string
         tableNumber:
           type: string
+        chairNumber:
+          type: [string, 'null']
+          description: The chair's label snapshot, or null for a legacy table order.
         restaurantName:
           type: string
         provider:

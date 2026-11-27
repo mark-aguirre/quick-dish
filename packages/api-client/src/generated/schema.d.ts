@@ -370,6 +370,147 @@ export interface paths {
         patch: operations["updateTable"];
         trace?: never;
     };
+    "/api/staff/v1/tables/{tableId}/chairs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tableId: string;
+            };
+            cookie?: never;
+        };
+        /** List active chairs of a table */
+        get: operations["listTableChairs"];
+        put?: never;
+        /** Add a chair with a new opaque QR identity */
+        post: operations["addTableChair"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/tables/{tableId}/chairs/{chairId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tableId: string;
+                chairId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Rename a chair or change its ordering configuration */
+        patch: operations["updateTableChair"];
+        trace?: never;
+    };
+    "/api/staff/v1/tables/{tableId}/chairs/reorder": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tableId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Save the complete accessible chair order */
+        post: operations["reorderTableChairs"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/tables/{tableId}/chairs/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tableId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Archive explicitly selected chairs
+         * @description Refuses chairs with active or unpaid orders and always leaves at least one active chair.
+         */
+        post: operations["archiveTableChairs"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/tables/{tableId}/chairs/{chairId}/regenerate-token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tableId: string;
+                chairId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Replace one chair's opaque QR token */
+        post: operations["regenerateChairToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/tables/{tableId}/chairs/{chairId}/qr.svg": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tableId: string;
+                chairId: string;
+            };
+            cookie?: never;
+        };
+        /** Download one chair's labeled QR card as SVG */
+        get: operations["downloadChairQr"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/tables/{tableId}/chairs/{chairId}/ordering-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tableId: string;
+                chairId: string;
+            };
+            cookie?: never;
+        };
+        /** Copy one chair's opaque guest ordering link */
+        get: operations["getChairOrderingLink"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/staff/v1/tables/{tableId}/regenerate-token": {
         parameters: {
             query?: never;
@@ -433,15 +574,16 @@ export interface paths {
         };
         /**
          * Read the menu of the table behind a scene token
-         * @description No authentication. The scene token alone selects the restaurant and table; nothing else in the request can.
-         *     Returns the restaurant and table display names, the current `menuVersion`, and only what a customer can order
+         * @description No authentication. The scene token alone selects the restaurant, table, and chair; nothing else in the request can.
+         *     Returns the restaurant, table, and chair display names, the current `menuVersion`, and only what a customer can order
          *     (available categories, products and options). `menuVersion` changes only when the restaurant's catalog changes,
          *     never when the menu is read, so the PWA can compare it with its cart. The `ETag` is that version plus a short
          *     digest of the restaurant and table names, so a rename also invalidates caches; send it back as `If-None-Match`
          *     to get `304`. Product `imageUrl` values belong to the same scene.
          *
-         *     Every unusable token gets the same `404`: malformed, never issued, replaced by a regenerated token, expired,
-         *     table switched off, or restaurant inactive. Repeated failures from one client address are
+         *     A current token for a chair whose ordering switch is off returns `423` with only public table/chair labels so
+         *     the guest can ask staff for help. Every other unusable token gets the same `404`: malformed, never issued,
+         *     replaced by a regenerated token, expired, table switched off, archived, or restaurant inactive. Repeated failures from one client address are
          *     throttled with `429`: 5 failures for the same token, or 30 failures across any tokens, within 5 minutes. The
          *     block lifts when the oldest counted failure is 5 minutes old, and valid scans never count. The client address is the socket address unless the request comes through a configured
          *     trusted proxy.
@@ -1107,6 +1249,8 @@ export interface components {
         CreateTableRequest: {
             /** @description What staff and customers call the table. Trimmed; no control characters; unique per restaurant ignoring case. */
             label: string;
+            /** @description Ordered chair labels, unique within this table ignoring case. Each chair receives an independent QR identity. */
+            chairLabels: string[];
             /**
              * Format: date-time
              * @description Optional instant after which the first scene token stops working. Must be in the future.
@@ -1118,6 +1262,21 @@ export interface components {
             label?: string | null;
             active?: boolean | null;
         };
+        AddChairRequest: {
+            label: string;
+            /** @default true */
+            orderingEnabled: boolean;
+            internalNote?: string | null;
+        };
+        /** @description At least one field is required. An empty internal note clears the stored note. */
+        UpdateChairRequest: {
+            label?: string | null;
+            orderingEnabled?: boolean | null;
+            internalNote?: string | null;
+        };
+        ChairIdsRequest: {
+            chairIds: string[];
+        };
         RegenerateTokenRequest: {
             /**
              * Format: date-time
@@ -1125,7 +1284,23 @@ export interface components {
              */
             tokenExpiresAt?: string | null;
         };
-        /** @description A table. It never carries the scene token, its hash or any restaurant identifier. */
+        /** @description One physical chair and its QR metadata. Plaintext token material is never returned. */
+        Chair: {
+            /** Format: uuid */
+            id: string;
+            label: string;
+            displayOrder: number;
+            orderingEnabled: boolean;
+            internalNote?: string | null;
+            archived: boolean;
+            /** Format: date-time */
+            tokenIssuedAt: string;
+            /** Format: date-time */
+            tokenExpiresAt: string | null;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        /** @description A table with ordered chair summaries. It never carries token text, hashes or restaurant identifiers. */
         Table: {
             /** Format: uuid */
             id: string;
@@ -1133,16 +1308,23 @@ export interface components {
             active: boolean;
             /**
              * Format: date-time
-             * @description When the current token was issued.
+             * @description Compatibility metadata for the first chair's current token.
              */
             tokenIssuedAt: string;
-            /**
-             * Format: date-time
-             * @description When the current token stops working; null if it does not expire.
-             */
+            /** Format: date-time */
             tokenExpiresAt: string | null;
             /** Format: date-time */
             createdAt: string;
+            chairCount: number;
+            enabledChairCount: number;
+            chairs: components["schemas"]["Chair"][];
+        };
+        OrderingLink: {
+            /**
+             * Format: uri
+             * @description Authorized no-store copy of the opaque guest ordering link.
+             */
+            url: string;
         };
         TablePage: {
             items: components["schemas"]["Table"][];
@@ -1155,6 +1337,7 @@ export interface components {
         PublicMenu: {
             restaurant: components["schemas"]["PublicRestaurant"];
             table: components["schemas"]["PublicTable"];
+            chair: components["schemas"]["PublicChair"];
             /**
              * Format: int64
              * @description Rises by one with every catalog change of the restaurant; never changes on reads.
@@ -1168,6 +1351,14 @@ export interface components {
         };
         PublicTable: {
             label: string;
+        };
+        PublicChair: {
+            label: string;
+        };
+        PublicOrderingUnavailable: {
+            tableLabel: string;
+            chairLabel: string;
+            message: string;
         };
         PublicCategory: {
             /** Format: uuid */
@@ -1336,6 +1527,8 @@ export interface components {
             currency: "PHP";
             restaurant: components["schemas"]["PublicOrderRestaurant"];
             table: components["schemas"]["PublicTable"];
+            /** @description Chair label snapshot, or null only for a legacy order created before chair ordering. */
+            chair: components["schemas"]["PublicChair"] | null;
             /** Format: date-time */
             createdAt: string;
             items: components["schemas"]["PublicOrderItem"][];
@@ -1392,6 +1585,8 @@ export interface components {
             orderNumber: string;
             /** @description The table's label as the customer saw it when ordering. */
             tableNumber: string;
+            /** @description The chair's label as the customer saw it, or null for a legacy table order. */
+            chairNumber: string | null;
             status: components["schemas"]["OrderStatus"];
             /**
              * Format: int64
@@ -1470,6 +1665,8 @@ export interface components {
             orderNumber: string;
             /** @description The table's label as the customer saw it when ordering. */
             tableNumber: string;
+            /** @description The chair's label snapshot, or null for a legacy table order. */
+            chairNumber: string | null;
             status: components["schemas"]["OrderStatus"];
             /** Format: int64 */
             version: number;
@@ -1495,6 +1692,8 @@ export interface components {
             id: string;
             orderNumber: string;
             tableNumber: string;
+            /** @description The chair's label snapshot, or null for a legacy table order. */
+            chairNumber: string | null;
             status: components["schemas"]["OrderStatus"];
             /** Format: int64 */
             version: number;
@@ -1531,6 +1730,8 @@ export interface components {
             orderId: string;
             orderNumber: string;
             tableNumber: string;
+            /** @description The chair's label snapshot, or null for a legacy table order. */
+            chairNumber: string | null;
             restaurantName: string;
             /**
              * @description FAKE exists only in test and local end-to-end setups.
@@ -2536,6 +2737,238 @@ export interface operations {
             409: components["responses"]["TableConflict"];
         };
     };
+    listTableChairs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tableId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Chairs in saved display order. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Chair"][];
+                };
+            };
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["TableNotFound"];
+        };
+    };
+    addTableChair: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tableId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddChairRequest"];
+            };
+        };
+        responses: {
+            /** @description The new chair. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Chair"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["TableNotFound"];
+            409: components["responses"]["TableConflict"];
+        };
+    };
+    updateTableChair: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tableId: string;
+                chairId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateChairRequest"];
+            };
+        };
+        responses: {
+            /** @description The updated chair. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Chair"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["TableNotFound"];
+            409: components["responses"]["TableConflict"];
+        };
+    };
+    reorderTableChairs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tableId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChairIdsRequest"];
+            };
+        };
+        responses: {
+            /** @description Chairs in their new order. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Chair"][];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["TableNotFound"];
+        };
+    };
+    archiveTableChairs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tableId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChairIdsRequest"];
+            };
+        };
+        responses: {
+            /** @description Remaining active chairs. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Chair"][];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["TableNotFound"];
+            409: components["responses"]["TableConflict"];
+        };
+    };
+    regenerateChairToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tableId: string;
+                chairId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RegenerateTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description Chair with new token metadata. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Chair"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["TableNotFound"];
+        };
+    };
+    downloadChairQr: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tableId: string;
+                chairId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Self-contained SVG with table and chair labels. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/svg+xml": string;
+                };
+            };
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["TableNotFound"];
+        };
+    };
+    getChairOrderingLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tableId: string;
+                chairId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No-store ordering link. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderingLink"];
+                };
+            };
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["TableNotFound"];
+        };
+    };
     regenerateTableToken: {
         parameters: {
             query?: never;
@@ -2632,6 +3065,15 @@ export interface operations {
                 content?: never;
             };
             404: components["responses"]["SceneNotFound"];
+            /** @description The chair QR is valid but guest ordering is disabled for that chair. */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicOrderingUnavailable"];
+                };
+            };
             429: components["responses"]["SceneTooManyRequests"];
         };
     };

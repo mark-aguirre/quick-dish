@@ -17,6 +17,9 @@ function apiTable(label: string, active = true) {
     tokenIssuedAt: "2026-11-23T01:00:00Z",
     tokenExpiresAt: null,
     createdAt: "2026-11-23T01:00:00Z",
+    chairCount: 4,
+    enabledChairCount: 4,
+    chairs: [],
   };
 }
 
