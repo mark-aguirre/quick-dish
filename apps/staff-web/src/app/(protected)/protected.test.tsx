@@ -95,6 +95,16 @@ describe("direct route access", () => {
     expect(screen.getByRole("heading", { level: 1, name: heading })).toBeInTheDocument();
   });
 
+  it("uses one page introduction on the tables route", async () => {
+    setRequestCookies(sessionCookies(ADMIN_PROFILE));
+    render(await TablesPage());
+
+    expect(screen.getAllByRole("heading")).toEqual([
+      screen.getByRole("heading", { level: 1, name: "Tables & QR" }),
+    ]);
+    expect(screen.getByRole("textbox", { name: "Table label" })).toBeInTheDocument();
+  });
+
   it.each(pages.filter(([id]) => id !== "kitchen"))("answers 403 to kitchen staff opening %s directly", async (_id, Page) => {
     setRequestCookies(sessionCookies(KITCHEN_PROFILE));
     await expect(Page()).rejects.toBeInstanceOf(ForbiddenSignal);

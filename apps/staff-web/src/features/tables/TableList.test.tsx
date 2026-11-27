@@ -11,7 +11,6 @@ describe("TableList", () => {
     fetchMock.mockImplementationOnce(() => json({ items: [table], page: 0, size: 50, totalElements: 1, totalPages: 1 }));
     render(<TableList />);
     expect(await screen.findByText("Patio 1")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Table list" })).toBeInTheDocument();
     expect(screen.getByText("Active").closest(".qd-status")).toHaveClass("qd-status--success");
     fireEvent.change(screen.getByLabelText("Table label"), { target: { value: "Window 2" } });
     fetchMock.mockImplementationOnce(() => json({ ...table, id: "66666666-6666-4666-8666-666666666666", label: "Window 2" }, 201));
