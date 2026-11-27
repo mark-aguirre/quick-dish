@@ -14,8 +14,6 @@ interface DiningChairRepository extends Repository<DiningChair, UUID> {
 
     DiningChair saveAndFlush(DiningChair chair);
 
-    List<DiningChair> saveAll(Iterable<DiningChair> chairs);
-
     Optional<DiningChair> findByIdAndTableIdAndRestaurantId(UUID id, UUID tableId, UUID restaurantId);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
