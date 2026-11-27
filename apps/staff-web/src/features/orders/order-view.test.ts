@@ -15,6 +15,7 @@ function order(overrides: Partial<Summary>): Summary {
     id: crypto.randomUUID(),
     orderNumber: "20261127-0001",
     tableNumber: "Table 12",
+    chairNumber: null,
     status: "COMPLETED",
     version: 1,
     totalCentavos: 22000,
