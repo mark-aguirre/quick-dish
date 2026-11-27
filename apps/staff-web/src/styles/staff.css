@@ -1882,7 +1882,7 @@
     display: grid;
     gap: 2px;
     margin: 0 20px 18px;
-    color: var(--color-text-muted);
+    color: var(--color-text-secondary);
     font-size: 0.85rem;
     font-weight: 600;
     line-height: 1.2;

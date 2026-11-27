@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OrderList } from "./OrderList";
 const fetchMock = vi.fn<typeof fetch>();
 const id = "77777777-7777-4777-8777-777777777777";
-const summary = { id, orderNumber: "20261123-0001", tableNumber: "Patio 1", status: "NEW", version: 1, totalCentavos: 25050, currency: "PHP", createdAt: "2026-11-23T01:00:00Z", updatedAt: "2026-11-23T01:00:00Z" };
+const summary = { id, orderNumber: "20261123-0001", tableNumber: "Patio 1", chairNumber: "Chair 01", status: "NEW", version: 1, totalCentavos: 25050, currency: "PHP", createdAt: "2026-11-23T01:00:00Z", updatedAt: "2026-11-23T01:00:00Z" };
 const detail = { ...summary, items: [{ name: "Adobo", quantity: 1, unitPriceCentavos: 25050, note: "No onions", lineTotalCentavos: 25050, modifiers: [{ group: "Rice", name: "Garlic", priceDeltaCentavos: 2500 }] }], timeline: [{ status: "NEW", at: "2026-11-23T01:00:00Z" }] };
 const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }));
 

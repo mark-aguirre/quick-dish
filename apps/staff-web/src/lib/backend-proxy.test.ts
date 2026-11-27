@@ -64,7 +64,7 @@ function post(body: unknown, cookie: string = sessionCookies(), extra: Record<st
 describe("operation table", () => {
   it("reaches the backend only through staff paths of the generated contract", async () => {
     const entries = Object.entries(proxyModule.STAFF_OPERATIONS);
-    expect(entries).toHaveLength(23);
+    expect(entries).toHaveLength(31);
     for (const [name, operation] of entries) {
       fetchMock.mockReset();
       fetchMock.mockResolvedValue(jsonResponse({}));

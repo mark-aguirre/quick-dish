@@ -9,7 +9,7 @@ import {
   toTableViews,
 } from "./table-view";
 
-function apiTable(label: string, active = true) {
+function apiTable(label: string, active = true, chairCount = 4) {
   return {
     id: `id-${label}`,
     label,
@@ -17,39 +17,31 @@ function apiTable(label: string, active = true) {
     tokenIssuedAt: "2026-11-23T01:00:00Z",
     tokenExpiresAt: null,
     createdAt: "2026-11-23T01:00:00Z",
-    chairCount: 4,
-    enabledChairCount: 4,
+    chairCount,
+    enabledChairCount: chairCount,
     chairs: [],
   };
 }
 
 /** The floor the design was drawn for: six tables, three free, two in use, one booked. */
 const floor = [
-  apiTable("Table 01"),
-  apiTable("Table 02"),
-  apiTable("Table 03"),
-  apiTable("Table 04"),
-  apiTable("Table 05"),
-  apiTable("Table 06"),
+  apiTable("Table 01", true, 2),
+  apiTable("Table 02", true, 4),
+  apiTable("Table 03", true, 4),
+  apiTable("Table 04", true, 2),
+  apiTable("Table 05", true, 4),
+  apiTable("Table 06", true, 4),
 ];
 const facts = {
   occupied: new Set(["table 02", "table 05"]),
   reserved: new Set(["table 04"]),
-  seats: new Map([
-    ["table 01", 2],
-    ["table 02", 4],
-    ["table 03", 4],
-    ["table 04", 2],
-    ["table 05", 4],
-    ["table 06", 4],
-  ]),
 };
 
 describe("table views", () => {
   it("derives each status from the floor rather than a manual switch", () => {
     const views = toTableViews(floor, facts);
 
-    expect(views.map((view) => [view.label, view.status, view.seats])).toEqual([
+    expect(views.map((view) => [view.label, view.status, view.chairCount])).toEqual([
       ["Table 01", "available", 2],
       ["Table 02", "occupied", 4],
       ["Table 03", "available", 4],
@@ -105,6 +97,6 @@ describe("table views", () => {
   it("announces a selected table by name, seats and state", () => {
     const views = toTableViews(floor, facts);
 
-    expect(selectionAnnouncement(views[1])).toBe("Table 02 selected. 4 seats Occupied Its QR code is shown.");
+    expect(selectionAnnouncement(views[1])).toBe("Table 02 selected. 4 chairs · 4 enabled. Occupied. Manage its chairs and ordering QR codes.");
   });
 });

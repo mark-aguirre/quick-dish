@@ -89,6 +89,7 @@ const detail = {
   id: ids.paidOrder,
   orderNumber: "20261127-1042",
   tableNumber: "Table 02",
+  chairNumber: "Chair 01",
   status: "NEW" as const,
   version: 1,
   totalCentavos: 78000,

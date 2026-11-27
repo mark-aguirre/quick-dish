@@ -40,6 +40,7 @@ function order(status: ActiveStatus, overrides: Record<string, unknown> = {}) {
     id: ids[status],
     orderNumber: `20261123-${status}`,
     tableNumber: "Table 7",
+    chairNumber: "Chair 01",
     status,
     version: 1,
     totalCentavos: 31000,
