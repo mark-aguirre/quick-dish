@@ -1171,6 +1171,13 @@ paths:
                 type: string
         '423':
           description: The chair QR is valid but guest ordering is disabled for that chair.
+          headers:
+            X-QuickDish-Table-Label:
+              description: Base64URL-encoded UTF-8 public table label.
+              schema: { type: string, pattern: '^[A-Za-z0-9_-]{1,80}$' }
+            X-QuickDish-Chair-Label:
+              description: Base64URL-encoded UTF-8 public chair label.
+              schema: { type: string, pattern: '^[A-Za-z0-9_-]{1,80}$' }
           content:
             application/json:
               schema:

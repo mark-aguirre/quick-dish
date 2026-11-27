@@ -2,6 +2,8 @@ package ph.quickdish.api.diningtable;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.core.io.InputStreamResource;
@@ -50,8 +52,11 @@ class PublicMenuController {
             Optional<TableResolution> disabled = scenes.resolveDisabled(scene);
             if (disabled.isPresent()) {
                 PublicRateLimitFilter.recordSceneResolved(request);
+                TableResolution context = disabled.get();
                 return ResponseEntity.status(423).cacheControl(org.springframework.http.CacheControl.noStore())
-                        .body(PublicOrderingUnavailableView.of(disabled.get()));
+                        .header("X-QuickDish-Table-Label", encodedLabel(context.tableLabel()))
+                        .header("X-QuickDish-Chair-Label", encodedLabel(context.chairLabel()))
+                        .body(PublicOrderingUnavailableView.of(context));
             }
         }
         TableResolution table = active.orElseGet(() -> missing(request));
@@ -92,6 +97,10 @@ class PublicMenuController {
         }
         PublicRateLimitFilter.recordSceneResolved(request);
         return table.get();
+    }
+
+    private static String encodedLabel(String label) {
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(label.getBytes(StandardCharsets.UTF_8));
     }
 
     private static Optional<UUID> parse(String imageId) {

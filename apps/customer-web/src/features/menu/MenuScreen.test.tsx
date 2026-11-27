@@ -29,10 +29,11 @@ afterEach(() => {
 });
 
 describe("MenuScreen identity and categories", () => {
-  it("shows the restaurant, the table and the first category", () => {
+  it("shows the restaurant, table, chair, and the first category", () => {
     renderMenu();
     expect(screen.getByRole("heading", { level: 1, name: "Mang Tomas Grill" })).toBeInTheDocument();
-    expect(screen.getByText("Table 12")).toBeInTheDocument();
+    expect(screen.getAllByText("Table 12 · Chair 03").length).toBeGreaterThan(0);
+    expect(screen.getByText("You’re ordering from Table 12 · Chair 03")).toBeInTheDocument();
     expect(screen.getByText("QuickDish")).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 2, name: "Best sellers" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Pork sisig" })).toBeInTheDocument();
@@ -80,7 +81,7 @@ describe("MenuScreen identity and categories", () => {
     const longName = "Mang Tomas Grill and Seafood Restaurant of the Greater Metro Manila Area";
     renderMenu({ ...menu, restaurant: { name: longName, slug: "long" }, table: { label: "Garden terrace table number twenty-four" } });
     expect(screen.getByRole("heading", { level: 1 })).toHaveAttribute("title", longName);
-    expect(screen.getByText("Garden terrace table number twenty-four")).toHaveClass("cm-table__label");
+    expect(screen.getByText("Garden terrace table number twenty-four · Chair 03")).toHaveClass("cm-table__label");
   });
 });
 

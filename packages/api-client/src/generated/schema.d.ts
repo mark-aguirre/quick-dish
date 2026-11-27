@@ -3068,6 +3068,10 @@ export interface operations {
             /** @description The chair QR is valid but guest ordering is disabled for that chair. */
             423: {
                 headers: {
+                    /** @description Base64URL-encoded UTF-8 public table label. */
+                    "X-QuickDish-Table-Label"?: string;
+                    /** @description Base64URL-encoded UTF-8 public chair label. */
+                    "X-QuickDish-Chair-Label"?: string;
                     [name: string]: unknown;
                 };
                 content: {

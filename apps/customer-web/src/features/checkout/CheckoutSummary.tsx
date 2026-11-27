@@ -16,6 +16,7 @@ interface CheckoutSummaryProps {
   menuVersion: number;
   restaurantName: string;
   tableLabel: string;
+  chairLabel: string;
   policy: CheckoutPolicy;
   /** Opens the hosted checkout; tests replace it. */
   navigate?: (url: string) => void;
@@ -26,7 +27,7 @@ interface CheckoutSummaryProps {
  * ids, quantities, notes and modifier ids only. When the server prices the order differently the diner sees
  * the new total and must continue on purpose. The cart stays until the order status says it was paid.
  */
-export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel, policy, navigate }: CheckoutSummaryProps) {
+export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel, chairLabel, policy, navigate }: CheckoutSummaryProps) {
   const cart = useCart();
   const { phase, start, confirm } = useCheckoutStart({ scene, menuVersion, policy });
   const empty = cart.items.length === 0;
@@ -49,7 +50,7 @@ export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel
         </Link>
         <h1 className="cm-co__title">Review and pay</h1>
         <p className="cm-co__where">
-          {restaurantName} · {tableLabel}
+          {restaurantName} · {tableLabel} · {chairLabel}
         </p>
       </header>
       <main className="cm-co__body">

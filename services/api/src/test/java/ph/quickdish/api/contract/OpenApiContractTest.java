@@ -221,6 +221,8 @@ class OpenApiContractTest {
         assertThat(at(menu, "security")).isEqualTo(List.of());
         assertThat(at(image, "security")).isEqualTo(List.of());
         assertThat(map(at(menu, "responses")).keySet()).contains("200", "304", "404", "423", "429");
+        assertThat(map(at(menu, "responses", "423", "headers")).keySet())
+                .containsExactlyInAnyOrder("X-QuickDish-Table-Label", "X-QuickDish-Chair-Label");
         assertThat(map(at(image, "responses")).keySet()).contains("200", "404", "429", "503");
         assertThat(map(at(menu, "responses", "200", "headers")).keySet()).contains("ETag", "Cache-Control");
         assertThat(map(at(image, "responses", "200", "headers")).keySet())

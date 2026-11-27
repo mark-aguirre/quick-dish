@@ -273,6 +273,10 @@ class PublicMenuIT {
         Response response = api.get(menuPath(scene));
 
         assertThat(response.status()).isEqualTo(423);
+        assertThat(new String(Base64.getUrlDecoder().decode(response.header("X-QuickDish-Table-Label")),
+                java.nio.charset.StandardCharsets.UTF_8)).isEqualTo("Table 01");
+        assertThat(new String(Base64.getUrlDecoder().decode(response.header("X-QuickDish-Chair-Label")),
+                java.nio.charset.StandardCharsets.UTF_8)).isEqualTo("Chair 01");
         assertThat(response.<String>json("$.tableLabel")).isEqualTo("Table 01");
         assertThat(response.<String>json("$.chairLabel")).isEqualTo("Chair 01");
         assertThat(response.<String>json("$.message"))

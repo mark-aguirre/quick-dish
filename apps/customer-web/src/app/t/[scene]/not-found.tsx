@@ -1,8 +1,8 @@
-export default function TableNotFound() {
+export default function OrderingCodeNotFound() {
   return (
     <main className="cm-status">
-      <h1>This table link isn’t working</h1>
-      <p>The QR code may be out of date. Scan the code on your table again, or ask your server for help.</p>
+      <h1>This ordering code is not available</h1>
+      <p>Please ask a staff member for assistance.</p>
     </main>
   );
 }

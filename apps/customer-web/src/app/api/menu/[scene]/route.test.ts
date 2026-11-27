@@ -84,6 +84,20 @@ describe("GET /api/menu/[scene]", () => {
     expect(JSON.stringify(body)).not.toContain("Secret backend title");
   });
 
+  it("returns public table and chair context for a disabled ordering QR", async () => {
+    backendReplies(problem(423, {
+      "X-QuickDish-Table-Label": Buffer.from("Table 01").toString("base64url"),
+      "X-QuickDish-Chair-Label": Buffer.from("Chair 03").toString("base64url"),
+    }));
+    const response = await call(SCENE);
+    expect(response.status).toBe(423);
+    expect(await response.json()).toEqual({
+      tableLabel: "Table 01",
+      chairLabel: "Chair 03",
+      message: "Ordering is unavailable for Table 01 · Chair 03. Please ask a staff member for assistance.",
+    });
+  });
+
   it("passes the throttle on as 429 with a bounded Retry-After", async () => {
     backendReplies(problem(429, { "Retry-After": "120" }));
     const response = await call(SCENE);

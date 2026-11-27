@@ -16,7 +16,7 @@ describe("checkout page", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(menu, { headers: { ETag: '"7-0a1b2c3d"' } })));
     const element = (await CheckoutPage({ params: Promise.resolve({ scene: SCENE }) })) as { props: { menuVersion: number; scene: string; children: { props: Record<string, unknown> } } };
     expect(element.props).toMatchObject({ scene: SCENE, menuVersion: 7 });
-    expect(element.props.children.props).toMatchObject({ restaurantName: "Mang Tomas Grill", tableLabel: "Table 12", policy: { fakeCheckoutBase: null } });
+    expect(element.props.children.props).toMatchObject({ restaurantName: "Mang Tomas Grill", tableLabel: "Table 12", chairLabel: "Chair 03", policy: { fakeCheckoutBase: null } });
   });
 
   it("gives not-found for a table link the API does not know", async () => {
