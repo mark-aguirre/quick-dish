@@ -181,6 +181,15 @@ public class ChairService {
         return new OrderingLink(links.sceneUrl(scenes.open(chair.sealedToken(), tenant, chairId)).toString());
     }
 
+    /** Returns one chair scene only to the profile-gated fixture controller. */
+    @Transactional(readOnly = true)
+    public String sceneForLocalE2e(UUID tableId, UUID chairId) {
+        TenantId tenant = TenantContext.requireTenantId();
+        requireTable(tenant, tableId);
+        DiningChair chair = find(tenant, tableId, chairId);
+        return scenes.open(chair.sealedToken(), tenant, chairId);
+    }
+
     @Transactional(readOnly = true)
     DiningChair first(UUID tableId, TenantId tenant) {
         requireTable(tenant, tableId);

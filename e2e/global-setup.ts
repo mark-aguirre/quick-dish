@@ -54,20 +54,27 @@ async function provision(api: APIRequestContext, slug: string, name: string, ema
   const productId = requiredId(products, "Chicken Adobo", "product", slug);
 
   const tableList = await api.get("/api/staff/v1/tables?size=100", { headers });
-  const tables = await tableList.json() as { items: Array<{ id: string; label: string }> };
+  const tables = await tableList.json() as { items: Array<{ id: string; label: string; chairs: Array<{ id: string; label: string }> }> };
   let table = tables.items.find((item) => item.label === tableLabel);
   if (!table) {
-    const response = await api.post("/api/staff/v1/tables", { headers, data: { label: tableLabel, tokenExpiresAt: null } });
+    const response = await api.post("/api/staff/v1/tables", { headers, data: {
+      label: tableLabel,
+      chairLabels: ["Chair 01", "Chair 02", "Chair 03", "Chair 04"],
+      tokenExpiresAt: null,
+    } });
     if (response.status() !== 201) throw new Error(`Table ${slug} failed: ${response.status()}`);
-    table = await response.json() as { id: string; label: string };
+    table = await response.json() as { id: string; label: string; chairs: Array<{ id: string; label: string }> };
   }
-  const sceneResponse = await api.get(`/api/test/v1/fixtures/tables/${table.id}/scene`, {
-    headers: { ...headers, "X-E2E-Secret": process.env.QUICKDISH_E2E_SERVER_SECRET ?? "e2e-server-secret-at-least-24-characters" },
-  });
-  if (!sceneResponse.ok()) throw new Error(`Could not read scene for ${slug}: ${sceneResponse.status()}`);
-  const scene = await sceneResponse.json() as { scene: string };
+  const fixtureHeaders = { ...headers, "X-E2E-Secret": process.env.QUICKDISH_E2E_SERVER_SECRET ?? "e2e-server-secret-at-least-24-characters" };
+  const chairs = [] as Array<{ id: string; label: string; scene: string }>;
+  for (const chair of table.chairs) {
+    const response = await api.get(`/api/test/v1/fixtures/tables/${table.id}/chairs/${chair.id}/scene`, { headers: fixtureHeaders });
+    if (!response.ok()) throw new Error(`Could not read chair scene for ${slug}: ${response.status()}`);
+    chairs.push({ ...chair, scene: ((await response.json()) as { scene: string }).scene });
+  }
+  if (chairs.length !== 4) throw new Error(`Expected four chairs for ${slug}, got ${chairs.length}`);
   return { slug, email, password, token: session.accessToken, restaurantId: restaurant.id,
-    categoryId, productId, tableId: table.id, scene: scene.scene };
+    categoryId, productId, tableId: table.id, scene: chairs[0]!.scene, chairs };
 }
 
 async function seedCategories(api: APIRequestContext, headers: Record<string, string>, slug: string): Promise<Map<string, string>> {
