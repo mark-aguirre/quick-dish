@@ -25,10 +25,12 @@ function PencilIcon() {
   );
 }
 
-function TrashIcon() {
+function MoreIcon() {
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5" />
+      <circle cx="6" cy="12" r="1.5" />
+      <circle cx="12" cy="12" r="1.5" />
+      <circle cx="18" cy="12" r="1.5" />
     </svg>
   );
 }
@@ -40,7 +42,7 @@ export function ProductCard({ product, categoryName, busy, onEdit, onToggle, onD
   const showImage = Boolean(imageUrl) && failedImageUrl !== imageUrl;
 
   return (
-    <article className="qm-card" aria-labelledby={titleId}>
+    <article className="qm-card" aria-labelledby={titleId} aria-busy={busy || undefined}>
       <div className="qm-card__media">
         {showImage ? (
           // Product image hosts are tenant data, so Next Image cannot know their domains at build time.
@@ -61,15 +63,24 @@ export function ProductCard({ product, categoryName, busy, onEdit, onToggle, onD
             <span>No photo</span>
           </div>
         )}
-        <button
-          className="qm-card__delete qd-focusable"
-          type="button"
-          aria-label={`Delete ${product.name}`}
-          disabled={busy}
-          onClick={onDelete}
-        >
-          <TrashIcon />
-        </button>
+        <details className="qm-card__menu">
+          <summary className="qm-card__menu-trigger qd-focusable" aria-label={`Actions for ${product.name}`}>
+            <MoreIcon />
+          </summary>
+          <div className="qm-card__menu-panel">
+            <button
+              type="button"
+              aria-label={`Delete ${product.name}`}
+              disabled={busy}
+              onClick={(event) => {
+                event.currentTarget.closest("details")?.removeAttribute("open");
+                onDelete();
+              }}
+            >
+              Delete product
+            </button>
+          </div>
+        </details>
       </div>
 
       <div className="qm-card__body">

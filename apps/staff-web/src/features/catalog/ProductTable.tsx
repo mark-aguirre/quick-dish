@@ -32,6 +32,28 @@ function SearchIcon() {
   );
 }
 
+function GridIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="4" y="4" width="6" height="6" rx="1" />
+      <rect x="14" y="4" width="6" height="6" rx="1" />
+      <rect x="4" y="14" width="6" height="6" rx="1" />
+      <rect x="14" y="14" width="6" height="6" rx="1" />
+    </svg>
+  );
+}
+
+function ListIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M9 6h11M9 12h11M9 18h11" />
+      <circle cx="5" cy="6" r="1" />
+      <circle cx="5" cy="12" r="1" />
+      <circle cx="5" cy="18" r="1" />
+    </svg>
+  );
+}
+
 function StatIcon({ kind }: { kind: "products" | "available" | "unavailable" }) {
   if (kind === "products") {
     return (
@@ -77,6 +99,7 @@ export function ProductTable({ categories = [], onEdit, refreshKey }: ProductTab
   const [message, setMessage] = useState("");
   const [query, setQuery] = useState("");
   const [categoryId, setCategoryId] = useState("all");
+  const [view, setView] = useState<"grid" | "list">("grid");
 
   const load = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -188,16 +211,26 @@ export function ProductTable({ categories = [], onEdit, refreshKey }: ProductTab
 
       {items.length > 0 && (
         <div className="qm-controls">
-          <label className="qm-search">
-            <span className="qa-sr-only">Search products</span>
-            <SearchIcon />
-            <input
-              type="search"
-              value={query}
-              placeholder="Search products…"
-              onChange={(event) => setQuery(event.target.value)}
-            />
-          </label>
+          <div className="qm-search-row">
+            <label className="qm-search">
+              <span className="qa-sr-only">Search products</span>
+              <SearchIcon />
+              <input
+                type="search"
+                value={query}
+                placeholder="Search food or drinks…"
+                onChange={(event) => setQuery(event.target.value)}
+              />
+            </label>
+            <div className="qm-view-toggle" role="group" aria-label="Product view">
+              <button type="button" aria-label="Grid view" aria-pressed={view === "grid"} onClick={() => setView("grid")}>
+                <GridIcon />
+              </button>
+              <button type="button" aria-label="List view" aria-pressed={view === "list"} onClick={() => setView("list")}>
+                <ListIcon />
+              </button>
+            </div>
+          </div>
           <div className="qm-categories" role="group" aria-label="Filter by category">
             <button type="button" aria-pressed={categoryId === "all"} onClick={() => setCategoryId("all")}>All items</button>
             {categories.map((category) => (
@@ -230,7 +263,7 @@ export function ProductTable({ categories = [], onEdit, refreshKey }: ProductTab
           <button type="button" onClick={clearFilters} disabled={!filtersActive}>Clear filters</button>
         </div>
       ) : (
-        <div className="qm-grid">
+        <div className={`qm-grid qm-grid--${view}`}>
           {filteredItems.map((product) => (
             <ProductCard
               key={product.id}

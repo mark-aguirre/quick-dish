@@ -28,6 +28,10 @@ export function AppShell({ profile, restaurantSlug, children }: Readonly<{ profi
           </span>
         </p>
         <PrimaryNav items={items} />
+        <p className="qs-sidebar-note" aria-hidden="true">
+          <span>Good food.</span>
+          <span>Happy days.</span>
+        </p>
         <UserMenu displayName={profile.displayName} email={profile.email} roles={profile.roles} restaurantSlug={restaurantSlug} />
       </header>
       <main id="main" className="qs-main" tabIndex={-1}>

@@ -67,17 +67,20 @@ export function CatalogAdmin() {
           <p>Good food, ready to serve.</p>
         </div>
         {state === "ready" && categories.length > 0 && (
-          <button
-            className="qm-add qd-focusable"
-            type="button"
-            onClick={() => {
-              setEditing(undefined);
-              setShowForm(true);
-            }}
-          >
-            <AddIcon />
-            Add product
-          </button>
+          <div className="qm-header__actions">
+            <span className="qm-catalog-status"><span aria-hidden="true" />Catalog ready</span>
+            <button
+              className="qm-add qd-focusable"
+              type="button"
+              onClick={() => {
+                setEditing(undefined);
+                setShowForm(true);
+              }}
+            >
+              <AddIcon />
+              Add product
+            </button>
+          </div>
         )}
       </header>
 
