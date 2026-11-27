@@ -1411,12 +1411,20 @@ paths:
       description: |
         Requires the `ADMIN` or `KITCHEN` role. One page of the signed-in restaurant's orders of every status, newest
         first (created time, then id, so paging never repeats or skips a row while nothing changes). Filters:
-        `status`, and `from`/`to` (inclusive dates in the restaurant's local time, Asia/Manila, matching the date in
-        the order number). Any other query parameter is ignored; none can select a restaurant. A page size above 100,
+        free-text `query`, `status`, and `from`/`to` (inclusive dates in the restaurant's local time, Asia/Manila,
+        matching the date in the order number). Search matches partial order numbers, table labels, statuses, and sold-item
+        snapshot names. Any other query parameter is ignored; none can select a restaurant. A page size above 100,
         an unknown `status`, a malformed date or `from` after `to` is a `400`. Responses are never cached.
       security:
         - StaffBearer: []
       parameters:
+        - name: query
+          in: query
+          required: false
+          description: Case-insensitive partial match against the order number, table label, status, or sold-item name.
+          schema:
+            type: string
+            maxLength: 100
         - name: status
           in: query
           required: false

@@ -19,7 +19,7 @@ const pages = [
   ["menu", MenuPage, "Your menu"],
   ["categories", CategoriesPage, "Your categories"],
   ["tables", TablesPage, "Your tables & QR"],
-  ["orders", OrdersPage, "Orders"],
+  ["orders", OrdersPage, "Your orders"],
   ["payments", PaymentsPage, "Your payments"],
   ["kitchen", KitchenPage, "Your kitchen"],
 ] as const;

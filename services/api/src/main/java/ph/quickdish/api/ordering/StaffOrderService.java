@@ -5,6 +5,7 @@ import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -45,6 +46,16 @@ public class StaffOrderService {
                and (cast(:status as varchar) is null or o.status = cast(:status as varchar))
                and (cast(:from as date) is null or o.order_date >= cast(:from as date))
                and (cast(:to as date) is null or o.order_date <= cast(:to as date))
+               and (cast(:search as varchar) is null
+                    or lower(o.order_number) like cast(:searchPattern as varchar) escape '!'
+                    or lower(o.table_label) like cast(:searchPattern as varchar) escape '!'
+                    or lower(o.status) like cast(:searchPattern as varchar) escape '!'
+                    or exists (
+                        select 1
+                          from order_items oi
+                         where oi.restaurant_id = o.restaurant_id
+                           and oi.order_id = o.id
+                           and lower(oi.product_name) like cast(:searchPattern as varchar) escape '!'))
             """;
 
     private final JdbcClient jdbc;
@@ -63,6 +74,7 @@ public class StaffOrderService {
     }
 
     /**
+     * @param query case-insensitive partial match against the order number, table, status, or sold-item name
      * @param status only orders in this status, or null for every status
      * @param from only orders placed on or after this restaurant-local (Asia/Manila) date, or null
      * @param to only orders placed on or before this date, or null
@@ -70,7 +82,7 @@ public class StaffOrderService {
      * @param size rows per page, 1 to {@link #MAX_PAGE_SIZE}
      */
     @Transactional(readOnly = true)
-    public OrderPage list(OrderStatus status, LocalDate from, LocalDate to, int page, int size) {
+    public OrderPage list(String query, OrderStatus status, LocalDate from, LocalDate to, int page, int size) {
         if (page < 0 || size < 1 || size > MAX_PAGE_SIZE) {
             throw OrderRules.invalid("page must be 0 or more and size between 1 and " + MAX_PAGE_SIZE + ".");
         }
@@ -79,14 +91,18 @@ public class StaffOrderService {
         }
         TenantId tenant = TenantContext.requireTenantId();
         String statusName = status == null ? null : status.name();
+        String search = normalize(query);
+        String searchPattern = search == null ? null : like(search);
         long total = jdbc.sql("select count(*) from orders o" + FILTERS)
                 .param("restaurantId", tenant.value()).param("status", statusName)
                 .param("from", from).param("to", to)
+                .param("search", search).param("searchPattern", searchPattern)
                 .query(Long.class).single();
         List<OrderSummary> rows = jdbc.sql(SUMMARY_COLUMNS + FILTERS
                         + " order by o.created_at desc, o.id desc limit :limit offset :offset")
                 .param("restaurantId", tenant.value()).param("status", statusName)
                 .param("from", from).param("to", to)
+                .param("search", search).param("searchPattern", searchPattern)
                 .param("limit", size).param("offset", (long) page * size)
                 .query((rs, n) -> new OrderSummary(rs.getObject("id", UUID.class), rs.getString("order_number"),
                         rs.getString("table_label"), OrderStatus.valueOf(rs.getString("status")),
@@ -95,6 +111,15 @@ public class StaffOrderService {
                         rs.getObject("updated_at", OffsetDateTime.class).toInstant()))
                 .list();
         return new OrderPage(rows, page, size, total, (int) ((total + size - 1) / size));
+    }
+
+    private static String normalize(String query) {
+        if (query == null || query.isBlank()) return null;
+        return query.trim().toLowerCase(Locale.ROOT);
+    }
+
+    private static String like(String query) {
+        return "%" + query.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
     }
 
     /** One order of the signed-in restaurant with its lines and timeline. */

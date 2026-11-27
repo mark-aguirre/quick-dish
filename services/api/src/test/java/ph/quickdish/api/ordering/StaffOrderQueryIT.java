@@ -151,6 +151,23 @@ class StaffOrderQueryIT {
     }
 
     @Test
+    void searchMatchesOrderNumberTableStatusAndSoldItemSnapshotsWithinTheRestaurant() {
+        Seeded awaiting = casa("AWAITING_PAYMENT", DAY);
+        Seeded completed = casa("COMPLETED", DAY.plusSeconds(60));
+        KitchenFixtures.order(jdbc, azulId, azulTable, "Table 9", 1, "COMPLETED", 5_000, DAY.plusSeconds(120));
+
+        assertThat(numbers(ORDERS + "?query=" + awaiting.orderNumber().substring(8)))
+                .containsExactly(awaiting.orderNumber());
+        assertThat(numbers(ORDERS + "?query=table%207"))
+                .containsExactly(completed.orderNumber(), awaiting.orderNumber());
+        assertThat(numbers(ORDERS + "?query=completed")).containsExactly(completed.orderNumber());
+        assertThat(numbers(ORDERS + "?query=SINIGANG"))
+                .containsExactly(completed.orderNumber(), awaiting.orderNumber());
+        assertThat(numbers(ORDERS + "?query=%25")).isEmpty();
+        assertThat(numbers(ORDERS + "?query=%20%20")).containsExactly(completed.orderNumber(), awaiting.orderNumber());
+    }
+
+    @Test
     void unsupportedParametersAreRejectedOrHarmless() {
         casa("NEW", DAY);
         KitchenFixtures.order(jdbc, azulId, azulTable, "Table 9", 1, "NEW", 5_000, DAY);

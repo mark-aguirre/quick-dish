@@ -5,6 +5,7 @@
 @import "../styles/categories.css";
 @import "../styles/payments.css";
 @import "../styles/kitchen.css";
+@import "../styles/orders.css";
 
 :root {
   color-scheme: light;

@@ -1,6 +1,7 @@
 "use client";
 
 import { Button } from "@quickdish/ui";
+import { Settings } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
 import type { FocusEvent, KeyboardEvent } from "react";
@@ -69,11 +70,12 @@ export function UserMenu({ displayName, email, roles, restaurantSlug }: Readonly
 
   return (
     <div className="qs-user" ref={container} onKeyDown={closeOnEscape} onBlur={closeWhenFocusLeaves}>
-      <button ref={trigger} type="button" className="qs-user__trigger qd-focusable" aria-expanded={open} aria-controls={open ? panelId : undefined} onClick={() => setOpen((value) => !value)}>
+      <button ref={trigger} type="button" className="qs-user__trigger qd-focusable" aria-label={`Open settings for ${displayName}`} aria-expanded={open} aria-controls={open ? panelId : undefined} onClick={() => setOpen((value) => !value)}>
         <span className="qs-user__avatar" aria-hidden="true">
           {initials(displayName)}
         </span>
         <span className="qs-user__name">{displayName}</span>
+        <Settings className="qs-user__settings-icon" aria-hidden="true" />
         <svg className="qs-user__chevron" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
           <path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
         </svg>

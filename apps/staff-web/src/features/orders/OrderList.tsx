@@ -1,48 +1,67 @@
 "use client";
 
 import type { components } from "@quickdish/api-client";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { AccessibleDialog } from "../shared/AccessibleDialog";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useKitchenEvents } from "../kitchen/useKitchenEvents";
 import { adminRequest } from "../shared/admin-api";
 import { staffOrderDetailSchema, staffOrderPageSchema } from "../shared/admin-schemas";
-import { formatManilaDateTime, formatPhp } from "../shared/format";
-import { useKitchenEvents } from "../kitchen/useKitchenEvents";
-import type { KitchenConnection } from "../kitchen/useKitchenEvents";
-import { StaffStatusBadge, statusPresentation } from "../../components/StaffStatusBadge";
+import { OrderDetailsDialog } from "./OrderDetailsDialog";
+import { OrderFilterPanel } from "./OrderFilterPanel";
+import { OrderHistoryTable } from "./OrderHistoryTable";
+import { OrderPageHeader } from "./OrderPageHeader";
+import { OrderPageSummary } from "./OrderPageSummary";
+import { sortOrdersNewestFirst, summarizeOrders, validateDateRange } from "./order-view";
 
 type Page = components["schemas"]["StaffOrderPage"];
 type Detail = components["schemas"]["StaffOrderDetail"];
 type ViewState = "loading" | "ready" | "error";
 
-const statuses = ["AWAITING_PAYMENT", "PAYMENT_FAILED", "NEW", "ACCEPTED", "PREPARING", "READY", "COMPLETED"] as const;
 const LIVE_REFRESH_DELAY_MS = 75;
+const SEARCH_DELAY_MS = 300;
 const SAFETY_REFRESH_INTERVAL_MS = 30_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-function connectionLabel(connection: KitchenConnection): string {
-  if (connection === "connected") return "Live updates on";
-  if (connection === "reconnecting") return "Reconnecting…";
-  return "Connecting…";
+export interface InitialOrderFilters {
+  query?: string;
+  status?: string;
+  from?: string;
+  to?: string;
+  page?: number;
 }
 
-export function OrderList({ initialOrderId }: Readonly<{ initialOrderId?: string }>) {
+export function OrderList({ initialOrderId, initialFilters = {} }: Readonly<{
+  initialOrderId?: string;
+  initialFilters?: InitialOrderFilters;
+}>) {
   const [result, setResult] = useState<Page>();
   const [state, setState] = useState<ViewState>("loading");
-  const [status, setStatus] = useState("");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
-  const [page, setPage] = useState(0);
+  const [searchDraft, setSearchDraft] = useState(initialFilters.query ?? "");
+  const [search, setSearch] = useState(initialFilters.query ?? "");
+  const [status, setStatus] = useState(initialFilters.status ?? "");
+  const [from, setFrom] = useState(initialFilters.from ?? "");
+  const [to, setTo] = useState(initialFilters.to ?? "");
+  const [page, setPage] = useState(initialFilters.page ?? 0);
   const [detail, setDetail] = useState<Detail>();
+  const [detailTarget, setDetailTarget] = useState<string>();
   const [detailError, setDetailError] = useState(false);
+  const [lastUpdated, setLastUpdated] = useState<Date>();
   const listRequestVersion = useRef(0);
   const detailRequestVersion = useRef(0);
   const detailId = useRef<string | undefined>(undefined);
   const initialOpened = useRef(false);
   const refreshTimer = useRef<number | undefined>(undefined);
+  const dateError = validateDateRange(from, to);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSearch(searchDraft), SEARCH_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [searchDraft]);
 
   const load = useCallback(async (signal?: AbortSignal) => {
+    if (validateDateRange(from, to)) return;
     const requestVersion = ++listRequestVersion.current;
     const query = new URLSearchParams({ page: String(page), size: "20" });
+    if (search.trim()) query.set("query", search.trim());
     if (status) query.set("status", status);
     if (from) query.set("from", from);
     if (to) query.set("to", to);
@@ -50,12 +69,13 @@ export function OrderList({ initialOrderId }: Readonly<{ initialOrderId?: string
       const next = await adminRequest(`/api/orders/list?${query}`, staffOrderPageSchema, { signal });
       if (requestVersion !== listRequestVersion.current) return;
       setResult(next);
+      setLastUpdated(new Date());
       setState("ready");
     } catch (error) {
       if (requestVersion !== listRequestVersion.current) return;
       if (!(error instanceof Error && error.name === "AbortError")) setState("error");
     }
-  }, [from, page, status, to]);
+  }, [from, page, search, status, to]);
 
   const loadRef = useRef(load);
   useEffect(() => { loadRef.current = load; }, [load]);
@@ -63,6 +83,7 @@ export function OrderList({ initialOrderId }: Readonly<{ initialOrderId?: string
   const loadDetail = useCallback(async (id: string) => {
     const requestVersion = ++detailRequestVersion.current;
     setDetailError(false);
+    setDetail(undefined);
     try {
       const next = await adminRequest(`/api/orders/${id}`, staffOrderDetailSchema);
       if (requestVersion !== detailRequestVersion.current || detailId.current !== id) return;
@@ -93,12 +114,24 @@ export function OrderList({ initialOrderId }: Readonly<{ initialOrderId?: string
   useEffect(() => {
     if (initialOpened.current || !initialOrderId || !UUID.test(initialOrderId)) return;
     initialOpened.current = true;
-    const timer = window.setTimeout(() => {
-      detailId.current = initialOrderId;
-      void loadDetail(initialOrderId);
-    }, 0);
+    const timer = window.setTimeout(() => open(initialOrderId), 0);
     return () => window.clearTimeout(timer);
-  }, [initialOrderId, loadDetail]);
+  // The valid deep link opens once; later URL updates must not reopen it.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialOrderId]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const setOrDelete = (key: string, value: string) => value ? params.set(key, value) : params.delete(key);
+    setOrDelete("query", search);
+    setOrDelete("status", status);
+    setOrDelete("from", from);
+    setOrDelete("to", to);
+    if (page > 0) params.set("page", String(page));
+    else params.delete("page");
+    const next = `${window.location.pathname}${params.size ? `?${params}` : ""}`;
+    window.history.replaceState(window.history.state, "", next);
+  }, [from, page, search, status, to]);
 
   useEffect(() => {
     const interval = window.setInterval(scheduleRefresh, SAFETY_REFRESH_INTERVAL_MS);
@@ -109,9 +142,21 @@ export function OrderList({ initialOrderId }: Readonly<{ initialOrderId?: string
   }, [scheduleRefresh]);
 
   const connection = useKitchenEvents(scheduleRefresh, scheduleRefresh);
+  const items = useMemo(() => sortOrdersNewestFirst(result?.items ?? []), [result]);
+  const counts = useMemo(() => summarizeOrders(items), [items]);
+  const filtered = Boolean(searchDraft.trim() || status || from || to);
+
+  function updateUrlOrder(id?: string) {
+    const params = new URLSearchParams(window.location.search);
+    if (id) params.set("order", id);
+    else params.delete("order");
+    window.history.replaceState(window.history.state, "", `${window.location.pathname}${params.size ? `?${params}` : ""}`);
+  }
 
   function open(id: string) {
     detailId.current = id;
+    setDetailTarget(id);
+    updateUrlOrder(id);
     void loadDetail(id);
   }
 
@@ -119,87 +164,65 @@ export function OrderList({ initialOrderId }: Readonly<{ initialOrderId?: string
     detailId.current = undefined;
     detailRequestVersion.current += 1;
     setDetail(undefined);
+    setDetailTarget(undefined);
+    setDetailError(false);
+    updateUrlOrder();
+  }
+
+  function clearFilters() {
+    setSearchDraft("");
+    setSearch("");
+    setStatus("");
+    setFrom("");
+    setTo("");
+    setPage(0);
+  }
+
+  function retryList() {
+    setState("loading");
+    void load();
   }
 
   return (
-    <section className="qa-section" aria-labelledby="orders-heading">
-      <div className="qa-section__heading">
-        <div>
-          <h2 id="orders-heading">Order history</h2>
-          <p>Review order status, sold-item snapshots, and activity in Manila time.</p>
+    <section className="qo-workspace" aria-labelledby="orders-page-title">
+      <OrderPageHeader connection={connection} lastUpdated={lastUpdated} />
+      {state === "ready" ? <OrderPageSummary counts={counts} /> : <div className="qo-summary qo-summary--loading" aria-hidden="true" />}
+      <OrderFilterPanel
+        search={searchDraft}
+        status={status}
+        from={from}
+        to={to}
+        dateError={dateError}
+        onSearchChange={(value) => { setSearchDraft(value); setPage(0); }}
+        onStatusChange={(value) => { setStatus(value); setPage(0); }}
+        onFromChange={(value) => { setFrom(value); setPage(0); }}
+        onToChange={(value) => { setTo(value); setPage(0); }}
+        onClear={clearFilters}
+      />
+      {connection === "reconnecting" || connection === "offline" ? (
+        <div className="qo-live-warning" role="status">
+          <strong>Live updates interrupted</strong>
+          <span>The order list may not show the latest changes. {connection === "reconnecting" ? "Reconnecting..." : "Check the connection and try again."}</span>
         </div>
-        <span className={`qa-live-status qa-live-status--${connection}`} role="status" aria-label="Live order updates">
-          <span className="qa-live-status__dot" aria-hidden="true" />
-          {connectionLabel(connection)}
-        </span>
-      </div>
-
-      <div className="qa-filters">
-        <label>Order status
-          <select value={status} onChange={(event) => { setStatus(event.target.value); setPage(0); }}>
-            <option value="">All statuses</option>
-            {statuses.map((value) => <option key={value} value={value}>{statusPresentation(value).text}</option>)}
-          </select>
-        </label>
-        <label>From
-          <input type="date" value={from} onChange={(event) => { setFrom(event.target.value); setPage(0); }} />
-        </label>
-        <label>To
-          <input type="date" value={to} onChange={(event) => { setTo(event.target.value); setPage(0); }} />
-        </label>
-      </div>
-
-      {state === "loading" && <p role="status">Loading orders…</p>}
-      {state === "error" && (
-        <div className="qa-state" role="alert">
-          <p>We couldn&apos;t load orders.</p>
-          <button type="button" onClick={() => { setState("loading"); void load(); }}>Try again</button>
+      ) : null}
+      {detailError ? (
+        <div className="qo-detail-error" role="alert">
+          <span><strong>Order details could not be loaded.</strong> Check the connection and try again.</span>
+          {detailTarget ? <button type="button" onClick={() => void loadDetail(detailTarget)}>Retry</button> : null}
         </div>
-      )}
-      {state === "ready" && result?.items.length === 0 && <p className="qa-state">No orders match these filters.</p>}
-      {state === "ready" && result && result.items.length > 0 && (
-        <div className="qa-table-wrap">
-          <table>
-            <thead><tr><th>Order</th><th>Table</th><th>Status</th><th>Total</th><th>Created</th><th><span className="qa-sr-only">Actions</span></th></tr></thead>
-            <tbody>{result.items.map((order) => (
-              <tr key={order.id}>
-                <td data-label="Order">{order.orderNumber}</td>
-                <td data-label="Table">{order.tableNumber}</td>
-                <td data-label="Status"><StaffStatusBadge status={order.status} label="Order status" /></td>
-                <td data-label="Total">{formatPhp(order.totalCentavos)}</td>
-                <td data-label="Created">{formatManilaDateTime(order.createdAt)}</td>
-                <td data-label="Action"><button type="button" aria-label={`View order ${order.orderNumber}`} onClick={() => open(order.id)}>View</button></td>
-              </tr>
-            ))}</tbody>
-          </table>
-        </div>
-      )}
-      {state === "ready" && result && (
-        <div className="qa-pagination">
-          <button type="button" disabled={page === 0} onClick={() => setPage((value) => value - 1)}>Previous page</button>
-          <span>Page {page + 1} of {Math.max(result.totalPages, 1)}</span>
-          <button type="button" disabled={page + 1 >= result.totalPages} onClick={() => setPage((value) => value + 1)}>Next page</button>
-        </div>
-      )}
-
-      {detailError && <p role="alert">We couldn&apos;t load the order details.</p>}
-      {detail && (
-        <AccessibleDialog className="qa-dialog--wide" labelledBy="order-detail-title" onClose={closeDetail}>
-          <h2 id="order-detail-title">Order {detail.orderNumber}</h2>
-          <p>{detail.tableNumber} · <StaffStatusBadge status={detail.status} label="Order status" /> · {formatPhp(detail.totalCentavos)}</p>
-          <h3>Items</h3>
-          <ul className="qa-detail-list">{detail.items.map((item, index) => (
-            <li key={`${item.name}-${index}`}>
-              <strong>{item.quantity} × {item.name}</strong><span>{formatPhp(item.lineTotalCentavos)}</span>
-              {item.modifiers.map((modifier, modifierIndex) => <small key={`${modifier.name}-${modifierIndex}`}>{modifier.group}: {modifier.name}</small>)}
-              {item.note && <small>Note: {item.note}</small>}
-            </li>
-          ))}</ul>
-          <h3>Timeline</h3>
-          <ol>{detail.timeline.map((entry, index) => <li key={`${entry.status}-${index}`}><StaffStatusBadge status={entry.status} label="Timeline status" /> <span>· {formatManilaDateTime(entry.at)}</span></li>)}</ol>
-          <button type="button" data-dialog-initial-focus onClick={closeDetail}>Close</button>
-        </AccessibleDialog>
-      )}
+      ) : null}
+      <OrderHistoryTable
+        state={state}
+        result={result}
+        items={items}
+        filtered={filtered}
+        page={page}
+        onOpen={open}
+        onRetry={retryList}
+        onClear={clearFilters}
+        onPageChange={setPage}
+      />
+      {detail ? <OrderDetailsDialog detail={detail} onClose={closeDetail} /> : null}
     </section>
   );
 }

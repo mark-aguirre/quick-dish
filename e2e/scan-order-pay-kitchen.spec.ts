@@ -107,13 +107,13 @@ test("the orders page updates a paid order without reloading", async ({ page, br
   await signIn(staff);
   await staff.goto(`${staffUrl}/orders`);
 
-  const pendingRow = staff.getByRole("row").filter({ hasText: "AWAITING_PAYMENT" }).first();
+  const pendingRow = staff.getByRole("row").filter({ hasText: "Awaiting payment" }).first();
   await expect(pendingRow).toBeVisible();
   const orderNumber = (await pendingRow.getByRole("cell").first().textContent())?.trim();
   expect(orderNumber).toMatch(/^\d{8}-\d{4}$/);
 
   await page.getByRole("button", { name: "Complete payment" }).click();
   const updatedRow = staff.getByRole("row").filter({ hasText: orderNumber! });
-  await expect(updatedRow).toContainText("NEW");
+  await expect(updatedRow).toContainText("New");
   await staff.close();
 });

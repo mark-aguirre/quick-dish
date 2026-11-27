@@ -2,6 +2,7 @@ package ph.quickdish.api.ordering;
 
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Size;
 import java.time.LocalDate;
 import java.util.UUID;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -18,8 +19,8 @@ import ph.quickdish.api.ordering.StaffOrderViews.OrderPage;
 
 /**
  * Staff order list and detail for {@code ADMIN} and {@code KITCHEN} staff. Transport only: the restaurant comes from
- * the access token through {@link StaffOrderService}, never from a parameter. The only filters are {@code status},
- * {@code from} and {@code to} (ISO dates); any other query parameter is ignored. Responses are never cached.
+ * the access token through {@link StaffOrderService}, never from a parameter. Filters are {@code query},
+ * {@code status}, and {@code from}/{@code to} (ISO dates). Responses are never cached.
  */
 @RestController
 @RequestMapping("/api/staff/v1/orders")
@@ -34,13 +35,14 @@ class StaffOrderController {
 
     @GetMapping
     ResponseEntity<OrderPage> list(
+            @RequestParam(required = false) @Size(max = 100) String query,
             @RequestParam(required = false) OrderStatus status,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
             @RequestParam(defaultValue = "0") @Min(0) int page,
             @RequestParam(defaultValue = "" + StaffOrderService.DEFAULT_PAGE_SIZE) @Min(1)
             @Max(StaffOrderService.MAX_PAGE_SIZE) int size) {
-        return noStore(orders.list(status, from, to, page, size));
+        return noStore(orders.list(query, status, from, to, page, size));
     }
 
     @GetMapping("/{orderId}")
