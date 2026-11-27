@@ -6,6 +6,10 @@ export function formatManilaDateTime(value: string): string {
   return new Intl.DateTimeFormat("en-PH", { timeZone: "Asia/Manila", year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(value));
 }
 
+export function formatManilaDate(value: string): string {
+  return new Intl.DateTimeFormat("en-PH", { timeZone: "Asia/Manila", year: "numeric", month: "short", day: "numeric" }).format(new Date(value));
+}
+
 export function pesosToCentavos(value: string): number | undefined {
   if (!/^(0|[1-9]\d{0,10})(\.\d{1,2})?$/.test(value)) return undefined;
   const [pesos, fraction = ""] = value.split(".");

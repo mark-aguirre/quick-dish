@@ -17,11 +17,11 @@ vi.mock("next/headers", async () => (await import("../../test/next-mocks")).head
 
 const pages = [
   ["menu", MenuPage, "Your menu"],
-  ["categories", CategoriesPage, "Categories"],
-  ["tables", TablesPage, "Tables & QR"],
+  ["categories", CategoriesPage, "Your categories"],
+  ["tables", TablesPage, "Your tables & QR"],
   ["orders", OrdersPage, "Orders"],
-  ["payments", PaymentsPage, "Payments"],
-  ["kitchen", KitchenPage, "Kitchen"],
+  ["payments", PaymentsPage, "Your payments"],
+  ["kitchen", KitchenPage, "Your kitchen"],
 ] as const;
 
 beforeEach(() => {
@@ -100,9 +100,9 @@ describe("direct route access", () => {
     render(await TablesPage());
 
     expect(screen.getAllByRole("heading")).toEqual([
-      screen.getByRole("heading", { level: 1, name: "Tables & QR" }),
+      screen.getByRole("heading", { level: 1, name: "Your tables & QR" }),
     ]);
-    expect(screen.getByRole("textbox", { name: "Table label" })).toBeInTheDocument();
+    expect(screen.getByText("A seat for every guest. A scan to get started.")).toBeInTheDocument();
   });
 
   it.each(pages.filter(([id]) => id !== "kitchen"))("answers 403 to kitchen staff opening %s directly", async (_id, Page) => {
@@ -113,7 +113,7 @@ describe("direct route access", () => {
   it("lets kitchen staff open the kitchen", async () => {
     setRequestCookies(sessionCookies(KITCHEN_PROFILE));
     render(await KitchenPage());
-    expect(screen.getByRole("heading", { level: 1, name: "Kitchen" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Your kitchen" })).toBeInTheDocument();
   });
 
   it.each(pages)("sends a visitor without a session away from %s", async (_id, Page) => {

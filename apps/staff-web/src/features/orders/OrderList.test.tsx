@@ -43,6 +43,22 @@ describe("OrderList", () => {
     fireEvent.click(screen.getByRole("button", { name: "Next page" }));
     await waitFor(() => expect(String(fetchMock.mock.calls.at(-1)?.[0])).toContain("page=1"));
   });
+  it("opens a valid payment order deep link and ignores an invalid one", async () => {
+    fetchMock.mockImplementation((input) => String(input).includes(`/api/orders/${id}`)
+      ? json(detail)
+      : json({ items: [summary], page: 0, size: 20, totalElements: 1, totalPages: 1 }));
+    const valid = render(<OrderList initialOrderId={id} />);
+
+    expect(await screen.findByRole("dialog")).toHaveTextContent("Order 20261123-0001");
+    expect(fetchMock.mock.calls.some(([input]) => String(input).includes(`/api/orders/${id}`))).toBe(true);
+
+    valid.unmount();
+    fetchMock.mockClear();
+    render(<OrderList initialOrderId="not-a-uuid" />);
+    await screen.findByText("20261123-0001");
+    expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/api/orders/not-a-uuid"))).toBe(false);
+  });
+
   it("shows loading, error, retry and empty states", async () => {
     fetchMock.mockImplementationOnce(() => json({}, 503));
     render(<OrderList />);

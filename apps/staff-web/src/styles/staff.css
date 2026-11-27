@@ -701,7 +701,12 @@
   --color-warning: #f36f32;
   --color-warning-soft: #fde3d8;
   --color-danger: #d94a43;
+  --color-danger-text: #9b2c1b;
   --color-danger-soft: #fce8e6;
+  --color-payment-pending: #d99a16;
+  --color-payment-pending-soft: #fff0b8;
+  --color-payment-refunded: #7044c6;
+  --color-payment-refunded-soft: #eee5ff;
 
   --color-food-yellow: #fff0b8;
   --color-food-peach: #ffdcc7;
@@ -866,7 +871,9 @@
   font: inherit;
 }
 
-.qm-header {
+/* Workspace header, shared by the menu and category pages. */
+.qm-header,
+.qc-header {
   display: flex;
   position: relative;
   align-items: flex-start;
@@ -876,7 +883,8 @@
   padding: var(--qd-space-1) 0 var(--qd-space-2);
 }
 
-.qm-header h1 {
+.qm-header h1,
+.qc-header h1 {
   position: relative;
   margin: 0;
   color: var(--qd-green);
@@ -887,7 +895,8 @@
   text-wrap: balance;
 }
 
-.qm-header h1::after {
+.qm-header h1::after,
+.qc-header h1::after {
   position: absolute;
   top: -5px;
   right: -22px;
@@ -899,14 +908,16 @@
   transform: rotate(32deg);
 }
 
-.qm-header p {
+.qm-header p,
+.qc-header p {
   margin: var(--qd-space-1) 0 0;
   color: var(--qd-green);
   font-size: 0.95rem;
   font-weight: 600;
 }
 
-.qm-header__actions {
+.qm-header__actions,
+.qc-header__actions {
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -1032,6 +1043,7 @@
 
 .qm-stat__icon svg,
 .qm-empty__mark svg,
+.qc-empty__mark svg,
 .qm-guidance svg {
   width: 24px;
   height: 24px;
@@ -1625,7 +1637,8 @@
 }
 
 .qm-empty,
-.qm-state {
+.qm-state,
+.qc-empty {
   display: grid;
   justify-items: start;
   gap: var(--qd-space-2);
@@ -1642,16 +1655,20 @@
 .qm-empty p,
 .qm-state h2,
 .qm-state h3,
-.qm-state p {
+.qm-state p,
+.qc-empty h2,
+.qc-empty p {
   margin: 0;
 }
 
 .qm-empty p,
-.qm-state p {
+.qm-state p,
+.qc-empty p {
   color: var(--qd-muted);
 }
 
-.qm-empty__mark {
+.qm-empty__mark,
+.qc-empty__mark {
   display: grid;
   place-items: center;
   width: 44px;
@@ -1704,7 +1721,8 @@
   opacity: 0.6;
 }
 
-.qm-editor .qa-check input[type="checkbox"] {
+/* The generic .qa-form input sizing would stretch a checkbox into a 44px native box, so size it here. */
+.qa-check input[type="checkbox"] {
   flex: none;
   width: 20px;
   height: 20px;
@@ -1928,7 +1946,8 @@
 }
 
 @media (max-width: 720px) {
-  .qm-header {
+  .qm-header,
+  .qc-header {
     gap: var(--qd-space-3);
   }
 
@@ -1958,7 +1977,8 @@
 }
 
 @media (max-width: 520px) {
-  .qm-header {
+  .qm-header,
+  .qc-header {
     align-items: stretch;
     flex-direction: column;
   }
@@ -1967,6 +1987,10 @@
     display: grid;
     grid-template-columns: 1fr;
     width: 100%;
+  }
+
+  .qc-header__actions {
+    justify-content: flex-start;
   }
 
   .qm-catalog-status {
@@ -1987,7 +2011,8 @@
   }
 
   .qm-empty,
-  .qm-state {
+  .qm-state,
+  .qc-empty {
     padding: var(--qd-space-4);
   }
 }
@@ -2564,6 +2589,95 @@
   .qa-section button,
   .qa-section a,
   .qk-action {
+    transition: none;
+  }
+}
+
+/* Global Staff Console actions */
+.qs-shell-actions {
+  grid-area: user;
+  display: flex;
+  align-items: center;
+  gap: var(--qd-space-1);
+}
+
+.qs-fullscreen-toggle {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--qd-target-min);
+  height: var(--qd-target-min);
+  padding: 0;
+  border: 1px solid var(--qd-on-green);
+  border-radius: var(--qd-radius-control);
+  background: transparent;
+  color: var(--qd-on-green);
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.qs-fullscreen-toggle:hover {
+  background: var(--qd-green-strong);
+}
+
+.qs-fullscreen-toggle:active {
+  background: var(--qd-green);
+}
+
+.qs-fullscreen-toggle:focus-visible {
+  outline-color: var(--qd-focus-on-dark);
+}
+
+@media (min-width: 960px) {
+  .qs-shell-actions {
+    flex-direction: column;
+    align-items: stretch;
+    width: 100%;
+  }
+
+  .qs-fullscreen-toggle {
+    align-self: flex-end;
+    margin: 0 var(--qd-space-3) var(--qd-space-1);
+    border-color: var(--color-border);
+    background: var(--color-surface);
+    color: var(--color-primary);
+  }
+
+  .qs-fullscreen-toggle:hover {
+    border-color: var(--color-border-strong);
+    background: var(--color-surface-mint);
+    color: var(--color-primary-dark);
+  }
+
+  .qs-fullscreen-toggle:active {
+    background: var(--color-sidebar);
+  }
+
+  .qs-fullscreen-toggle:focus-visible {
+    outline-color: var(--qd-focus);
+  }
+}
+
+@media (max-width: 520px) {
+  .qs-shell-actions {
+    gap: 0;
+  }
+
+  .qs-user__name {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qs-fullscreen-toggle {
     transition: none;
   }
 }

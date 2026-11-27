@@ -95,7 +95,7 @@ class PaymentSettlement {
                 payment.getAmountCentavos());
         return switch (result) {
             case RELEASED -> {
-                payment.markPaid(event.providerPaymentId(), clock.instant());
+                payment.markPaid(event.providerPaymentId(), event.paymentMethod(), clock.instant());
                 yield Outcome.processed("RELEASED");
             }
             case ORDER_NOT_FOUND -> Outcome.failed("ORDER_NOT_FOUND");

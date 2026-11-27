@@ -1,0 +1,83 @@
+import type { components } from "@quickdish/api-client";
+import { CircleCheck, Copy, FileText, LockKeyhole, Printer, ReceiptText, RefreshCw } from "lucide-react";
+import Link from "next/link";
+import { formatManilaDateTime, formatPhp } from "../shared/format";
+import { paymentMethodLabel, paymentOutcome, paymentReference } from "./payment-view";
+import { PaymentStatusBadge } from "./PaymentStatusBadge";
+
+type Payment = components["schemas"]["StaffPayment"];
+type Detail = components["schemas"]["StaffOrderDetail"];
+
+function failureMessage(code: string | null): string {
+  const messages: Record<string, string> = {
+    PAYMENT_DECLINED: "Payment was declined.",
+    TIMEOUT: "The payment provider did not respond in time.",
+  };
+  return code ? messages[code] ?? "The payment provider did not confirm this attempt." : "No provider reason was available.";
+}
+
+export function PaymentDetailsPanel({ payment, detail, detailLoading, detailError, onCopy, onRefresh }: Readonly<{
+  payment?: Payment;
+  detail?: Detail;
+  detailLoading: boolean;
+  detailError: boolean;
+  onCopy: () => void;
+  onRefresh: () => void;
+}>) {
+  if (!payment) {
+    return <aside className="qp-details qp-details--empty"><ReceiptText aria-hidden="true" /><p>Select a payment to review its details.</p></aside>;
+  }
+  const outcome = paymentOutcome(payment.status);
+  const reference = paymentReference(payment);
+  const heading = outcome === "successful" ? "Payment details" : outcome === "pending" ? "Payment pending" : "Payment failed";
+  const supporting = outcome === "pending"
+    ? "The guest started payment, but confirmation has not been received from the payment provider."
+    : outcome === "failed" ? "No successful payment was recorded for this order." : undefined;
+  const timestamp = outcome === "successful" ? payment.paidAt ?? payment.updatedAt : payment.createdAt;
+
+  return (
+    <aside className={`qp-details qp-details--${outcome}`} aria-labelledby="payment-details-title">
+      <div className="qp-print-heading">
+        <h1>{payment.restaurantName}</h1><p>Payment record</p>
+      </div>
+      <header className="qp-details__header">
+        <div><h2 id="payment-details-title">{heading}</h2><p>#{payment.orderNumber} · {payment.tableNumber}</p></div>
+        <PaymentStatusBadge status={payment.status} />
+      </header>
+      {supporting && <p className="qp-details__supporting">{supporting}</p>}
+
+      <section className="qp-amount-card" aria-label={outcome === "successful" ? "Amount paid" : "Payment amount"}>
+        <div><span>{outcome === "successful" ? "Amount paid" : "Amount"}</span><strong>{formatPhp(payment.amountCentavos)}</strong></div>
+        <span className="qp-amount-card__mark"><ReceiptText aria-hidden="true" />{outcome === "successful" && <CircleCheck aria-hidden="true" />}</span>
+      </section>
+
+      <dl className="qp-transaction-info">
+        <div><dt>Payment method</dt><dd>{paymentMethodLabel(payment.paymentMethod)}</dd></div>
+        <div><dt>Transaction reference</dt><dd><span>{reference}</span>{reference !== "Unavailable" && <button type="button" className="qp-icon-button qd-focusable" aria-label="Copy transaction reference" onClick={onCopy}><Copy aria-hidden="true" /></button>}</dd></div>
+        <div><dt>{outcome === "successful" ? "Paid at" : "Time started"}</dt><dd>{formatManilaDateTime(timestamp)}</dd></div>
+        {outcome === "pending" && <div><dt>Current provider status</dt><dd>Awaiting confirmation</dd></div>}
+        {outcome === "failed" && <div><dt>Failure information</dt><dd>{failureMessage(payment.lastFailureCode)}</dd></div>}
+      </dl>
+
+      {outcome === "successful" && (
+        <section className="qp-order-items" aria-labelledby="payment-items-title">
+          <h3 id="payment-items-title">Order items</h3>
+          {detailLoading && <div className="qp-items-skeleton" role="status">Loading order items…</div>}
+          {detailError && <p role="alert">Order items could not be loaded.</p>}
+          {detail && <>
+            <ul>{detail.items.map((item, index) => <li key={`${item.name}-${index}`}><span>{item.quantity} × {item.name}</span><strong>{formatPhp(item.lineTotalCentavos)}</strong></li>)}</ul>
+            <p className="qp-order-total"><strong>Total paid</strong><strong>{formatPhp(payment.amountCentavos)}</strong></p>
+          </>}
+        </section>
+      )}
+
+      <div className="qp-detail-actions">
+        <Link className="qp-view-order qd-focusable" href={`/orders?order=${payment.orderId}`}><FileText aria-hidden="true" />View order <span aria-hidden="true">→</span></Link>
+        {outcome === "successful" && <button type="button" className="qp-print qd-focusable" onClick={() => window.print()}><Printer aria-hidden="true" />Print receipt</button>}
+        {outcome === "pending" && <button type="button" className="qp-print qd-focusable" onClick={onRefresh}><RefreshCw aria-hidden="true" />Refresh status</button>}
+      </div>
+
+      {outcome === "successful" && <p className="qp-checkout-note"><LockKeyhole aria-hidden="true" />Payment completed during guest checkout.</p>}
+    </aside>
+  );
+}

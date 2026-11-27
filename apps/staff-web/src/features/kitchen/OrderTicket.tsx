@@ -1,8 +1,105 @@
-import { StaffStatusBadge } from "../../components/StaffStatusBadge";
-import { formatManilaDateTime, formatPhp } from "../shared/format";
+import {
+  ChefHat,
+  CircleCheck,
+  CircleCheckBig,
+  Clock3,
+  ConciergeBell,
+  LoaderCircle,
+  NotepadText,
+  ShoppingBag,
+  Utensils,
+} from "lucide-react";
 import type { KitchenOrder } from "./kitchen-schema";
-const actions = { NEW: ["Accept order", "ACCEPTED"], ACCEPTED: ["Start preparing", "PREPARING"], PREPARING: ["Mark ready", "READY"], READY: ["Complete order", "COMPLETED"] } as const;
-export function OrderTicket({ order, busy, onAdvance }: { order: KitchenOrder; busy: boolean; onAdvance: (order: KitchenOrder, target: string) => void }) {
-  const [label, target] = actions[order.status];
-  return <article className="qk-ticket" aria-labelledby={`order-${order.id}`}><header><div><h3 id={`order-${order.id}`}>Order {order.orderNumber}</h3><strong>{order.tableNumber}</strong></div><StaffStatusBadge status={order.status} label="Kitchen status" /></header><p className="qk-time">Released {order.releasedAt ? formatManilaDateTime(order.releasedAt) : "time unavailable"}</p><ul>{order.items.map((item, index) => <li key={`${item.name}-${index}`}><strong>{item.quantity} × {item.name}</strong>{item.modifiers.map((modifier, modifierIndex) => <span key={`${modifier.group}-${modifierIndex}`}>{modifier.group}: {modifier.name}</span>)}{item.note && <em>Note: {item.note}</em>}</li>)}</ul><p className="qk-total">Paid total <strong>{formatPhp(order.totalCentavos)}</strong></p><button type="button" className="qk-action" disabled={busy} data-order-action={order.id} onClick={() => onAdvance(order, target)} aria-label={`${label} ${order.orderNumber}`}>{busy ? "Updating…" : label}</button></article>;
+import { isTakeaway, orderRelativeTime } from "./kitchen-view";
+
+const actions = {
+  NEW: { label: "Start preparing", target: "ACCEPTED", Icon: ChefHat },
+  ACCEPTED: { label: "Begin cooking", target: "PREPARING", Icon: ChefHat },
+  PREPARING: { label: "Mark ready", target: "READY", Icon: CircleCheckBig },
+  READY: { label: "Mark served", target: "COMPLETED", Icon: ConciergeBell },
+} as const;
+
+interface OrderTicketProps {
+  order: KitchenOrder;
+  busy: boolean;
+  transitionsDisabled: boolean;
+  now: number;
+  recent?: boolean;
+  onAdvance: (order: KitchenOrder, target: string) => void;
+}
+
+export function OrderTicket({
+  order,
+  busy,
+  transitionsDisabled,
+  now,
+  recent = false,
+  onAdvance,
+}: OrderTicketProps) {
+  const action = actions[order.status];
+  const fulfillmentIsTakeaway = isTakeaway(order);
+  const FulfillmentIcon = fulfillmentIsTakeaway ? ShoppingBag : Utensils;
+  const orderNumber = order.orderNumber.startsWith("#") ? order.orderNumber : `#${order.orderNumber}`;
+  const disabled = busy || transitionsDisabled;
+
+  return (
+    <article className={`qk-ticket${recent ? " qk-ticket--new" : ""}`} aria-labelledby={`order-${order.id}`}>
+      <header className="qk-ticket__header">
+        <div className="qk-ticket__identity">
+          <h3 id={`order-${order.id}`}>Order {orderNumber}</h3>
+          <p className="qk-ticket__fulfillment">
+            <FulfillmentIcon aria-hidden="true" />
+            <strong>{order.tableNumber}</strong>
+          </p>
+        </div>
+        <span className="qk-paid"><CircleCheck aria-hidden="true" /> Paid</span>
+      </header>
+
+      <p className="qk-ticket__time">
+        <Clock3 aria-hidden="true" />
+        <span>{orderRelativeTime(order, now)}</span>
+      </p>
+
+      <ul className="qk-items" aria-label={`Items for ${orderNumber}`}>
+        {order.items.map((item, index) => (
+          <li key={`${item.name}-${index}`}>
+            <p className="qk-item__line">
+              <strong>{item.quantity}</strong>
+              <span aria-hidden="true">×</span>
+              <span>{item.name}</span>
+            </p>
+            {item.modifiers.length > 0 && (
+              <ul className="qk-modifiers" aria-label={`Options for ${item.name}`}>
+                {item.modifiers.map((modifier, modifierIndex) => (
+                  <li key={`${modifier.group}-${modifierIndex}`}>
+                    <span>{modifier.group}:</span> {modifier.name}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {item.note && (
+              <p className="qk-note">
+                <NotepadText aria-hidden="true" />
+                <span><strong>Note:</strong> {item.note}</span>
+              </p>
+            )}
+          </li>
+        ))}
+      </ul>
+
+      <button
+        type="button"
+        className={`qk-action qk-action--${order.status.toLocaleLowerCase()}`}
+        disabled={disabled}
+        data-order-action={order.id}
+        onClick={() => onAdvance(order, action.target)}
+        aria-label={`${action.label} ${order.orderNumber}`}
+        aria-busy={busy}
+        title={transitionsDisabled ? "Status updates are unavailable while the kitchen is offline" : undefined}
+      >
+        {busy ? <LoaderCircle className="qk-spin" aria-hidden="true" /> : <action.Icon aria-hidden="true" />}
+        <span>{busy ? "Updating..." : action.label}</span>
+      </button>
+    </article>
+  );
 }

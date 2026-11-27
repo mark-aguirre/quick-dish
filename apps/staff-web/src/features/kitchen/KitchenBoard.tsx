@@ -1,13 +1,26 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Lightbulb, RefreshCw, Search, WifiOff } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AdminApiError, adminRequest } from "../shared/admin-api";
 import { kitchenBoardSchema, kitchenOrderSchema } from "./kitchen-schema";
 import type { KitchenBoardSnapshot, KitchenEventHint, KitchenOrder } from "./kitchen-schema";
+import { KitchenSummary } from "./KitchenSummary";
+import { KitchenWorkspaceHeader } from "./KitchenWorkspaceHeader";
 import { OrderColumn } from "./OrderColumn";
+import { lastUpdatedLabel, matchesKitchenOrder, stageFor } from "./kitchen-view";
+import type { FulfillmentFilter, KitchenStage } from "./kitchen-view";
 import { useKitchenEvents } from "./useKitchenEvents";
 
+let sessionSoundPreference = false;
 type ViewState = "loading" | "ready" | "error";
+
+const stageLabels: Record<string, string> = {
+  ACCEPTED: "Preparing",
+  PREPARING: "Preparing",
+  READY: "Ready to serve",
+  COMPLETED: "Served",
+};
 
 function readyActionIndex(orderId: string) {
   return Array.from(document.querySelectorAll<HTMLElement>('[data-kitchen-column="ready"] [data-order-action]'))
@@ -33,11 +46,23 @@ function focusReadyAfterRemoval(previousIndex: number) {
 }
 
 export function KitchenBoard() {
+  const boardRef = useRef<HTMLElement>(null);
   const [orders, setOrders] = useState<KitchenOrder[]>([]);
   const [truncated, setTruncated] = useState(false);
   const [state, setState] = useState<ViewState>("loading");
   const [busyId, setBusyId] = useState<string>();
-  const [sound, setSound] = useState(false);
+  const [sound, setSound] = useState(sessionSoundPreference);
+  const [query, setQuery] = useState("");
+  const [fulfillment, setFulfillment] = useState<FulfillmentFilter>("all");
+  const [selectedStage, setSelectedStage] = useState<KitchenStage>("new");
+  const [now, setNow] = useState(() => Date.now());
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [announcement, setAnnouncement] = useState("");
+  const [recentIds, setRecentIds] = useState<ReadonlySet<string>>(new Set());
+  const [refreshError, setRefreshError] = useState(false);
+  const [updateError, setUpdateError] = useState<{ order: KitchenOrder; target: string } | null>(null);
+
   const ordersRef = useRef<KitchenOrder[]>([]);
   const truncatedRef = useRef(false);
   const knownIds = useRef(new Set<string>());
@@ -45,23 +70,73 @@ export function KitchenBoard() {
   const latestEvents = useRef(new Map<string, KitchenEventHint>());
   const loadInFlight = useRef<Promise<KitchenBoardSnapshot | undefined> | null>(null);
   const loadDirty = useRef(false);
-  const soundEnabled = useRef(false);
+  const soundEnabled = useRef(sessionSoundPreference);
   const audioContext = useRef<AudioContext | null>(null);
+  const inFlight = useRef(new Set<string>());
+  const recentTimer = useRef<number | undefined>(undefined);
 
   const playNotification = useCallback(() => {
     const context = audioContext.current;
-    if (!context) return;
+    if (!context || context.state !== "running") return;
     const oscillator = context.createOscillator();
     oscillator.connect(context.destination);
     oscillator.start();
     oscillator.stop(context.currentTime + 0.08);
   }, []);
 
+  const ensureAudio = useCallback(async () => {
+    const AudioContextClass = window.AudioContext;
+    if (!AudioContextClass) return false;
+    let context = audioContext.current;
+    if (!context) {
+      context = new AudioContextClass();
+      audioContext.current = context;
+    }
+    try {
+      if (context.state === "suspended") await context.resume();
+      return context.state === "running";
+    } catch {
+      audioContext.current = null;
+      await context.close().catch(() => undefined);
+      return false;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!sound || audioContext.current) return;
+    const unlock = () => { void ensureAudio(); };
+    window.addEventListener("pointerdown", unlock, { once: true });
+    window.addEventListener("keydown", unlock, { once: true });
+    return () => {
+      window.removeEventListener("pointerdown", unlock);
+      window.removeEventListener("keydown", unlock);
+    };
+  }, [ensureAudio, sound]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    const onFullscreen = () => setFullscreen(document.fullscreenElement === boardRef.current);
+    document.addEventListener("fullscreenchange", onFullscreen);
+    return () => document.removeEventListener("fullscreenchange", onFullscreen);
+  }, []);
+
   useEffect(() => () => {
     soundEnabled.current = false;
+    if (recentTimer.current) window.clearTimeout(recentTimer.current);
     const context = audioContext.current;
     audioContext.current = null;
     if (context) void context.close().catch(() => undefined);
+  }, []);
+
+  const markRecent = useCallback((ids: string[]) => {
+    if (ids.length === 0) return;
+    setRecentIds(new Set(ids));
+    if (recentTimer.current) window.clearTimeout(recentTimer.current);
+    recentTimer.current = window.setTimeout(() => setRecentIds(new Set()), 5_000);
   }, []);
 
   const applyBoard = useCallback((board: KitchenBoardSnapshot) => {
@@ -78,18 +153,29 @@ export function KitchenBoard() {
       return [current && current.version > snapshot.version ? current : snapshot];
     });
 
-    if (soundEnabled.current && loaded.current
-      && reconciled.some((order) => order.status === "NEW" && !knownIds.current.has(order.id))) {
-      playNotification();
+    const arrivals = loaded.current
+      ? reconciled.filter((order) => order.status === "NEW" && !knownIds.current.has(order.id))
+      : [];
+    if (soundEnabled.current && arrivals.length > 0) playNotification();
+    if (arrivals.length > 0) {
+      markRecent(arrivals.map((order) => order.id));
+      setAnnouncement(arrivals.length === 1
+        ? `New order ${arrivals[0].orderNumber} arrived`
+        : `${arrivals.length} new orders arrived`);
     }
+
     knownIds.current = new Set(reconciled.map((order) => order.id));
     ordersRef.current = reconciled;
     truncatedRef.current = board.truncated;
     setOrders(reconciled);
     setTruncated(board.truncated);
     setState("ready");
+    setRefreshError(false);
+    const updated = Date.now();
+    setLastUpdatedAt(updated);
+    setNow(updated);
     loaded.current = true;
-  }, [playNotification]);
+  }, [markRecent, playNotification]);
 
   const load = useCallback((): Promise<KitchenBoardSnapshot | undefined> => {
     if (loadInFlight.current) {
@@ -107,7 +193,8 @@ export function KitchenBoard() {
         applyBoard(board);
         return board;
       } catch {
-        setState("error");
+        if (loaded.current) setRefreshError(true);
+        else setState("error");
         return undefined;
       } finally {
         loadInFlight.current = null;
@@ -148,6 +235,7 @@ export function KitchenBoard() {
     }
     ordersRef.current = next;
     setOrders(next);
+    setLastUpdatedAt(Date.now());
 
     if (event.status === "COMPLETED") {
       const refreshed = truncatedRef.current ? load() : Promise.resolve(undefined);
@@ -157,9 +245,12 @@ export function KitchenBoard() {
 
   const connection = useKitchenEvents(load, changed);
 
-  async function advance(order: KitchenOrder, target: string) {
+  const advance = useCallback(async (order: KitchenOrder, target: string) => {
+    if (inFlight.current.has(order.id)) return;
+    inFlight.current.add(order.id);
     const focusIndex = readyActionIndex(order.id);
     setBusyId(order.id);
+    setUpdateError(null);
     try {
       const response = await fetch(`/api/kitchen/orders/${order.id}/transitions`, {
         method: "POST",
@@ -171,7 +262,10 @@ export function KitchenBoard() {
         const board = await load();
         if (board?.orders.some((item) => item.id === order.id)) focusOrderAction(order.id);
         else focusReadyAfterRemoval(focusIndex);
-      } else if (target === "COMPLETED") {
+        return;
+      }
+
+      if (target === "COMPLETED") {
         const next = ordersRef.current.filter((item) => item.id !== order.id);
         ordersRef.current = next;
         setOrders(next);
@@ -188,16 +282,20 @@ export function KitchenBoard() {
         setOrders(next);
         focusOrderAction(order.id);
       }
+      setAnnouncement(`Order ${order.orderNumber} moved to ${stageLabels[target] ?? target}`);
+      setLastUpdatedAt(Date.now());
     } catch {
-      setState("error");
+      setUpdateError({ order, target });
     } finally {
+      inFlight.current.delete(order.id);
       setBusyId(undefined);
     }
-  }
+  }, [load]);
 
   async function toggleSound() {
     if (soundEnabled.current) {
       soundEnabled.current = false;
+      sessionSoundPreference = false;
       setSound(false);
       const context = audioContext.current;
       audioContext.current = null;
@@ -205,71 +303,170 @@ export function KitchenBoard() {
       return;
     }
 
-    const AudioContextClass = window.AudioContext;
-    if (!AudioContextClass) return;
-    const context = new AudioContextClass();
-    audioContext.current = context;
+    soundEnabled.current = true;
+    sessionSoundPreference = true;
+    setSound(true);
+    if (await ensureAudio()) playNotification();
+  }
+
+  async function toggleFullscreen() {
     try {
-      if (context.state === "suspended") await context.resume();
-      soundEnabled.current = true;
-      setSound(true);
-      playNotification();
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await boardRef.current?.requestFullscreen();
     } catch {
-      audioContext.current = null;
-      await context.close().catch(() => undefined);
+      // Fullscreen permission and availability are browser-controlled.
     }
   }
 
+  const visibleOrders = useMemo(
+    () => orders.filter((order) => matchesKitchenOrder(order, query, fulfillment)),
+    [fulfillment, orders, query],
+  );
+  const byStage = useMemo(() => ({
+    new: visibleOrders.filter((order) => stageFor(order) === "new"),
+    preparing: visibleOrders.filter((order) => stageFor(order) === "preparing"),
+    ready: visibleOrders.filter((order) => stageFor(order) === "ready"),
+  }), [visibleOrders]);
+  const counts = { new: byStage.new.length, preparing: byStage.preparing.length, ready: byStage.ready.length };
+  const transitionsDisabled = connection === "offline" || connection === "reconnecting";
+
   return (
-    <section className="qk-board" aria-labelledby="kitchen-heading">
-      <div className="qk-heading">
-        <div>
-          <h1 id="kitchen-heading" className="qs-page__title">Kitchen</h1>
-          <p>Paid orders update live. Work each ticket in order.</p>
+    <section ref={boardRef} className="qk-board" aria-labelledby="kitchen-heading">
+      <KitchenWorkspaceHeader
+        connection={connection}
+        updatedLabel={lastUpdatedLabel(lastUpdatedAt, now)}
+        soundEnabled={sound}
+        fullscreen={fullscreen}
+        onToggleSound={() => void toggleSound()}
+        onToggleFullscreen={() => void toggleFullscreen()}
+        onJumpToNew={() => document.getElementById("column-new")?.focus()}
+      />
+
+      <p className="qk-sr-live" aria-live="polite" aria-atomic="true">{announcement}</p>
+
+      {connection === "offline" && (
+        <div className="qk-connection qk-connection--offline" role="alert">
+          <WifiOff aria-hidden="true" />
+          <span><strong>Kitchen is offline</strong> New orders and status updates may be delayed.</span>
         </div>
-        <button type="button" aria-pressed={sound} onClick={() => void toggleSound()}>
-          {sound ? "New-order sound on" : "Turn on new-order sound"}
-        </button>
-      </div>
+      )}
       {connection === "reconnecting" && (
-        <p className="qk-reconnect" role="status">Connection lost. Reconnecting and refreshing orders…</p>
+        <div className="qk-connection" role="status">
+          <RefreshCw className="qk-spin" aria-hidden="true" />
+          <span><strong>Reconnecting to kitchen updates...</strong> Status changes are paused until the connection returns.</span>
+        </div>
+      )}
+      {refreshError && (
+        <div className="qk-connection qk-connection--error" role="alert">
+          <span><strong>Kitchen updates could not be refreshed.</strong> The current tickets remain visible.</span>
+          <button type="button" onClick={() => void load()}><RefreshCw aria-hidden="true" /> Retry</button>
+        </div>
+      )}
+      {updateError && (
+        <div className="qk-connection qk-connection--error" role="alert">
+          <span><strong>Order status could not be updated.</strong> The order remains in its original stage.</span>
+          <button type="button" onClick={() => void advance(updateError.order, updateError.target)}>
+            <RefreshCw aria-hidden="true" /> Retry
+          </button>
+        </div>
       )}
       {truncated && (
         <p className="qk-warning" role="alert">
-          This snapshot was limited to 300 orders. Complete visible orders while the board refreshes.
+          This board is showing the 300 longest-waiting orders. Complete visible orders while the board refreshes.
         </p>
       )}
-      {state === "loading" && <p role="status">Loading kitchen orders…</p>}
+
+      {state === "loading" && (
+        <div className="qk-loading" role="status" aria-busy="true" aria-label="Loading kitchen orders">
+          <span /><span /><span />
+        </div>
+      )}
+
       {state === "error" && (
-        <div className="qa-state" role="alert">
-          <p>We couldn&apos;t load kitchen orders.</p>
-          <button type="button" onClick={() => { setState("loading"); void load(); }}>Try again</button>
+        <div className="qk-load-error" role="alert">
+          <h2>Kitchen orders could not be loaded</h2>
+          <p>Check the connection, then try again.</p>
+          <button type="button" onClick={() => { setState("loading"); void load(); }}>
+            <RefreshCw aria-hidden="true" /> Retry
+          </button>
         </div>
       )}
-      {state === "ready" && orders.length === 0 && (
-        <p className="qa-state" tabIndex={-1} data-ready-focus-fallback>No paid orders are waiting.</p>
-      )}
-      {state === "ready" && orders.length > 0 && (
-        <div className="qk-columns">
-          <OrderColumn
-            title="New"
-            orders={orders.filter((order) => order.status === "NEW")}
-            busyId={busyId}
-            onAdvance={advance}
-          />
-          <OrderColumn
-            title="Preparing"
-            orders={orders.filter((order) => order.status === "ACCEPTED" || order.status === "PREPARING")}
-            busyId={busyId}
-            onAdvance={advance}
-          />
-          <OrderColumn
-            title="Ready"
-            orders={orders.filter((order) => order.status === "READY")}
-            busyId={busyId}
-            onAdvance={advance}
-          />
-        </div>
+
+      {state === "ready" && (
+        <>
+          <KitchenSummary counts={counts} selectedStage={selectedStage} onSelectStage={setSelectedStage} />
+
+          <div className="qk-toolbar" role="search">
+            <label className="qk-search">
+              <span className="qk-sr-only">Search kitchen orders</span>
+              <Search aria-hidden="true" />
+              <input
+                type="search"
+                aria-label="Search kitchen orders"
+                placeholder="Search order or table..."
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+              />
+            </label>
+            <div className="qk-filters" aria-label="Filter by fulfillment type">
+              {([
+                ["all", "All orders"],
+                ["dine-in", "Dine-in"],
+                ["takeaway", "Takeaway"],
+              ] as const).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={fulfillment === value}
+                  onClick={() => setFulfillment(value)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="qk-stage-tabs" role="tablist" aria-label="Kitchen stages">
+            {([
+              ["new", "New"],
+              ["preparing", "Preparing"],
+              ["ready", "Ready"],
+            ] as const).map(([stage, label]) => (
+              <button
+                key={stage}
+                id={`stage-tab-${stage}`}
+                type="button"
+                role="tab"
+                aria-selected={selectedStage === stage}
+                aria-controls={`kitchen-stage-${stage}`}
+                onClick={() => setSelectedStage(stage)}
+              >
+                {label} <span>{counts[stage]}</span>
+              </button>
+            ))}
+          </div>
+
+          <div className="qk-columns">
+            {(["new", "preparing", "ready"] as const).map((stage) => (
+              <OrderColumn
+                key={stage}
+                stage={stage}
+                orders={byStage[stage]}
+                busyId={busyId}
+                transitionsDisabled={transitionsDisabled}
+                selected={selectedStage === stage}
+                now={now}
+                recentIds={recentIds}
+                onAdvance={(order, target) => void advance(order, target)}
+              />
+            ))}
+          </div>
+
+          <aside className="qk-help">
+            <Lightbulb aria-hidden="true" />
+            <p>Only confirmed, paid orders appear here. New orders arrive automatically.</p>
+          </aside>
+        </>
       )}
     </section>
   );

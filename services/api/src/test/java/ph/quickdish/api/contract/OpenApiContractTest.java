@@ -481,6 +481,9 @@ class OpenApiContractTest {
             assertThat(String.valueOf(parameters)).contains("#/components/parameters/Page")
                     .contains("#/components/parameters/PageSize").contains("#/components/parameters/From")
                     .contains("#/components/parameters/To").contains("status");
+            if (list.toString().contains("payments")) {
+                assertThat(String.valueOf(parameters)).contains("group").contains("query");
+            }
             assertThat(at(document, "paths", list, "get", "responses", "200", "headers", "Cache-Control", "schema",
                     "const")).isEqualTo("no-store");
         }
@@ -525,9 +528,12 @@ class OpenApiContractTest {
                             + "|restaurantid|publicid).*"));
         }
         assertThat(map(at(schemas, "StaffPayment", "properties")).keySet()).containsExactlyInAnyOrder(
-                "id", "orderId", "provider", "environment", "status", "amountCentavos", "currency",
-                "providerSessionId", "providerPaymentId", "paidAt", "reconciliationCode", "lastFailureCode",
-                "createdAt", "updatedAt");
+                "id", "orderId", "orderNumber", "tableNumber", "restaurantName", "provider", "environment",
+                "status", "amountCentavos", "currency", "paymentMethod", "providerSessionId", "providerPaymentId",
+                "paidAt", "reconciliationCode", "lastFailureCode", "createdAt", "updatedAt");
+        assertThat(map(at(schemas, "StaffPaymentSummary", "properties")).keySet()).containsExactlyInAnyOrder(
+                "totalCount", "successfulCount", "collectedCentavos", "pendingCount", "pendingCentavos",
+                "failedCount");
         assertThat(String.valueOf(at(schemas, "StaffPayment", "properties", "providerSessionId", "description")))
                 .contains("masked");
         assertThat(String.valueOf(at(schemas, "StaffPayment", "description"))).contains("masked");

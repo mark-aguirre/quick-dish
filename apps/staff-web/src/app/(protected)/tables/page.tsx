@@ -1,6 +1,20 @@
-import { TableList } from "../../../features/tables/TableList";
+import { TablesWorkspace } from "../../../features/tables/TablesWorkspace";
 import { requireStaffRoute } from "../../../lib/staff-guard";
+
+/** The session carries the restaurant slug; printed QR cards read better with it spelled out. */
+function restaurantNameFrom(slug: string): string {
+  return slug
+    .split(/[-_]+/)
+    .filter(Boolean)
+    .map((word) => word.charAt(0).toLocaleUpperCase() + word.slice(1))
+    .join(" ") || slug;
+}
+
 export default async function TablesPage() {
-  await requireStaffRoute("tables");
-  return <div className="qs-page"><h1 className="qs-page__title">Tables &amp; QR</h1><p className="qs-page__note">Create tables and keep their printed QR codes current.</p><TableList /></div>;
+  const session = await requireStaffRoute("tables");
+  return (
+    <div className="qs-page qt-page">
+      <TablesWorkspace restaurant={restaurantNameFrom(session.restaurantSlug)} />
+    </div>
+  );
 }

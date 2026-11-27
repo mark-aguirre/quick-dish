@@ -34,13 +34,15 @@ test("administrator can create, update, and delete a project-unique category and
   await page.getByLabel("Category name").fill(updatedName);
   await page.getByRole("button", { name: "Save category" }).click();
   await expect(page.getByText(updatedName, { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: `More actions for ${updatedName}` }).click();
   await page.getByRole("button", { name: `Delete ${updatedName}` }).click();
+  await page.getByRole("button", { name: "Delete category" }).click();
   await expect(page.getByText(updatedName, { exact: true })).toHaveCount(0);
 
   await page.goto(`${staffUrl}/tables`);
-  await page.getByRole("button", { name: "Download QR", exact: true }).click();
-  await page.getByRole("button", { name: "Prepare SVG" }).click();
+  await expect(page.getByRole("heading", { level: 2, name: "Table 12" })).toBeVisible();
+  await expect(page.getByAltText("QR code for Table 12")).toBeVisible();
   const download = page.waitForEvent("download");
-  await page.getByRole("link", { name: "Download Table 12 QR" }).click();
+  await page.getByRole("link", { name: "Download SVG for a print shop" }).click();
   expect((await download).suggestedFilename()).toMatch(/table-12.*\.svg/i);
 });

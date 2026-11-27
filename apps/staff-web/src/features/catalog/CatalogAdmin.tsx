@@ -27,7 +27,12 @@ function CloseIcon() {
   );
 }
 
-export function CatalogAdmin() {
+interface CatalogAdminProps {
+  /** A category id, or `uncategorized`, to open the list already filtered. */
+  initialCategoryId?: string;
+}
+
+export function CatalogAdmin({ initialCategoryId }: CatalogAdminProps = {}) {
   const [categories, setCategories] = useState<Category[]>([]);
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
   const [editing, setEditing] = useState<Product>();
@@ -133,6 +138,7 @@ export function CatalogAdmin() {
 
       <ProductTable
         categories={categories}
+        initialCategoryId={initialCategoryId}
         refreshKey={refreshKey}
         onEdit={(product) => {
           setEditing(product);

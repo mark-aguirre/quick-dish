@@ -29,7 +29,7 @@ class WebhookInboxStore {
 
     /** A claimed row: what the settlement needs, and how many times it has been attempted before. */
     record InboxEvent(UUID id, UUID restaurantId, UUID paymentId, PaymentEnvironment environment,
-            String providerEventId, String sessionId, String providerPaymentId, String reference,
+            String providerEventId, String sessionId, String providerPaymentId, String paymentMethod, String reference,
             Long amountCentavos, String currency, int attemptCount) {
 
         /** Identifiers only: the amount, reference and payment id stay out of any message built from this. */
@@ -47,11 +47,12 @@ class WebhookInboxStore {
     boolean insertIfNew(UUID restaurantId, UUID paymentId, PaymentEnvironment environment, PayMongoEvent event,
             byte[] payloadSha256, Instant now) {
         return jdbc.sql("insert into payment_webhook_events (id, restaurant_id, payment_id, environment, "
-                        + "provider_event_id, event_type, provider_session_id, provider_payment_id, reference_number, "
-                        + "amount_centavos, currency, payload_sha256, status, attempt_count, next_attempt_at, "
-                        + "received_at) values (:id, :restaurantId, :paymentId, :environment, :eventId, :type, "
-                        + ":sessionId, :providerPaymentId, :reference, :amount, :currency, :hash, 'PENDING', 0, "
-                        + ":now, :now) on conflict (restaurant_id, provider_event_id) do nothing")
+                        + "provider_event_id, event_type, provider_session_id, provider_payment_id, payment_method, "
+                        + "reference_number, amount_centavos, currency, payload_sha256, status, attempt_count, "
+                        + "next_attempt_at, received_at) values (:id, :restaurantId, :paymentId, :environment, "
+                        + ":eventId, :type, :sessionId, :providerPaymentId, :paymentMethod, :reference, :amount, "
+                        + ":currency, :hash, 'PENDING', 0, :now, :now) "
+                        + "on conflict (restaurant_id, provider_event_id) do nothing")
                 .param("id", UUID.randomUUID())
                 .param("restaurantId", restaurantId)
                 .param("paymentId", paymentId)
@@ -60,6 +61,7 @@ class WebhookInboxStore {
                 .param("type", event.type())
                 .param("sessionId", event.sessionId())
                 .param("providerPaymentId", event.providerPaymentId())
+                .param("paymentMethod", event.paymentMethod())
                 .param("reference", event.reference())
                 .param("amount", event.amountCentavos())
                 .param("currency", event.currency())
@@ -71,8 +73,9 @@ class WebhookInboxStore {
     /** The oldest due row, locked; rows other workers hold are skipped, not waited for. */
     Optional<InboxEvent> claimNextDue(Instant now) {
         return jdbc.sql("select id, restaurant_id, payment_id, environment, provider_event_id, provider_session_id, "
-                        + "provider_payment_id, reference_number, amount_centavos, currency, attempt_count "
-                        + "from payment_webhook_events where status = 'PENDING' and next_attempt_at <= :now "
+                        + "provider_payment_id, payment_method, reference_number, amount_centavos, currency, "
+                        + "attempt_count from payment_webhook_events where status = 'PENDING' "
+                        + "and next_attempt_at <= :now "
                         + "order by next_attempt_at, received_at, id limit 1 for update skip locked")
                 .param("now", utc(now))
                 .query((rs, row) -> new InboxEvent(
@@ -83,6 +86,7 @@ class WebhookInboxStore {
                         rs.getString("provider_event_id"),
                         rs.getString("provider_session_id"),
                         rs.getString("provider_payment_id"),
+                        rs.getString("payment_method"),
                         rs.getString("reference_number"),
                         rs.getObject("amount_centavos", Long.class),
                         rs.getString("currency"),

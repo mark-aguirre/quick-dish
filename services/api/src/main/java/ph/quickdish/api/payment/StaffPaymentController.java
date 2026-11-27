@@ -2,6 +2,7 @@ package ph.quickdish.api.payment;
 
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Size;
 import java.time.LocalDate;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.CacheControl;
@@ -15,8 +16,8 @@ import ph.quickdish.api.payment.StaffPaymentViews.PaymentPage;
 
 /**
  * The staff payment list for restaurant administrators. Transport only: the restaurant comes from the access token
- * through {@link StaffPaymentService}, never from a parameter. The only filters are {@code status}, {@code from} and
- * {@code to} (ISO dates); any other query parameter is ignored. Responses are never cached.
+ * through {@link StaffPaymentService}, never from a parameter. Filters are the provider {@code status}, staff-facing
+ * outcome {@code group}, free-text {@code query}, and {@code from}/{@code to} ISO dates. Responses are never cached.
  */
 @RestController
 @RequestMapping("/api/staff/v1/payments")
@@ -32,11 +33,14 @@ class StaffPaymentController {
     @GetMapping
     ResponseEntity<PaymentPage> list(
             @RequestParam(required = false) PaymentStatus status,
+            @RequestParam(required = false) PaymentStatusGroup group,
+            @RequestParam(required = false) @Size(max = 100) String query,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
             @RequestParam(defaultValue = "0") @Min(0) int page,
             @RequestParam(defaultValue = "" + StaffPaymentService.DEFAULT_PAGE_SIZE) @Min(1)
             @Max(StaffPaymentService.MAX_PAGE_SIZE) int size) {
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(payments.list(status, from, to, page, size));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(payments.list(status, group, from, to, query, page, size));
     }
 }

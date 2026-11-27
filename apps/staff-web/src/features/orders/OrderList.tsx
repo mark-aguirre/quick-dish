@@ -17,6 +17,7 @@ type ViewState = "loading" | "ready" | "error";
 const statuses = ["AWAITING_PAYMENT", "PAYMENT_FAILED", "NEW", "ACCEPTED", "PREPARING", "READY", "COMPLETED"] as const;
 const LIVE_REFRESH_DELAY_MS = 75;
 const SAFETY_REFRESH_INTERVAL_MS = 30_000;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function connectionLabel(connection: KitchenConnection): string {
   if (connection === "connected") return "Live updates on";
@@ -24,7 +25,7 @@ function connectionLabel(connection: KitchenConnection): string {
   return "Connecting…";
 }
 
-export function OrderList() {
+export function OrderList({ initialOrderId }: Readonly<{ initialOrderId?: string }>) {
   const [result, setResult] = useState<Page>();
   const [state, setState] = useState<ViewState>("loading");
   const [status, setStatus] = useState("");
@@ -36,6 +37,7 @@ export function OrderList() {
   const listRequestVersion = useRef(0);
   const detailRequestVersion = useRef(0);
   const detailId = useRef<string | undefined>(undefined);
+  const initialOpened = useRef(false);
   const refreshTimer = useRef<number | undefined>(undefined);
 
   const load = useCallback(async (signal?: AbortSignal) => {
@@ -87,6 +89,16 @@ export function OrderList() {
       controller.abort();
     };
   }, [load]);
+
+  useEffect(() => {
+    if (initialOpened.current || !initialOrderId || !UUID.test(initialOrderId)) return;
+    initialOpened.current = true;
+    const timer = window.setTimeout(() => {
+      detailId.current = initialOrderId;
+      void loadDetail(initialOrderId);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [initialOrderId, loadDetail]);
 
   useEffect(() => {
     const interval = window.setInterval(scheduleRefresh, SAFETY_REFRESH_INTERVAL_MS);

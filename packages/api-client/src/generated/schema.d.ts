@@ -811,10 +811,11 @@ export interface paths {
         /**
          * List the restaurant's payments
          * @description Requires the `ADMIN` role. One page of the signed-in restaurant's payments, newest first (created time, then id).
-         *     Filters: `status`, and `from`/`to` (inclusive dates in the restaurant's local time, Asia/Manila, of the day the
-         *     payment was created). Any other query parameter is ignored; none can select a restaurant. Provider identifiers
-         *     are masked (`cs_****1a2b`: the prefix and the last four characters). A payment never exposes its checkout URL,
-         *     any credential or webhook secret, or any provider or webhook payload. Responses are never cached.
+         *     Filters: `status`, outcome `group`, free-text `query`, and `from`/`to` (inclusive dates in the restaurant's
+         *     local time, Asia/Manila, of the day the payment was created). Search matches order number, table, payment method,
+         *     provider and masked provider references. None can select a restaurant. Provider identifiers are masked
+         *     (`cs_****1a2b`: the prefix and the last four characters). A payment never exposes its checkout URL, any
+         *     credential or webhook secret, or any provider or webhook payload. Responses are never cached.
          */
         get: operations["listStaffPayments"];
         put?: never;
@@ -1515,6 +1516,11 @@ export interface components {
          */
         StaffPaymentStatus: "CREATING" | "PENDING" | "PAID" | "FAILED" | "EXPIRED";
         /**
+         * @description Staff-facing outcome groups. Pending includes CREATING and PENDING; Failed includes FAILED and EXPIRED.
+         * @enum {string}
+         */
+        StaffPaymentGroup: "SUCCESSFUL" | "PENDING" | "FAILED";
+        /**
          * @description A payment of one order. Provider identifiers are masked (prefix and last four characters). No checkout URL, no
          *     credential, no webhook secret and no provider or webhook payload is ever included.
          */
@@ -1523,6 +1529,9 @@ export interface components {
             id: string;
             /** Format: uuid */
             orderId: string;
+            orderNumber: string;
+            tableNumber: string;
+            restaurantName: string;
             /**
              * @description FAKE exists only in test and local end-to-end setups.
              * @enum {string}
@@ -1534,6 +1543,11 @@ export interface components {
             amountCentavos: components["schemas"]["OrderCentavos"];
             /** @constant */
             currency: "PHP";
+            /**
+             * @description The payment rail confirmed by the verified provider event; null when not yet known or unavailable.
+             * @enum {string|null}
+             */
+            paymentMethod: "card" | "gcash" | "paymaya" | "qrph" | null;
             /**
              * @description The provider's checkout session id, masked, such as `cs_****1a2b`; null until the provider answered.
              * @example cs_****1a2b
@@ -1558,6 +1572,21 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
         };
+        /** @description Totals for the selected date and search scope before an outcome-group filter is applied. */
+        StaffPaymentSummary: {
+            /** Format: int64 */
+            totalCount: number;
+            /** Format: int64 */
+            successfulCount: number;
+            /** Format: int64 */
+            collectedCentavos: number;
+            /** Format: int64 */
+            pendingCount: number;
+            /** Format: int64 */
+            pendingCentavos: number;
+            /** Format: int64 */
+            failedCount: number;
+        };
         /** @description One page of payments, newest first (created time, then id). */
         StaffPaymentPage: {
             items: components["schemas"]["StaffPayment"][];
@@ -1565,6 +1594,7 @@ export interface components {
             size: number;
             totalElements: number;
             totalPages: number;
+            summary: components["schemas"]["StaffPaymentSummary"];
         };
     };
     responses: {
@@ -2920,8 +2950,12 @@ export interface operations {
     listStaffPayments: {
         parameters: {
             query?: {
-                /** @description Only payments in this status. */
+                /** @description Only payments in this provider status. */
                 status?: components["schemas"]["StaffPaymentStatus"];
+                /** @description Group provider statuses into the staff-facing Successful, Pending, and Failed outcomes. */
+                group?: components["schemas"]["StaffPaymentGroup"];
+                /** @description Search order number, table, payment method, provider, or a displayed masked provider reference. */
+                query?: string;
                 /** @description Only rows on or after this date (inclusive, ISO `YYYY-MM-DD`, in the restaurant's local time, Asia/Manila). */
                 from?: components["parameters"]["From"];
                 /** @description Only rows on or before this date (inclusive, ISO `YYYY-MM-DD`, in the restaurant's local time, Asia/Manila). Must not be before `from`. */

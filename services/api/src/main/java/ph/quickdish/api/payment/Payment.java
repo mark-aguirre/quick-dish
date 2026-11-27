@@ -73,6 +73,9 @@ class Payment implements TenantScoped {
     @Column(name = "provider_payment_id")
     private String providerPaymentId;
 
+    @Column(name = "payment_method")
+    private String paymentMethod;
+
     @Column(name = "paid_at")
     private Instant paidAt;
 
@@ -133,12 +136,14 @@ class Payment implements TenantScoped {
      * the customer can become paid; any note from the reconciliation job is cleared, because the wait is over.
      *
      * @param providerPaymentId PayMongo's payment id ({@code pay_...}), or null when the event carried none
+     * @param paymentMethod the allowlisted provider source type, or null when unavailable
      */
-    void markPaid(String providerPaymentId, Instant now) {
+    void markPaid(String providerPaymentId, String paymentMethod, Instant now) {
         requireStatus(PaymentStatus.PENDING);
         this.status = PaymentStatus.PAID;
         this.paidAt = now;
         this.providerPaymentId = providerPaymentId;
+        this.paymentMethod = paymentMethod;
         this.leaseExpiresAt = null;
         this.lastFailureCode = null;
         this.lastFailureAt = null;

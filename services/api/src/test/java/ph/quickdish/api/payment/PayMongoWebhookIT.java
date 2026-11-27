@@ -165,6 +165,7 @@ class PayMongoWebhookIT {
         assertThat(row.get("currency")).isEqualTo("PHP");
         assertThat(row.get("reference_number")).isEqualTo(order.orderNumber());
         assertThat(row.get("provider_payment_id")).isEqualTo("pay_Payment0000000001");
+        assertThat(row.get("payment_method")).isEqualTo("gcash");
         assertThat(row.get("payload_sha256")).isEqualTo(WebhookTestSupport.sha256(body));
         assertThat(paymentStatus(order)).isEqualTo("PENDING");
         assertThat(orderStatus(order)).isEqualTo("AWAITING_PAYMENT");
@@ -182,6 +183,7 @@ class PayMongoWebhookIT {
                 order.orderId()));
         assertThat(payment.get("paid_at")).isNotNull();
         assertThat(payment.get("provider_payment_id")).isEqualTo("pay_Payment0000000001");
+        assertThat(payment.get("payment_method")).isEqualTo("gcash");
         Map<String, Object> done = only(inbox());
         assertThat(done.get("status")).isEqualTo("PROCESSED");
         assertThat(done.get("result_code")).isEqualTo("RELEASED");

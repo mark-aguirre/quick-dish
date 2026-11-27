@@ -1,6 +1,10 @@
 @import "tailwindcss";
 @import "@quickdish/ui/tokens.css";
 @import "../styles/staff.css";
+@import "../styles/tables.css";
+@import "../styles/categories.css";
+@import "../styles/payments.css";
+@import "../styles/kitchen.css";
 
 :root {
   color-scheme: light;

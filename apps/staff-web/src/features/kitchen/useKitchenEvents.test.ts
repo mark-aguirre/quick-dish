@@ -41,6 +41,16 @@ it("requires a snapshot on connect and after disconnect", () => {
   expect(snapshot).toHaveBeenCalledTimes(2);
 });
 
+it("reports browser offline and reconnecting states truthfully", () => {
+  const { result } = renderHook(() => useKitchenEvents(vi.fn(), vi.fn()));
+
+  act(() => window.dispatchEvent(new Event("offline")));
+  expect(result.current).toBe("offline");
+
+  act(() => window.dispatchEvent(new Event("online")));
+  expect(result.current).toBe("reconnecting");
+});
+
 it("forwards versioned active and completed events and ignores malformed events", () => {
   const changed = vi.fn();
   renderHook(() => useKitchenEvents(vi.fn(), changed));

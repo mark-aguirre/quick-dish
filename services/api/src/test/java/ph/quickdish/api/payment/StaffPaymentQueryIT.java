@@ -2,6 +2,8 @@ package ph.quickdish.api.payment;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -152,6 +154,39 @@ class StaffPaymentQueryIT {
     }
 
     @Test
+    void paymentReadModelIncludesSafeOrderContextGroupedSummaryAndSearch() {
+        UUID paid = casaPayment("PAID", "TEST", DAY);
+        casaPayment("PENDING", "TEST", DAY.plusSeconds(60));
+        casaPayment("FAILED", "TEST", DAY.plusSeconds(120));
+        jdbc.update("update payments set payment_method = 'gcash' where id = ?", paid);
+
+        Response response = http.get(PAYMENTS, casaAdmin);
+
+        assertThat(response.status()).isEqualTo(200);
+        assertThat((String) response.json("$.items[2].orderNumber")).isEqualTo("20260323-0001");
+        assertThat((String) response.json("$.items[2].tableNumber")).isEqualTo("Table 7");
+        assertThat((String) response.json("$.items[2].restaurantName")).isEqualTo("Casa");
+        assertThat((String) response.json("$.items[2].paymentMethod")).isEqualTo("gcash");
+        assertThat((Object) response.json("$.items[1].paymentMethod")).isNull();
+        assertThat(((Number) response.json("$.summary.totalCount")).longValue()).isEqualTo(3L);
+        assertThat(((Number) response.json("$.summary.successfulCount")).longValue()).isEqualTo(1L);
+        assertThat(((Number) response.json("$.summary.collectedCentavos")).longValue()).isEqualTo(31_000L);
+        assertThat(((Number) response.json("$.summary.pendingCount")).longValue()).isEqualTo(1L);
+        assertThat(((Number) response.json("$.summary.pendingCentavos")).longValue()).isEqualTo(31_000L);
+        assertThat(((Number) response.json("$.summary.failedCount")).longValue()).isEqualTo(1L);
+
+        Response successful = http.get(PAYMENTS + "?group=SUCCESSFUL", casaAdmin);
+        assertThat(((Number) successful.json("$.totalElements")).longValue()).isEqualTo(1L);
+        assertThat(((Number) successful.json("$.summary.totalCount")).longValue()).isEqualTo(3L);
+        assertThat(ids(PAYMENTS + "?query=Table%207")).hasSize(3);
+        assertThat(ids(PAYMENTS + "?query=gcash")).containsExactly(paid.toString());
+
+        String masked = (String) response.json("$.items[2].providerPaymentId");
+        assertThat(ids(PAYMENTS + "?query=" + URLEncoder.encode(masked, StandardCharsets.UTF_8)))
+                .containsExactly(paid.toString());
+    }
+
+    @Test
     void statusAndDateFiltersNarrowTheListWithinTheRestaurant() {
         UUID monday = casaPayment("PENDING", "TEST", Instant.parse("2026-03-23T02:00:00Z"));
         UUID tuesdayPaid = casaPayment("PAID", "TEST", Instant.parse("2026-03-24T02:00:00Z"));
@@ -177,7 +212,7 @@ class StaffPaymentQueryIT {
         Seeded foreign = KitchenFixtures.order(jdbc, azulId, azulTable, "Table 9", 1, "NEW", 5_000, DAY);
         KitchenFixtures.payment(jdbc, foreign, "TEST", "PENDING", 5_000, DAY);
         for (String query : List.of(
-                "?status=SETTLED", "?status=paid", "?status=PAID'%20OR%20'1'='1", "?from=2026-02-30", "?to=today",
+                "?status=SETTLED", "?status=paid", "?group=SETTLED", "?status=PAID'%20OR%20'1'='1", "?from=2026-02-30", "?to=today",
                 "?from=2026-03-25&to=2026-03-24", "?page=-1", "?page=x", "?size=0", "?size=101")) {
             Response response = http.get(PAYMENTS + query, casaAdmin);
             assertThat(response.status()).as(query).isEqualTo(400);

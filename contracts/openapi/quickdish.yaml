@@ -1490,19 +1490,33 @@ paths:
       summary: List the restaurant's payments
       description: |
         Requires the `ADMIN` role. One page of the signed-in restaurant's payments, newest first (created time, then id).
-        Filters: `status`, and `from`/`to` (inclusive dates in the restaurant's local time, Asia/Manila, of the day the
-        payment was created). Any other query parameter is ignored; none can select a restaurant. Provider identifiers
-        are masked (`cs_****1a2b`: the prefix and the last four characters). A payment never exposes its checkout URL,
-        any credential or webhook secret, or any provider or webhook payload. Responses are never cached.
+        Filters: `status`, outcome `group`, free-text `query`, and `from`/`to` (inclusive dates in the restaurant's
+        local time, Asia/Manila, of the day the payment was created). Search matches order number, table, payment method,
+        provider and masked provider references. None can select a restaurant. Provider identifiers are masked
+        (`cs_****1a2b`: the prefix and the last four characters). A payment never exposes its checkout URL, any
+        credential or webhook secret, or any provider or webhook payload. Responses are never cached.
       security:
         - StaffBearer: []
       parameters:
         - name: status
           in: query
           required: false
-          description: Only payments in this status.
+          description: Only payments in this provider status.
           schema:
             $ref: '#/components/schemas/StaffPaymentStatus'
+        - name: group
+          in: query
+          required: false
+          description: Group provider statuses into the staff-facing Successful, Pending, and Failed outcomes.
+          schema:
+            $ref: '#/components/schemas/StaffPaymentGroup'
+        - name: query
+          in: query
+          required: false
+          description: Search order number, table, payment method, provider, or a displayed masked provider reference.
+          schema:
+            type: string
+            maxLength: 100
         - $ref: '#/components/parameters/From'
         - $ref: '#/components/parameters/To'
         - $ref: '#/components/parameters/Page'
@@ -3016,13 +3030,18 @@ components:
       description: |
         CREATING: reserved, the provider has not given a checkout yet. PENDING: waiting for the customer. PAID: the
         provider confirmed payment by a verified webhook. FAILED and EXPIRED: closed without payment.
+    StaffPaymentGroup:
+      type: string
+      enum: [SUCCESSFUL, PENDING, FAILED]
+      description: Staff-facing outcome groups. Pending includes CREATING and PENDING; Failed includes FAILED and EXPIRED.
     StaffPayment:
       type: object
       description: |
         A payment of one order. Provider identifiers are masked (prefix and last four characters). No checkout URL, no
         credential, no webhook secret and no provider or webhook payload is ever included.
-      required: [id, orderId, provider, environment, status, amountCentavos, currency, providerSessionId,
-        providerPaymentId, paidAt, reconciliationCode, lastFailureCode, createdAt, updatedAt]
+      required: [id, orderId, orderNumber, tableNumber, restaurantName, provider, environment, status,
+        amountCentavos, currency, paymentMethod, providerSessionId, providerPaymentId, paidAt, reconciliationCode,
+        lastFailureCode, createdAt, updatedAt]
       properties:
         id:
           type: string
@@ -3030,6 +3049,12 @@ components:
         orderId:
           type: string
           format: uuid
+        orderNumber:
+          type: string
+        tableNumber:
+          type: string
+        restaurantName:
+          type: string
         provider:
           type: string
           enum: [PAYMONGO, FAKE]
@@ -3044,6 +3069,10 @@ components:
         currency:
           type: string
           const: PHP
+        paymentMethod:
+          type: [string, 'null']
+          enum: [card, gcash, paymaya, qrph, null]
+          description: The payment rail confirmed by the verified provider event; null when not yet known or unavailable.
         providerSessionId:
           type: [string, 'null']
           description: The provider's checkout session id, masked, such as `cs_****1a2b`; null until the provider answered.
@@ -3068,10 +3097,39 @@ components:
         updatedAt:
           type: string
           format: date-time
+    StaffPaymentSummary:
+      type: object
+      description: Totals for the selected date and search scope before an outcome-group filter is applied.
+      required: [totalCount, successfulCount, collectedCentavos, pendingCount, pendingCentavos, failedCount]
+      properties:
+        totalCount:
+          type: integer
+          format: int64
+          minimum: 0
+        successfulCount:
+          type: integer
+          format: int64
+          minimum: 0
+        collectedCentavos:
+          type: integer
+          format: int64
+          minimum: 0
+        pendingCount:
+          type: integer
+          format: int64
+          minimum: 0
+        pendingCentavos:
+          type: integer
+          format: int64
+          minimum: 0
+        failedCount:
+          type: integer
+          format: int64
+          minimum: 0
     StaffPaymentPage:
       type: object
       description: One page of payments, newest first (created time, then id).
-      required: [items, page, size, totalElements, totalPages]
+      required: [items, page, size, totalElements, totalPages, summary]
       properties:
         items:
           type: array
@@ -3085,3 +3143,5 @@ components:
           type: integer
         totalPages:
           type: integer
+        summary:
+          $ref: '#/components/schemas/StaffPaymentSummary'

@@ -26,9 +26,10 @@ import tools.jackson.databind.json.JsonMapper;
  * @param amountCentavos the amount of the paid payment in centavos, or null when absent or not a positive integer
  * @param currency the paid payment's three-letter currency, or null
  * @param providerPaymentId the paid payment's id ({@code pay_...}), or null
+ * @param paymentMethod the allowlisted payment source type, or null
  */
 record PayMongoEvent(String eventId, String type, Boolean livemode, String sessionId, String reference,
-        Long amountCentavos, String currency, String providerPaymentId) {
+        Long amountCentavos, String currency, String providerPaymentId, String paymentMethod) {
 
     static final String PAID_TYPE = "checkout_session.payment.paid";
 
@@ -38,6 +39,7 @@ record PayMongoEvent(String eventId, String type, Boolean livemode, String sessi
     private static final Pattern PAYMENT_ID = Pattern.compile("pay_[A-Za-z0-9_]{8,100}");
     private static final Pattern CURRENCY = Pattern.compile("[A-Z]{3}");
     private static final Pattern TYPE = Pattern.compile("[a-z][a-z0-9_.]{2,79}");
+    private static final Pattern PAYMENT_METHOD = Pattern.compile("card|gcash|paymaya|qrph");
     private static final Pattern REFERENCE = Pattern.compile("[\\x21-\\x7E]{1,64}");
 
     /** Reads the body as JSON, or empty when it is not a JSON object. The body is not modified or retained. */
@@ -70,7 +72,8 @@ record PayMongoEvent(String eventId, String type, Boolean livemode, String sessi
                 text(session.path("attributes").path("reference_number"), REFERENCE).orElse(null),
                 amount(paid.path("attributes").path("amount")),
                 text(paid.path("attributes").path("currency"), CURRENCY).orElse(null),
-                text(paid.path("id"), PAYMENT_ID).orElse(null));
+                text(paid.path("id"), PAYMENT_ID).orElse(null),
+                text(paid.path("attributes").path("source").path("type"), PAYMENT_METHOD).orElse(null));
     }
 
     /** The payment entry with status {@code paid}; PayMongo documents at most one. Missing node when there is none. */

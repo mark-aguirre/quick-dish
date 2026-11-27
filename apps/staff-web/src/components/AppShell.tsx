@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { routesFor } from "../lib/staff-access";
 import type { StaffProfile } from "../lib/staff-access";
+import { FullscreenToggle } from "./FullscreenToggle";
 import { PrimaryNav } from "./PrimaryNav";
 import { UserMenu } from "./UserMenu";
 
@@ -33,7 +34,10 @@ export function AppShell({ profile, restaurantSlug, children }: Readonly<{ profi
           <span>Good food.</span>
           <span>Happy days.</span>
         </p>
-        <UserMenu displayName={profile.displayName} email={profile.email} roles={profile.roles} restaurantSlug={restaurantSlug} />
+        <div className="qs-shell-actions">
+          <FullscreenToggle />
+          <UserMenu displayName={profile.displayName} email={profile.email} roles={profile.roles} restaurantSlug={restaurantSlug} />
+        </div>
       </header>
       <main id="main" className="qs-main" tabIndex={-1}>
         {children}

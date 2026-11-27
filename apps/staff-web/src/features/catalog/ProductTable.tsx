@@ -11,9 +11,13 @@ type Product = components["schemas"]["Product"];
 
 interface ProductTableProps {
   categories: Category[];
+  /** The category to start filtered by: an id, or `uncategorized`. Defaults to every product. */
+  initialCategoryId?: string;
   onEdit: (product: Product) => void;
   refreshKey: number;
 }
+
+const UNCATEGORIZED = "uncategorized";
 
 function productCountLabel(count: number) {
   return `${count} ${count === 1 ? "product" : "products"}`;
@@ -92,13 +96,13 @@ function LoadingProducts() {
   );
 }
 
-export function ProductTable({ categories = [], onEdit, refreshKey }: ProductTableProps) {
+export function ProductTable({ categories = [], initialCategoryId, onEdit, refreshKey }: ProductTableProps) {
   const [items, setItems] = useState<Product[]>([]);
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
   const [busyIds, setBusyIds] = useState<Set<string>>(() => new Set());
   const [message, setMessage] = useState("");
   const [query, setQuery] = useState("");
-  const [categoryId, setCategoryId] = useState("all");
+  const [categoryId, setCategoryId] = useState(initialCategoryId ?? "all");
   const [view, setView] = useState<"grid" | "list">("grid");
 
   const load = useCallback(async (signal?: AbortSignal) => {
@@ -174,12 +178,15 @@ export function ProductTable({ categories = [], onEdit, refreshKey }: ProductTab
   const availableCount = items.filter((product) => product.available).length;
   const unavailableCount = items.length - availableCount;
   const normalizedQuery = query.trim().toLocaleLowerCase();
+  const categoryNames = new Map(categories.map((category) => [category.id, category.name]));
+  // A product whose category is gone would otherwise be unreachable from any filter.
+  const hasUncategorized = items.some((product) => !categoryNames.has(product.categoryId));
   const filteredItems = items.filter((product) => {
-    const matchesCategory = categoryId === "all" || product.categoryId === categoryId;
+    const matchesCategory = categoryId === "all"
+      || (categoryId === UNCATEGORIZED ? !categoryNames.has(product.categoryId) : product.categoryId === categoryId);
     const matchesQuery = !normalizedQuery || product.name.toLocaleLowerCase().includes(normalizedQuery);
     return matchesCategory && matchesQuery;
   });
-  const categoryNames = new Map(categories.map((category) => [category.id, category.name]));
   const filtersActive = Boolean(normalizedQuery) || categoryId !== "all";
 
   function clearFilters() {
@@ -243,6 +250,15 @@ export function ProductTable({ categories = [], onEdit, refreshKey }: ProductTab
                 {category.name}
               </button>
             ))}
+            {(hasUncategorized || categoryId === UNCATEGORIZED) && (
+              <button
+                type="button"
+                aria-pressed={categoryId === UNCATEGORIZED}
+                onClick={() => setCategoryId(UNCATEGORIZED)}
+              >
+                Uncategorized
+              </button>
+            )}
           </div>
         </div>
       )}
