@@ -62,8 +62,25 @@ describe("AppShell", () => {
 
   it("identifies the product and the signed-in person", () => {
     renderShell();
-    expect(within(screen.getByRole("banner")).getByText("QuickDish")).toBeInTheDocument();
+    const banner = within(screen.getByRole("banner"));
+    expect(banner.getByText("QuickDish")).toBeInTheDocument();
+    expect(banner.getByText("Staff console")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Ana Reyes/ })).toBeInTheDocument();
+  });
+
+  it("keeps route marks decorative without changing navigation names", () => {
+    const { container } = renderShell();
+    const navigationLandmark = screen.getByRole("navigation", { name: "Primary" });
+    expect(within(navigationLandmark).getAllByRole("link").map((link) => link.textContent)).toEqual([
+      "Menu",
+      "Categories",
+      "Tables & QR",
+      "Orders",
+      "Payments",
+      "Kitchen",
+    ]);
+    expect(container.querySelectorAll(".qs-nav__icon svg[aria-hidden='true']")).toHaveLength(6);
+    expect(within(navigationLandmark).queryAllByRole("img")).toHaveLength(0);
   });
 });
 

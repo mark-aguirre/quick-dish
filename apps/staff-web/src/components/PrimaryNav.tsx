@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef } from "react";
+import { StaffNavIcon } from "./StaffMarks";
 
 export interface NavItem {
   id: string;
@@ -28,7 +29,8 @@ export function PrimaryNav({ items }: Readonly<{ items: readonly NavItem[] }>) {
           return (
             <li key={item.id}>
               <Link className="qs-nav__link qd-focusable" href={item.href} aria-current={current ? "page" : undefined}>
-                {item.label}
+                <StaffNavIcon id={item.id} />
+                <span>{item.label}</span>
               </Link>
             </li>
           );

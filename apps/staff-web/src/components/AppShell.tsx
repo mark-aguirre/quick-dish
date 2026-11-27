@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { routesFor } from "../lib/staff-access";
 import type { StaffProfile } from "../lib/staff-access";
 import { PrimaryNav } from "./PrimaryNav";
+import { QuickDishMark } from "./StaffMarks";
 import { UserMenu } from "./UserMenu";
 
 /**
@@ -18,11 +19,13 @@ export function AppShell({ profile, restaurantSlug, children }: Readonly<{ profi
       </a>
       <header className="qs-chrome">
         <p className="qs-brand">
-          <span className="qs-brand__mark" aria-hidden="true">
-            Q
+          <span className="qs-brand__mark">
+            <QuickDishMark />
           </span>
-          <span className="qs-brand__name">QuickDish</span>
-          <span className="qs-brand__product">Staff</span>
+          <span className="qs-brand__copy">
+            <span className="qs-brand__name">QuickDish</span>
+            <span className="qs-brand__product">Staff console</span>
+          </span>
         </p>
         <PrimaryNav items={items} />
         <UserMenu displayName={profile.displayName} email={profile.email} roles={profile.roles} restaurantSlug={restaurantSlug} />

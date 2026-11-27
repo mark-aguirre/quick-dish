@@ -16,7 +16,7 @@ vi.mock("next/navigation", async () => (await import("../../test/next-mocks")).n
 vi.mock("next/headers", async () => (await import("../../test/next-mocks")).headersModule());
 
 const pages = [
-  ["menu", MenuPage, "Menu"],
+  ["menu", MenuPage, "Your menu"],
   ["categories", CategoriesPage, "Categories"],
   ["tables", TablesPage, "Tables & QR"],
   ["orders", OrdersPage, "Orders"],
