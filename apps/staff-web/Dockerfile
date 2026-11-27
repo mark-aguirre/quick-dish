@@ -11,6 +11,7 @@ WORKDIR /app
 ENV NODE_ENV=production PORT=3000 HOSTNAME=0.0.0.0
 COPY --from=build --chown=quickdish:quickdish /workspace/apps/staff-web/.next/standalone ./
 COPY --from=build --chown=quickdish:quickdish /workspace/apps/staff-web/.next/static ./apps/staff-web/.next/static
+COPY --from=build --chown=quickdish:quickdish /workspace/apps/staff-web/public ./apps/staff-web/public
 USER 10001:10001
 EXPOSE 3000
 CMD ["node","apps/staff-web/server.js"]

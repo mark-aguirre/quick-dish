@@ -7,6 +7,23 @@ import { AvailabilityToggle } from "./AvailabilityToggle";
 
 type Product = components["schemas"]["Product"];
 
+const suggestedImages = [
+  { terms: ["chicken adobo"], file: "chicken-adobo.webp" },
+  { terms: ["pancit canton"], file: "pancit-canton.webp" },
+  { terms: ["lumpiang shanghai"], file: "lumpiang-shanghai.webp" },
+  { terms: ["calamansi"], file: "calamansi-juice.webp" },
+  { terms: ["beef tapa", "tapsilog"], file: "beef-tapa.webp" },
+  { terms: ["garlic rice"], file: "garlic-rice.webp" },
+  { terms: ["iced tea"], file: "iced-tea.webp" },
+  { terms: ["pork sisig", "sisig na baboy"], file: "pork-sisig.webp" },
+] as const;
+
+function suggestedImageFor(name: string): string | undefined {
+  const normalizedName = name.trim().toLocaleLowerCase();
+  const match = suggestedImages.find(({ terms }) => terms.some((term) => normalizedName.includes(term)));
+  return match ? `/assets/quickdish/menu/${match.file}` : undefined;
+}
+
 interface ProductCardProps {
   product: Product;
   categoryName: string;
@@ -36,10 +53,11 @@ function MoreIcon() {
 }
 
 export function ProductCard({ product, categoryName, busy, onEdit, onToggle, onDelete }: ProductCardProps) {
-  const [failedImageUrl, setFailedImageUrl] = useState<string>();
+  const [failedImageUrls, setFailedImageUrls] = useState<ReadonlySet<string>>(() => new Set());
   const titleId = `product-${product.id}-title`;
-  const imageUrl = product.imageUrl ?? undefined;
-  const showImage = Boolean(imageUrl) && failedImageUrl !== imageUrl;
+  const suggestedImageUrl = suggestedImageFor(product.name);
+  const imageUrl = [product.imageUrl ?? undefined, suggestedImageUrl].find((candidate) => candidate && !failedImageUrls.has(candidate));
+  const showImage = Boolean(imageUrl);
 
   return (
     <article className="qm-card" aria-labelledby={titleId} aria-busy={busy || undefined}>
@@ -53,7 +71,10 @@ export function ProductCard({ product, categoryName, busy, onEdit, onToggle, onD
             alt={`${product.name} product photo`}
             loading="lazy"
             decoding="async"
-            onError={() => setFailedImageUrl(imageUrl)}
+            onError={() => {
+              if (!imageUrl) return;
+              setFailedImageUrls((current) => new Set(current).add(imageUrl));
+            }}
           />
         ) : (
           <div className="qm-card__fallback">

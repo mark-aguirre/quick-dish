@@ -1,19 +1,11 @@
 import type { Metadata, Viewport } from "next";
-import localFont from "next/font/local";
 import type { ReactNode } from "react";
+import "@fontsource/baloo-2/800.css";
+import "@fontsource/nunito/400.css";
+import "@fontsource/nunito/600.css";
+import "@fontsource/nunito/700.css";
+import "@fontsource/nunito/800.css";
 import "./globals.css";
-
-// Familjen Grotesk (SIL OFL) served from the app itself, so the font never depends on a third-party host.
-const familjenGrotesk = localFont({
-  src: [
-    { path: "./fonts/familjen-400.ttf", weight: "400", style: "normal" },
-    { path: "./fonts/familjen-500.ttf", weight: "500", style: "normal" },
-    { path: "./fonts/familjen-600.ttf", weight: "600", style: "normal" },
-    { path: "./fonts/familjen-700.ttf", weight: "700", style: "normal" },
-  ],
-  variable: "--font-familjen-grotesk",
-  display: "swap",
-});
 
 export const metadata: Metadata = {
   title: { default: "QuickDish Staff", template: "%s | QuickDish Staff" },
@@ -30,7 +22,7 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
   return (
-    <html lang="en" className={familjenGrotesk.variable}>
+    <html lang="en">
       <body>{children}</body>
     </html>
   );

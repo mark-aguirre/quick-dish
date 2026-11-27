@@ -581,6 +581,16 @@
 :root {
   --qs-sidebar: 176px;
   --qs-content-max: 1360px;
+  --qd-font-sans: "Nunito", "Segoe UI", system-ui, sans-serif;
+  --qs-font-display: "Baloo 2", "Nunito", system-ui, sans-serif;
+}
+
+.qs-main h1,
+.qs-main h2,
+.qs-login__title,
+.qs-brand__name {
+  font-family: var(--qs-font-display);
+  font-weight: 800;
 }
 
 .qs-main {
@@ -597,9 +607,12 @@
   border-radius: var(--qd-radius-control);
 }
 
-.qs-chrome .qs-brand__mark svg {
+.qs-chrome .qs-brand__mark svg,
+.qs-chrome .qs-brand__mark img {
+  display: block;
   width: 34px;
   height: 34px;
+  object-fit: contain;
 }
 
 .qs-brand__copy {
@@ -1567,7 +1580,8 @@
     color: var(--qd-green);
   }
 
-  .qs-chrome .qs-brand__mark svg {
+  .qs-chrome .qs-brand__mark svg,
+  .qs-chrome .qs-brand__mark img {
     width: 50px;
     height: 50px;
   }
