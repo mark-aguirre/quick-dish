@@ -131,6 +131,23 @@ class CheckoutIT {
     // ------------------------------------------------------------------------------- creation and total
 
     @Test
+    void chairSnapshotColumnsRemainNullableForLegacyOrdersAndUseACompositeForeignKey() {
+        assertThat(jdbc.queryForObject("""
+                select string_agg(column_name || ':' || is_nullable, ',' order by ordinal_position)
+                from information_schema.columns
+                where table_schema = 'public' and table_name = 'orders'
+                  and column_name in ('chair_id', 'chair_label')
+                """, String.class)).isEqualTo("chair_id:YES,chair_label:YES");
+        assertThat(jdbc.queryForObject("""
+                select pg_get_constraintdef(oid)
+                from pg_constraint
+                where conname = 'orders_chair_fk'
+                """, String.class))
+                .contains("FOREIGN KEY (restaurant_id, table_id, chair_id)")
+                .contains("dining_chairs(restaurant_id, table_id, id)");
+    }
+
+    @Test
     void startCreatesAPaymentPendingOrderPricedFromTheCatalog() {
         PendingCheckout pending = start(casaTable, "req-0000001",
                 new Line(sisig, 2, "extra spicy", List.of(garlic, egg)), new Line(adobo, 1, null, List.of()));

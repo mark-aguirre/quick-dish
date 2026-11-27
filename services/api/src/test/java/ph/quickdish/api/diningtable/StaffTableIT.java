@@ -1,6 +1,7 @@
 package ph.quickdish.api.diningtable;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -14,6 +15,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.testcontainers.junit.jupiter.Container;
@@ -160,6 +162,40 @@ class StaffTableIT {
         assertThat(api.staff("POST", TABLES, azulAdmin, Map.of("label", "Table 1")).status()).isEqualTo(201);
     }
 
+    @Test
+    void chairSchemaPreservesExistingTokenMaterialAndEnforcesParentScopedIdentity() {
+        String tableId = createTable(casaAdmin, "Table 1");
+        String existingScene = tokenOf(tableId, casaId);
+
+        int copied = jdbc.update("""
+                insert into dining_chairs (
+                    id, restaurant_id, table_id, label, display_order, ordering_enabled,
+                    internal_note, archived_at, scene_token_hash, scene_token_key_version,
+                    scene_token_nonce, scene_token_ciphertext, scene_token_issued_at,
+                    scene_token_expires_at, created_at, updated_at)
+                select id, restaurant_id, id, 'Chair 01', 0, true,
+                    null, null, scene_token_hash, scene_token_key_version,
+                    scene_token_nonce, scene_token_ciphertext, scene_token_issued_at,
+                    scene_token_expires_at, created_at, updated_at
+                from dining_tables where id = ?::uuid
+                """, tableId);
+
+        assertThat(copied).isEqualTo(1);
+        assertThat(jdbc.queryForObject("select label from dining_chairs where id = ?::uuid", String.class, tableId))
+                .isEqualTo("Chair 01");
+        var stored = jdbc.queryForObject(
+                "select scene_token_key_version, scene_token_nonce, scene_token_ciphertext "
+                        + "from dining_chairs where id = ?::uuid",
+                (rs, row) -> new ph.quickdish.api.common.crypto.EncryptedValue(rs.getInt(1), rs.getBytes(2),
+                        rs.getBytes(3)), tableId);
+        assertThat(scenes.open(stored, new TenantId(casaId), UUID.fromString(tableId))).isEqualTo(existingScene);
+
+        assertThatThrownBy(() -> insertChair(casaId, UUID.fromString(tableId), "chair 01"))
+                .isInstanceOf(DataAccessException.class);
+        assertThatThrownBy(() -> insertChair(casaId, UUID.randomUUID(), "Chair 02"))
+                .isInstanceOf(DataAccessException.class);
+    }
+
     // ------------------------------------------------------------------------------------------ list
 
     @Test
@@ -281,6 +317,20 @@ class StaffTableIT {
                 (rs, row) -> new ph.quickdish.api.common.crypto.EncryptedValue(rs.getInt(1), rs.getBytes(2),
                         rs.getBytes(3)), tableId);
         return scenes.open(stored, new TenantId(restaurantId), UUID.fromString(tableId));
+    }
+
+    private void insertChair(UUID restaurantId, UUID tableId, String label) {
+        UUID chairId = UUID.randomUUID();
+        SceneToken token = scenes.issue();
+        var sealed = scenes.seal(token, new TenantId(restaurantId), chairId);
+        jdbc.update("""
+                insert into dining_chairs (
+                    id, restaurant_id, table_id, label, display_order, ordering_enabled,
+                    scene_token_hash, scene_token_key_version, scene_token_nonce,
+                    scene_token_ciphertext, scene_token_issued_at, created_at, updated_at)
+                values (?, ?, ?, ?, 1, true, ?, ?, ?, ?, now(), now(), now())
+                """, chairId, restaurantId, tableId, label, token.hash(), sealed.keyVersion(), sealed.nonce(),
+                sealed.ciphertext());
     }
 
     private long count(String table, UUID restaurantId) {
