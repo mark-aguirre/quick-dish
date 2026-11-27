@@ -10,6 +10,7 @@ import jakarta.persistence.Table;
 import jakarta.persistence.Version;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.Objects;
 import java.util.UUID;
 import ph.quickdish.api.common.crypto.EncryptedValue;
 import ph.quickdish.api.common.tenant.TenantId;
@@ -41,6 +42,12 @@ class Order implements TenantScoped {
 
     @Column(name = "table_label", nullable = false, updatable = false)
     private String tableLabel;
+
+    @Column(name = "chair_id", updatable = false)
+    private UUID chairId;
+
+    @Column(name = "chair_label", updatable = false)
+    private String chairLabel;
 
     @Column(name = "restaurant_name", nullable = false, updatable = false)
     private String restaurantName;
@@ -95,14 +102,17 @@ class Order implements TenantScoped {
     }
 
     /** A new payment-pending order; every value has already been validated and priced. */
-    static Order pending(TenantId tenantId, UUID id, UUID tableId, String tableLabel, String restaurantName,
-            String orderNumber, LocalDate orderDate, long totalCentavos, UUID clientRequestId,
-            byte[] requestFingerprint, byte[] accessTokenHash, EncryptedValue sealedAccessToken, Instant now) {
+    static Order pending(TenantId tenantId, UUID id, UUID tableId, String tableLabel, UUID chairId,
+            String chairLabel, String restaurantName, String orderNumber, LocalDate orderDate, long totalCentavos,
+            UUID clientRequestId, byte[] requestFingerprint, byte[] accessTokenHash,
+            EncryptedValue sealedAccessToken, Instant now) {
         Order order = new Order(tenantId.value());
         order.id = id;
         order.publicId = UUID.randomUUID();
         order.tableId = tableId;
         order.tableLabel = tableLabel;
+        order.chairId = Objects.requireNonNull(chairId, "chairId");
+        order.chairLabel = Objects.requireNonNull(chairLabel, "chairLabel");
         order.restaurantName = restaurantName;
         order.orderNumber = orderNumber;
         order.orderDate = orderDate;
@@ -163,6 +173,14 @@ class Order implements TenantScoped {
 
     String getTableLabel() {
         return tableLabel;
+    }
+
+    UUID getChairId() {
+        return chairId;
+    }
+
+    String getChairLabel() {
+        return chairLabel;
     }
 
     String getRestaurantName() {

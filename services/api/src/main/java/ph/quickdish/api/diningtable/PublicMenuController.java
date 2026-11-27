@@ -43,9 +43,19 @@ class PublicMenuController {
     }
 
     @GetMapping("/menu")
-    ResponseEntity<PublicMenuView> menu(@PathVariable String scene, HttpServletRequest request,
+    ResponseEntity<?> menu(@PathVariable String scene, HttpServletRequest request,
             HttpServletResponse response) {
-        TableResolution table = resolve(scene, request);
+        Optional<TableResolution> active = scenes.resolve(scene);
+        if (active.isEmpty()) {
+            Optional<TableResolution> disabled = scenes.resolveDisabled(scene);
+            if (disabled.isPresent()) {
+                PublicRateLimitFilter.recordSceneResolved(request);
+                return ResponseEntity.status(423).cacheControl(org.springframework.http.CacheControl.noStore())
+                        .body(PublicOrderingUnavailableView.of(disabled.get()));
+            }
+        }
+        TableResolution table = active.orElseGet(() -> missing(request));
+        PublicRateLimitFilter.recordSceneResolved(request);
         PublicMenuService.PublicMenu menu = menus.menu(table, scene);
         response.setHeader(HttpHeaders.CACHE_CONTROL, "no-cache");
         if (new ServletWebRequest(request, response).checkNotModified(menu.etag())) {
@@ -67,6 +77,11 @@ class PublicMenuController {
                 .header(HttpHeaders.CACHE_CONTROL, IMMUTABLE_IMAGE_CACHE)
                 .header("X-Content-Type-Options", "nosniff")
                 .body(new InputStreamResource(image.content()));
+    }
+
+    private TableResolution missing(HttpServletRequest request) {
+        PublicRateLimitFilter.recordSceneFailure(request);
+        throw notFound();
     }
 
     private TableResolution resolve(String scene, HttpServletRequest request) {

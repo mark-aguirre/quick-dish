@@ -35,7 +35,7 @@ public class StaffOrderService {
 
     private static final String CURRENCY = "PHP";
     private static final String SUMMARY_COLUMNS = """
-            select o.id, o.order_number, o.table_label, o.status, o.version, o.total_centavos, o.created_at,
+            select o.id, o.order_number, o.table_label, o.chair_label, o.status, o.version, o.total_centavos, o.created_at,
                    o.updated_at
               from orders o
             """;
@@ -89,7 +89,8 @@ public class StaffOrderService {
                 .param("from", from).param("to", to)
                 .param("limit", size).param("offset", (long) page * size)
                 .query((rs, n) -> new OrderSummary(rs.getObject("id", UUID.class), rs.getString("order_number"),
-                        rs.getString("table_label"), OrderStatus.valueOf(rs.getString("status")),
+                        rs.getString("table_label"), rs.getString("chair_label"),
+                        OrderStatus.valueOf(rs.getString("status")),
                         rs.getLong("version"), rs.getLong("total_centavos"), CURRENCY,
                         rs.getObject("created_at", OffsetDateTime.class).toInstant(),
                         rs.getObject("updated_at", OffsetDateTime.class).toInstant()))
@@ -117,7 +118,8 @@ public class StaffOrderService {
                 .findByRestaurantIdAndOrderIdOrderBySequenceAsc(tenant.value(), orderId).stream()
                 .map(event -> new PublicOrderView.TimelineEntry(event.getStatus(), event.getOccurredAt()))
                 .toList();
-        return new OrderDetail(order.getId(), order.getOrderNumber(), order.getTableLabel(), order.getStatus(),
+        return new OrderDetail(order.getId(), order.getOrderNumber(), order.getTableLabel(), order.getChairLabel(),
+                order.getStatus(),
                 order.getVersion(), order.getTotalCentavos(), CURRENCY, order.getCreatedAt(), order.getUpdatedAt(),
                 lines, entries);
     }

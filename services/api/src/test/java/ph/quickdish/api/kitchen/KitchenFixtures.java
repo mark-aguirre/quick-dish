@@ -39,6 +39,11 @@ public final class KitchenFixtures {
         jdbc.update("insert into dining_tables (id, restaurant_id, label, scene_token_hash, scene_token_key_version, "
                 + "scene_token_nonce, scene_token_ciphertext) values (?, ?, ?, ?, 1, "
                 + "decode('000000000000000000000000', 'hex'), '\\x01'::bytea)", id, restaurantId, label, hash);
+        jdbc.update("insert into dining_chairs (id, restaurant_id, table_id, label, display_order, ordering_enabled, "
+                + "scene_token_hash, scene_token_key_version, scene_token_nonce, scene_token_ciphertext, "
+                + "scene_token_issued_at) values (?, ?, ?, 'Chair 01', 0, true, sha256(gen_random_uuid()::text::bytea), "
+                + "1, decode('000000000000000000000000', 'hex'), '\\x01'::bytea, now())",
+                UUID.randomUUID(), restaurantId, id);
         return id;
     }
 
@@ -58,12 +63,14 @@ public final class KitchenFixtures {
                 ? List.of("AWAITING_PAYMENT", "PAYMENT_FAILED")
                 : CHAIN.subList(0, CHAIN.indexOf(status) + 1);
         long version = path.size() - 1;
-        jdbc.update("insert into orders (id, restaurant_id, public_id, table_id, table_label, restaurant_name, "
-                + "order_number, order_date, status, version, total_centavos, client_request_id, "
+        UUID chairId = jdbc.queryForObject("select id from dining_chairs where table_id = ? order by display_order limit 1",
+                UUID.class, tableId);
+        jdbc.update("insert into orders (id, restaurant_id, public_id, table_id, table_label, chair_id, chair_label, "
+                + "restaurant_name, order_number, order_date, status, version, total_centavos, client_request_id, "
                 + "request_fingerprint, access_token_hash, access_token_key_version, access_token_nonce, "
-                + "access_token_ciphertext, created_at, updated_at) values (?, ?, ?, ?, ?, 'Casa', ?, ?, ?, ?, ?, ?, "
-                + "?, ?, 1, decode('000000000000000000000000', 'hex'), ?, ?, ?)",
-                orderId, restaurantId, publicId, tableId, tableLabel, number, date, status, version, total,
+                + "access_token_ciphertext, created_at, updated_at) values (?, ?, ?, ?, ?, ?, 'Chair 01', 'Casa', "
+                + "?, ?, ?, ?, ?, ?, ?, ?, 1, decode('000000000000000000000000', 'hex'), ?, ?, ?)",
+                orderId, restaurantId, publicId, tableId, tableLabel, chairId, number, date, status, version, total,
                 UUID.randomUUID(), new byte[32], sha256(token.getBytes(StandardCharsets.US_ASCII)), new byte[59],
                 java.sql.Timestamp.from(createdAt), java.sql.Timestamp.from(createdAt));
         for (int i = 0; i < path.size(); i++) {

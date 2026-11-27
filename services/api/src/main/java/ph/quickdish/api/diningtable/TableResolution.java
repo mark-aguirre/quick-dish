@@ -3,10 +3,20 @@ package ph.quickdish.api.diningtable;
 import java.util.UUID;
 import ph.quickdish.api.common.tenant.TenantId;
 
-/**
- * What a valid scene token resolves to: the tenant and table it opens, and the names shown to the customer. The
- * tenant comes from the stored table row, never from the request, so later public use cases can run for it safely.
- */
+/** Restaurant, table, and chair identity resolved exclusively from one opaque scene token. */
 public record TableResolution(
-        TenantId tenantId, UUID tableId, String tableLabel, String restaurantName, String restaurantSlug) {
+        TenantId tenantId,
+        UUID tableId,
+        String tableLabel,
+        UUID chairId,
+        String chairLabel,
+        boolean orderingEnabled,
+        String restaurantName,
+        String restaurantSlug) {
+
+    /** Compatibility constructor for tests that only price catalog items and do not start checkout. */
+    public TableResolution(TenantId tenantId, UUID tableId, String tableLabel, String restaurantName,
+            String restaurantSlug) {
+        this(tenantId, tableId, tableLabel, null, null, false, restaurantName, restaurantSlug);
+    }
 }

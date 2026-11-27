@@ -15,7 +15,8 @@ public final class StaffPaymentViews {
     }
 
     /** One safe payment row with the immutable order context staff need to identify it. */
-    public record PaymentView(UUID id, UUID orderId, String orderNumber, String tableNumber, String restaurantName,
+    public record PaymentView(UUID id, UUID orderId, String orderNumber, String tableNumber, String chairNumber,
+            String restaurantName,
             String provider, PaymentEnvironment environment, PaymentStatus status, long amountCentavos,
             String currency, String paymentMethod, String providerSessionId, String providerPaymentId, Instant paidAt,
             String reconciliationCode, String lastFailureCode, Instant createdAt, Instant updatedAt) {

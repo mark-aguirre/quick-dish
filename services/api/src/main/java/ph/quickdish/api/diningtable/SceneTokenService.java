@@ -98,11 +98,29 @@ public class SceneTokenService {
      *         restaurant is active; otherwise empty
      */
     public Optional<TableResolution> resolve(String scene) {
+        return find(scene)
+                .filter(Row::tableActive)
+                .filter(Row::orderingEnabled)
+                .filter(this::current)
+                .flatMap(this::resolution);
+    }
+
+    /** A valid, current token whose chair alone is disabled; used only for friendly guest guidance. */
+    public Optional<TableResolution> resolveDisabled(String scene) {
+        return find(scene)
+                .filter(Row::tableActive)
+                .filter(row -> !row.orderingEnabled())
+                .filter(this::current)
+                .flatMap(this::resolution);
+    }
+
+    private Optional<Row> find(String scene) {
         if (!isWellFormed(scene)) {
             return Optional.empty();
         }
         return jdbc.sql("select c.id as chair_id, c.table_id, c.restaurant_id, t.label as table_label, "
-                        + "t.active as table_active, c.ordering_enabled, c.archived_at, c.scene_token_expires_at "
+                        + "c.label as chair_label, t.active as table_active, c.ordering_enabled, c.archived_at, "
+                        + "c.scene_token_expires_at "
                         + "from dining_chairs c join dining_tables t "
                         + "on t.restaurant_id = c.restaurant_id and t.id = c.table_id "
                         + "where c.scene_token_hash = :hash")
@@ -112,18 +130,22 @@ public class SceneTokenService {
                         rs.getObject("table_id", UUID.class),
                         rs.getObject("restaurant_id", UUID.class),
                         rs.getString("table_label"),
+                        rs.getString("chair_label"),
                         rs.getBoolean("table_active"),
                         rs.getBoolean("ordering_enabled"),
                         rs.getObject("archived_at", OffsetDateTime.class),
                         rs.getObject("scene_token_expires_at", OffsetDateTime.class)))
-                .optional()
-                .filter(Row::tableActive)
-                .filter(Row::orderingEnabled)
-                .filter(row -> row.archivedAt() == null)
-                .filter(row -> row.expiresAt() == null || row.expiresAt().toInstant().isAfter(now()))
-                .flatMap(row -> identityOf(row).map(identity -> new TableResolution(
-                        new TenantId(row.restaurantId()), row.tableId(), row.tableLabel(), identity.name(),
-                        identity.slug())));
+                .optional();
+    }
+
+    private boolean current(Row row) {
+        return row.archivedAt() == null && (row.expiresAt() == null || row.expiresAt().toInstant().isAfter(now()));
+    }
+
+    private Optional<TableResolution> resolution(Row row) {
+        return identityOf(row).map(identity -> new TableResolution(
+                new TenantId(row.restaurantId()), row.tableId(), row.tableLabel(), row.chairId(),
+                row.chairLabel(), row.orderingEnabled(), identity.name(), identity.slug()));
     }
 
     /** Seals the token for storage, bound to its restaurant and table. */
@@ -191,6 +213,7 @@ public class SceneTokenService {
             UUID tableId,
             UUID restaurantId,
             String tableLabel,
+            String chairLabel,
             boolean tableActive,
             boolean orderingEnabled,
             OffsetDateTime archivedAt,

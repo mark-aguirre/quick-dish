@@ -94,6 +94,7 @@ class StaffOrderQueryIT {
             assertThat(((Number) response.json("$.page")).intValue()).isZero();
             assertThat(((Number) response.json("$.size")).intValue()).isEqualTo(50);
             assertThat((String) response.json("$.items[0].tableNumber")).isEqualTo("Table 7");
+            assertThat((String) response.json("$.items[0].chairNumber")).isEqualTo("Chair 01");
             assertThat((String) response.json("$.items[0].currency")).isEqualTo("PHP");
             assertThat((String) response.json("$.items[0].status")).isEqualTo("NEW");
         }
@@ -179,6 +180,7 @@ class StaffOrderQueryIT {
         assertThat(response.header("Cache-Control")).contains("no-store");
         assertThat((String) response.json("$.id")).isEqualTo(order.orderId().toString());
         assertThat((String) response.json("$.orderNumber")).isEqualTo(order.orderNumber());
+        assertThat((String) response.json("$.chairNumber")).isEqualTo("Chair 01");
         assertThat((String) response.json("$.status")).isEqualTo("READY");
         assertThat(((Number) response.json("$.version")).longValue()).isEqualTo(order.version());
         assertThat(((Number) response.json("$.totalCentavos")).longValue()).isEqualTo(31_000L);

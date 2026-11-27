@@ -19,6 +19,9 @@ interface DiningChairRepository extends Repository<DiningChair, UUID> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<DiningChair> findWithLockByIdAndTableIdAndRestaurantId(UUID id, UUID tableId, UUID restaurantId);
 
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    Optional<DiningChair> findWithShareLockByIdAndTableIdAndRestaurantId(UUID id, UUID tableId, UUID restaurantId);
+
     List<DiningChair> findByTableIdAndRestaurantIdAndArchivedAtIsNullOrderByDisplayOrderAscIdAsc(
             UUID tableId, UUID restaurantId);
 

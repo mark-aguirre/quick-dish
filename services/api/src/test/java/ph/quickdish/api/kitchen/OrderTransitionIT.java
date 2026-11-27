@@ -306,6 +306,7 @@ class OrderTransitionIT {
 
         assertThat((String) response.json("$.orders[0].id")).isEqualTo(order.orderId().toString());
         assertThat((String) response.json("$.orders[0].tableNumber")).isEqualTo("Table 7");
+        assertThat((String) response.json("$.orders[0].chairNumber")).isEqualTo("Chair 01");
         assertThat((String) response.json("$.orders[0].status")).isEqualTo("NEW");
         assertThat(((Number) response.json("$.orders[0].version")).longValue()).isEqualTo(order.version());
         assertThat(((Number) response.json("$.orders[0].totalCentavos")).longValue()).isEqualTo(31_000L);

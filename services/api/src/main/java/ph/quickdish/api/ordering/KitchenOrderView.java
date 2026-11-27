@@ -25,6 +25,7 @@ public record KitchenOrderView(
         UUID id,
         String orderNumber,
         String tableNumber,
+        String chairNumber,
         OrderStatus status,
         long version,
         long totalCentavos,

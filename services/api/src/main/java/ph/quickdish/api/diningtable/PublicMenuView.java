@@ -8,12 +8,16 @@ import java.util.UUID;
  * (no ids), carries the {@code menuVersion} the PWA uses to detect a stale cart, and lists only what a customer can
  * order. Image URLs point at the product-image route of the same scene, never at storage. Prices are PHP centavos.
  */
-public record PublicMenuView(Restaurant restaurant, Table table, long menuVersion, List<Category> categories) {
+public record PublicMenuView(
+        Restaurant restaurant, Table table, Chair chair, long menuVersion, List<Category> categories) {
 
     public record Restaurant(String name, String slug) {
     }
 
     public record Table(String label) {
+    }
+
+    public record Chair(String label) {
     }
 
     public record Category(UUID id, String name, List<Product> products) {

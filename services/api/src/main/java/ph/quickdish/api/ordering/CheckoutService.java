@@ -60,7 +60,7 @@ import ph.quickdish.api.ordering.PricedOrder.PricedModifier;
 public class CheckoutService {
 
     private static final Logger LOG = LoggerFactory.getLogger(CheckoutService.class);
-    private static final String FINGERPRINT_VERSION = "quickdish-checkout-v1";
+    private static final String FINGERPRINT_VERSION = "quickdish-checkout-v2";
 
     private final OrderRepository orders;
     private final OrderItemRepository items;
@@ -110,7 +110,7 @@ public class CheckoutService {
         TableResolution table = command.table();
         UUID key = requireClientRequestId(command.clientRequestId());
         TenantId tenant = table.tenantId();
-        byte[] fingerprint = fingerprint(table.tableId(), command.items());
+        byte[] fingerprint = fingerprint(table.tableId(), table.chairId(), command.items());
 
         lockRequestKey(tenant, key);
         Optional<Order> earlier = orders.findByRestaurantIdAndClientRequestId(tenant.value(), key);
@@ -118,7 +118,7 @@ public class CheckoutService {
             return replay(earlier.get(), fingerprint);
         }
 
-        OrderableTable current = tables.lockForOrder(tenant, table.tableId())
+        OrderableTable current = tables.lockForOrder(table)
                 .orElseThrow(OrderRules::tableUnavailable);
         PricedOrder priced = pricing.price(table, command.items());
         Instant now = clock.instant();
@@ -128,8 +128,9 @@ public class CheckoutService {
         String token = OrderTokens.generate(random);
 
         Order order = orders.saveAndFlush(Order.pending(tenant, orderId, current.tableId(), current.tableLabel(),
-                current.restaurantName(), orderNumber, day, priced.totalCentavos(), key, fingerprint,
-                OrderTokens.hash(token), sealer.seal(token, tenant, orderId), now));
+                current.chairId(), current.chairLabel(), current.restaurantName(), orderNumber, day,
+                priced.totalCentavos(), key, fingerprint, OrderTokens.hash(token),
+                sealer.seal(token, tenant, orderId), now));
         storeSnapshots(tenant, orderId, priced, now);
         events.save(new OrderStatusEvent(tenant, orderId, 1, OrderStatus.AWAITING_PAYMENT, now));
 
@@ -184,11 +185,12 @@ public class CheckoutService {
      * set. Each field is length-prefixed, so no value can imitate another, and a line's options are sorted, so the
      * order the client listed them in does not matter. It deliberately contains no price: prices are the server's.
      */
-    static byte[] fingerprint(UUID tableId, CheckoutItems items) {
+    static byte[] fingerprint(UUID tableId, UUID chairId, CheckoutItems items) {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try (DataOutputStream out = new DataOutputStream(bytes)) {
             out.writeUTF(FINGERPRINT_VERSION);
             out.writeUTF(tableId.toString());
+            out.writeUTF(Objects.requireNonNull(chairId, "chairId").toString());
             out.writeInt(items.lines().size());
             for (Line line : items.lines()) {
                 out.writeUTF(line.productId().toString());

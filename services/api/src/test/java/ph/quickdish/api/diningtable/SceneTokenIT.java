@@ -269,6 +269,9 @@ class SceneTokenIT {
         assertThat(resolution.tenantId()).isEqualTo(new TenantId(casaId));
         assertThat(resolution.tableId()).isEqualTo(tableId);
         assertThat(resolution.tableLabel()).isEqualTo("Patio 4");
+        assertThat(resolution.chairId()).isEqualTo(firstChairId(tableId));
+        assertThat(resolution.chairLabel()).isEqualTo("Chair 01");
+        assertThat(resolution.orderingEnabled()).isTrue();
         assertThat(resolution.restaurantSlug()).isEqualTo("casa-verde");
         assertThat(resolution.restaurantName()).isEqualTo("casa-verde");
     }

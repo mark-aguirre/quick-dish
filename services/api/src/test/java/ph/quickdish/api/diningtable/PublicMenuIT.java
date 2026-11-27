@@ -135,6 +135,7 @@ class PublicMenuIT {
         assertThat(menu.<String>json("$.restaurant.name")).isEqualTo("Casa Verde");
         assertThat(menu.<String>json("$.restaurant.slug")).isEqualTo("casa-verde");
         assertThat(menu.<String>json("$.table.label")).isEqualTo("Table 7");
+        assertThat(menu.<String>json("$.chair.label")).isEqualTo("Chair 01");
         long version = menuVersion(casaId);
         assertThat(version).isPositive();
         assertThat(menu.<Number>json("$.menuVersion").longValue()).isEqualTo(version);
@@ -262,6 +263,22 @@ class PublicMenuIT {
     }
 
     // ----------------------------------------------------------------- one indistinguishable failure
+
+    @Test
+    void aDisabledChairReturnsFriendlyPublicContextWithoutTechnicalDetails() {
+        String tableId = createTable(casaAdmin, "Table 01");
+        String scene = sceneOf(tableId, casaId);
+        jdbc.update("update dining_chairs set ordering_enabled = false where table_id = ?::uuid", tableId);
+
+        Response response = api.get(menuPath(scene));
+
+        assertThat(response.status()).isEqualTo(423);
+        assertThat(response.<String>json("$.tableLabel")).isEqualTo("Table 01");
+        assertThat(response.<String>json("$.chairLabel")).isEqualTo("Chair 01");
+        assertThat(response.<String>json("$.message"))
+                .isEqualTo("Ordering is unavailable for Table 01 · Chair 01. Please ask a staff member for assistance.");
+        assertThat(response.body()).doesNotContain("token", "database", "disabled", casaId.toString());
+    }
 
     @Test
     void invalidMalformedExpiredInactiveRotatedAndForeignScenesAllGetTheSameNotFound() {
