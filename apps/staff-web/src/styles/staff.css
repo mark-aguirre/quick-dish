@@ -2601,60 +2601,11 @@
   gap: var(--qd-space-1);
 }
 
-.qs-fullscreen-toggle {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: var(--qd-target-min);
-  height: var(--qd-target-min);
-  padding: 0;
-  border: 1px solid var(--qd-on-green);
-  border-radius: var(--qd-radius-control);
-  background: transparent;
-  color: var(--qd-on-green);
-  cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease;
-}
-
-.qs-fullscreen-toggle:hover {
-  background: var(--qd-green-strong);
-}
-
-.qs-fullscreen-toggle:active {
-  background: var(--qd-green);
-}
-
-.qs-fullscreen-toggle:focus-visible {
-  outline-color: var(--qd-focus-on-dark);
-}
-
 @media (min-width: 960px) {
   .qs-shell-actions {
     flex-direction: column;
     align-items: stretch;
     width: 100%;
-  }
-
-  .qs-fullscreen-toggle {
-    align-self: flex-end;
-    margin: 0 var(--qd-space-3) var(--qd-space-1);
-    border-color: var(--color-border);
-    background: var(--color-surface);
-    color: var(--color-primary);
-  }
-
-  .qs-fullscreen-toggle:hover {
-    border-color: var(--color-border-strong);
-    background: var(--color-surface-mint);
-    color: var(--color-primary-dark);
-  }
-
-  .qs-fullscreen-toggle:active {
-    background: var(--color-sidebar);
-  }
-
-  .qs-fullscreen-toggle:focus-visible {
-    outline-color: var(--qd-focus);
   }
 }
 
@@ -2708,11 +2659,5 @@
   .qs-user__chevron {
     width: 14px;
     height: 14px;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .qs-fullscreen-toggle {
-    transition: none;
   }
 }
