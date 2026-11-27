@@ -50,6 +50,7 @@ describe("staff proxy", () => {
     expect(pattern.test("/menu")).toBe(true);
     expect(pattern.test("/api/kitchen/events")).toBe(true);
     expect(pattern.test("/_next/static/chunk.js")).toBe(false);
+    expect(pattern.test("/assets/quickdish/brand/quickdish-mascot.webp")).toBe(false);
     expect(pattern.test("/favicon.ico")).toBe(false);
   });
 });

@@ -2,6 +2,7 @@
 
 import type { components } from "@quickdish/api-client";
 import { useState } from "react";
+import { AccessibleDialog } from "../shared/AccessibleDialog";
 import { formatPhp } from "../shared/format";
 import { AvailabilityToggle } from "./AvailabilityToggle";
 
@@ -54,6 +55,7 @@ function MoreIcon() {
 
 export function ProductCard({ product, categoryName, busy, onEdit, onToggle, onDelete }: ProductCardProps) {
   const [failedImageUrls, setFailedImageUrls] = useState<ReadonlySet<string>>(() => new Set());
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const titleId = `product-${product.id}-title`;
   const suggestedImageUrl = suggestedImageFor(product.name);
   const imageUrl = [product.imageUrl ?? undefined, suggestedImageUrl].find((candidate) => candidate && !failedImageUrls.has(candidate));
@@ -95,7 +97,7 @@ export function ProductCard({ product, categoryName, busy, onEdit, onToggle, onD
               disabled={busy}
               onClick={(event) => {
                 event.currentTarget.closest("details")?.removeAttribute("open");
-                onDelete();
+                setConfirmDelete(true);
               }}
             >
               Delete product
@@ -122,6 +124,26 @@ export function ProductCard({ product, categoryName, busy, onEdit, onToggle, onD
           Edit
         </button>
       </div>
+
+      {confirmDelete && (
+        <AccessibleDialog labelledBy={`delete-${product.id}-title`} onClose={() => setConfirmDelete(false)}>
+          <h2 id={`delete-${product.id}-title`}>Delete {product.name}?</h2>
+          <p>This removes the product from the customer menu. This action cannot be undone.</p>
+          <div className="qa-actions">
+            <button
+              className="qa-danger"
+              type="button"
+              onClick={() => {
+                setConfirmDelete(false);
+                onDelete();
+              }}
+            >
+              Delete product
+            </button>
+            <button type="button" data-dialog-initial-focus onClick={() => setConfirmDelete(false)}>Keep product</button>
+          </div>
+        </AccessibleDialog>
+      )}
     </article>
   );
 }

@@ -8,6 +8,7 @@ import { staffOrderDetailSchema, staffOrderPageSchema } from "../shared/admin-sc
 import { formatManilaDateTime, formatPhp } from "../shared/format";
 import { useKitchenEvents } from "../kitchen/useKitchenEvents";
 import type { KitchenConnection } from "../kitchen/useKitchenEvents";
+import { StaffStatusBadge, statusPresentation } from "../../components/StaffStatusBadge";
 
 type Page = components["schemas"]["StaffOrderPage"];
 type Detail = components["schemas"]["StaffOrderDetail"];
@@ -112,7 +113,7 @@ export function OrderList() {
     <section className="qa-section" aria-labelledby="orders-heading">
       <div className="qa-section__heading">
         <div>
-          <h2 id="orders-heading">Orders</h2>
+          <h2 id="orders-heading">Order history</h2>
           <p>Review order status, sold-item snapshots, and activity in Manila time.</p>
         </div>
         <span className={`qa-live-status qa-live-status--${connection}`} role="status" aria-label="Live order updates">
@@ -125,7 +126,7 @@ export function OrderList() {
         <label>Order status
           <select value={status} onChange={(event) => { setStatus(event.target.value); setPage(0); }}>
             <option value="">All statuses</option>
-            {statuses.map((value) => <option key={value}>{value}</option>)}
+            {statuses.map((value) => <option key={value} value={value}>{statusPresentation(value).text}</option>)}
           </select>
         </label>
         <label>From
@@ -150,9 +151,12 @@ export function OrderList() {
             <thead><tr><th>Order</th><th>Table</th><th>Status</th><th>Total</th><th>Created</th><th><span className="qa-sr-only">Actions</span></th></tr></thead>
             <tbody>{result.items.map((order) => (
               <tr key={order.id}>
-                <td>{order.orderNumber}</td><td>{order.tableNumber}</td><td>{order.status}</td>
-                <td>{formatPhp(order.totalCentavos)}</td><td>{formatManilaDateTime(order.createdAt)}</td>
-                <td><button type="button" aria-label={`View order ${order.orderNumber}`} onClick={() => open(order.id)}>View</button></td>
+                <td data-label="Order">{order.orderNumber}</td>
+                <td data-label="Table">{order.tableNumber}</td>
+                <td data-label="Status"><StaffStatusBadge status={order.status} label="Order status" /></td>
+                <td data-label="Total">{formatPhp(order.totalCentavos)}</td>
+                <td data-label="Created">{formatManilaDateTime(order.createdAt)}</td>
+                <td data-label="Action"><button type="button" aria-label={`View order ${order.orderNumber}`} onClick={() => open(order.id)}>View</button></td>
               </tr>
             ))}</tbody>
           </table>
@@ -170,7 +174,7 @@ export function OrderList() {
       {detail && (
         <AccessibleDialog className="qa-dialog--wide" labelledBy="order-detail-title" onClose={closeDetail}>
           <h2 id="order-detail-title">Order {detail.orderNumber}</h2>
-          <p>{detail.tableNumber} · {detail.status} · {formatPhp(detail.totalCentavos)}</p>
+          <p>{detail.tableNumber} · <StaffStatusBadge status={detail.status} label="Order status" /> · {formatPhp(detail.totalCentavos)}</p>
           <h3>Items</h3>
           <ul className="qa-detail-list">{detail.items.map((item, index) => (
             <li key={`${item.name}-${index}`}>
@@ -180,7 +184,7 @@ export function OrderList() {
             </li>
           ))}</ul>
           <h3>Timeline</h3>
-          <ol>{detail.timeline.map((entry, index) => <li key={`${entry.status}-${index}`}>{entry.status} · {formatManilaDateTime(entry.at)}</li>)}</ol>
+          <ol>{detail.timeline.map((entry, index) => <li key={`${entry.status}-${index}`}><StaffStatusBadge status={entry.status} label="Timeline status" /> <span>· {formatManilaDateTime(entry.at)}</span></li>)}</ol>
           <button type="button" data-dialog-initial-focus onClick={closeDetail}>Close</button>
         </AccessibleDialog>
       )}

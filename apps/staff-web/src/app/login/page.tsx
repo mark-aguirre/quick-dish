@@ -19,7 +19,8 @@ export default async function LoginPage({ searchParams }: Readonly<{ searchParam
       <div className="qs-login__panel">
         <p className="qs-brand qs-brand--light">
           <span className="qs-brand__mark" aria-hidden="true">
-            Q
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/assets/quickdish/brand/quickdish-mascot.webp" width="64" height="64" alt="" />
           </span>
           <span className="qs-brand__name">QuickDish</span>
           <span className="qs-brand__product">Staff</span>

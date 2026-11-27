@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ADMIN_PROFILE, KITCHEN_PROFILE } from "../test/session-fixtures";
 import { navigation } from "../test/next-mocks";
@@ -8,12 +8,55 @@ vi.mock("next/navigation", async () => (await import("../test/next-mocks")).navi
 
 const fetchMock = vi.fn<typeof fetch>();
 
+class Events {
+  static instance: Events;
+  listeners = new Map<string, (event: MessageEvent) => void>();
+  onerror: (() => void) | null = null;
+
+  constructor(public url: string) { Events.instance = this; }
+  addEventListener(type: string, listener: EventListener) { this.listeners.set(type, listener as (event: MessageEvent) => void); }
+  close() {}
+  emit(type: string, data = "{}") { this.listeners.get(type)?.(new MessageEvent(type, { data })); }
+}
+
+const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), {
+  status,
+  headers: { "content-type": "application/json" },
+}));
+
+function kitchenOrders(count: number) {
+  return Array.from({ length: count }, (_, index) => ({
+    id: `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
+    orderNumber: `ORDER-${index + 1}`,
+    tableNumber: `Table ${index + 1}`,
+    status: "NEW",
+    version: 1,
+    totalCentavos: 10000,
+    currency: "PHP",
+    releasedAt: "2026-11-27T01:00:00Z",
+    statusChangedAt: "2026-11-27T01:00:00Z",
+    items: [],
+  }));
+}
+
+function navigationFetch(input: RequestInfo | URL, init?: RequestInit, counts = { orders: 0, kitchen: 0 }) {
+  const url = String(input);
+  if (url.startsWith("/api/orders/list")) {
+    return json({ items: [], page: 0, size: 1, totalElements: counts.orders, totalPages: counts.orders ? 1 : 0 });
+  }
+  if (url === "/api/kitchen/orders") return json({ orders: kitchenOrders(counts.kitchen), truncated: false });
+  if (url === "/api/auth/logout" && init?.method === "POST") return Promise.resolve(new Response(null, { status: 204 }));
+  return json({}, 404);
+}
+
 beforeEach(() => {
   navigation.pathname = "/orders";
   navigation.replace.mockReset();
   navigation.refresh.mockReset();
   fetchMock.mockReset();
+  fetchMock.mockImplementation((input, init) => navigationFetch(input, init));
   vi.stubGlobal("fetch", fetchMock);
+  vi.stubGlobal("EventSource", Events);
 });
 afterEach(() => {
   cleanup();
@@ -82,6 +125,21 @@ describe("AppShell", () => {
     expect(container.querySelectorAll(".qs-nav__icon svg[aria-hidden='true']")).toHaveLength(6);
     expect(within(navigationLandmark).queryAllByRole("img")).toHaveLength(0);
   });
+  it("shows actionable navigation counts and refreshes them from live events", async () => {
+    let counts = { orders: 6, kitchen: 3 };
+    fetchMock.mockImplementation((input, init) => navigationFetch(input, init, counts));
+
+    renderShell();
+
+    expect(await screen.findByLabelText("6 new orders")).toHaveTextContent("6");
+    expect(screen.getByLabelText("3 kitchen orders")).toHaveTextContent("3");
+
+    counts = { orders: 4, kitchen: 2 };
+    act(() => Events.instance.emit("snapshot-required"));
+
+    expect(await screen.findByLabelText("4 new orders")).toHaveTextContent("4");
+    expect(screen.getByLabelText("2 kitchen orders")).toHaveTextContent("2");
+  });
 });
 
 describe("UserMenu", () => {
@@ -123,7 +181,6 @@ describe("UserMenu", () => {
   });
 
   it("signs out through the same-origin BFF and returns to the sign-in page", async () => {
-    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
     renderShell();
     fireEvent.click(trigger());
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
@@ -135,7 +192,9 @@ describe("UserMenu", () => {
   });
 
   it("stays put and says so when the sign-out request fails", async () => {
-    fetchMock.mockRejectedValueOnce(new TypeError("offline"));
+    fetchMock.mockImplementation((input, init) => String(input) === "/api/auth/logout"
+      ? Promise.reject(new TypeError("offline"))
+      : navigationFetch(input, init));
     renderShell();
     fireEvent.click(trigger());
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PaymentList } from "./PaymentList";
 const fetchMock = vi.fn<typeof fetch>();
@@ -11,6 +11,11 @@ describe("PaymentList", () => {
     fetchMock.mockImplementationOnce(() => json({ items: [payment], page: 0, size: 20, totalElements: 21, totalPages: 2 }));
     render(<PaymentList />);
     expect(await screen.findByText("₱250.50")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Payment history" })).toBeInTheDocument();
+    const paymentRow = screen.getByText("cs_****1a2b").closest("tr");
+    expect(paymentRow).not.toBeNull();
+    expect(within(paymentRow!).getByText("Paid").closest(".qd-status")).toHaveClass("qd-status--success");
+    expect(screen.queryByText("PAID", { exact: true })).not.toBeInTheDocument();
     expect(screen.getByText("cs_****1a2b")).toBeInTheDocument();
     expect(screen.getByText("pay_****9f3c")).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/checkoutUrl|secret|credential|webhook|provider payload/i);

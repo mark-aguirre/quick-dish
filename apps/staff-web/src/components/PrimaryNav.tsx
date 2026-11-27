@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef } from "react";
 import { StaffNavIcon } from "./StaffMarks";
+import { useNavigationCounts } from "./useNavigationCounts";
 
 export interface NavItem {
   id: string;
@@ -15,6 +16,7 @@ export interface NavItem {
 export function PrimaryNav({ items }: Readonly<{ items: readonly NavItem[] }>) {
   const pathname = usePathname();
   const list = useRef<HTMLUListElement>(null);
+  const counts = useNavigationCounts(new Set(items.map((item) => item.id)));
 
   // On a narrow screen the strip scrolls sideways; keep the current area in view.
   useEffect(() => {
@@ -26,11 +28,18 @@ export function PrimaryNav({ items }: Readonly<{ items: readonly NavItem[] }>) {
       <ul className="qs-nav__list" ref={list}>
         {items.map((item) => {
           const current = pathname === item.href || pathname.startsWith(`${item.href}/`);
+          const count = item.id === "orders" || item.id === "kitchen" ? counts[item.id] : undefined;
+          const countLabel = item.id === "orders"
+            ? `${count} new ${count === 1 ? "order" : "orders"}`
+            : `${count} kitchen ${count === 1 ? "order" : "orders"}`;
           return (
             <li key={item.id}>
               <Link className="qs-nav__link qd-focusable" href={item.href} aria-current={current ? "page" : undefined}>
                 <StaffNavIcon id={item.id} />
-                <span>{item.label}</span>
+                <span className="qs-nav__label">{item.label}</span>
+                {count !== undefined && count > 0 ? (
+                  <span className="qs-nav__badge" aria-label={countLabel}>{count > 99 ? "99+" : count}</span>
+                ) : null}
               </Link>
             </li>
           );

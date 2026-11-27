@@ -18,8 +18,9 @@ afterEach(() => {
 
 describe("Restaurant signup page", () => {
   it("explains the setup, renders the signup form, and links back to sign in", async () => {
-    render(await SignupPage());
+    const { container } = render(await SignupPage());
 
+    expect(container.querySelector('img[src="/assets/quickdish/brand/quickdish-mascot.webp"]')).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 1, name: "Create your QuickDish restaurant" })).toBeInTheDocument();
     expect(screen.getByText(/restaurant and administrator account/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Create restaurant" })).toBeInTheDocument();

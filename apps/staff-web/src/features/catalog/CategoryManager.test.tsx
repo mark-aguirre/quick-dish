@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CategoryManager } from "./CategoryManager";
 const fetchMock = vi.fn<typeof fetch>();
@@ -22,6 +22,10 @@ describe("CategoryManager", () => {
     fetchMock.mockImplementationOnce(() => json({ items: [category], page: 0, size: 50, totalElements: 1, totalPages: 1 }));
     render(<CategoryManager />);
     expect(await screen.findByText("Mains")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Category setup" })).toBeInTheDocument();
+    const categoryItem = screen.getByText("Mains").closest("li");
+    expect(categoryItem).not.toBeNull();
+    expect(within(categoryItem!).getByText("Available").closest(".qd-status")).toHaveClass("qd-status--success");
     fireEvent.change(screen.getByLabelText("Category name"), { target: { value: "Drinks" } });
     fireEvent.change(screen.getByLabelText("Category position"), { target: { value: "2" } });
     fetchMock.mockImplementationOnce(() => json({ ...category, id: "22222222-2222-4222-8222-222222222222", name: "Drinks", position: 2 }, 201));
@@ -33,7 +37,10 @@ describe("CategoryManager", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save category" }));
     expect(await screen.findByText("Main dishes")).toBeInTheDocument();
     fetchMock.mockImplementationOnce(() => Promise.resolve(new Response(null, { status: 204 })));
+    fireEvent.click(screen.getByRole("button", { name: "More actions for Main dishes" }));
     fireEvent.click(screen.getByRole("button", { name: "Delete Main dishes" }));
+    expect(screen.getByRole("dialog", { name: "Delete Main dishes?" })).toHaveTextContent("customers will no longer see it");
+    fireEvent.click(screen.getByRole("button", { name: "Delete category" }));
     await waitFor(() => expect(screen.queryByText("Main dishes")).not.toBeInTheDocument());
   });
 });

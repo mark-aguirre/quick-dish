@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OrderList } from "./OrderList";
 const fetchMock = vi.fn<typeof fetch>();
@@ -25,6 +25,11 @@ describe("OrderList", () => {
     fetchMock.mockImplementationOnce(() => json({ items: [summary], page: 0, size: 20, totalElements: 21, totalPages: 2 }));
     render(<OrderList />);
     expect(await screen.findByText("₱250.50")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Order history" })).toBeInTheDocument();
+    const orderRow = screen.getByText("20261123-0001").closest("tr");
+    expect(orderRow).not.toBeNull();
+    expect(within(orderRow!).getByText("New").closest(".qd-status")).toHaveClass("qd-status--info");
+    expect(screen.queryByText("NEW", { exact: true })).not.toBeInTheDocument();
     expect(screen.getByText(/Nov 23, 2026, 9:00 AM/)).toBeInTheDocument();
     fetchMock.mockImplementationOnce(() => json({ items: [summary], page: 0, size: 20, totalElements: 21, totalPages: 2 }));
     fireEvent.change(screen.getByLabelText("Order status"), { target: { value: "NEW" } });

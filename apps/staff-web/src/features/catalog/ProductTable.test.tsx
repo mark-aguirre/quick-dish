@@ -169,6 +169,8 @@ it("keeps each product busy until its own concurrent mutation finishes", async (
   expect(within(adoboCard).getByRole("button", { name: "Edit" })).toBeDisabled();
   fireEvent.click(within(sinigangCard).getByLabelText("Actions for Sinigang"));
   fireEvent.click(within(sinigangCard).getByRole("button", { name: "Delete Sinigang" }));
+  expect(screen.getByRole("dialog", { name: "Delete Sinigang?" })).toHaveTextContent("customer menu");
+  fireEvent.click(screen.getByRole("button", { name: "Delete product" }));
   expect(sinigangCard).toHaveAttribute("aria-busy", "true");
   expect(within(sinigangCard).getByRole("button", { name: "Edit" })).toBeDisabled();
 
@@ -202,6 +204,8 @@ it("changes availability and deletes only the selected product", async () => {
 
   fireEvent.click(screen.getByLabelText("Actions for Sinigang"));
   fireEvent.click(screen.getByRole("button", { name: "Delete Sinigang" }));
+  expect(screen.getByRole("dialog", { name: "Delete Sinigang?" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Delete product" }));
   await waitFor(() => expect(screen.queryByRole("article", { name: "Sinigang" })).not.toBeInTheDocument());
   expect(screen.getByRole("article", { name: "Chicken Adobo" })).toBeInTheDocument();
 });
