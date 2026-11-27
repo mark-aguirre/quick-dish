@@ -44,6 +44,7 @@ public class StaffPaymentService {
                and (cast(:search as varchar) is null
                     or lower(o.order_number) like cast(:searchPattern as varchar) escape '!'
                     or lower(o.table_label) like cast(:searchPattern as varchar) escape '!'
+                    or lower(coalesce(o.chair_label, '')) like cast(:searchPattern as varchar) escape '!'
                     or lower(p.provider) like cast(:searchPattern as varchar) escape '!'
                     or lower(coalesce(p.payment_method, '')) like cast(:searchPattern as varchar) escape '!'
                     or lower(coalesce(p.provider_session_id, '')) like cast(:searchPattern as varchar) escape '!'
@@ -60,7 +61,7 @@ public class StaffPaymentService {
                     or (cast(:groupName as varchar) = 'FAILED' and p.status in ('FAILED', 'EXPIRED')))
             """;
     private static final String COLUMNS = """
-            select p.id, p.order_id, o.order_number, o.table_label, o.restaurant_name, p.provider, p.environment,
+            select p.id, p.order_id, o.order_number, o.table_label, o.chair_label, o.restaurant_name, p.provider, p.environment,
                    p.status, p.amount_centavos, p.currency, p.payment_method, p.provider_session_id,
                    p.provider_payment_id, p.paid_at, p.reconciliation_code, p.last_failure_code,
                    p.created_at, p.updated_at
@@ -122,7 +123,8 @@ public class StaffPaymentService {
                 .param("limit", size).param("offset", (long) page * size)
                 .query((rs, row) -> new PaymentView(rs.getObject("id", UUID.class),
                         rs.getObject("order_id", UUID.class), rs.getString("order_number"),
-                        rs.getString("table_label"), rs.getString("restaurant_name"), rs.getString("provider"),
+                        rs.getString("table_label"), rs.getString("chair_label"), rs.getString("restaurant_name"),
+                        rs.getString("provider"),
                         PaymentEnvironment.valueOf(rs.getString("environment")),
                         PaymentStatus.valueOf(rs.getString("status")), rs.getLong("amount_centavos"), CURRENCY,
                         rs.getString("payment_method"), ProviderIds.mask(rs.getString("provider_session_id")),

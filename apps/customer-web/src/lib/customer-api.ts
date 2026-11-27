@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import { ApiClientError, ApiHttpError, createApiClient } from "@quickdish/api-client";
 import type { components } from "@quickdish/api-client";
 import { z } from "zod";
@@ -19,6 +20,7 @@ export type MenuResult =
   | { kind: "menu"; menu: PublicMenu; etag: string; requestId: string }
   | { kind: "not-modified"; etag: string; requestId: string }
   | { kind: "not-found"; requestId: string | undefined }
+  | { kind: "ordering-unavailable"; tableLabel: string; chairLabel: string; requestId: string }
   | { kind: "rate-limited"; retryAfterSeconds: number | undefined; requestId: string }
   | { kind: "unavailable"; requestId: string | undefined };
 
@@ -32,6 +34,16 @@ export interface MenuRequest {
 /** True when the value is an ETag this contract could have produced. */
 export function isMenuEtag(value: string | null | undefined): value is string {
   return typeof value === "string" && ETAG.test(value);
+}
+
+function decodePublicLabel(value: string | null): string | undefined {
+  if (!value || !/^[A-Za-z0-9_-]{1,80}$/.test(value)) return undefined;
+  try {
+    const label = Buffer.from(value, "base64url").toString("utf8");
+    return label.length >= 1 && label.length <= 40 && !/[\u0000-\u001f\u007f]/.test(label) ? label : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The runtime API origin. Production never falls back to a local default. */
@@ -67,6 +79,12 @@ export async function fetchPublicMenu(scene: string, request: MenuRequest = {}):
     return { kind: "menu", menu: result.data, etag, requestId: result.requestId };
   } catch (error) {
     if (error instanceof ApiHttpError) {
+      if (error.status === 423) {
+        const tableLabel = decodePublicLabel(error.headers.get("X-QuickDish-Table-Label"));
+        const chairLabel = decodePublicLabel(error.headers.get("X-QuickDish-Chair-Label"));
+        if (tableLabel && chairLabel) return { kind: "ordering-unavailable", tableLabel, chairLabel, requestId: error.requestId };
+        return { kind: "unavailable", requestId: error.requestId };
+      }
       if (error.status === 404) return { kind: "not-found", requestId: error.requestId };
       if (error.status === 429) return { kind: "rate-limited", retryAfterSeconds: parseRetryAfter(error.headers.get("Retry-After")), requestId: error.requestId };
       return { kind: "unavailable", requestId: error.requestId };

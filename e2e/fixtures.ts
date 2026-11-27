@@ -16,6 +16,7 @@ export interface TenantFixture {
   productId: string;
   tableId: string;
   scene: string;
+  chairs: Array<{ id: string; label: string; scene: string }>;
 }
 
 export function fixture(): E2eFixture {

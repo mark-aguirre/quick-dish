@@ -54,6 +54,7 @@ export function publicOrder(status: string, overrides: Record<string, unknown> =
     currency: "PHP",
     restaurant: { name: "Mang Tomas Grill" },
     table: { label: "Table 12" },
+    chair: { label: "Chair 03" },
     createdAt: "2026-11-24T04:15:00Z",
     items: [
       {

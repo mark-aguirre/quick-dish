@@ -87,7 +87,7 @@ export function OrderStatus({ orderId, variant, policy, navigate }: OrderStatusP
     <main className="cm-order">
       <header className="cm-order__top">
         <p className="cm-order__where">
-          {order.restaurant.name} · {order.table.label}
+          {order.restaurant.name} · {order.table.label}{order.chair ? ` · ${order.chair.label}` : " · Legacy table order"}
         </p>
         <p className="cm-order__number">Order {order.orderNumber}</p>
       </header>

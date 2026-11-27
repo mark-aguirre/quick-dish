@@ -128,52 +128,55 @@ class SceneTokenIT {
         String plaintext = decryptStoredToken(casaId, tableId);
 
         assertThat(plaintext).matches(SCENE_PATTERN);
-        assertThat(jdbc.queryForObject("select scene_token_hash from dining_tables where id = ?", byte[].class,
+        assertThat(jdbc.queryForObject("select scene_token_hash from dining_chairs where table_id = ?", byte[].class,
                 tableId)).isEqualTo(sha256(plaintext));
-        assertThat(jdbc.queryForObject("select scene_token_ciphertext from dining_tables where id = ?", byte[].class,
+        assertThat(jdbc.queryForObject("select scene_token_ciphertext from dining_chairs where table_id = ?", byte[].class,
                 tableId)).isNotEqualTo(plaintext.getBytes(StandardCharsets.UTF_8));
-        assertThat(jdbc.queryForObject("select row_to_json(t)::text from dining_tables t where id = ?", String.class,
+        assertThat(jdbc.queryForObject("select row_to_json(c)::text from dining_chairs c where table_id = ?", String.class,
                 tableId)).doesNotContain(plaintext);
         assertThat(created.body()).doesNotContain(plaintext);
-        assertThat(jdbc.queryForObject("select scene_token_hash from dining_tables where id = ?", byte[].class,
+        assertThat(jdbc.queryForObject("select scene_token_hash from dining_chairs where table_id = ?", byte[].class,
                 tableId)).hasSize(32);
     }
 
     @Test
     void theHashIsUniqueAcrossAllRestaurantsInTheDatabase() {
         UUID tableId = UUID.fromString(createTable(casaAdmin, "Table 1").json("$.id"));
-        byte[] existing =
-                jdbc.queryForObject("select scene_token_hash from dining_tables where id = ?", byte[].class, tableId);
+        byte[] existing = jdbc.queryForObject(
+                "select scene_token_hash from dining_chairs where table_id = ?", byte[].class, tableId);
+        String azulAdmin = token(azulId, "ADMIN");
+        UUID azulTable = UUID.fromString(createTable(azulAdmin, "Table X").json("$.id"));
 
         assertThatThrownBy(() -> jdbc.update(
-                "insert into dining_tables (id, restaurant_id, label, scene_token_hash, scene_token_key_version, "
-                        + "scene_token_nonce, scene_token_ciphertext) values (?, ?, 'Table X', ?, 1, ?, ?)",
-                UUID.randomUUID(), azulId, existing, new byte[12], new byte[40]))
-                .hasMessageContaining("dining_tables_scene_token_hash_key");
+                "update dining_chairs set scene_token_hash = ? where table_id = ?", existing, azulTable))
+                .hasMessageContaining("dining_chairs_scene_token_hash_key");
     }
 
     @Test
     void theEncryptedTokenIsBoundToItsRestaurantAndTableSoARowSwapCannotRevealIt() {
         UUID tableA = UUID.fromString(createTable(casaAdmin, "Table 1").json("$.id"));
         UUID tableB = UUID.fromString(createTable(casaAdmin, "Table 2").json("$.id"));
+        UUID chairA = firstChairId(tableA);
+        UUID chairB = firstChairId(tableB);
         EncryptedValue storedForA = storedToken(tableA);
 
-        assertThat(scenes.open(storedForA, new TenantId(casaId), tableA)).matches(SCENE_PATTERN);
-        assertThatThrownBy(() -> scenes.open(storedForA, new TenantId(casaId), tableB))
+        assertThat(scenes.open(storedForA, new TenantId(casaId), chairA)).matches(SCENE_PATTERN);
+        assertThatThrownBy(() -> scenes.open(storedForA, new TenantId(casaId), chairB))
                 .isInstanceOf(CredentialCipherException.class);
-        assertThatThrownBy(() -> scenes.open(storedForA, new TenantId(azulId), tableA))
+        assertThatThrownBy(() -> scenes.open(storedForA, new TenantId(azulId), chairA))
                 .isInstanceOf(CredentialCipherException.class);
     }
 
     @Test
     void theTokenIsSealedWithThePurposeSceneTokenAndNoPaymentEnvironment() {
         UUID tableId = UUID.fromString(createTable(casaAdmin, "Table 1").json("$.id"));
+        UUID chairId = firstChairId(tableId);
 
         String plaintext = cipher.decrypt(storedToken(tableId),
-                AssociatedData.forSubject("scene-token", casaId, tableId));
+                AssociatedData.forSubject("scene-token", casaId, chairId));
 
         assertThat(plaintext).matches(SCENE_PATTERN);
-        assertThat(AssociatedData.forSubject("scene-token", casaId, tableId).environment()).isNull();
+        assertThat(AssociatedData.forSubject("scene-token", casaId, chairId).environment()).isNull();
     }
 
     // ------------------------------------------------------------------------------- collision retry
@@ -239,7 +242,7 @@ class SceneTokenIT {
         }
 
         String current = decryptStoredToken(casaId, tableId);
-        assertThat(jdbc.queryForObject("select scene_token_hash from dining_tables where id = ?", byte[].class,
+        assertThat(jdbc.queryForObject("select scene_token_hash from dining_chairs where table_id = ?", byte[].class,
                 tableId)).isEqualTo(sha256(current));
         assertThat(scenes.resolve(current)).isPresent();
     }
@@ -247,11 +250,11 @@ class SceneTokenIT {
     @Test
     void regeneratingClearsAnEarlierExpiryUnlessANewOneIsGiven() {
         UUID tableId = UUID.fromString(createTable(casaAdmin, "Table 1").json("$.id"));
-        jdbc.update("update dining_tables set scene_token_expires_at = now() + interval '1 day' where id = ?", tableId);
+        jdbc.update("update dining_chairs set scene_token_expires_at = now() + interval '1 day' where table_id = ?", tableId);
 
         api.staff("POST", TABLES + "/" + tableId + "/regenerate-token", casaAdmin, null);
 
-        assertThat(jdbc.queryForObject("select scene_token_expires_at from dining_tables where id = ?",
+        assertThat(jdbc.queryForObject("select scene_token_expires_at from dining_chairs where table_id = ?",
                 java.sql.Timestamp.class, tableId)).isNull();
     }
 
@@ -266,6 +269,9 @@ class SceneTokenIT {
         assertThat(resolution.tenantId()).isEqualTo(new TenantId(casaId));
         assertThat(resolution.tableId()).isEqualTo(tableId);
         assertThat(resolution.tableLabel()).isEqualTo("Patio 4");
+        assertThat(resolution.chairId()).isEqualTo(firstChairId(tableId));
+        assertThat(resolution.chairLabel()).isEqualTo("Chair 01");
+        assertThat(resolution.orderingEnabled()).isTrue();
         assertThat(resolution.restaurantSlug()).isEqualTo("casa-verde");
         assertThat(resolution.restaurantName()).isEqualTo("casa-verde");
     }
@@ -275,15 +281,16 @@ class SceneTokenIT {
         UUID tableId = UUID.fromString(createTable(casaAdmin, "Table 1").json("$.id"));
         String token = decryptStoredToken(casaId, tableId);
 
-        jdbc.update("update dining_tables set scene_token_expires_at = ? where id = ?",
+        jdbc.update("update dining_chairs set scene_token_expires_at = ? where table_id = ?",
                 java.sql.Timestamp.from(clock.instant().plusSeconds(3600)), tableId);
         assertThat(scenes.resolve(token)).isPresent();
 
-        jdbc.update("update dining_tables set scene_token_issued_at = now() - interval '2 days', "
-                + "scene_token_expires_at = now() - interval '1 second' where id = ?", tableId);
+        jdbc.update("update dining_chairs set scene_token_issued_at = now() - interval '2 days', "
+                + "scene_token_expires_at = now() - interval '1 second' where table_id = ?", tableId);
         assertThat(scenes.resolve(token)).isEmpty();
 
-        jdbc.update("update dining_tables set scene_token_expires_at = null, active = false where id = ?", tableId);
+        jdbc.update("update dining_chairs set scene_token_expires_at = null where table_id = ?", tableId);
+        jdbc.update("update dining_tables set active = false where id = ?", tableId);
         assertThat(scenes.resolve(token)).isEmpty();
 
         jdbc.update("update dining_tables set active = true where id = ?", tableId);
@@ -318,13 +325,14 @@ class SceneTokenIT {
 
         assertThat(qr.status()).isEqualTo(200);
         String url = customerBaseUrl + "/t/" + token;
-        assertThat(qr.body()).isEqualTo(QrSvg.render(url, "Table 1"));
+        assertThat(qr.body()).isEqualTo(QrSvg.render(url, "Table 1", "Chair 01"));
         assertThat(url).doesNotContain(casaId.toString()).doesNotContain(tableId.toString())
                 .doesNotContain("casa-verde").doesNotContain("Table");
         assertThat(qr.body()).doesNotContain(token).doesNotContain(tableId.toString())
                 .doesNotContain(casaId.toString());
         assertThat(qr.header("Content-Type")).startsWith("image/svg+xml");
-        assertThat(qr.header("Content-Disposition")).startsWith("attachment;").contains("filename=\"table-1-qr.svg\"");
+        assertThat(qr.header("Content-Disposition")).startsWith("attachment;")
+                .contains("filename=\"table-1-chair-01-qr.svg\"");
         assertThat(qr.header("Cache-Control")).contains("no-store");
         assertThat(qr.header("X-Content-Type-Options")).isEqualTo("nosniff");
         assertThat(qr.header("Content-Security-Policy")).contains("default-src 'none'");
@@ -339,8 +347,8 @@ class SceneTokenIT {
 
         Response qr = api.staff("GET", TABLES + "/" + tableId + "/qr.svg", casaAdmin, null);
 
-        assertThat(qr.body()).isEqualTo(QrSvg.render(customerBaseUrl + "/t/" + newToken, "Table 1"));
-        assertThat(qr.body()).isNotEqualTo(QrSvg.render(customerBaseUrl + "/t/" + oldToken, "Table 1"));
+        assertThat(qr.body()).isEqualTo(QrSvg.render(customerBaseUrl + "/t/" + newToken, "Table 1", "Chair 01"));
+        assertThat(qr.body()).isNotEqualTo(QrSvg.render(customerBaseUrl + "/t/" + oldToken, "Table 1", "Chair 01"));
     }
 
     @Test
@@ -368,20 +376,31 @@ class SceneTokenIT {
     }
 
     private Response createTable(String token, String label) {
-        Response response = api.staff("POST", TABLES, token, Map.of("label", label));
+        Response response = api.staff("POST", TABLES, token,
+                Map.of("label", label, "chairLabels", List.of("Chair 01")));
         assertThat(response.status()).as(response.body()).isEqualTo(201);
         return response;
+    }
+
+    private UUID firstChairId(UUID tableId) {
+        return jdbc.queryForObject("""
+                select id from dining_chairs
+                where table_id = ? and archived_at is null
+                order by display_order, id limit 1
+                """, UUID.class, tableId);
     }
 
     private EncryptedValue storedToken(UUID tableId) {
         return jdbc.queryForObject(
                 "select scene_token_key_version, scene_token_nonce, scene_token_ciphertext "
-                        + "from dining_tables where id = ?",
-                (rs, row) -> new EncryptedValue(rs.getInt(1), rs.getBytes(2), rs.getBytes(3)), tableId);
+                        + "from dining_chairs where id = ?",
+                (rs, row) -> new EncryptedValue(rs.getInt(1), rs.getBytes(2), rs.getBytes(3)),
+                firstChairId(tableId));
     }
 
     private String decryptStoredToken(UUID restaurantId, UUID tableId) {
-        return cipher.decrypt(storedToken(tableId), AssociatedData.forSubject("scene-token", restaurantId, tableId));
+        UUID chairId = firstChairId(tableId);
+        return cipher.decrypt(storedToken(tableId), AssociatedData.forSubject("scene-token", restaurantId, chairId));
     }
 
     private long count(String table, UUID restaurantId) {

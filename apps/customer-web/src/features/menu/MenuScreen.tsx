@@ -40,7 +40,8 @@ export function MenuScreen({ scene, menu, etag }: MenuScreenProps) {
 
   return (
     <div className="cm-app">
-      <MenuHeader restaurantName={menu.restaurant.name} tableLabel={menu.table.label} query={query} onQueryChange={setQuery} />
+      <MenuHeader restaurantName={menu.restaurant.name} tableLabel={menu.table.label} chairLabel={menu.chair.label} query={query} onQueryChange={setQuery} />
+      <section className="cm-ordering-context" aria-label="Ordering location">You’re ordering from {menu.table.label} · {menu.chair.label}</section>
       {menuChanged ? (
         <div className="cm-notice" role="status">
           <p>The menu has changed.</p>

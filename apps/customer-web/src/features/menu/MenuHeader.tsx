@@ -3,12 +3,14 @@ import { CloseIcon, SearchIcon, TableIcon } from "../../components/icons";
 interface MenuHeaderProps {
   restaurantName: string;
   tableLabel: string;
+  chairLabel: string;
   query: string;
   onQueryChange(query: string): void;
 }
 
 /** Bottle-green header: brand, table chip, restaurant name and the menu search. */
-export function MenuHeader({ restaurantName, tableLabel, query, onQueryChange }: MenuHeaderProps) {
+export function MenuHeader({ restaurantName, tableLabel, chairLabel, query, onQueryChange }: MenuHeaderProps) {
+  const orderingContext = `${tableLabel} · ${chairLabel}`;
   return (
     <header className="cm-header">
       <div className="cm-header__top qd-on-dark">
@@ -18,9 +20,9 @@ export function MenuHeader({ restaurantName, tableLabel, query, onQueryChange }:
           </span>
           <span className="cm-brand__name">QuickDish</span>
         </p>
-        <p className="cm-table" title={tableLabel}>
+        <p className="cm-table" title={orderingContext}>
           <TableIcon width={16} height={16} />
-          <span className="cm-table__label">{tableLabel}</span>
+          <span className="cm-table__label">{orderingContext}</span>
         </p>
       </div>
       <h1 className="cm-header__title" title={restaurantName}>

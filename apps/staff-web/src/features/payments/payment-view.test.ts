@@ -17,6 +17,7 @@ const payment: Payment = {
   orderId: "77777777-7777-4777-8777-777777777777",
   orderNumber: "QD-1042",
   tableNumber: "Table 02",
+  chairNumber: "Chair 01",
   restaurantName: "QuickDish Demo",
   provider: "PAYMONGO",
   environment: "TEST",

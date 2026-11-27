@@ -1,6 +1,7 @@
 package ph.quickdish.api.diningtable;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -14,6 +15,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.testcontainers.junit.jupiter.Container;
@@ -71,6 +73,12 @@ class StaffTableIT {
         List<String[]> routes = List.of(
                 new String[] {"GET", TABLES}, new String[] {"POST", TABLES},
                 new String[] {"PATCH", TABLES + "/" + any},
+                new String[] {"GET", TABLES + "/" + any + "/chairs"},
+                new String[] {"POST", TABLES + "/" + any + "/chairs"},
+                new String[] {"PATCH", TABLES + "/" + any + "/chairs/" + any},
+                new String[] {"POST", TABLES + "/" + any + "/chairs/" + any + "/regenerate-token"},
+                new String[] {"GET", TABLES + "/" + any + "/chairs/" + any + "/qr.svg"},
+                new String[] {"GET", TABLES + "/" + any + "/chairs/" + any + "/ordering-link"},
                 new String[] {"POST", TABLES + "/" + any + "/regenerate-token"},
                 new String[] {"GET", TABLES + "/" + any + "/qr.svg"});
         for (String[] route : routes) {
@@ -158,6 +166,99 @@ class StaffTableIT {
         assertThat(duplicate.header("Content-Type")).startsWith("application/problem+json");
 
         assertThat(api.staff("POST", TABLES, azulAdmin, Map.of("label", "Table 1")).status()).isEqualTo(201);
+    }
+
+    @Test
+    void chairSchemaEnforcesParentScopedIdentityAndProtectsTokenMaterial() {
+        Response created = api.staff("POST", TABLES, casaAdmin,
+                Map.of("label", "Table 1", "chairLabels", List.of("Chair 01")));
+        String tableId = created.json("$.id");
+        String chairId = created.json("$.chairs[0].id");
+        String existingScene = chairTokenOf(chairId, casaId);
+
+        assertThat(jdbc.queryForObject("select label from dining_chairs where id = ?::uuid", String.class, chairId))
+                .isEqualTo("Chair 01");
+        var stored = jdbc.queryForObject(
+                "select scene_token_key_version, scene_token_nonce, scene_token_ciphertext "
+                        + "from dining_chairs where id = ?::uuid",
+                (rs, row) -> new ph.quickdish.api.common.crypto.EncryptedValue(rs.getInt(1), rs.getBytes(2),
+                        rs.getBytes(3)), chairId);
+        assertThat(scenes.open(stored, new TenantId(casaId), UUID.fromString(chairId))).isEqualTo(existingScene);
+
+        assertThatThrownBy(() -> insertChair(casaId, UUID.fromString(tableId), "chair 01"))
+                .isInstanceOf(DataAccessException.class);
+        assertThatThrownBy(() -> insertChair(casaId, UUID.randomUUID(), "Chair 02"))
+                .isInstanceOf(DataAccessException.class);
+    }
+
+    @Test
+    void createsAndManagesIndependentChairOrderingIdentities() {
+        Response created = api.staff("POST", TABLES, casaAdmin,
+                Map.of("label", "Table 01", "chairLabels", List.of("Chair 01", "Window Seat")));
+
+        assertThat(created.status()).as(created.body()).isEqualTo(201);
+        assertThat(created.<Integer>json("$.chairCount")).isEqualTo(2);
+        assertThat(created.<Integer>json("$.enabledChairCount")).isEqualTo(2);
+        assertThat(created.<List<String>>json("$.chairs[*].label")).containsExactly("Chair 01", "Window Seat");
+        String tableId = created.json("$.id");
+        String firstChair = created.json("$.chairs[0].id");
+        String secondChair = created.json("$.chairs[1].id");
+        String firstScene = chairTokenOf(firstChair, casaId);
+        String secondScene = chairTokenOf(secondChair, casaId);
+        assertThat(firstScene).isNotEqualTo(secondScene);
+
+        Response qr = api.staff("GET", TABLES + "/" + tableId + "/chairs/" + firstChair + "/qr.svg",
+                casaAdmin, null);
+        assertThat(qr.status()).isEqualTo(200);
+        assertThat(qr.body()).contains("Table 01").contains("Chair 01");
+        Response link = api.staff("GET", TABLES + "/" + tableId + "/chairs/" + firstChair + "/ordering-link",
+                casaAdmin, null);
+        assertThat(link.status()).isEqualTo(200);
+        assertThat(link.<String>json("$.url")).endsWith("/t/" + firstScene)
+                .doesNotContain(tableId).doesNotContain(firstChair).doesNotContain("Chair");
+        assertThat(link.header("Cache-Control")).contains("no-store");
+
+        Response disabled = api.staff("PATCH", TABLES + "/" + tableId + "/chairs/" + firstChair,
+                casaAdmin, Map.of("orderingEnabled", false));
+        assertThat(disabled.<Boolean>json("$.orderingEnabled")).isFalse();
+        assertThat(scenes.resolve(firstScene)).isEmpty();
+        assertThat(scenes.resolve(secondScene)).isPresent();
+
+        Response regenerated = api.staff("POST",
+                TABLES + "/" + tableId + "/chairs/" + secondChair + "/regenerate-token", casaAdmin, Map.of());
+        assertThat(regenerated.status()).isEqualTo(200);
+        assertThat(chairTokenOf(secondChair, casaId)).isNotEqualTo(secondScene);
+        assertThat(scenes.resolve(secondScene)).isEmpty();
+        assertThat(chairTokenOf(firstChair, casaId)).isEqualTo(firstScene);
+
+        Response reordered = api.staff("POST", TABLES + "/" + tableId + "/chairs/reorder", casaAdmin,
+                Map.of("chairIds", List.of(secondChair, firstChair)));
+        assertThat(reordered.status()).isEqualTo(200);
+        assertThat(reordered.<List<String>>json("$[*].id")).containsExactly(secondChair, firstChair);
+    }
+
+    @Test
+    void validatesChairCountsAndLabelsAndBlocksArchivingAChairWithAnActiveOrder() {
+        assertThat(api.staff("POST", TABLES, casaAdmin,
+                Map.of("label", "None", "chairLabels", List.of())).status()).isEqualTo(400);
+        assertThat(api.staff("POST", TABLES, casaAdmin,
+                Map.of("label", "Duplicate", "chairLabels", List.of("Chair 01", " chair 01 "))).status())
+                .isEqualTo(400);
+        assertThat(api.staff("POST", TABLES, casaAdmin,
+                Map.of("label", "Too many", "chairLabels", java.util.stream.IntStream.rangeClosed(1, 21)
+                        .mapToObj(number -> "Chair %02d".formatted(number)).toList())).status()).isEqualTo(400);
+
+        Response created = api.staff("POST", TABLES, casaAdmin,
+                Map.of("label", "Table 02", "chairLabels", List.of("Chair 01", "Chair 02")));
+        String tableId = created.json("$.id");
+        String chairId = created.json("$.chairs[0].id");
+        insertActiveOrder(UUID.fromString(tableId), UUID.fromString(chairId), "Table 02", "Chair 01");
+
+        Response blocked = api.staff("POST", TABLES + "/" + tableId + "/chairs/archive", casaAdmin,
+                Map.of("chairIds", List.of(chairId)));
+        assertThat(blocked.status()).isEqualTo(409);
+        assertThat(jdbc.queryForObject("select archived_at is null from dining_chairs where id = ?::uuid",
+                Boolean.class, chairId)).isTrue();
     }
 
     // ------------------------------------------------------------------------------------------ list
@@ -260,6 +361,30 @@ class StaffTableIT {
     }
 
     @Test
+    void anotherRestaurantsChairLooksExactlyLikeAMissingOne() {
+        Response created = api.staff("POST", TABLES, casaAdmin,
+                Map.of("label", "Table 1", "chairLabels", List.of("Chair 01")));
+        String tableId = created.json("$.id");
+        String chairId = created.json("$.chairs[0].id");
+        String missingTable = UUID.randomUUID().toString();
+        String missingChair = UUID.randomUUID().toString();
+
+        for (String[] route : new String[][] {
+                {"PATCH", TABLES + "/%s/chairs/%s"},
+                {"POST", TABLES + "/%s/chairs/%s/regenerate-token"},
+                {"GET", TABLES + "/%s/chairs/%s/qr.svg"},
+                {"GET", TABLES + "/%s/chairs/%s/ordering-link"}}) {
+            Object body = route[0].equals("PATCH") ? Map.of("label", "Hijack") : null;
+            Response foreign = api.staff(route[0], route[1].formatted(tableId, chairId), azulAdmin, body);
+            Response absent = api.staff(route[0], route[1].formatted(missingTable, missingChair), azulAdmin, body);
+            assertThat(foreign.status()).as(route[1]).isEqualTo(404);
+            assertThat(foreign.<String>json("$.detail")).isEqualTo(absent.<String>json("$.detail"));
+        }
+        assertThat(jdbc.queryForObject("select label from dining_chairs where id = ?::uuid", String.class, chairId))
+                .isEqualTo("Chair 01");
+    }
+
+    @Test
     void aMalformedTableIdIsABadRequestNotAServerError() {
         assertThat(api.staff("PATCH", TABLES + "/not-a-uuid", casaAdmin, Map.of("label", "x")).status())
                 .isEqualTo(400);
@@ -275,12 +400,50 @@ class StaffTableIT {
     }
 
     private String tokenOf(String tableId, UUID restaurantId) {
+        String chairId = jdbc.queryForObject("""
+                select id::text from dining_chairs
+                where table_id = ?::uuid and archived_at is null
+                order by display_order, id limit 1
+                """, String.class, tableId);
+        return chairTokenOf(chairId, restaurantId);
+    }
+
+    private String chairTokenOf(String chairId, UUID restaurantId) {
         var stored = jdbc.queryForObject(
                 "select scene_token_key_version, scene_token_nonce, scene_token_ciphertext "
-                        + "from dining_tables where id = ?::uuid",
+                        + "from dining_chairs where id = ?::uuid",
                 (rs, row) -> new ph.quickdish.api.common.crypto.EncryptedValue(rs.getInt(1), rs.getBytes(2),
-                        rs.getBytes(3)), tableId);
-        return scenes.open(stored, new TenantId(restaurantId), UUID.fromString(tableId));
+                        rs.getBytes(3)), chairId);
+        return scenes.open(stored, new TenantId(restaurantId), UUID.fromString(chairId));
+    }
+
+    private void insertActiveOrder(UUID tableId, UUID chairId, String tableLabel, String chairLabel) {
+        jdbc.update("""
+                insert into orders (
+                    id, restaurant_id, public_id, table_id, table_label, chair_id, chair_label,
+                    restaurant_name, order_number, order_date, status, total_centavos, client_request_id,
+                    request_fingerprint, access_token_hash, access_token_key_version, access_token_nonce,
+                    access_token_ciphertext, created_at, updated_at)
+                values (?, ?, ?, ?, ?, ?, ?, 'Casa Verde', '20261127-9999', current_date,
+                    'AWAITING_PAYMENT', 100, ?, decode(repeat('01', 32), 'hex'),
+                    decode(repeat('02', 32), 'hex'), 1, decode(repeat('03', 12), 'hex'),
+                    decode(repeat('04', 59), 'hex'), now(), now())
+                """, UUID.randomUUID(), casaId, UUID.randomUUID(), tableId, tableLabel, chairId, chairLabel,
+                UUID.randomUUID());
+    }
+
+    private void insertChair(UUID restaurantId, UUID tableId, String label) {
+        UUID chairId = UUID.randomUUID();
+        SceneToken token = scenes.issue();
+        var sealed = scenes.seal(token, new TenantId(restaurantId), chairId);
+        jdbc.update("""
+                insert into dining_chairs (
+                    id, restaurant_id, table_id, label, display_order, ordering_enabled,
+                    scene_token_hash, scene_token_key_version, scene_token_nonce,
+                    scene_token_ciphertext, scene_token_issued_at, created_at, updated_at)
+                values (?, ?, ?, ?, 1, true, ?, ?, ?, ?, now(), now(), now())
+                """, chairId, restaurantId, tableId, label, token.hash(), sealed.keyVersion(), sealed.nonce(),
+                sealed.ciphertext());
     }
 
     private long count(String table, UUID restaurantId) {

@@ -14,6 +14,7 @@ export const SOUP_ID = id(5);
 export const menu: PublicMenu = {
   restaurant: { name: "Mang Tomas Grill", slug: "mang-tomas-grill" },
   table: { label: "Table 12" },
+  chair: { label: "Chair 03" },
   menuVersion: 7,
   categories: [
     {

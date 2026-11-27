@@ -2,6 +2,8 @@ package ph.quickdish.api.diningtable;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.core.io.InputStreamResource;
@@ -43,9 +45,22 @@ class PublicMenuController {
     }
 
     @GetMapping("/menu")
-    ResponseEntity<PublicMenuView> menu(@PathVariable String scene, HttpServletRequest request,
+    ResponseEntity<?> menu(@PathVariable String scene, HttpServletRequest request,
             HttpServletResponse response) {
-        TableResolution table = resolve(scene, request);
+        Optional<TableResolution> active = scenes.resolve(scene);
+        if (active.isEmpty()) {
+            Optional<TableResolution> disabled = scenes.resolveDisabled(scene);
+            if (disabled.isPresent()) {
+                PublicRateLimitFilter.recordSceneResolved(request);
+                TableResolution context = disabled.get();
+                return ResponseEntity.status(423).cacheControl(org.springframework.http.CacheControl.noStore())
+                        .header("X-QuickDish-Table-Label", encodedLabel(context.tableLabel()))
+                        .header("X-QuickDish-Chair-Label", encodedLabel(context.chairLabel()))
+                        .body(PublicOrderingUnavailableView.of(context));
+            }
+        }
+        TableResolution table = active.orElseGet(() -> missing(request));
+        PublicRateLimitFilter.recordSceneResolved(request);
         PublicMenuService.PublicMenu menu = menus.menu(table, scene);
         response.setHeader(HttpHeaders.CACHE_CONTROL, "no-cache");
         if (new ServletWebRequest(request, response).checkNotModified(menu.etag())) {
@@ -69,6 +84,11 @@ class PublicMenuController {
                 .body(new InputStreamResource(image.content()));
     }
 
+    private TableResolution missing(HttpServletRequest request) {
+        PublicRateLimitFilter.recordSceneFailure(request);
+        throw notFound();
+    }
+
     private TableResolution resolve(String scene, HttpServletRequest request) {
         Optional<TableResolution> table = scenes.resolve(scene);
         if (table.isEmpty()) {
@@ -77,6 +97,10 @@ class PublicMenuController {
         }
         PublicRateLimitFilter.recordSceneResolved(request);
         return table.get();
+    }
+
+    private static String encodedLabel(String label) {
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(label.getBytes(StandardCharsets.UTF_8));
     }
 
     private static Optional<UUID> parse(String imageId) {

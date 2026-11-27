@@ -15,7 +15,7 @@ function renderCheckout(items = cartItems(), { strict = false } = {}) {
   const navigate = vi.fn();
   const tree = (
     <CartProvider scene={SCENE} menuVersion={MENU_VERSION}>
-      <CheckoutSummary scene={SCENE} menuVersion={MENU_VERSION} restaurantName="Mang Tomas Grill" tableLabel="Table 12" policy={POLICY} navigate={navigate} />
+      <CheckoutSummary scene={SCENE} menuVersion={MENU_VERSION} restaurantName="Mang Tomas Grill" tableLabel="Table 12" chairLabel="Chair 03" policy={POLICY} navigate={navigate} />
     </CartProvider>
   );
   const view = render(strict ? <StrictMode>{tree}</StrictMode> : tree);
@@ -51,6 +51,7 @@ describe("CheckoutSummary", () => {
     expect(screen.getByRole("heading", { name: "Review and pay" })).toBeInTheDocument();
     expect(screen.getByText(/Mang Tomas Grill/)).toBeInTheDocument();
     expect(screen.getByText(/Table 12/)).toBeInTheDocument();
+    expect(screen.getByText(/Chair 03/)).toBeInTheDocument();
     const lines = screen.getAllByRole("listitem");
     expect(lines).toHaveLength(2);
     expect(within(lines[0]!).getByText("Pork sisig")).toBeInTheDocument();

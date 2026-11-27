@@ -102,6 +102,7 @@ describe("loading and first-load failures", () => {
     fireEvent.click(screen.getByRole("button", { name: /try again/i }));
     await flush();
     expect(screen.getByRole("heading", { name: "Order received" })).toBeInTheDocument();
+    expect(screen.getByText("Mang Tomas Grill · Table 12 · Chair 03")).toBeInTheDocument();
     expect(orderCalls(fetchMock).length).toBeGreaterThanOrEqual(2);
   });
 

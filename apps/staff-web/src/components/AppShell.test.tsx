@@ -29,6 +29,7 @@ function kitchenOrders(count: number) {
     id: `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
     orderNumber: `ORDER-${index + 1}`,
     tableNumber: `Table ${index + 1}`,
+    chairNumber: `Chair ${index + 1}`,
     status: "NEW",
     version: 1,
     totalCentavos: 10000,

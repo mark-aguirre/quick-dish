@@ -165,6 +165,7 @@ class StaffPaymentQueryIT {
         assertThat(response.status()).isEqualTo(200);
         assertThat((String) response.json("$.items[2].orderNumber")).isEqualTo("20260323-0001");
         assertThat((String) response.json("$.items[2].tableNumber")).isEqualTo("Table 7");
+        assertThat((String) response.json("$.items[2].chairNumber")).isEqualTo("Chair 01");
         assertThat((String) response.json("$.items[2].restaurantName")).isEqualTo("Casa");
         assertThat((String) response.json("$.items[2].paymentMethod")).isEqualTo("gcash");
         assertThat((Object) response.json("$.items[1].paymentMethod")).isNull();

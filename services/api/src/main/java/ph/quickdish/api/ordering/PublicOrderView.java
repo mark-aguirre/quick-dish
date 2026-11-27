@@ -17,6 +17,7 @@ public record PublicOrderView(
         String currency,
         Restaurant restaurant,
         Table table,
+        Chair chair,
         Instant createdAt,
         List<Item> items,
         List<TimelineEntry> timeline) {
@@ -25,6 +26,9 @@ public record PublicOrderView(
     }
 
     public record Table(String label) {
+    }
+
+    public record Chair(String label) {
     }
 
     public record Item(String name, int quantity, long unitPriceCentavos, String note, long lineTotalCentavos,

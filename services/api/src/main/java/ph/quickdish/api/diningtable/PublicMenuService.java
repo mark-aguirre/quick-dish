@@ -54,6 +54,7 @@ public class PublicMenuService {
         PublicMenuView view = new PublicMenuView(
                 new PublicMenuView.Restaurant(table.restaurantName(), table.restaurantSlug()),
                 new PublicMenuView.Table(table.tableLabel()),
+                new PublicMenuView.Chair(table.chairLabel()),
                 published.menuVersion(),
                 published.categories().stream().map(category -> category(category, scene)).toList());
         return new PublicMenu(view, etag(published.menuVersion(), table));
@@ -92,7 +93,8 @@ public class PublicMenuService {
     }
 
     private static String etag(long menuVersion, TableResolution table) {
-        String identity = String.join("\0", table.restaurantName(), table.restaurantSlug(), table.tableLabel());
+        String identity = String.join("\0", table.restaurantName(), table.restaurantSlug(), table.tableLabel(),
+                table.chairLabel());
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256")
                     .digest(identity.getBytes(StandardCharsets.UTF_8));

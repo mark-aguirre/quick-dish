@@ -81,7 +81,9 @@ public class PublicOrderService {
                     .stream().map(event -> new TimelineEntry(event.getStatus(), event.getOccurredAt())).toList();
             return new PublicOrderView(order.getPublicId(), order.getOrderNumber(), order.getStatus(),
                     order.getTotalCentavos(), CURRENCY, new PublicOrderView.Restaurant(order.getRestaurantName()),
-                    new PublicOrderView.Table(order.getTableLabel()), order.getCreatedAt(), lines, timeline);
+                    new PublicOrderView.Table(order.getTableLabel()),
+                    order.getChairLabel() == null ? null : new PublicOrderView.Chair(order.getChairLabel()),
+                    order.getCreatedAt(), lines, timeline);
         });
     }
 

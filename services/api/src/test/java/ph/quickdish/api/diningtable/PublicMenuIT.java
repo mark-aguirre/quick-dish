@@ -135,6 +135,7 @@ class PublicMenuIT {
         assertThat(menu.<String>json("$.restaurant.name")).isEqualTo("Casa Verde");
         assertThat(menu.<String>json("$.restaurant.slug")).isEqualTo("casa-verde");
         assertThat(menu.<String>json("$.table.label")).isEqualTo("Table 7");
+        assertThat(menu.<String>json("$.chair.label")).isEqualTo("Chair 01");
         long version = menuVersion(casaId);
         assertThat(version).isPositive();
         assertThat(menu.<Number>json("$.menuVersion").longValue()).isEqualTo(version);
@@ -264,11 +265,32 @@ class PublicMenuIT {
     // ----------------------------------------------------------------- one indistinguishable failure
 
     @Test
+    void aDisabledChairReturnsFriendlyPublicContextWithoutTechnicalDetails() {
+        String tableId = createTable(casaAdmin, "Table 01");
+        String scene = sceneOf(tableId, casaId);
+        jdbc.update("update dining_chairs set ordering_enabled = false where table_id = ?::uuid", tableId);
+
+        Response response = api.get(menuPath(scene));
+
+        assertThat(response.status()).isEqualTo(423);
+        assertThat(new String(Base64.getUrlDecoder().decode(response.header("X-QuickDish-Table-Label")),
+                java.nio.charset.StandardCharsets.UTF_8)).isEqualTo("Table 01");
+        assertThat(new String(Base64.getUrlDecoder().decode(response.header("X-QuickDish-Chair-Label")),
+                java.nio.charset.StandardCharsets.UTF_8)).isEqualTo("Chair 01");
+        assertThat(response.<String>json("$.tableLabel")).isEqualTo("Table 01");
+        assertThat(response.<String>json("$.chairLabel")).isEqualTo("Chair 01");
+        assertThat(response.<String>json("$.message"))
+                .isEqualTo("Ordering is unavailable for Table 01 · Chair 01. Please ask a staff member for assistance.");
+        assertThat(response.body()).doesNotContain("token", "database", "disabled", casaId.toString());
+    }
+
+    @Test
     void invalidMalformedExpiredInactiveRotatedAndForeignScenesAllGetTheSameNotFound() {
         Seeded casa = seedCasaMenu();
         String expired = sceneOf(createTable(casaAdmin, "Expired"), casaId);
-        jdbc.update("update dining_tables set scene_token_issued_at = now() - interval '2 days', "
-                + "scene_token_expires_at = now() - interval '1 minute' where label = 'Expired'");
+        jdbc.update("update dining_chairs set scene_token_issued_at = now() - interval '2 days', "
+                + "scene_token_expires_at = now() - interval '1 minute' "
+                + "where table_id = (select id from dining_tables where label = 'Expired')");
         String inactive = sceneOf(createTable(casaAdmin, "Inactive"), casaId);
         api.staff("PATCH", TABLES + "/" + tableIdByLabel("Inactive"), casaAdmin, Map.of("active", false));
         String rotatedTable = createTable(casaAdmin, "Rotated");
@@ -593,12 +615,17 @@ class PublicMenuIT {
     }
 
     private String sceneOf(String tableId, UUID restaurantId) {
+        UUID chairId = jdbc.queryForObject("""
+                select id from dining_chairs
+                where table_id = ?::uuid and archived_at is null
+                order by display_order, id limit 1
+                """, UUID.class, tableId);
         EncryptedValue stored = jdbc.queryForObject(
                 "select scene_token_key_version, scene_token_nonce, scene_token_ciphertext "
-                        + "from dining_tables where id = ?::uuid",
-                (rs, row) -> new EncryptedValue(rs.getInt(1), rs.getBytes(2), rs.getBytes(3)), tableId);
+                        + "from dining_chairs where id = ?",
+                (rs, row) -> new EncryptedValue(rs.getInt(1), rs.getBytes(2), rs.getBytes(3)), chairId);
         assertThat(tenantOfTable(tableId)).isEqualTo(restaurantId);
-        return scenes.open(stored, new TenantId(restaurantId), UUID.fromString(tableId));
+        return scenes.open(stored, new TenantId(restaurantId), chairId);
     }
 
     private String tableIdByLabel(String label) {

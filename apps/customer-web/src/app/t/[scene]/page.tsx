@@ -21,6 +21,15 @@ export default async function TablePage({ params }: TablePageProps) {
   const { scene } = await params;
   const result = await fetchPublicMenu(scene);
   if (result.kind === "not-found") notFound();
+  if (result.kind === "ordering-unavailable") {
+    return (
+      <main className="cm-status cm-status--ordering-unavailable">
+        <p className="cm-status__context">{result.tableLabel} · {result.chairLabel}</p>
+        <h1>Ordering is unavailable</h1>
+        <p>Ordering is unavailable for {result.tableLabel} · {result.chairLabel}. Please ask a staff member for assistance.</p>
+      </main>
+    );
+  }
   if (result.kind !== "menu") throw new Error("The menu could not be loaded.");
   const { menu, etag } = result;
   return (

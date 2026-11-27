@@ -15,6 +15,7 @@ export const publicOrderSchema: z.ZodType<PublicOrder> = z.object({
   currency: z.literal("PHP"),
   restaurant: z.object({ name: z.string().max(500) }),
   table: z.object({ label: z.string().max(500) }),
+  chair: z.object({ label: z.string().max(500) }).nullable(),
   createdAt: z.string().max(64),
   items: z
     .array(

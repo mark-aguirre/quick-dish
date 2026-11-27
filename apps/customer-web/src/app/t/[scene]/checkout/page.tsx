@@ -22,11 +22,14 @@ export default async function CheckoutPage({ params }: CheckoutPageProps) {
   const { scene } = await params;
   const result = await fetchPublicMenu(scene);
   if (result.kind === "not-found") notFound();
+  if (result.kind === "ordering-unavailable") {
+    return <main className="cm-status"><h1>Ordering is unavailable</h1><p>Ordering is unavailable for {result.tableLabel} · {result.chairLabel}. Please ask a staff member for assistance.</p></main>;
+  }
   if (result.kind !== "menu") throw new Error("The order could not be loaded.");
   const { menu } = result;
   return (
     <CartProvider scene={scene} menuVersion={menu.menuVersion}>
-      <CheckoutSummary scene={scene} menuVersion={menu.menuVersion} restaurantName={menu.restaurant.name} tableLabel={menu.table.label} policy={readCheckoutPolicy(process.env)} />
+      <CheckoutSummary scene={scene} menuVersion={menu.menuVersion} restaurantName={menu.restaurant.name} tableLabel={menu.table.label} chairLabel={menu.chair.label} policy={readCheckoutPolicy(process.env)} />
     </CartProvider>
   );
 }

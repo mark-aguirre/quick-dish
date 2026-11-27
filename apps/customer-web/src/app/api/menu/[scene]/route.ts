@@ -29,7 +29,13 @@ function respond(result: MenuResult): Response {
     case "not-modified":
       return new Response(null, { status: 304, headers: { ETag: result.etag, "Cache-Control": "no-cache", "X-Request-ID": result.requestId } });
     case "not-found":
-      return problem(404, "scene-not-found", "This table link is not valid.", result.requestId);
+      return problem(404, "scene-not-found", "This ordering code is not available.", result.requestId);
+    case "ordering-unavailable":
+      return Response.json({
+        tableLabel: result.tableLabel,
+        chairLabel: result.chairLabel,
+        message: `Ordering is unavailable for ${result.tableLabel} · ${result.chairLabel}. Please ask a staff member for assistance.`,
+      }, { status: 423, headers: { "Cache-Control": "no-store", "X-Request-ID": result.requestId } });
     case "rate-limited":
       return problem(429, "too-many-requests", "Too many attempts. Try again shortly.", result.requestId, result.retryAfterSeconds);
     case "unavailable":

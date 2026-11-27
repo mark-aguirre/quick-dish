@@ -26,12 +26,14 @@ public final class StaffOrderViews {
      * @param createdAt when the order was placed
      * @param updatedAt when the order last changed
      */
-    public record OrderSummary(UUID id, String orderNumber, String tableNumber, OrderStatus status, long version,
+    public record OrderSummary(UUID id, String orderNumber, String tableNumber, String chairNumber,
+            OrderStatus status, long version,
             long totalCentavos, String currency, Instant createdAt, Instant updatedAt) {
     }
 
     /** One order with its lines (as sold) and its status timeline, oldest first. */
-    public record OrderDetail(UUID id, String orderNumber, String tableNumber, OrderStatus status, long version,
+    public record OrderDetail(UUID id, String orderNumber, String tableNumber, String chairNumber,
+            OrderStatus status, long version,
             long totalCentavos, String currency, Instant createdAt, Instant updatedAt,
             List<PublicOrderView.Item> items, List<PublicOrderView.TimelineEntry> timeline) {
     }

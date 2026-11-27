@@ -131,6 +131,23 @@ class CheckoutIT {
     // ------------------------------------------------------------------------------- creation and total
 
     @Test
+    void chairSnapshotColumnsRemainNullableForLegacyOrdersAndUseACompositeForeignKey() {
+        assertThat(jdbc.queryForObject("""
+                select string_agg(column_name || ':' || is_nullable, ',' order by ordinal_position)
+                from information_schema.columns
+                where table_schema = 'public' and table_name = 'orders'
+                  and column_name in ('chair_id', 'chair_label')
+                """, String.class)).isEqualTo("chair_id:YES,chair_label:YES");
+        assertThat(jdbc.queryForObject("""
+                select pg_get_constraintdef(oid)
+                from pg_constraint
+                where conname = 'orders_chair_fk'
+                """, String.class))
+                .contains("FOREIGN KEY (restaurant_id, table_id, chair_id)")
+                .contains("dining_chairs(restaurant_id, table_id, id)");
+    }
+
+    @Test
     void startCreatesAPaymentPendingOrderPricedFromTheCatalog() {
         PendingCheckout pending = start(casaTable, "req-0000001",
                 new Line(sisig, 2, "extra spicy", List.of(garlic, egg)), new Line(adobo, 1, null, List.of()));
@@ -147,6 +164,29 @@ class CheckoutIT {
                 .isZero();
         assertThat(jdbc.queryForObject("select table_label from orders where id = ?", String.class,
                 pending.orderId())).isEqualTo("Table 7");
+        Map<String, Object> context = jdbc.queryForMap(
+                "select chair_id, chair_label from orders where id = ?", pending.orderId());
+        assertThat(context.get("chair_id")).isNotNull();
+        assertThat(context.get("chair_label")).isEqualTo("Chair 01");
+    }
+
+    @Test
+    void twoChairsOrderIndependentlyAndOneChairCanOrderRepeatedlyWithImmutableSnapshots() {
+        TableResolution secondChair = addChair(casaTable, "Chair 02");
+
+        PendingCheckout first = start(casaTable, "req-chair-001", new Line(adobo, 1, null, List.of()));
+        PendingCheckout second = start(secondChair, "req-chair-002", new Line(adobo, 1, null, List.of()));
+        PendingCheckout repeatSeat = start(casaTable, "req-chair-003", new Line(adobo, 1, null, List.of()));
+
+        assertThat(orderChairId(first.orderId())).isEqualTo(casaTable.chairId());
+        assertThat(orderChairId(second.orderId())).isEqualTo(secondChair.chairId()).isNotEqualTo(casaTable.chairId());
+        assertThat(orderChairId(repeatSeat.orderId())).isEqualTo(casaTable.chairId());
+
+        jdbc.update("update dining_tables set label = 'Patio 9' where id = ?", casaTable.tableId());
+        jdbc.update("update dining_chairs set label = 'Window Seat' where id = ?", casaTable.chairId());
+
+        assertThat(jdbc.queryForMap("select table_label, chair_label from orders where id = ?", first.orderId()))
+                .containsEntry("table_label", "Table 7").containsEntry("chair_label", "Chair 01");
     }
 
     @Test
@@ -662,6 +702,17 @@ class CheckoutIT {
     }
 
     @Test
+    void aChairDisabledAfterTheScanIsRefusedWithoutAffectingOtherChairs() {
+        TableResolution secondChair = addChair(casaTable, "Chair 02");
+        jdbc.update("update dining_chairs set ordering_enabled = false where id = ?", casaTable.chairId());
+
+        assertThat(rejection(() -> start(casaTable, "req-chair-off", new Line(adobo, 1, null, List.of()))).status())
+                .isEqualTo(HttpStatus.NOT_FOUND);
+        PendingCheckout allowed = start(secondChair, "req-chair-on", new Line(adobo, 1, null, List.of()));
+        assertThat(orderChairId(allowed.orderId())).isEqualTo(secondChair.chairId());
+    }
+
+    @Test
     void aRestaurantSwitchedOffAfterTheScanIsRefusedAndNothingIsStored() {
         jdbc.update("update restaurants set active = false where id = ?", casaId);
         assertThat(rejection(() -> start(casaTable, "req-0000001", new Line(adobo, 1, null, List.of()))).status())
@@ -672,9 +723,19 @@ class CheckoutIT {
     @Test
     void aTableOfAnotherRestaurantNamedByTheResolutionIsRefused() {
         TableResolution forged = new TableResolution(new TenantId(casaId), azulTable.tableId(), "Table 1",
-                "Casa Verde", "casa-verde");
+                azulTable.chairId(), "Chair 01", true, "Casa Verde", "casa-verde");
         assertThat(rejection(() -> start(forged, "req-0000001", new Line(adobo, 1, null, List.of()))).status())
                 .isEqualTo(HttpStatus.NOT_FOUND);
+        assertNothingStored();
+    }
+
+    @Test
+    void aChairThatDoesNotBelongToTheResolvedTableIsRefused() {
+        TableResolution mismatched = new TableResolution(casaTable.tenantId(), casaTable.tableId(),
+                casaTable.tableLabel(), azulTable.chairId(), azulTable.chairLabel(), true,
+                casaTable.restaurantName(), casaTable.restaurantSlug());
+        assertThat(rejection(() -> start(mismatched, "req-chair-mismatch",
+                new Line(adobo, 1, null, List.of()))).status()).isEqualTo(HttpStatus.NOT_FOUND);
         assertNothingStored();
     }
 
@@ -683,10 +744,11 @@ class CheckoutIT {
         jdbc.update("update dining_tables set label = 'Patio 3' where id = ?", casaTable.tableId());
         jdbc.update("update restaurants set name = 'Casa Verde Grill' where id = ?", casaId);
         TableResolution stale = new TableResolution(new TenantId(casaId), casaTable.tableId(), "Stale label",
-                "Stale name", "casa-verde");
+                casaTable.chairId(), "Stale chair", true, "Stale name", "casa-verde");
         PendingCheckout pending = start(stale, "req-0000001", new Line(adobo, 1, null, List.of()));
         Response view = status(pending.publicId(), pending.orderToken());
         assertThat(view.<String>json("$.table.label")).isEqualTo("Patio 3");
+        assertThat(view.<String>json("$.chair.label")).isEqualTo("Chair 01");
         assertThat(view.<String>json("$.restaurant.name")).isEqualTo("Casa Verde Grill");
         assertThat(jdbc.queryForObject("select table_label || '/' || restaurant_name from orders where id = ?",
                 String.class, pending.orderId())).isEqualTo("Patio 3/Casa Verde Grill");
@@ -1044,12 +1106,37 @@ class CheckoutIT {
     }
 
     private TableResolution table(UUID restaurantId, String restaurantName, String slug, String label) {
-        UUID id = UUID.randomUUID();
+        UUID tableId = UUID.randomUUID();
         jdbc.update("insert into dining_tables (id, restaurant_id, label, scene_token_hash, "
                 + "scene_token_key_version, scene_token_nonce, scene_token_ciphertext) "
                 + "values (?, ?, ?, sha256(gen_random_uuid()::text::bytea), 1, "
-                + "decode('000000000000000000000000', 'hex'), '\\x01'::bytea)", id, restaurantId, label);
-        return new TableResolution(new TenantId(restaurantId), id, label, restaurantName, slug);
+                + "decode('000000000000000000000000', 'hex'), '\\x01'::bytea)", tableId, restaurantId, label);
+        UUID chairId = UUID.randomUUID();
+        jdbc.update("insert into dining_chairs (id, restaurant_id, table_id, label, display_order, ordering_enabled, "
+                + "scene_token_hash, scene_token_key_version, scene_token_nonce, scene_token_ciphertext, "
+                + "scene_token_issued_at) values (?, ?, ?, 'Chair 01', 0, true, "
+                + "sha256(gen_random_uuid()::text::bytea), 1, "
+                + "decode('000000000000000000000000', 'hex'), '\\x01'::bytea, now())",
+                chairId, restaurantId, tableId);
+        return new TableResolution(new TenantId(restaurantId), tableId, label, chairId, "Chair 01", true,
+                restaurantName, slug);
+    }
+
+    private TableResolution addChair(TableResolution table, String label) {
+        UUID chairId = UUID.randomUUID();
+        int position = jdbc.queryForObject("select count(*) from dining_chairs where table_id = ?", Integer.class,
+                table.tableId());
+        jdbc.update("insert into dining_chairs (id, restaurant_id, table_id, label, display_order, ordering_enabled, "
+                + "scene_token_hash, scene_token_key_version, scene_token_nonce, scene_token_ciphertext, "
+                + "scene_token_issued_at) values (?, ?, ?, ?, ?, true, sha256(gen_random_uuid()::text::bytea), 1, "
+                + "decode('000000000000000000000000', 'hex'), '\\x01'::bytea, now())",
+                chairId, table.tenantId().value(), table.tableId(), label, position);
+        return new TableResolution(table.tenantId(), table.tableId(), table.tableLabel(), chairId, label, true,
+                table.restaurantName(), table.restaurantSlug());
+    }
+
+    private UUID orderChairId(UUID orderId) {
+        return jdbc.queryForObject("select chair_id from orders where id = ?", UUID.class, orderId);
     }
 
     private UUID category(UUID restaurantId, String name, boolean available) {

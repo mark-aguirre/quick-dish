@@ -9,6 +9,7 @@ const summary = {
   id,
   orderNumber: "20261127-0012",
   tableNumber: "Table 12",
+  chairNumber: "Chair 01",
   status: "AWAITING_PAYMENT",
   version: 1,
   totalCentavos: 22000,

@@ -1,11 +1,11 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
-import { apiUrl, customerUrl, fixture, secretCanaries, staffUrl } from "./fixtures";
+import { apiUrl, customerUrl, e2eSecret, fixture, secretCanaries, staffUrl } from "./fixtures";
 
 async function addAndPay(page: import("@playwright/test").Page) {
   const { tenantA } = fixture();
   await page.goto(`${customerUrl}/t/${tenantA.scene}`);
-  await expect(page.getByText("Table 12", { exact: false })).toBeVisible();
+  await expect(page.getByText("Table 12 · Chair 01", { exact: false }).first()).toBeVisible();
   const accessibility = await new AxeBuilder({ page }).analyze();
   expect(accessibility.violations.filter((item) => item.impact === "critical")).toEqual([]);
   await page.getByRole("button", { name: "Choose options for Chicken Adobo" }).click();
@@ -42,9 +42,13 @@ test("the seeded demo menu has four categories, eight products and local images"
   const response = await request.get(`${apiUrl}/api/public/v1/tables/${tenantA.scene}/menu`);
   expect(response.status()).toBe(200);
   const menu = await response.json() as {
+    table: { label: string };
+    chair: { label: string };
     categories: Array<{ name: string; products: Array<{ name: string; imageUrl: string | null }> }>;
   };
 
+  expect(menu.table.label).toBe("Table 12");
+  expect(menu.chair.label).toBe("Chair 01");
   expect(menu.categories.map((category) => category.name)).toEqual(["Mains", "Noodles", "Sides", "Drinks"]);
   const products = menu.categories.flatMap((category) => category.products);
   expect(products.map((product) => product.name)).toEqual([
@@ -59,6 +63,71 @@ test("the seeded demo menu has four categories, eight products and local images"
     expect(image.headers()["content-type"], `${product.name} image type`).toBe("image/png");
     expect((await image.body()).byteLength, `${product.name} image bytes`).toBeGreaterThan(100);
   }
+});
+
+test("chair QR identities resolve independently and retain order provenance", async ({ request, browserName }) => {
+  test.skip(browserName === "webkit", "Stateful API identity checks run once; WebKit UI coverage runs in the remaining scenarios.");
+  const { tenantA } = fixture();
+  expect(new Set(tenantA.chairs.map((chair) => chair.scene)).size).toBe(4);
+  const headers = { Authorization: `Bearer ${tenantA.token}` };
+  const fixtureHeaders = { ...headers, "X-E2E-Secret": e2eSecret };
+
+  for (const chair of tenantA.chairs) {
+    const response = await request.get(`${apiUrl}/api/public/v1/tables/${chair.scene}/menu`);
+    expect(response.status()).toBe(200);
+    const context = await response.json() as { table: { label: string }; chair: { label: string } };
+    expect(context).toMatchObject({ table: { label: "Table 12" }, chair: { label: chair.label } });
+  }
+
+  const menuResponse = await request.get(`${apiUrl}/api/public/v1/tables/${tenantA.chairs[0]!.scene}/menu`);
+  const menu = await menuResponse.json() as { categories: Array<{ products: Array<{ id: string; name: string; modifierGroups: Array<{ options: Array<{ id: string; name: string }> }> }> }> };
+  const adobo = menu.categories.flatMap((category) => category.products).find((product) => product.name === "Chicken Adobo")!;
+  const rice = adobo.modifierGroups.flatMap((group) => group.options).find((option) => option.name === "Steamed rice")!;
+  async function start(scene: string) {
+    const response = await request.post(`${apiUrl}/api/public/v1/tables/${scene}/checkout`, {
+      data: { clientRequestId: crypto.randomUUID(), items: [{ productId: adobo.id, quantity: 1, modifierOptionIds: [rice.id] }] },
+    });
+    expect(response.status()).toBe(201);
+    return (await response.json() as { orderPublicId: string }).orderPublicId;
+  }
+  const orderIds = [
+    await start(tenantA.chairs[0]!.scene),
+    await start(tenantA.chairs[0]!.scene),
+    await start(tenantA.chairs[3]!.scene),
+  ];
+  expect(new Set(orderIds).size).toBe(3);
+
+  const blocked = await request.post(`${apiUrl}/api/staff/v1/tables/${tenantA.tableId}/chairs/archive`, {
+    headers,
+    data: { chairIds: [tenantA.chairs[0]!.id] },
+  });
+  expect(blocked.status()).toBe(409);
+
+  const chairTwo = tenantA.chairs[1]!;
+  const regenerated = await request.post(`${apiUrl}/api/staff/v1/tables/${tenantA.tableId}/chairs/${chairTwo.id}/regenerate-token`, { headers, data: {} });
+  expect(regenerated.status()).toBe(200);
+  expect((await request.get(`${apiUrl}/api/public/v1/tables/${chairTwo.scene}/menu`)).status()).toBe(404);
+  const newSceneResponse = await request.get(`${apiUrl}/api/test/v1/fixtures/tables/${tenantA.tableId}/chairs/${chairTwo.id}/scene`, { headers: fixtureHeaders });
+  const newScene = (await newSceneResponse.json() as { scene: string }).scene;
+  expect(newScene).not.toBe(chairTwo.scene);
+  expect((await request.get(`${apiUrl}/api/public/v1/tables/${newScene}/menu`)).status()).toBe(200);
+  expect((await request.get(`${apiUrl}/api/public/v1/tables/${tenantA.chairs[0]!.scene}/menu`)).status()).toBe(200);
+
+  const chairThree = tenantA.chairs[2]!;
+  const disabled = await request.patch(`${apiUrl}/api/staff/v1/tables/${tenantA.tableId}/chairs/${chairThree.id}`, { headers, data: { orderingEnabled: false } });
+  expect(disabled.status()).toBe(200);
+  const unavailable = await request.get(`${apiUrl}/api/public/v1/tables/${chairThree.scene}/menu`);
+  expect(unavailable.status()).toBe(423);
+  expect(await unavailable.json()).toMatchObject({ tableLabel: "Table 12", chairLabel: "Chair 03" });
+  expect((await request.get(`${apiUrl}/api/public/v1/tables/${tenantA.chairs[3]!.scene}/menu`)).status()).toBe(200);
+  await request.patch(`${apiUrl}/api/staff/v1/tables/${tenantA.tableId}/chairs/${chairThree.id}`, { headers, data: { orderingEnabled: true } });
+
+  await request.patch(`${apiUrl}/api/staff/v1/tables/${tenantA.tableId}`, { headers, data: { label: "Patio 12" } });
+  await request.patch(`${apiUrl}/api/staff/v1/tables/${tenantA.tableId}/chairs/${chairThree.id}`, { headers, data: { label: "Window Seat" } });
+  const renamed = await request.get(`${apiUrl}/api/public/v1/tables/${chairThree.scene}/menu`);
+  expect(await renamed.json()).toMatchObject({ table: { label: "Patio 12" }, chair: { label: "Window Seat" } });
+  await request.patch(`${apiUrl}/api/staff/v1/tables/${tenantA.tableId}/chairs/${chairThree.id}`, { headers, data: { label: "Chair 03" } });
+  await request.patch(`${apiUrl}/api/staff/v1/tables/${tenantA.tableId}`, { headers, data: { label: "Table 12" } });
 });
 
 test("scan, modifiers, same-tab payment, kitchen workflow, and customer status", async ({ page, browser }) => {
@@ -79,9 +148,10 @@ test("scan, modifiers, same-tab payment, kitchen workflow, and customer status",
   const staff = await browser.newPage({ baseURL: staffUrl, ignoreHTTPSErrors: true });
   await signIn(staff);
   await staff.goto(`${staffUrl}/kitchen`);
-  const ticket = staff.getByRole("article", { name: orderLabel! });
+  const orderNumber = orderLabel?.replace(/^Order /, "");
+  const ticket = staff.getByRole("article", { name: `Order #${orderNumber}` });
   await expect(ticket).toBeVisible();
-  for (const action of [/Accept order/, /Start preparing/, /Mark ready/, /Complete order/]) {
+  for (const action of [/Start preparing/, /Mark ready/, /Mark served/]) {
     await ticket.getByRole("button", { name: action }).click();
   }
   await expect(ticket).toHaveCount(0);
