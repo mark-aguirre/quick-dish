@@ -8,6 +8,7 @@ import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import ph.quickdish.api.common.security.ClientIpResolver;
@@ -28,6 +29,16 @@ class StaffAuthController {
         this.clientIps = clientIps;
     }
 
+    @PostMapping("/signup")
+    ResponseEntity<StaffSession> signup(
+            @RequestHeader("Idempotency-Key") String idempotencyKey,
+            @Valid @RequestBody SignupRequest request,
+            HttpServletRequest http) {
+        StaffSession session = auth.signup(idempotencyKey, request.restaurantSlug(), request.restaurantName(),
+                request.email(), request.displayName(), request.password(), clientIps.resolve(http));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(session);
+    }
+
     @PostMapping("/login")
     ResponseEntity<StaffSession> login(@Valid @RequestBody LoginRequest request, HttpServletRequest http) {
         StaffSession session = auth.login(
@@ -45,6 +56,19 @@ class StaffAuthController {
     ResponseEntity<Void> logout(@Valid @RequestBody RefreshRequest request) {
         auth.logout(request.restaurantSlug(), request.refreshToken());
         return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
+    }
+
+    record SignupRequest(
+            @NotBlank @Size(max = 120) String restaurantName,
+            @NotBlank @Size(min = 3, max = 63) String restaurantSlug,
+            @NotBlank @Size(max = 120) String displayName,
+            @NotBlank @Size(max = 254) String email,
+            @NotBlank @Size(min = 12, max = 128) String password) {
+        @Override
+        public String toString() {
+            return "SignupRequest[restaurantSlug=%s, email=%s, password=<redacted>]"
+                    .formatted(restaurantSlug, email);
+        }
     }
 
     record LoginRequest(

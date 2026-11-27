@@ -74,8 +74,8 @@ cards, QR Ph) through a Philippine gateway instead of WeChat Pay.
 - Native mobile apps (iOS/Android) for diners or staff.
 - Inventory/stock tracking, kitchen printer integration, accounting
   exports.
-- Self-service restaurant sign-up and SaaS subscription billing
-  automation (restaurants are onboarded manually for V1; see Constraints).
+- SaaS subscription billing automation (self-service account creation does not
+  include billing).
 
 ## Anti-goals (what would make this a failure even if it "works")
 
@@ -102,9 +102,9 @@ cards, QR Ph) through a Philippine gateway instead of WeChat Pay.
   browser redirect alone (the browser can be closed or lie).
 - **HTTPS everywhere.** The gateway requires an HTTPS notification URL;
   the diner PWA and staff console are served over TLS.
-- **Manual tenant onboarding for V1.** A QuickDish operator creates the
-  restaurant tenant and its first admin user, and records the
-  restaurant's PayMongo credentials. No public self-serve signup yet.
+- **Self-service tenant signup.** A restaurant owner creates the restaurant tenant
+  and first admin account in the staff console. A QuickDish operator still records
+  the restaurant's PayMongo credentials; subscription billing remains manual.
 - **Reference-guided rebuild.** The sibling repository
   `C:\code_area\Playground\longting-restaurant-order-mini-app` is a
   product and interaction reference, not QuickDish's technical

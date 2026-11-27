@@ -2,18 +2,29 @@
  * Customer menu screen ("restaurant order rail"). Colours, radii and the 44px target come from the
  * @quickdish/ui tokens. Layout variables below size the rail and photo per screen width:
  * 320px phones get the narrow set, 430px and wider get the roomy set.
+ *
+ * Density: a seated diner reads this list standing still, so the screen is tuned to show as many
+ * dishes as it can without crowding them. The four spacing steps below carry that rhythm - tight
+ * inside one dish, clearer between blocks, clearest between sections - and every vertical interval
+ * on the diner screens uses one of them instead of a one-off value. Touch targets stay at 44px.
  */
 :root {
   --cm-rail: 88px;
-  --cm-photo: 92px;
+  --cm-photo: 84px;
   --cm-gutter: 12px;
   --cm-ticket: #17231e;
+
+  --cm-tight: 2px;
+  --cm-snug: 6px;
+  --cm-row: 8px;
+  --cm-block: 10px;
+  --cm-section: 14px;
 }
 
 @media (max-width: 359px) {
   :root {
     --cm-rail: 80px;
-    --cm-photo: 80px;
+    --cm-photo: 76px;
     --cm-gutter: 10px;
   }
 }
@@ -21,7 +32,7 @@
 @media (min-width: 430px) {
   :root {
     --cm-rail: 96px;
-    --cm-photo: 104px;
+    --cm-photo: 92px;
     --cm-gutter: 14px;
   }
 }
@@ -49,7 +60,7 @@
 /* Header */
 .cm-header {
   flex: none;
-  padding: max(14px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 14px max(16px, env(safe-area-inset-left));
+  padding: max(12px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) var(--cm-block) max(16px, env(safe-area-inset-left));
   background: var(--qd-green);
   color: var(--qd-on-green);
 }
@@ -59,7 +70,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 14px;
+  margin-bottom: var(--cm-row);
 }
 
 .cm-brand {
@@ -74,9 +85,9 @@
 .cm-brand__mark {
   display: grid;
   place-items: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 8px;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
   background: var(--qd-mango);
   color: var(--qd-green);
   font-weight: 800;
@@ -88,11 +99,11 @@
   gap: 6px;
   min-width: 0;
   max-width: 62%;
-  min-height: 36px;
+  min-height: 32px;
   margin: 0;
-  padding: 0 12px;
+  padding: 0 10px;
   border: 1px solid rgb(255 255 255 / 0.7);
-  border-radius: 18px;
+  border-radius: 16px;
   font-size: 14px;
   font-weight: 600;
 }
@@ -116,24 +127,24 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   line-clamp: 2;
-  font-size: 26px;
+  font-size: 21px;
   font-weight: 700;
-  line-height: 1.1;
+  line-height: 1.15;
   letter-spacing: -0.02em;
 }
 
 .cm-header__context {
-  margin: 4px 0 12px;
+  margin: var(--cm-tight) 0 var(--cm-row);
   color: #d3e5dc;
-  font-size: 14px;
+  font-size: 13px;
 }
 
 .cm-search {
   position: relative;
   display: flex;
   align-items: center;
-  min-height: 48px;
-  border-radius: 13px;
+  min-height: var(--qd-target-min);
+  border-radius: 12px;
   background: var(--qd-surface);
   color: var(--qd-green);
 }
@@ -145,17 +156,17 @@
 
 .cm-search__icon {
   position: absolute;
-  left: 14px;
+  left: 13px;
   pointer-events: none;
 }
 
 .cm-search__input {
   flex: 1;
   min-width: 0;
-  min-height: 48px;
-  padding: 0 4px 0 44px;
+  min-height: var(--qd-target-min);
+  padding: 0 4px 0 41px;
   border: 0;
-  border-radius: 13px;
+  border-radius: 12px;
   background: transparent;
   color: var(--qd-ink);
   font: inherit;
@@ -193,7 +204,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 8px var(--cm-gutter);
+  padding: var(--cm-snug) var(--cm-gutter);
   background: var(--qd-warning-bg);
   color: var(--qd-warning-fg);
   font-weight: 600;
@@ -210,11 +221,17 @@
   overscroll-behavior: contain;
   background: var(--qd-mint);
   border-right: 1px solid var(--qd-line);
-  padding: 10px 4px 16px;
+  padding: var(--cm-snug) 4px var(--cm-block);
 }
 
+/*
+ * One column that can never exceed the rail. Without the explicit minmax the implicit `auto` column takes
+ * the longest category name's max-content width, the buttons grow wider than the rail, and their text runs
+ * under the dish list instead of wrapping inside it.
+ */
 .cm-rail__list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
   margin: 0;
   padding: 0;
@@ -225,8 +242,9 @@
   position: relative;
   display: block;
   width: 100%;
+  min-width: 0;
   min-height: 52px;
-  padding: 8px 4px 8px 9px;
+  padding: var(--cm-snug) 4px var(--cm-snug) 9px;
   border: 0;
   border-radius: 10px;
   background: transparent;
@@ -264,13 +282,14 @@
 
 .cm-rail__count {
   display: block;
-  margin-top: 3px;
+  margin-top: var(--cm-tight);
   color: var(--qd-muted);
   font-size: 12px;
   font-weight: 400;
 }
 
-@media (max-width: 359px) {
+/* Up to 429px the rail is 80-88px wide: 13px lets names like "Pulutan & Appetizers" fold between words. */
+@media (max-width: 429px) {
   .cm-rail__item {
     font-size: 13px;
   }
@@ -285,22 +304,29 @@
   background: var(--qd-surface);
 }
 
+/* Category heading: the name and its count share one baseline row, so the dish list starts higher. */
 .cm-menu__title {
+  display: flex;
   flex: none;
-  padding: 12px var(--cm-gutter) 8px;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--cm-row);
+  padding: var(--cm-row) var(--cm-gutter) var(--cm-snug);
   border-bottom: 1px solid var(--qd-line);
 }
 
 .cm-menu__title h2 {
   margin: 0;
+  min-width: 0;
   overflow-wrap: anywhere;
-  font-size: 20px;
-  line-height: 1.15;
+  font-size: 18px;
+  line-height: 1.2;
   letter-spacing: -0.015em;
 }
 
 .cm-menu__title p {
-  margin: 3px 0 0;
+  flex: none;
+  margin: 0;
   color: var(--qd-muted);
   font-size: 13px;
 }
@@ -320,8 +346,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) var(--cm-photo);
   gap: 10px;
-  min-height: 126px;
-  padding: 12px var(--cm-gutter) 10px;
+  padding: var(--cm-row) var(--cm-gutter);
   border-bottom: 1px solid var(--qd-line);
 }
 
@@ -335,19 +360,23 @@
 .cm-dish__name {
   margin: 0;
   max-width: 100%;
-  font-size: 17px;
-  line-height: 1.15;
+  font-size: 16px;
+  line-height: 1.2;
   font-weight: 700;
 }
 
-/* The name is the whole-row tap target for the dish sheet; padding and negative margin make it 44px tall without moving the layout. */
+/*
+ * The name is the tap target for the dish sheet. Padding and an equal negative margin make it 44px tall
+ * while it takes only its text's room in the row: the bleed matches the row padding exactly, so the
+ * targets of two neighbouring dishes meet at the divider instead of overlapping across it.
+ */
 .cm-dish__open {
   display: block;
   box-sizing: border-box;
   width: 100%;
   min-height: var(--qd-target-min);
-  margin: -12px 0 -14px;
-  padding: 12px 0 14px;
+  margin: calc(-1 * var(--cm-row)) 0;
+  padding: var(--cm-row) 0;
   border: 0;
   background: transparent;
   color: inherit;
@@ -369,7 +398,7 @@
 
 .cm-dish__description {
   display: -webkit-box;
-  margin: 2px 0 0;
+  margin: var(--cm-tight) 0 0;
   max-width: 100%;
   overflow: hidden;
   overflow-wrap: anywhere;
@@ -378,16 +407,16 @@
   line-clamp: 2;
   color: var(--qd-muted);
   font-size: 13px;
-  line-height: 1.35;
+  line-height: 1.3;
 }
 
 .cm-chip {
   display: inline-flex;
   align-items: center;
   max-width: 100%;
-  margin-top: 6px;
-  padding: 3px 8px;
-  border-radius: 10px;
+  margin-top: var(--cm-snug);
+  padding: 2px 7px;
+  border-radius: 8px;
   background: #fff1b8;
   color: #6b4700;
   font-size: 12px;
@@ -402,8 +431,8 @@
 
 .cm-dish__price {
   margin-top: auto;
-  padding-top: 8px;
-  font-size: 17px;
+  padding-top: var(--cm-snug);
+  font-size: 16px;
 }
 
 [data-unavailable="true"] .cm-dish__image {
@@ -413,14 +442,14 @@
 .cm-dish__photo {
   position: relative;
   width: var(--cm-photo);
-  height: calc(var(--cm-photo) + 10px);
+  height: calc(var(--cm-photo) + var(--cm-row));
 }
 
 .cm-dish__image {
   display: block;
   width: var(--cm-photo);
   height: var(--cm-photo);
-  border-radius: 14px;
+  border-radius: 12px;
   object-fit: cover;
   background: var(--qd-mint);
 }
@@ -433,14 +462,14 @@
 
 .cm-dish__count {
   position: absolute;
-  top: 6px;
-  left: 6px;
-  min-width: 24px;
-  padding: 2px 7px;
-  border-radius: 12px;
+  top: 5px;
+  left: 5px;
+  min-width: 22px;
+  padding: 1px 6px;
+  border-radius: 11px;
   background: var(--qd-mango);
   color: var(--qd-ink);
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 800;
   text-align: center;
   font-variant-numeric: tabular-nums;
@@ -535,7 +564,7 @@
 /* Empty and status messages */
 .cm-empty {
   margin: 0;
-  padding: 28px var(--cm-gutter);
+  padding: 20px var(--cm-gutter);
   color: var(--qd-muted);
   overflow-wrap: anywhere;
 }
@@ -544,16 +573,16 @@
   display: grid;
   align-content: center;
   justify-items: start;
-  gap: 12px;
+  gap: var(--cm-block);
   min-height: 100dvh;
   max-width: 480px;
   margin: 0 auto;
-  padding: 24px 20px;
+  padding: 20px 16px;
 }
 
 .cm-status h1 {
   margin: 0;
-  font-size: 26px;
+  font-size: 22px;
   line-height: 1.15;
   letter-spacing: -0.02em;
 }
@@ -572,8 +601,8 @@
   display: flex;
   flex: none;
   align-items: center;
-  gap: 12px;
-  padding: 12px max(14px, env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+  gap: var(--cm-block);
+  padding: var(--cm-row) max(14px, env(safe-area-inset-right)) calc(var(--cm-row) + env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
   background: var(--qd-mango);
   border-top: 1px solid var(--qd-mango-strong);
   color: var(--qd-ink);
@@ -584,24 +613,24 @@
   display: grid;
   flex: none;
   place-items: center;
-  width: 44px;
-  height: 44px;
-  border-radius: 13px;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
   background: var(--qd-green);
   color: var(--qd-on-green);
 }
 
 .cm-dock__badge {
   position: absolute;
-  top: -7px;
-  right: -7px;
+  top: -6px;
+  right: -6px;
   display: grid;
   place-items: center;
-  min-width: 22px;
-  height: 22px;
+  min-width: 20px;
+  height: 20px;
   padding: 0 4px;
   border: 2px solid var(--qd-mango);
-  border-radius: 11px;
+  border-radius: 10px;
   background: var(--qd-danger);
   color: var(--qd-on-danger);
   font-size: 11px;
@@ -615,21 +644,21 @@
 }
 
 .cm-dock__label {
-  margin: 0 0 1px;
+  margin: 0;
   color: #5a4600;
-  font-size: 13px;
+  font-size: 12px;
 }
 
 .cm-dock__total {
   display: block;
-  font-size: 22px;
+  font-size: 19px;
   font-weight: 800;
-  line-height: 1.1;
+  line-height: 1.15;
 }
 
 .cm-dock__button {
   flex: none;
-  min-height: 48px;
+  min-height: var(--qd-target-min);
   background: var(--cm-ticket);
   border-color: var(--cm-ticket);
   color: #fff;
@@ -687,7 +716,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 14px 16px 10px;
+  padding: var(--cm-block) 14px var(--cm-row);
   border-bottom: 1px solid var(--qd-line);
 }
 
@@ -695,7 +724,7 @@
   margin: 0;
   min-width: 0;
   overflow-wrap: anywhere;
-  font-size: 21px;
+  font-size: 19px;
   line-height: 1.15;
   letter-spacing: -0.015em;
 }
@@ -708,20 +737,20 @@
 .cm-sheet__body {
   flex: 1 1 auto;
   min-height: 0;
-  padding: 4px 16px 12px;
+  padding: var(--cm-tight) 14px var(--cm-block);
   overflow-y: auto;
   overscroll-behavior: contain;
 }
 
 .cm-sheet__footer {
   flex: none;
-  padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+  padding: var(--cm-block) 14px calc(var(--cm-block) + env(safe-area-inset-bottom));
   border-top: 1px solid var(--qd-line);
   background: var(--qd-paper);
 }
 
 .cm-sheet__description {
-  margin: 8px 0 0;
+  margin: var(--cm-snug) 0 0;
   color: var(--qd-muted);
   overflow-wrap: anywhere;
 }
@@ -729,12 +758,12 @@
 .cm-sheet__base {
   display: flex;
   justify-content: space-between;
-  margin: 10px 0 0;
+  margin: var(--cm-row) 0 0;
   color: var(--qd-muted);
 }
 
 .cm-sheet__needed {
-  margin: 0 0 8px;
+  margin: 0 0 var(--cm-snug);
   color: var(--qd-danger-fg);
   font-weight: 600;
   overflow-wrap: anywhere;
@@ -743,7 +772,7 @@
 .cm-sheet__actions {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: var(--cm-block);
 }
 
 .cm-sheet__add {
@@ -758,20 +787,20 @@
 
 .cm-group {
   min-width: 0;
-  margin: 16px 0 0;
+  margin: var(--cm-section) 0 0;
   padding: 0;
   border: 0;
 }
 
 .cm-group__name {
   padding: 0;
-  font-size: 17px;
+  font-size: 16px;
   font-weight: 700;
   overflow-wrap: anywhere;
 }
 
 .cm-group__hint {
-  margin: 2px 0 6px;
+  margin: var(--cm-tight) 0 var(--cm-snug);
   color: var(--qd-muted);
   font-size: 13px;
 }
@@ -779,9 +808,9 @@
 .cm-option {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--cm-block);
   min-height: var(--qd-target-min);
-  padding: 4px 0;
+  padding: 3px 0;
   border-top: 1px solid var(--qd-line);
   cursor: pointer;
 }
@@ -807,7 +836,7 @@
 }
 
 .cm-note {
-  margin-top: 18px;
+  margin-top: var(--cm-section);
 }
 
 .cm-note__label {
@@ -818,8 +847,8 @@
 .cm-note__input {
   box-sizing: border-box;
   width: 100%;
-  margin-top: 6px;
-  padding: 10px 12px;
+  margin-top: var(--cm-snug);
+  padding: var(--cm-row) 10px;
   border: 1px solid var(--qd-border-control);
   border-radius: var(--qd-radius-control);
   background: var(--qd-surface);
@@ -830,7 +859,7 @@
 }
 
 .cm-note__count {
-  margin: 2px 0 0;
+  margin: var(--cm-tight) 0 0;
   color: var(--qd-muted);
   font-size: 13px;
   text-align: right;
@@ -846,9 +875,9 @@
 .cm-line {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 4px 12px;
+  gap: var(--cm-tight) var(--cm-block);
   align-items: start;
-  padding: 12px 0;
+  padding: var(--cm-row) 0;
   border-bottom: 1px solid var(--qd-line);
 }
 
@@ -863,9 +892,9 @@
 }
 
 .cm-line__detail {
-  margin: 2px 0 0;
+  margin: var(--cm-tight) 0 0;
   color: var(--qd-muted);
-  font-size: 14px;
+  font-size: 13px;
   overflow-wrap: anywhere;
 }
 
@@ -876,7 +905,7 @@
 .cm-line__stepper {
   grid-column: 2;
   justify-self: end;
-  margin: 4px 3px 0 0;
+  margin: var(--cm-tight) 3px 0 0;
 }
 
 .cm-cart__total {
@@ -884,7 +913,7 @@
   align-items: baseline;
   justify-content: space-between;
   margin: 0;
-  font-size: 20px;
+  font-size: 18px;
   font-weight: 700;
 }
 
@@ -901,28 +930,28 @@
 
 .cm-skeleton--line {
   width: 40%;
-  height: 26px;
-  margin-bottom: 18px;
+  height: 22px;
+  margin-bottom: 12px;
 }
 
 .cm-skeleton--title {
   width: 70%;
-  height: 28px;
-  margin-bottom: 26px;
+  height: 24px;
+  margin-bottom: 14px;
 }
 
 .cm-skeleton--search {
-  height: 48px;
+  height: var(--qd-target-min);
 }
 
 .cm-skeleton--rail {
   height: 52px;
-  margin-bottom: 6px;
+  margin-bottom: 4px;
 }
 
 .cm-skeleton--dish {
-  height: 106px;
-  margin: 10px var(--cm-gutter);
+  height: 88px;
+  margin: var(--cm-row) var(--cm-gutter);
 }
 
 @keyframes cm-sheet-in {
@@ -952,15 +981,15 @@
 }
 
 /*
- * Short viewports (phones held sideways, 320-430px tall and wider than tall): the full header and dock
- * would take about 260px and leave almost no dish list. Here the header is one row (brand mark, restaurant
+ * Short viewports (phones held sideways, 320-430px tall and wider than tall): the portrait header and dock
+ * would take about 220px and leave almost no dish list. Here the header is one row (brand mark, restaurant
  * name, table chip, search), the "Dine-in menu" line and the QuickDish wordmark are dropped, and the dock,
- * category heading and dish rows are tightened. The restaurant name, table label and search stay visible.
- * Below 560px wide the search moves to a second header row.
+ * category heading and dish rows are tightened further. The restaurant name, table label and search stay
+ * visible. Below 560px wide the search moves to a second header row.
  */
 @media (max-height: 500px) {
   :root {
-    --cm-photo: 80px;
+    --cm-photo: 68px;
   }
   .cm-header {
     display: grid;
@@ -1054,7 +1083,7 @@
  */
 .cm-co__header {
   flex: none;
-  padding: max(10px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 12px max(16px, env(safe-area-inset-left));
+  padding: max(10px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) var(--cm-block) max(16px, env(safe-area-inset-left));
   background: var(--qd-green);
   color: var(--qd-on-green);
 }
@@ -1079,21 +1108,21 @@
   outline-offset: 2px;
 }
 .cm-co__title {
-  margin: 2px 0 0;
-  font-size: 26px;
-  line-height: 1.1;
+  margin: var(--cm-tight) 0 0;
+  font-size: 21px;
+  line-height: 1.15;
   letter-spacing: -0.02em;
 }
 .cm-co__where {
-  margin: 4px 0 0;
+  margin: var(--cm-tight) 0 0;
   overflow-wrap: anywhere;
   color: #d3e5dc;
-  font-size: 14px;
+  font-size: 13px;
 }
 .cm-co__body {
   flex: 1 1 0;
   min-height: 0;
-  padding: 8px max(var(--cm-gutter), env(safe-area-inset-right)) 16px max(var(--cm-gutter), env(safe-area-inset-left));
+  padding: var(--cm-snug) max(var(--cm-gutter), env(safe-area-inset-right)) var(--cm-block) max(var(--cm-gutter), env(safe-area-inset-left));
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -1105,9 +1134,9 @@
 .cm-co__line {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: 2px 10px;
+  gap: var(--cm-tight) var(--cm-block);
   align-items: start;
-  padding: 12px 0;
+  padding: var(--cm-row) 0;
   border-bottom: 1px solid var(--qd-line);
 }
 .cm-co__qty {
@@ -1127,15 +1156,15 @@
   font-weight: 700;
 }
 .cm-co__hint {
-  margin: 12px 0 0;
+  margin: var(--cm-block) 0 0;
   color: var(--qd-muted);
-  font-size: 14px;
+  font-size: 13px;
 }
 .cm-co__bar {
   display: grid;
   flex: none;
-  gap: 10px;
-  padding: 12px max(16px, env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  gap: var(--cm-row);
+  padding: var(--cm-block) max(16px, env(safe-area-inset-right)) calc(var(--cm-block) + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
   border-top: 1px solid var(--qd-line);
   background: var(--qd-surface);
 }
@@ -1144,9 +1173,9 @@
 }
 .cm-notice-card {
   display: grid;
-  gap: 8px;
-  margin: 12px 0 0;
-  padding: 12px 14px;
+  gap: var(--cm-snug);
+  margin: var(--cm-block) 0 0;
+  padding: var(--cm-row) 12px;
   border: 1px solid var(--qd-line);
   border-radius: 12px;
   background: var(--qd-neutral-bg);
@@ -1180,25 +1209,25 @@
 }
 .cm-cart__checkout {
   width: 100%;
-  margin-top: 10px;
+  margin-top: var(--cm-block);
   text-decoration: none;
 }
 .cm-skeleton--wide {
   width: 100%;
-  height: 56px;
-  margin: 12px 0 0;
+  height: 48px;
+  margin: var(--cm-block) 0 0;
 }
 
 /* Order status page */
 .cm-order {
   display: grid;
   align-content: start;
-  gap: 12px;
+  gap: var(--cm-block);
   box-sizing: border-box;
   min-height: 100dvh;
   max-width: 560px;
   margin: 0 auto;
-  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  padding: max(14px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) calc(18px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
 }
 .cm-order__top {
   min-width: 0;
@@ -1213,54 +1242,62 @@
 }
 .cm-order__number {
   color: var(--qd-muted);
-  font-size: 14px;
+  font-size: 13px;
 }
 .cm-order__card {
   min-width: 0;
-  padding: 16px;
+  padding: 14px;
   border: 1px solid var(--qd-line);
-  border-left-width: 6px;
   border-radius: var(--qd-radius-card);
   background: var(--qd-surface);
   overflow-wrap: anywhere;
 }
 .cm-order__card > p {
-  margin: 8px 0 0;
+  margin: var(--cm-snug) 0 0;
 }
+/*
+ * The status card carries its state the way the notice cards do: a tinted surface inside a 1px border of
+ * the same family, so the one card the diner reads first is also the only coloured surface on the page.
+ * No side tab. Every tint keeps body text (--qd-muted) above 5:1 and the headline above 14:1.
+ */
 .cm-order__card--success {
-  border-left-color: var(--qd-green);
+  border-color: var(--qd-green);
+  background: var(--qd-success-bg);
 }
 .cm-order__card--info {
-  border-left-color: var(--qd-info-fg);
+  border-color: var(--qd-info-fg);
+  background: var(--qd-info-bg);
 }
 .cm-order__card--warning {
-  border-left-color: var(--qd-mango-strong);
+  border-color: var(--qd-mango-strong);
+  background: var(--qd-warning-bg);
 }
 .cm-order__card--danger {
-  border-left-color: var(--qd-danger);
+  border-color: var(--qd-danger);
+  background: var(--qd-danger-bg);
 }
 .cm-order__headline {
   margin: 0;
-  font-size: 26px;
+  font-size: 21px;
   line-height: 1.15;
   letter-spacing: -0.02em;
 }
 .cm-order__subhead {
-  margin: 0 0 8px;
-  font-size: 18px;
+  margin: 0 0 var(--cm-snug);
+  font-size: 16px;
 }
 .cm-order__body {
-  margin: 8px 0 0;
+  margin: var(--cm-snug) 0 0;
   color: var(--qd-muted);
 }
 .cm-order__stale {
-  margin: 8px 0 0;
+  margin: var(--cm-snug) 0 0;
   color: var(--qd-warning-fg);
-  font-size: 14px;
+  font-size: 13px;
 }
 .cm-order__action {
   width: 100%;
-  margin-top: 12px;
+  margin-top: var(--cm-block);
   text-decoration: none;
 }
 .cm-order__resume {
@@ -1268,7 +1305,7 @@
 }
 .cm-order__loading {
   display: grid;
-  gap: 12px;
+  gap: var(--cm-block);
 }
 .cm-order__loading .cm-skeleton {
   margin: 0;
@@ -1279,25 +1316,25 @@
 }
 .cm-timeline {
   display: grid;
-  gap: 4px;
+  gap: var(--cm-tight);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 .cm-timeline__step {
   display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) auto;
-  gap: 10px;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  gap: var(--cm-row);
   align-items: center;
-  min-height: 40px;
+  min-height: 36px;
   color: var(--qd-muted);
 }
 .cm-timeline__marker {
   display: grid;
   place-items: center;
   box-sizing: border-box;
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   border: 2px solid var(--qd-border-control);
   border-radius: 50%;
   background: var(--qd-surface);
@@ -1332,7 +1369,7 @@
 }
 .cm-timeline__time {
   color: var(--qd-muted);
-  font-size: 14px;
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
   font-weight: 400;
 }

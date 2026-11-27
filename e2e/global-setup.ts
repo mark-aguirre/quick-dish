@@ -1,10 +1,25 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { request, type APIRequestContext } from "@playwright/test";
 import type { E2eFixture, TenantFixture } from "./fixtures";
+import { MENU_CATEGORIES, MENU_PRODUCTS, type MenuProductFixture } from "./menu-fixtures";
 
 const apiUrl = process.env.E2E_API_URL ?? "http://127.0.0.1:18080";
 const operatorKey = process.env.QUICKDISH_OPERATOR_KEY ?? "e2e-operator-key-at-least-32-characters";
+const imageDirectory = join(process.cwd(), "e2e", "assets", "menu");
+
+interface CategoryView {
+  id: string;
+  name: string;
+  position: number;
+  available: boolean;
+}
+
+interface ProductView {
+  id: string;
+  name: string;
+  imageId: string | null;
+}
 
 export default async function globalSetup() {
   const api = await request.newContext({ baseURL: apiUrl });
@@ -32,32 +47,12 @@ async function provision(api: APIRequestContext, slug: string, name: string, ema
   if (!login.ok()) throw new Error(`Login ${slug} failed: ${login.status()}`);
   const session = await login.json() as { accessToken: string };
   const headers = { Authorization: `Bearer ${session.accessToken}` };
-  const categoryList = await api.get("/api/staff/v1/categories?size=100", { headers });
-  const categories = await categoryList.json() as { items: Array<{ id: string; name: string }> };
-  let category = categories.items.find((item) => item.name === "Mains");
-  if (!category) {
-    const response = await api.post("/api/staff/v1/categories", {
-      headers, data: { name: "Mains", position: 1, available: true },
-    });
-    if (response.status() !== 201) throw new Error(`Category ${slug} failed: ${response.status()}`);
-    category = await response.json() as { id: string; name: string };
-  }
-  const productList = await api.get("/api/staff/v1/products?size=100", { headers });
-  const products = await productList.json() as { items: Array<{ id: string; name: string }> };
-  let product = products.items.find((item) => item.name === "Chicken Adobo");
-  if (!product) {
-    const response = await api.post("/api/staff/v1/products", {
-      headers,
-      data: {
-        categoryId: category.id, name: "Chicken Adobo", description: "Classic Filipino adobo", priceCentavos: 25000,
-        position: 1, available: true, imageId: null,
-        modifierGroups: [{ name: "Rice", minSelections: 1, maxSelections: 1, position: 1,
-          options: [{ name: "Steamed rice", priceDeltaCentavos: 5000, position: 1, available: true }] }],
-      },
-    });
-    if (response.status() !== 201) throw new Error(`Product ${slug} failed: ${response.status()}`);
-    product = await response.json() as { id: string; name: string };
-  }
+
+  const categories = await seedCategories(api, headers, slug);
+  const products = await seedProducts(api, headers, categories, slug);
+  const categoryId = requiredId(categories, "Mains", "category", slug);
+  const productId = requiredId(products, "Chicken Adobo", "product", slug);
+
   const tableList = await api.get("/api/staff/v1/tables?size=100", { headers });
   const tables = await tableList.json() as { items: Array<{ id: string; label: string }> };
   let table = tables.items.find((item) => item.label === tableLabel);
@@ -72,5 +67,85 @@ async function provision(api: APIRequestContext, slug: string, name: string, ema
   if (!sceneResponse.ok()) throw new Error(`Could not read scene for ${slug}: ${sceneResponse.status()}`);
   const scene = await sceneResponse.json() as { scene: string };
   return { slug, email, password, token: session.accessToken, restaurantId: restaurant.id,
-    categoryId: category.id, productId: product.id, tableId: table.id, scene: scene.scene };
+    categoryId, productId, tableId: table.id, scene: scene.scene };
+}
+
+async function seedCategories(api: APIRequestContext, headers: Record<string, string>, slug: string): Promise<Map<string, string>> {
+  const response = await api.get("/api/staff/v1/categories?size=100", { headers });
+  if (!response.ok()) throw new Error(`Category list ${slug} failed: ${response.status()}`);
+  const existing = await response.json() as { items: CategoryView[] };
+  const ids = new Map<string, string>();
+
+  for (const fixture of MENU_CATEGORIES) {
+    const current = existing.items.find((item) => item.name === fixture.name);
+    const payload = { name: fixture.name, position: fixture.position, available: true };
+    const saved = current
+      ? await api.put(`/api/staff/v1/categories/${current.id}`, { headers, data: payload })
+      : await api.post("/api/staff/v1/categories", { headers, data: payload });
+    const expectedStatus = current ? 200 : 201;
+    if (saved.status() !== expectedStatus) throw new Error(`Category ${fixture.name} for ${slug} failed: ${saved.status()}`);
+    ids.set(fixture.name, ((await saved.json()) as CategoryView).id);
+  }
+  return ids;
+}
+
+async function seedProducts(
+  api: APIRequestContext,
+  headers: Record<string, string>,
+  categoryIds: ReadonlyMap<string, string>,
+  slug: string,
+): Promise<Map<string, string>> {
+  const response = await api.get("/api/staff/v1/products?size=100", { headers });
+  if (!response.ok()) throw new Error(`Product list ${slug} failed: ${response.status()}`);
+  const existing = await response.json() as { items: ProductView[] };
+  const ids = new Map<string, string>();
+
+  for (const fixture of MENU_PRODUCTS) {
+    const current = existing.items.find((item) => item.name === fixture.name);
+    const imageId = current?.imageId ?? await uploadImage(api, headers, fixture, slug);
+    const categoryId = requiredId(categoryIds, fixture.category, "category", slug);
+    const payload = {
+      categoryId,
+      name: fixture.name,
+      description: fixture.description,
+      priceCentavos: fixture.priceCentavos,
+      position: fixture.position,
+      available: true,
+      imageId,
+      modifierGroups: fixture.modifierGroups,
+    };
+    const saved = current
+      ? await api.put(`/api/staff/v1/products/${current.id}`, { headers, data: payload })
+      : await api.post("/api/staff/v1/products", { headers, data: payload });
+    const expectedStatus = current ? 200 : 201;
+    if (saved.status() !== expectedStatus) throw new Error(`Product ${fixture.name} for ${slug} failed: ${saved.status()}`);
+    ids.set(fixture.name, ((await saved.json()) as ProductView).id);
+  }
+  return ids;
+}
+
+async function uploadImage(
+  api: APIRequestContext,
+  headers: Record<string, string>,
+  fixture: MenuProductFixture,
+  slug: string,
+): Promise<string> {
+  const response = await api.post("/api/staff/v1/product-images", {
+    headers,
+    multipart: {
+      file: {
+        name: fixture.imageFile,
+        mimeType: "image/png",
+        buffer: readFileSync(join(imageDirectory, fixture.imageFile)),
+      },
+    },
+  });
+  if (response.status() !== 201) throw new Error(`Image ${fixture.name} for ${slug} failed: ${response.status()}`);
+  return ((await response.json()) as { id: string }).id;
+}
+
+function requiredId(ids: ReadonlyMap<string, string>, name: string, kind: string, slug: string): string {
+  const id = ids.get(name);
+  if (!id) throw new Error(`Seeded ${kind} ${name} for ${slug} has no id`);
+  return id;
 }

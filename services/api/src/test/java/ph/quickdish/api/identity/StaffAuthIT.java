@@ -62,6 +62,7 @@ class StaffAuthIT {
     static final String OPERATOR_KEY = "it-operator-key-0123456789abcdef-0123456789";
     private static final String PASSWORD = "correct horse battery staple";
     private static final String WRONG_PASSWORD = "wrong horse battery staple";
+    private static final String SIGNUP = "/api/staff/v1/auth/signup";
     private static final String LOGIN = "/api/staff/v1/auth/login";
     private static final String REFRESH = "/api/staff/v1/auth/refresh";
     private static final String LOGOUT = "/api/staff/v1/auth/logout";
@@ -191,6 +192,66 @@ class StaffAuthIT {
 
         assertThat(session.status()).isEqualTo(200);
         assertThat((List<String>) session.json("$.profile.roles")).containsExactly("ADMIN");
+    }
+
+    @Test
+    void signupCreatesOneRestaurantAndAdminReturnsASessionAndSafelyHandlesRetriesAndConflicts() {
+        String body = """
+                {"restaurantName":"Mesa Nueva","restaurantSlug":"mesa-nueva","displayName":"Ana Reyes",
+                 "email":"ana@mesa.test","password":"%s"}""".formatted(PASSWORD);
+        Map<String, String> firstKey = Map.of("Idempotency-Key", "signup-key-0001");
+
+        Response created = send("POST", SIGNUP, body, firstKey);
+        Response replayed = send("POST", SIGNUP, body, firstKey);
+        Response conflict = send("POST", SIGNUP, body.replace("ana@mesa.test", "other@mesa.test"),
+                Map.of("Idempotency-Key", "signup-key-0002"));
+        Response unknownField = send("POST", SIGNUP, body.replace("}", ",\"role\":\"ADMIN\"}"),
+                Map.of("Idempotency-Key", "signup-key-0003"));
+        Response missingField = send("POST", SIGNUP, "{\"restaurantName\":\"No Code\"}",
+                Map.of("Idempotency-Key", "signup-key-0004"));
+
+        assertThat(created.status()).isEqualTo(200);
+        assertThat(created.header("Cache-Control")).contains("no-store");
+        assertThat((String) created.json("$.profile.email")).isEqualTo("ana@mesa.test");
+        assertThat((String) created.json("$.profile.displayName")).isEqualTo("Ana Reyes");
+        assertThat((List<String>) created.json("$.profile.roles")).containsExactly("ADMIN");
+        assertThat(created.body()).doesNotContain(PASSWORD).doesNotContainIgnoringCase("password");
+
+        assertThat(replayed.status()).isEqualTo(200);
+        assertThat(replayed.json("$.profile.restaurantId").toString())
+                .isEqualTo(created.json("$.profile.restaurantId").toString());
+        assertThat(jdbc.queryForObject("select count(*) from restaurants where slug = 'mesa-nueva'", Integer.class))
+                .isEqualTo(1);
+        assertThat(jdbc.queryForObject("select count(*) from staff_users where email = 'ana@mesa.test'", Integer.class))
+                .isEqualTo(1);
+        assertThat(jdbc.queryForObject("select count(*) from staff_refresh_tokens where restaurant_id = ?",
+                Integer.class, UUID.fromString(created.json("$.profile.restaurantId")))).isEqualTo(2);
+
+        assertThat(conflict.status()).isEqualTo(409);
+        assertThat(conflict.body()).doesNotContain(PASSWORD).doesNotContain("other@mesa.test");
+        assertThat(unknownField.status()).isEqualTo(400);
+        assertThat(missingField.status()).isEqualTo(400);
+        assertThat(jdbc.queryForObject("select count(*) from restaurants where slug = 'mesa-nueva'", Integer.class))
+                .isEqualTo(1);
+    }
+
+    @Test
+    void replayingSignupForAnInactiveRestaurantDoesNotIssueAnotherSession() {
+        String body = """
+                {"restaurantName":"Closed Cafe","restaurantSlug":"closed-signup","displayName":"Ana Reyes",
+                 "email":"ana@closed.test","password":"%s"}""".formatted(PASSWORD);
+        Map<String, String> key = Map.of("Idempotency-Key", "signup-key-inactive");
+
+        Response created = send("POST", SIGNUP, body, key);
+        UUID restaurantId = UUID.fromString(created.json("$.profile.restaurantId"));
+        jdbc.update("update restaurants set active = false where id = ?", restaurantId);
+
+        Response replayed = send("POST", SIGNUP, body, key);
+
+        assertThat(created.status()).isEqualTo(200);
+        assertThat(replayed.status()).isEqualTo(409);
+        assertThat(jdbc.queryForObject("select count(*) from staff_refresh_tokens where restaurant_id = ?",
+                Integer.class, restaurantId)).isEqualTo(1);
     }
 
     // ----------------------------------------------------------------------------------- refresh

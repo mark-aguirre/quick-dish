@@ -42,6 +42,16 @@ describe("LoginForm", () => {
     expect(container.querySelector("form")).toHaveAttribute("method", "post");
   });
 
+  it("prefills local E2E defaults without writing them to storage", () => {
+    render(<LoginForm initialValues={{ restaurantSlug: "e2e-a-mwy9yfl5", email: "admin-a-mwy9yfl5@quickdish.test", password: "E2e-Password-Only-123!" }} />);
+
+    expect(screen.getByLabelText(/Restaurant code/)).toHaveValue("e2e-a-mwy9yfl5");
+    expect(screen.getByLabelText(/^Email/)).toHaveValue("admin-a-mwy9yfl5@quickdish.test");
+    expect(screen.getByLabelText(/^Password/)).toHaveValue("E2e-Password-Only-123!");
+    expect(localStorage.length).toBe(0);
+    expect(sessionStorage.length).toBe(0);
+  });
+
   it("posts the credentials once to the same-origin BFF and goes to the role home", async () => {
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
     render(<LoginForm />);

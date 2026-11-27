@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
-import { customerUrl, fixture, secretCanaries, staffUrl } from "./fixtures";
+import { apiUrl, customerUrl, fixture, secretCanaries, staffUrl } from "./fixtures";
 
 async function addAndPay(page: import("@playwright/test").Page) {
   const { tenantA } = fixture();
@@ -36,6 +36,30 @@ async function signIn(page: import("@playwright/test").Page) {
     page.getByRole("button", { name: "Sign in" }).click(),
   ]);
 }
+
+test("the seeded demo menu has four categories, eight products and local images", async ({ request }) => {
+  const { tenantA } = fixture();
+  const response = await request.get(`${apiUrl}/api/public/v1/tables/${tenantA.scene}/menu`);
+  expect(response.status()).toBe(200);
+  const menu = await response.json() as {
+    categories: Array<{ name: string; products: Array<{ name: string; imageUrl: string | null }> }>;
+  };
+
+  expect(menu.categories.map((category) => category.name)).toEqual(["Mains", "Noodles", "Sides", "Drinks"]);
+  const products = menu.categories.flatMap((category) => category.products);
+  expect(products.map((product) => product.name)).toEqual([
+    "Chicken Adobo", "Beef Tapa", "Pork Sisig", "Pancit Canton",
+    "Lumpiang Shanghai", "Garlic Rice", "Calamansi Juice", "Iced Tea",
+  ]);
+
+  for (const product of products) {
+    expect(product.imageUrl, `${product.name} image URL`).toMatch(/^\/api\/public\/v1\/tables\/[^/]+\/product-images\/[0-9a-f-]+$/);
+    const image = await request.get(`${apiUrl}${product.imageUrl}`);
+    expect(image.status(), `${product.name} image status`).toBe(200);
+    expect(image.headers()["content-type"], `${product.name} image type`).toBe("image/png");
+    expect((await image.body()).byteLength, `${product.name} image bytes`).toBeGreaterThan(100);
+  }
+});
 
 test("scan, modifiers, same-tab payment, kitchen workflow, and customer status", async ({ page, browser }) => {
   const responses: string[] = [];
@@ -75,4 +99,21 @@ test("a wallet return opened in a new tab retains the Secure order cookie", asyn
   await expect(returned).toHaveURL(new RegExp(`^${customerUrl.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/order/[0-9a-f-]+/return$`));
   const cookies = await context.cookies();
   expect(cookies.some((cookie) => cookie.name.startsWith("qd_order_") && cookie.secure && cookie.httpOnly)).toBe(true);
+});
+
+test("the orders page updates a paid order without reloading", async ({ page, browser }) => {
+  await addAndPay(page);
+  const staff = await browser.newPage({ baseURL: staffUrl, ignoreHTTPSErrors: true });
+  await signIn(staff);
+  await staff.goto(`${staffUrl}/orders`);
+
+  const pendingRow = staff.getByRole("row").filter({ hasText: "AWAITING_PAYMENT" }).first();
+  await expect(pendingRow).toBeVisible();
+  const orderNumber = (await pendingRow.getByRole("cell").first().textContent())?.trim();
+  expect(orderNumber).toMatch(/^\d{8}-\d{4}$/);
+
+  await page.getByRole("button", { name: "Complete payment" }).click();
+  const updatedRow = staff.getByRole("row").filter({ hasText: orderNumber! });
+  await expect(updatedRow).toContainText("NEW");
+  await staff.close();
 });

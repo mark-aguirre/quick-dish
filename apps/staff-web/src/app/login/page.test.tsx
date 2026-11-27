@@ -26,7 +26,21 @@ describe("Staff sign-in page", () => {
     expect(screen.getByLabelText(/^Email/)).toBeInTheDocument();
     expect(screen.getByLabelText(/^Password/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Sign in" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Create a restaurant account" })).toHaveAttribute("href", "/signup");
     expect(screen.getAllByRole("main")).toHaveLength(1);
+  });
+
+  it("prefills the configured local E2E account", async () => {
+    vi.stubEnv("QUICKDISH_PROFILE", "local-e2e");
+    vi.stubEnv("QUICKDISH_E2E_STAFF_RESTAURANT_CODE", "e2e-a-mwy9yfl5");
+    vi.stubEnv("QUICKDISH_E2E_STAFF_EMAIL", "admin-a-mwy9yfl5@quickdish.test");
+    vi.stubEnv("QUICKDISH_E2E_STAFF_PASSWORD", "E2e-Password-Only-123!");
+
+    render(await LoginPage(props()));
+
+    expect(screen.getByLabelText(/Restaurant code/)).toHaveValue("e2e-a-mwy9yfl5");
+    expect(screen.getByLabelText(/^Email/)).toHaveValue("admin-a-mwy9yfl5@quickdish.test");
+    expect(screen.getByLabelText(/^Password/)).toHaveValue("E2e-Password-Only-123!");
   });
 
   it("shows the ended-session notice only when asked", async () => {

@@ -10,7 +10,7 @@ import { REFRESH_COOKIE, SESSION_COOKIE } from "./lib/staff-cookie-names";
  */
 export function proxy(request: NextRequest): NextResponse {
   const { pathname } = request.nextUrl;
-  if (pathname === "/login" || pathname.startsWith("/api/auth/")) return NextResponse.next();
+  if (pathname === "/login" || pathname === "/signup" || pathname.startsWith("/api/auth/")) return NextResponse.next();
   if (request.cookies.get(SESSION_COOKIE)?.value && request.cookies.get(REFRESH_COOKIE)?.value) return NextResponse.next();
 
   if (pathname.startsWith("/api/")) {

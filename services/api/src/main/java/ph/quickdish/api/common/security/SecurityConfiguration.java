@@ -65,8 +65,8 @@ class SecurityConfiguration {
                     requests
                         // Guarded by OperatorKeyFilter, which runs before this chain.
                         .requestMatchers("/api/internal/**").permitAll()
-                        .requestMatchers(HttpMethod.POST, "/api/staff/v1/auth/login", "/api/staff/v1/auth/refresh",
-                                "/api/staff/v1/auth/logout").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/staff/v1/auth/signup", "/api/staff/v1/auth/login",
+                                "/api/staff/v1/auth/refresh", "/api/staff/v1/auth/logout").permitAll()
                         .requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/prometheus").permitAll()
                         // The table routes: the table menu and its product images, both addressed by the
                         // table's scene token. Nothing else under /api/public is open except the order status below, and every other method on

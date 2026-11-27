@@ -9,6 +9,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -21,7 +22,10 @@ import ph.quickdish.api.common.security.JwtService;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.common.web.ApiProblemException;
 import ph.quickdish.api.common.web.TooManyRequestsException;
+import ph.quickdish.api.tenant.ProvisionRestaurantCommand;
+import ph.quickdish.api.tenant.ProvisionedRestaurant;
 import ph.quickdish.api.tenant.RestaurantDirectory;
+import ph.quickdish.api.tenant.RestaurantProvisioningService;
 
 /**
  * Staff sign-in, refresh-token rotation and sign-out.
@@ -49,23 +53,44 @@ public class StaffAuthService {
     private final StaffUserRepository users;
     private final StaffRefreshTokenRepository refreshTokens;
     private final RestaurantDirectory restaurants;
+    private final RestaurantProvisioningService provisioning;
     private final JwtService jwt;
     private final LoginThrottle throttle;
+    private final SignupThrottle signupThrottle;
     private final TransactionTemplate transactions;
     private final Clock clock;
     private final SecureRandom random = new SecureRandom();
 
     StaffAuthService(StaffAccountService accounts, StaffUserRepository users,
-            StaffRefreshTokenRepository refreshTokens, RestaurantDirectory restaurants, JwtService jwt,
-            LoginThrottle throttle, TransactionTemplate transactions, Clock clock) {
+            StaffRefreshTokenRepository refreshTokens, RestaurantDirectory restaurants,
+            RestaurantProvisioningService provisioning, JwtService jwt, LoginThrottle throttle,
+            SignupThrottle signupThrottle, TransactionTemplate transactions, Clock clock) {
         this.accounts = accounts;
         this.users = users;
         this.refreshTokens = refreshTokens;
         this.restaurants = restaurants;
+        this.provisioning = provisioning;
         this.jwt = jwt;
         this.throttle = throttle;
+        this.signupThrottle = signupThrottle;
         this.transactions = transactions;
         this.clock = clock;
+    }
+
+    /**
+     * Creates a restaurant and its first administrator, then starts that administrator's session.
+     * Replaying the same idempotency key returns the existing account with a fresh session.
+     */
+    public StaffSession signup(String idempotencyKey, String restaurantSlug, String restaurantName,
+            String email, String displayName, String password, String clientIp) {
+        signupThrottle.checkAndRecord(clientIp);
+        ProvisionedRestaurant restaurant = provisioning.provision(new ProvisionRestaurantCommand(
+                idempotencyKey, restaurantSlug, restaurantName, email, displayName, password));
+        if (!restaurant.active()) {
+            throw new ApiProblemException(HttpStatus.CONFLICT, "The restaurant account is unavailable.");
+        }
+        return Objects.requireNonNull(transactions.execute(status ->
+                startSession(new TenantId(restaurant.id()), restaurant.admin(), UUID.randomUUID())));
     }
 
     /**

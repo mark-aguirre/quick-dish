@@ -15,6 +15,7 @@ const REQUIRED_MESSAGES: Record<FieldName, string> = {
 
 const SIGN_IN_FAILED = "We couldn't sign you in. Check the restaurant code, email and password, then try again.";
 const UNAVAILABLE = "Sign-in is unavailable right now. Try again in a moment.";
+const EMPTY_VALUES: Record<FieldName, string> = { restaurantSlug: "", email: "", password: "" };
 
 function messageFor(status: number): string {
   switch (status) {
@@ -32,11 +33,15 @@ function messageFor(status: number): string {
 
 /**
  * The staff sign-in form. It posts the credentials to this origin's `/api/auth/login` only; the answer is an
- * empty `204` whose cookies the browser keeps out of reach of scripts. Nothing is stored in the page.
+ * empty `204` whose cookies the browser keeps out of reach of scripts. Credentials are never stored in browser
+ * storage; a server-rendered local E2E environment may supply test-only initial values.
  */
-export function LoginForm({ sessionEnded = false }: Readonly<{ sessionEnded?: boolean }>) {
+export function LoginForm({ sessionEnded = false, initialValues }: Readonly<{
+  sessionEnded?: boolean;
+  initialValues?: Record<FieldName, string>;
+}>) {
   const router = useRouter();
-  const [values, setValues] = useState<Record<FieldName, string>>({ restaurantSlug: "", email: "", password: "" });
+  const [values, setValues] = useState<Record<FieldName, string>>(() => initialValues ?? EMPTY_VALUES);
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<FieldName, string>>>({});
   const [failure, setFailure] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);

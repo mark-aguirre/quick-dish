@@ -20,6 +20,7 @@ type OperationAllowlist = { readonly [P in ClientPath]: DefinedMethods<P> };
  * until this table is updated.
  */
 export const ALLOWED_OPERATIONS = {
+  "/api/staff/v1/auth/signup": { post: true },
   "/api/staff/v1/auth/login": { post: true },
   "/api/staff/v1/auth/refresh": { post: true },
   "/api/staff/v1/auth/logout": { post: true },

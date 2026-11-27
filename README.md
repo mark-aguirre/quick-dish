@@ -25,6 +25,8 @@ Prerequisites: Java 21, Node 24, pnpm 12.21.0, Docker, and Docker Compose.
 
 The E2E profile serves `https://order.localtest.me:8443` and `https://app.localtest.me:8443`; its API fixture port is `18080`. `POSTGRES_PORT`, `MINIO_PORT`, `API_E2E_PORT`, and `E2E_HTTPS_PORT` can resolve host conflicts. The fake payment completion endpoint exists only with `local-e2e` and a server-only E2E secret. Startup refuses `local-e2e` together with `prod` or `production`.
 
+For phone testing, prefer `node scripts/start-tailscale-e2e.mjs`; use `node scripts/start-mobile-e2e.mjs` only for direct same-Wi-Fi access. Follow [the mobile testing runbook](docs/runbooks/mobile-lan-testing.md).
+
 ## Release checks
 
 ```text

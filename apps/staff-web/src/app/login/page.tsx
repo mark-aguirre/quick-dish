@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { LoginForm } from "../../components/LoginForm";
 import { homePathFor } from "../../lib/staff-access";
+import { staffLoginDefaults } from "../../lib/staff-env";
 import { getStaffSession } from "../../lib/staff-session";
 
 export const metadata: Metadata = { title: "Sign in" };
@@ -23,7 +25,10 @@ export default async function LoginPage({ searchParams }: Readonly<{ searchParam
           <span className="qs-brand__product">Staff</span>
         </p>
         <h1 className="qs-login__title">Sign in to QuickDish Staff</h1>
-        <LoginForm sessionEnded={reason === "ended"} />
+        <LoginForm sessionEnded={reason === "ended"} initialValues={staffLoginDefaults()} />
+        <p className="qs-auth-switch">
+          New to QuickDish? <Link className="qs-link" href="/signup">Create a restaurant account</Link>
+        </p>
       </div>
     </main>
   );

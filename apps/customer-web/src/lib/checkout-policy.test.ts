@@ -4,6 +4,8 @@ import type { CheckoutPolicy } from "./checkout-policy";
 
 const PRODUCTION: CheckoutPolicy = { fakeCheckoutBase: null };
 const LOCAL: CheckoutPolicy = { fakeCheckoutBase: "http://localhost:3000/fake-checkout" };
+const LAN: CheckoutPolicy = { fakeCheckoutBase: "https://order.192-168-1-25.nip.io:8443/test-payments" };
+const TAILNET: CheckoutPolicy = { fakeCheckoutBase: "https://quickdish-device.example-tailnet.ts.net/test-payments" };
 
 describe("isApprovedCheckoutUrl in production", () => {
   it("accepts https on exactly checkout.paymongo.com, with or without a fragment key", () => {
@@ -48,6 +50,16 @@ describe("isApprovedCheckoutUrl with a configured local fake checkout", () => {
   it("accepts only the configured origin and path prefix, and still accepts PayMongo", () => {
     expect(isApprovedCheckoutUrl("http://localhost:3000/fake-checkout/cs_1", LOCAL)).toBe(true);
     expect(isApprovedCheckoutUrl("https://checkout.paymongo.com/cs_abc", LOCAL)).toBe(true);
+  });
+
+  it("accepts the configured HTTPS checkout on a private LAN nip.io host", () => {
+    expect(isApprovedCheckoutUrl("https://order.192-168-1-25.nip.io:8443/test-payments/cs_1", LAN)).toBe(true);
+    expect(isApprovedCheckoutUrl("https://order.192-168-1-26.nip.io:8443/test-payments/cs_1", LAN)).toBe(false);
+  });
+
+  it("accepts the configured HTTPS checkout on a private Tailscale Serve host", () => {
+    expect(isApprovedCheckoutUrl("https://quickdish-device.example-tailnet.ts.net/test-payments/cs_1", TAILNET)).toBe(true);
+    expect(isApprovedCheckoutUrl("https://other-device.example-tailnet.ts.net/test-payments/cs_1", TAILNET)).toBe(false);
   });
 
   it.each([
@@ -104,5 +116,21 @@ describe("readCheckoutPolicy", () => {
     expect(readCheckoutPolicy({ ...env, QUICKDISH_PAYMENT_FAKE_CHECKOUT_BASE_URL: "http://127.0.0.1:4010/fake/" })).toEqual({ fakeCheckoutBase: "http://127.0.0.1:4010/fake" });
     expect(readCheckoutPolicy({ ...env, QUICKDISH_PAYMENT_FAKE_CHECKOUT_BASE_URL: "http://[::1]:4010/fake" })).toEqual({ fakeCheckoutBase: "http://[::1]:4010/fake" });
     expect(readCheckoutPolicy({ ...env, QUICKDISH_PAYMENT_FAKE_CHECKOUT_BASE_URL: "https://order.localtest.me:8443/fake" })).toEqual({ fakeCheckoutBase: "https://order.localtest.me:8443/fake" });
+  });
+
+  it("accepts HTTPS only for a nip.io hostname that embeds a private LAN address", () => {
+    const env = { QUICKDISH_PROFILE: "local-e2e" };
+    expect(readCheckoutPolicy({ ...env, QUICKDISH_PAYMENT_FAKE_CHECKOUT_BASE_URL: "https://order.192-168-1-25.nip.io:8443/test-payments/" })).toEqual({
+      fakeCheckoutBase: "https://order.192-168-1-25.nip.io:8443/test-payments",
+    });
+    expect(readCheckoutPolicy({ ...env, QUICKDISH_PAYMENT_FAKE_CHECKOUT_BASE_URL: "https://order.8-8-8-8.nip.io/test-payments" })).toEqual(PRODUCTION);
+  });
+
+  it("accepts HTTPS Tailscale Serve hosts without accepting lookalike domains", () => {
+    const env = { QUICKDISH_PROFILE: "local-e2e" };
+    expect(readCheckoutPolicy({ ...env, QUICKDISH_PAYMENT_FAKE_CHECKOUT_BASE_URL: "https://quickdish-device.example-tailnet.ts.net/test-payments" })).toEqual({
+      fakeCheckoutBase: "https://quickdish-device.example-tailnet.ts.net/test-payments",
+    });
+    expect(readCheckoutPolicy({ ...env, QUICKDISH_PAYMENT_FAKE_CHECKOUT_BASE_URL: "https://quickdish-device.example-tailnet.ts.net.evil.example/test-payments" })).toEqual(PRODUCTION);
   });
 });

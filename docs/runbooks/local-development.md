@@ -16,5 +16,7 @@ Java 21, Node 24, pnpm 12.21.0, Docker, and Compose.
 
 `QUICKDISH_PROFILE=local-e2e`, `SPRING_PROFILES_ACTIVE=local-e2e`, `QUICKDISH_PAYMENT_GATEWAY=fake`, and `QUICKDISH_E2E_SERVER_SECRET` must align. Never reuse the E2E secret elsewhere. Secure cookies require HTTPS in Chromium and WebKit; plain LAN HTTP is unsupported.
 
+To run the HTTPS order flow from a phone on the same network, follow [Test the order flow from a phone](mobile-lan-testing.md).
+
 ## Troubleshooting
 The pinned RustFS image health check uses `curl http://localhost:9000/health`. If a future digest removes `curl`, pin a verified replacement digest or add a purpose-built health-check image. Do not silently change object storage.

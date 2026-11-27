@@ -39,7 +39,7 @@ describe("staff proxy", () => {
     expect(await response.json()).toMatchObject({ status: 401 });
   });
 
-  it.each(["/login", "/api/auth/login", "/api/auth/refresh", "/api/auth/logout"])("leaves %s open so a visitor can sign in or out", (path) => {
+  it.each(["/login", "/signup", "/api/auth/signup", "/api/auth/login", "/api/auth/refresh", "/api/auth/logout"])("leaves %s open so a visitor can sign in or out", (path) => {
     expect(passes(call(path, undefined, path.startsWith("/api") ? "POST" : "GET"))).toBe(true);
   });
 

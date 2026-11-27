@@ -8,11 +8,13 @@ const PAYMONGO_CHECKOUT_HOST = "checkout.paymongo.com";
 const LOCAL_E2E_PROFILE = "local-e2e";
 const PRODUCTION_PROFILES = new Set(["prod", "production"]);
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "order.localtest.me"]);
+const PRIVATE_NIP_IO_HOST = /(?:^|\.)(\d{1,3})-(\d{1,3})-(\d{1,3})-(\d{1,3})\.nip\.io$/i;
 
 export interface CheckoutPolicy {
   /**
    * The fake gateway's checkout base, for example `http://localhost:3000/fake-checkout`, or `null`. It is
-   * set only when the server runs the `local-e2e` profile with a loopback base, never in production.
+   * set only when the server runs the `local-e2e` profile with a loopback, private-LAN, or Tailscale HTTPS
+   * base, never in production.
    */
   fakeCheckoutBase: string | null;
 }
@@ -39,15 +41,34 @@ function matchesFakeCheckout(url: URL, base: string | null): boolean {
   } catch {
     return false;
   }
-  if (url.origin !== allowed.origin || !LOOPBACK_HOSTS.has(url.hostname)) return false;
+  if (url.origin !== allowed.origin || !isAllowedFakeLocation(url) || !isAllowedFakeLocation(allowed)) return false;
   const prefix = `${allowed.pathname.replace(/\/+$/, "")}/`;
   return url.pathname.startsWith(prefix) && url.pathname.length > prefix.length;
+}
+
+function isAllowedFakeLocation(url: URL): boolean {
+  if (url.protocol === "http:") return LOOPBACK_HOSTS.has(url.hostname);
+  return url.protocol === "https:"
+    && (LOOPBACK_HOSTS.has(url.hostname) || isPrivateLanNipIoHost(url.hostname) || isTailscaleServeHost(url.hostname));
+}
+
+function isTailscaleServeHost(hostname: string): boolean {
+  return hostname.endsWith(".ts.net") && hostname.split(".").length >= 4;
+}
+
+function isPrivateLanNipIoHost(hostname: string): boolean {
+  const match = PRIVATE_NIP_IO_HOST.exec(hostname);
+  if (match === null) return false;
+  const [first, second, third, fourth] = match.slice(1).map(Number);
+  if ([first, second, third, fourth].some((octet) => octet > 255)) return false;
+  return first === 10 || (first === 172 && second >= 16 && second <= 31) || (first === 192 && second === 168);
 }
 
 /**
  * Reads the policy from server environment values. The fake checkout is allowed only when
  * `QUICKDISH_PROFILE` lists `local-e2e` and no production profile, and `QUICKDISH_PAYMENT_FAKE_CHECKOUT_BASE_URL`
- * is an http(s) URL on a loopback host without credentials, query or fragment (the same base the API's fake
+ * is an http(s) URL on a loopback host, an HTTPS URL on a private-address nip.io host, or an HTTPS
+ * Tailscale Serve URL under ts.net, without credentials, query or fragment (the same base the API's fake
  * gateway uses). Everything else yields the production policy.
  */
 export function readCheckoutPolicy(env: Readonly<Record<string, string | undefined>>): CheckoutPolicy {
@@ -68,6 +89,6 @@ function parseFakeBase(raw: string | undefined): string | null {
     return null;
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") return null;
-  if (!LOOPBACK_HOSTS.has(url.hostname) || url.username !== "" || url.password !== "" || url.search !== "" || url.hash !== "") return null;
+  if (!isAllowedFakeLocation(url) || url.username !== "" || url.password !== "" || url.search !== "" || url.hash !== "") return null;
   return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
 }

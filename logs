@@ -1,0 +1,6 @@
+Service	URL / port	Status
+Customer PWA	https://order.localtest.me:8443	200
+Staff console	https://app.localtest.me:8443 → /login	307
+API (direct, local only)	http://localhost:18080	readiness UP
+PostgreSQL	localhost:15432	healthy
+Object storage	localhost:19000	healthy

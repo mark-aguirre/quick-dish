@@ -168,6 +168,43 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+  /api/staff/v1/auth/signup:
+    post:
+      tags: [Staff Auth]
+      operationId: staffSignup
+      summary: Create a restaurant and its first administrator
+      description: |
+        Creates a restaurant and its first `ADMIN`, then returns a staff session for that administrator.
+        The operation is idempotent per `Idempotency-Key`; replaying the same request starts a fresh session
+        without creating another restaurant or user. At most five signup attempts per trusted client address
+        are accepted in one hour.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StaffSignupRequest'
+      responses:
+        '200':
+          description: The restaurant and administrator exist and the administrator is signed in.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StaffSession'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
   /api/staff/v1/auth/login:
     post:
       tags: [Staff Auth]
@@ -1521,7 +1558,7 @@ components:
       name: Idempotency-Key
       in: header
       required: true
-      description: Operator-chosen key, 8-128 characters of letters, digits, `.`, `_`, `:` or `-`. A UUID works well.
+      description: Caller-chosen key, 8-128 characters of letters, digits, `.`, `_`, `:` or `-`. A UUID works well.
       schema:
         type: string
         minLength: 8
@@ -1901,6 +1938,38 @@ components:
         updatedAt:
           type: string
           format: date-time
+    StaffSignupRequest:
+      type: object
+      additionalProperties: false
+      required: [restaurantName, restaurantSlug, displayName, email, password]
+      properties:
+        restaurantName:
+          type: string
+          minLength: 1
+          maxLength: 120
+          description: Restaurant display name; surrounding whitespace is trimmed.
+        restaurantSlug:
+          type: string
+          minLength: 3
+          maxLength: 63
+          description: Globally unique restaurant login code, normalized to lowercase.
+          examples: [casa-verde]
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 120
+          description: Name shown for the first administrator.
+        email:
+          type: string
+          minLength: 1
+          maxLength: 254
+          description: First administrator email, trimmed and normalized to lowercase.
+        password:
+          type: string
+          writeOnly: true
+          minLength: 12
+          maxLength: 128
+          description: Stored only as an Argon2id hash and never returned.
     StaffLoginRequest:
       type: object
       additionalProperties: false

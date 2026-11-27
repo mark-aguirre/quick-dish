@@ -53,6 +53,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/staff/v1/auth/signup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a restaurant and its first administrator
+         * @description Creates a restaurant and its first `ADMIN`, then returns a staff session for that administrator.
+         *     The operation is idempotent per `Idempotency-Key`; replaying the same request starts a fresh session
+         *     without creating another restaurant or user. At most five signup attempts per trusted client address
+         *     are accepted in one hour.
+         */
+        post: operations["staffSignup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/staff/v1/auth/login": {
         parameters: {
             query?: never;
@@ -870,6 +893,21 @@ export interface components {
             keyVersion: number;
             /** Format: date-time */
             updatedAt: string;
+        };
+        StaffSignupRequest: {
+            /** @description Restaurant display name; surrounding whitespace is trimmed. */
+            restaurantName: string;
+            /**
+             * @description Globally unique restaurant login code, normalized to lowercase.
+             * @example casa-verde
+             */
+            restaurantSlug: string;
+            /** @description Name shown for the first administrator. */
+            displayName: string;
+            /** @description First administrator email, trimmed and normalized to lowercase. */
+            email: string;
+            /** @description Stored only as an Argon2id hash and never returned. */
+            password: string;
         };
         StaffLoginRequest: {
             /**
@@ -1803,7 +1841,7 @@ export interface components {
          *     mode's field is empty. A missing, repeated or malformed header gets the single `401`.
          */
         PaymongoSignature: string;
-        /** @description Operator-chosen key, 8-128 characters of letters, digits, `.`, `_`, `:` or `-`. A UUID works well. */
+        /** @description Caller-chosen key, 8-128 characters of letters, digits, `.`, `_`, `:` or `-`. A UUID works well. */
         IdempotencyKey: string;
         /** @description Zero-based page number. */
         Page: number;
@@ -1824,7 +1862,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Operator-chosen key, 8-128 characters of letters, digits, `.`, `_`, `:` or `-`. A UUID works well. */
+                /** @description Caller-chosen key, 8-128 characters of letters, digits, `.`, `_`, `:` or `-`. A UUID works well. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -1892,6 +1930,37 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    staffSignup: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-chosen key, 8-128 characters of letters, digits, `.`, `_`, `:` or `-`. A UUID works well. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StaffSignupRequest"];
+            };
+        };
+        responses: {
+            /** @description The restaurant and administrator exist and the administrator is signed in. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffSession"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
         };
     };
     staffLogin: {

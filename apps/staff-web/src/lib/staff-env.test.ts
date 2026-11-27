@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { StaffConfigError, staffApiBaseUrl, staffSessionSecret } from "./staff-env";
+import { StaffConfigError, staffApiBaseUrl, staffLoginDefaults, staffSessionSecret } from "./staff-env";
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -31,6 +31,29 @@ describe("staff API base URL", () => {
   it("never echoes the configured value in the error", () => {
     vi.stubEnv("QUICKDISH_API_BASE_URL", "https://user:hunter2@api.example.test");
     expect(() => staffApiBaseUrl()).toThrow(expect.objectContaining({ message: expect.not.stringContaining("hunter2") }));
+  });
+});
+
+describe("local E2E login defaults", () => {
+  const defaults = {
+    QUICKDISH_E2E_STAFF_RESTAURANT_CODE: "e2e-a-mwy9yfl5",
+    QUICKDISH_E2E_STAFF_EMAIL: "admin-a-mwy9yfl5@quickdish.test",
+    QUICKDISH_E2E_STAFF_PASSWORD: "E2e-Password-Only-123!",
+  };
+
+  it("returns complete defaults only for the local-e2e profile", () => {
+    expect(staffLoginDefaults({ ...defaults, QUICKDISH_PROFILE: "local-e2e" })).toEqual({
+      restaurantSlug: "e2e-a-mwy9yfl5",
+      email: "admin-a-mwy9yfl5@quickdish.test",
+      password: "E2e-Password-Only-123!",
+    });
+    expect(staffLoginDefaults({ ...defaults, QUICKDISH_PROFILE: "LOCAL-E2E" })).toEqual(expect.objectContaining({ restaurantSlug: "e2e-a-mwy9yfl5" }));
+  });
+
+  it("never exposes defaults without the profile, in production, or when incomplete", () => {
+    expect(staffLoginDefaults(defaults)).toBeUndefined();
+    expect(staffLoginDefaults({ ...defaults, QUICKDISH_PROFILE: "local-e2e,production" })).toBeUndefined();
+    expect(staffLoginDefaults({ ...defaults, QUICKDISH_PROFILE: "local-e2e", QUICKDISH_E2E_STAFF_PASSWORD: "" })).toBeUndefined();
   });
 });
 

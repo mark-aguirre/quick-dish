@@ -14,6 +14,9 @@
     "build": "pnpm --recursive --if-present build",
     "generate:api": "pnpm --filter @quickdish/api-client generate:api",
     "check:api": "pnpm --filter @quickdish/api-client check:api",
+    "mobile:e2e": "node scripts/start-mobile-e2e.mjs",
+    "mobile:tailscale": "node scripts/start-tailscale-e2e.mjs",
+    "test:mobile-e2e": "node --test scripts/start-mobile-e2e.test.mjs scripts/start-tailscale-e2e.test.mjs",
     "scan:secrets": "node scripts/scan-secrets.mjs",
     "e2e": "playwright test",
     "e2e:install": "playwright install --with-deps chromium webkit"

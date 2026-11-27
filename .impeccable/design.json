@@ -1,0 +1,204 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-27T00:00:00Z",
+  "title": "Design System: QuickDish",
+  "extensions": {
+    "colorMeta": {
+      "bottle-green": {
+        "role": "primary",
+        "displayName": "Bottle Green",
+        "canonical": "#0d4b3a",
+        "tonalRamp": [
+          "oklch(15% 0.030 165)",
+          "oklch(23% 0.050 165)",
+          "oklch(33% 0.068 165)",
+          "oklch(45% 0.070 165)",
+          "oklch(57% 0.062 165)",
+          "oklch(70% 0.050 165)",
+          "oklch(84% 0.030 165)",
+          "oklch(95% 0.012 165)"
+        ]
+      },
+      "bottle-green-deep": { "role": "primary", "displayName": "Bottle Green Deep", "canonical": "#083a2c" },
+      "mango": {
+        "role": "secondary",
+        "displayName": "Mango",
+        "canonical": "#f7c948",
+        "tonalRamp": [
+          "oklch(25% 0.060 88)",
+          "oklch(38% 0.090 88)",
+          "oklch(50% 0.120 88)",
+          "oklch(62% 0.140 88)",
+          "oklch(74% 0.150 88)",
+          "oklch(85% 0.140 88)",
+          "oklch(91% 0.080 88)",
+          "oklch(96% 0.030 88)"
+        ]
+      },
+      "mango-deep": { "role": "secondary", "displayName": "Mango Deep", "canonical": "#e0ad2f" },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "#17231e",
+        "tonalRamp": [
+          "oklch(15% 0.012 160)",
+          "oklch(20% 0.015 160)",
+          "oklch(30% 0.014 160)",
+          "oklch(42% 0.012 160)",
+          "oklch(55% 0.010 160)",
+          "oklch(70% 0.008 160)",
+          "oklch(85% 0.006 160)",
+          "oklch(96% 0.004 160)"
+        ]
+      },
+      "muted-slate": { "role": "neutral", "displayName": "Muted Slate", "canonical": "#56635c" },
+      "cool-paper": { "role": "neutral", "displayName": "Cool Paper", "canonical": "#f7faf8" },
+      "surface-white": { "role": "neutral", "displayName": "Surface White", "canonical": "#ffffff" },
+      "mint-wash": { "role": "neutral", "displayName": "Mint Wash", "canonical": "#e8f0eb" },
+      "hairline": { "role": "neutral", "displayName": "Hairline", "canonical": "#d9e3dd" },
+      "control-stroke": { "role": "neutral", "displayName": "Control Stroke", "canonical": "#6b7a72" },
+      "chili-red": { "role": "tertiary", "displayName": "Chili Red", "canonical": "#cb4935" }
+    },
+    "typographyMeta": {
+      "display": { "displayName": "Display", "purpose": "Staff page titles only (1.75rem on the 1.2 rem scale)." },
+      "headline": { "displayName": "Headline", "purpose": "Restaurant name, checkout title, order status headline. Clamped to two lines." },
+      "title": { "displayName": "Title", "purpose": "Category headings, kitchen columns, sheet sections." },
+      "body": { "displayName": "Body", "purpose": "Descriptions and prose. 15px on the diner surface, 16px in the staff console, capped at 65ch." },
+      "label": { "displayName": "Label", "purpose": "Hints, meta, timestamps, table headers, rail category names." }
+    },
+    "shadows": [
+      { "name": "overlay-panel", "value": "0 8px 24px rgb(23 35 30 / 0.2)", "purpose": "Staff account menu floating over the chrome." },
+      { "name": "dialog", "value": "0 16px 48px rgb(23 35 30 / 0.3)", "purpose": "Staff modal dialogs, paired with a 2px green border." },
+      { "name": "sheet-backdrop", "value": "rgb(23 35 30 / 0.55)", "purpose": "Backdrop behind a diner bottom sheet. The sheet itself casts nothing." },
+      { "name": "control-cutout", "value": "0 0 0 3px var(--qd-surface)", "purpose": "Separates a green circular control from the dish photo under it. Not elevation." },
+      { "name": "nav-underline", "value": "inset 0 -3px 0 var(--qd-green)", "purpose": "Current page in the staff top bar below 960px." }
+    ],
+    "motion": [
+      { "name": "control-state", "value": "120ms ease", "purpose": "Background and border changes on buttons and controls." },
+      { "name": "sheet-rise", "value": "180ms ease-out", "purpose": "Bottom sheet entering: 24px rise with a fade." },
+      { "name": "spinner", "value": "800ms linear infinite", "purpose": "Busy button ring. Slows to 2.4s under reduced motion." },
+      { "name": "pulse-current", "value": "1.6s ease-in-out infinite", "purpose": "Current order-timeline marker. Removed under reduced motion." },
+      { "name": "pulse-skeleton", "value": "1.4s ease-in-out infinite", "purpose": "Loading skeleton. Removed under reduced motion." }
+    ],
+    "breakpoints": [
+      { "name": "narrow", "value": "359px" },
+      { "name": "rail-type", "value": "429px" },
+      { "name": "roomy", "value": "430px" },
+      { "name": "short-viewport", "value": "500px (height)" },
+      { "name": "shell-cap", "value": "560px" },
+      { "name": "staff-gutter", "value": "640px" },
+      { "name": "staff-sidebar", "value": "960px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The commitment action: Add to order, Pay, Resume payment.",
+      "html": "<button class=\"ds-btn-primary\">Add to order · ₱180.00</button>",
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; min-width: 44px; padding: 0 16px; border: 2px solid transparent; border-radius: 12px; background: #0d4b3a; color: #fff; font-family: inherit; font-weight: 700; line-height: 1.2; cursor: pointer; transition: background-color 120ms ease, border-color 120ms ease; } .ds-btn-primary:hover { background: #083a2c; } .ds-btn-primary:focus-visible { outline: 3px solid #0d4b3a; outline-offset: 2px; }"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "The alternative action beside a primary one; also the Order again link.",
+      "html": "<button class=\"ds-btn-secondary\">Order again</button>",
+      "css": ".ds-btn-secondary { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 16px; border: 2px solid #0d4b3a; border-radius: 12px; background: #fff; color: #0d4b3a; font-family: inherit; font-weight: 700; line-height: 1.2; cursor: pointer; transition: background-color 120ms ease; } .ds-btn-secondary:hover { background: #e8f0eb; } .ds-btn-secondary:focus-visible { outline: 3px solid #0d4b3a; outline-offset: 2px; }"
+    },
+    {
+      "name": "Text Field",
+      "kind": "input",
+      "refersTo": "field-input",
+      "description": "Label, control and hint. 16px text so phones do not zoom on focus.",
+      "html": "<div class=\"ds-field\"><label class=\"ds-field__label\" for=\"ds-email\">Email</label><input class=\"ds-field__input\" id=\"ds-email\" type=\"email\" placeholder=\"admin@quickdish.test\" /><span class=\"ds-field__hint\">The address your restaurant signed up with.</span></div>",
+      "css": ".ds-field { display: flex; flex-direction: column; gap: 4px; color: #17231e; font-family: inherit; } .ds-field__label { font-weight: 600; } .ds-field__input { min-height: 44px; padding: 8px 12px; border: 1px solid #6b7a72; border-radius: 12px; background: #fff; color: #17231e; font: inherit; font-size: 16px; } .ds-field__input::placeholder { color: #56635c; opacity: 1; } .ds-field__input:focus-visible { outline: 3px solid #0d4b3a; outline-offset: 2px; } .ds-field__hint { color: #56635c; font-size: 14px; }"
+    },
+    {
+      "name": "Status Badge",
+      "kind": "chip",
+      "refersTo": "status-badge",
+      "description": "A status pair as a pill, used in staff order tables and on the kitchen board.",
+      "html": "<span class=\"ds-status ds-status--success\"><svg class=\"ds-status__icon\" viewBox=\"0 0 16 16\" aria-hidden=\"true\"><path d=\"M13.5 4.5 6.5 11.5 2.5 7.5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>Paid</span>",
+      "css": ".ds-status { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-family: inherit; font-size: 13px; font-weight: 700; line-height: 1.4; white-space: nowrap; } .ds-status__icon { width: 14px; height: 14px; flex: none; } .ds-status--success { background: #e2f3e8; color: #14532d; } .ds-status--warning { background: #fdf0c8; color: #6b4700; } .ds-status--danger { background: #fbe9e5; color: #9b2c1b; }"
+    },
+    {
+      "name": "Dish Row",
+      "kind": "custom",
+      "refersTo": null,
+      "description": "The signature component: the diner's menu row. Content-driven height, name as the tap target, a 44px add control hanging off the photo's corner.",
+      "html": "<li class=\"ds-dish\"><div class=\"ds-dish__copy\"><h3 class=\"ds-dish__name\"><button class=\"ds-dish__open\" type=\"button\">Lumpiang Shanghai (10 pcs)</button></h3><p class=\"ds-dish__description\">Hand-rolled pork spring rolls, fried to order.</p><span class=\"ds-chip\">3 add-ons</span><p class=\"ds-dish__price\">₱180.00</p></div><div class=\"ds-dish__photo\"><div class=\"ds-dish__image\"></div><button class=\"ds-round\" type=\"button\" aria-label=\"Add Lumpiang Shanghai\"><svg viewBox=\"0 0 18 18\" aria-hidden=\"true\"><path d=\"M9 3v12M3 9h12\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.5\" stroke-linecap=\"round\"/></svg></button></div></li>",
+      "css": ".ds-dish { display: grid; grid-template-columns: minmax(0, 1fr) 84px; gap: 10px; padding: 8px 12px; border-bottom: 1px solid #d9e3dd; background: #fff; font-family: inherit; color: #17231e; list-style: none; } .ds-dish__copy { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; } .ds-dish__name { margin: 0; max-width: 100%; font-size: 16px; line-height: 1.2; font-weight: 700; } .ds-dish__open { display: block; box-sizing: border-box; width: 100%; min-height: 44px; margin: -8px 0; padding: 8px 0; border: 0; background: transparent; color: inherit; font: inherit; letter-spacing: -0.01em; text-align: left; overflow-wrap: anywhere; cursor: pointer; } .ds-dish__description { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin: 2px 0 0; color: #56635c; font-size: 13px; line-height: 1.3; } .ds-chip { display: inline-flex; margin-top: 6px; padding: 2px 7px; border-radius: 8px; background: #fff1b8; color: #6b4700; font-size: 12px; font-weight: 700; } .ds-dish__price { margin: 0; padding-top: 6px; font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; } .ds-dish__photo { position: relative; width: 84px; height: 92px; } .ds-dish__image { width: 84px; height: 84px; border-radius: 12px; background: #e8f0eb; } .ds-round { position: absolute; right: -2px; bottom: 0; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: #0d4b3a; color: #fff; box-shadow: 0 0 0 3px #fff; cursor: pointer; } .ds-round svg { width: 18px; height: 18px; } .ds-round:hover { background: #083a2c; } .ds-round:focus-visible { outline: 3px solid #0d4b3a; outline-offset: 2px; }"
+    },
+    {
+      "name": "Cart Dock",
+      "kind": "custom",
+      "refersTo": "cart-dock",
+      "description": "The mango ticket pinned under the dish list: cart tile with count, running total, and the way forward.",
+      "html": "<div class=\"ds-dock\"><span class=\"ds-dock__icon\"><svg viewBox=\"0 0 20 20\" aria-hidden=\"true\"><path d=\"M2 3h3l2.2 9.2h8.2l1.6-6.2H6\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><circle cx=\"8\" cy=\"16\" r=\"1.6\" fill=\"currentColor\"/><circle cx=\"15\" cy=\"16\" r=\"1.6\" fill=\"currentColor\"/></svg><span class=\"ds-dock__badge\">2</span></span><span class=\"ds-dock__summary\"><span class=\"ds-dock__label\">2 items</span><span class=\"ds-dock__total\">₱430.00</span></span><button class=\"ds-dock__button\" type=\"button\">View order</button></div>",
+      "css": ".ds-dock { display: flex; align-items: center; gap: 10px; padding: 8px 14px; background: #f7c948; border-top: 1px solid #e0ad2f; color: #17231e; font-family: inherit; } .ds-dock__icon { position: relative; display: grid; flex: none; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: #0d4b3a; color: #fff; } .ds-dock__icon svg { width: 20px; height: 20px; } .ds-dock__badge { position: absolute; top: -6px; right: -6px; display: grid; place-items: center; min-width: 20px; height: 20px; padding: 0 4px; border: 2px solid #f7c948; border-radius: 10px; background: #cb4935; color: #fff; font-size: 11px; font-weight: 800; font-variant-numeric: tabular-nums; } .ds-dock__summary { flex: 1; min-width: 0; } .ds-dock__label { display: block; color: #5a4600; font-size: 12px; } .ds-dock__total { display: block; font-size: 19px; font-weight: 800; line-height: 1.15; font-variant-numeric: tabular-nums; } .ds-dock__button { flex: none; min-height: 44px; padding: 0 16px; border: 2px solid #17231e; border-radius: 12px; background: #17231e; color: #fff; font: inherit; font-weight: 700; cursor: pointer; } .ds-dock__button:hover { background: #0c1511; } .ds-dock__button:focus-visible { outline: 3px solid #0d4b3a; outline-offset: 2px; }"
+    },
+    {
+      "name": "Category Rail Item",
+      "kind": "nav",
+      "refersTo": null,
+      "description": "The diner's category jump list. The current item turns white with a mango tab marker; names fold between words inside the rail.",
+      "html": "<ul class=\"ds-rail\"><li><button class=\"ds-rail__item\" type=\"button\" aria-current=\"true\"><span class=\"ds-rail__name\">Pulutan &amp; Appetizers</span><span class=\"ds-rail__count\">4 items</span></button></li><li><button class=\"ds-rail__item\" type=\"button\"><span class=\"ds-rail__name\">Ulam (Mains)</span><span class=\"ds-rail__count\">6 items</span></button></li></ul>",
+      "css": ".ds-rail { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; width: 88px; margin: 0; padding: 6px 4px 10px; background: #e8f0eb; border-right: 1px solid #d9e3dd; list-style: none; font-family: inherit; } .ds-rail__item { position: relative; display: block; width: 100%; min-width: 0; min-height: 52px; padding: 6px 4px 6px 9px; border: 0; border-radius: 10px; background: transparent; color: #33403a; font: inherit; font-size: 13px; line-height: 1.15; text-align: left; cursor: pointer; } .ds-rail__item[aria-current=\"true\"] { background: #fff; color: #0d4b3a; font-weight: 700; } .ds-rail__item[aria-current=\"true\"]::before { content: \"\"; position: absolute; left: 0; top: 10px; bottom: 10px; width: 4px; border-radius: 0 3px 3px 0; background: #e0ad2f; } .ds-rail__name { display: block; overflow-wrap: break-word; hyphens: auto; } .ds-rail__count { display: block; margin-top: 2px; color: #56635c; font-size: 12px; font-weight: 400; } .ds-rail__item:focus-visible { outline: 3px solid #0d4b3a; outline-offset: -3px; }"
+    },
+    {
+      "name": "Order Timeline",
+      "kind": "custom",
+      "refersTo": null,
+      "description": "The diner's progress list. Green for done, mango and pulsing for current, hollow for pending.",
+      "html": "<ol class=\"ds-timeline\"><li class=\"ds-timeline__step ds-timeline__step--done\"><span class=\"ds-timeline__marker\"><svg viewBox=\"0 0 16 16\" aria-hidden=\"true\"><path d=\"M13 5 6.5 11.5 3 8\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg></span><span>Payment</span><span class=\"ds-timeline__time\">7:43 AM</span></li><li class=\"ds-timeline__step ds-timeline__step--current\"><span class=\"ds-timeline__marker\"></span><span>Sent to the kitchen</span><span class=\"ds-timeline__time\">7:43 AM</span></li><li class=\"ds-timeline__step\"><span class=\"ds-timeline__marker\"></span><span>Being prepared</span><span></span></li></ol>",
+      "css": ".ds-timeline { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; font-family: inherit; } .ds-timeline__step { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: 8px; align-items: center; min-height: 36px; color: #56635c; } .ds-timeline__marker { display: grid; place-items: center; box-sizing: border-box; width: 22px; height: 22px; border: 2px solid #6b7a72; border-radius: 50%; background: #fff; color: #fff; } .ds-timeline__marker svg { width: 13px; height: 13px; } .ds-timeline__step--done { color: #17231e; } .ds-timeline__step--done .ds-timeline__marker { border-color: #0d4b3a; background: #0d4b3a; } .ds-timeline__step--current { color: #17231e; font-weight: 700; } .ds-timeline__step--current .ds-timeline__marker { border-color: #0d4b3a; background: #f7c948; animation: ds-pulse 1.6s ease-in-out infinite; } .ds-timeline__time { color: #56635c; font-size: 13px; font-weight: 400; font-variant-numeric: tabular-nums; } @keyframes ds-pulse { 50% { opacity: 0.5; } } @media (prefers-reduced-motion: reduce) { .ds-timeline__step--current .ds-timeline__marker { animation: none; } }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Carinderia Ticket",
+    "overview": "QuickDish looks like the counter of a well-run Filipino eatery: bottle-green enamel on the fixtures, a mango-yellow ticket for the order you are actually placing, and cool paper everywhere else. Nothing is glossy and nothing floats. The surfaces are flat, separated by a single hairline, because the thing that deserves attention is the food and its price, not the container around it.\n\nThe diner holds this in one hand, at a table, under mixed indoor light, deciding among dishes. So the customer surface is dense on purpose: the header, the category rail, the dish list and the order dock all stay on screen at once, and a 390px phone shows five dishes rather than three. The staff console is the same world at desk scale - the same green chrome, the same hairlines, the same 44px controls - just given a 1.2 type scale and room to breathe.\n\nColour is rationed. Green is structure and commitment (chrome, primary action, focus). Mango is the diner's own order and nothing else. Every other tone is a status pair, used only when the system has something to report.",
+    "keyCharacteristics": [
+      "Flat paper surfaces, separated by 1px hairlines, with no resting shadows.",
+      "Bottle green for chrome and commitment; mango for the order itself.",
+      "One typeface, Familjen Grotesk, self-hosted, four weights.",
+      "Phone-first density on the diner screens; a 1.2 rem scale on the staff console.",
+      "Every interactive target is at least 44px, at every breakpoint.",
+      "Money is always tabular, always with the peso sign, never a bare decimal."
+    ],
+    "rules": [
+      { "name": "The Two-Job Rule", "body": "Green is chrome and commitment. Mango is the diner's order. If a new element is neither, it is paper, ink and a hairline.", "section": "colors" },
+      { "name": "The Paired Tone Rule", "body": "A status colour never arrives alone. Use the matching -bg and -fg from the same family, so contrast is guaranteed by construction; every pair clears 4.5:1 and the packages/ui tests enforce it.", "section": "colors" },
+      { "name": "The Rationed Accent Rule", "body": "On any diner screen, mango appears on the dock and at most one in-list marker. A second mango surface means the first one stopped meaning anything.", "section": "colors" },
+      { "name": "The 16px Input Rule", "body": "Any field a phone can focus is set at exactly 16px - search, note, staff inputs. Below that, iOS zooms the viewport and the layout breaks.", "section": "typography" },
+      { "name": "The Primary Voice Rule", "body": "In a dish row the name is the only 700-weight 16px element. The price matches its size but never exceeds it; the description sits at 13px muted. Three steps, no more.", "section": "typography" },
+      { "name": "The Fixed Shell Rule", "body": "On the diner surface, the header and the dock never scroll. Anything new belongs in the scrolling region, not between them.", "section": "layout" },
+      { "name": "The No-vw Rule", "body": "The customer stylesheet contains no viewport-width units; a vw value is a horizontal-overflow bug waiting for a scrollbar. This is test-enforced.", "section": "layout" },
+      { "name": "The Shrinkable Grid Rule", "body": "Every grid column that holds text is minmax(0, 1fr) and every text container gets min-width: 0. An implicit auto track sizes itself to the longest unbroken word and silently overflows - which is exactly how category names once ran underneath the dish list.", "section": "layout" },
+      { "name": "The Flat Paper Rule", "body": "Shadows belong only to things that overlay the page. A card, a row, a dock or a header gets tone and a hairline, and nothing else.", "section": "elevation" },
+      { "name": "The One Edge Rule", "body": "Elevation is declared once: a border or a shadow, never both on the same resting surface.", "section": "elevation" },
+      { "name": "The 44 Rule", "body": "Every control is at least --qd-target-min (44px) in both axes, even when its visible mark is smaller. The dish name reaches 44px with padding and an equal negative margin, so the target's bleed matches the row padding exactly and two neighbouring targets meet at the divider instead of overlapping across it.", "section": "shapes" },
+      { "name": "The Pill-For-Small Rule", "body": "Pills are for counts, badges and status. A pill-shaped button or card is out of world; those take 12px and 16px.", "section": "shapes" }
+    ],
+    "dos": [
+      "Do give every control --qd-target-min (44px) in both axes, and expand small marks with padding plus an equal negative margin rather than a bigger visible box.",
+      "Do build vertical rhythm from the five diner steps (2 / 6 / 8 / 10 / 14px) or the shared 4 / 8 / 12 / 16px scale. A new one-off interval is a decision someone will have to undo.",
+      "Do set every phone-focusable input to 16px.",
+      "Do take status colour as a -bg + -fg pair, and tint a whole surface when a card must carry state.",
+      "Do render money through the shared Money component so it stays tabular, prefixed and centavo-exact.",
+      "Do pad fixed edges with env(safe-area-inset-*).",
+      "Do declare minmax(0, 1fr) on text-bearing grid tracks and min-width: 0 on text containers.",
+      "Do keep the diner header and dock outside the scroll region."
+    ],
+    "donts": [
+      "Don't add a shadow to a resting surface, or a border and a shadow to the same one.",
+      "Don't mark state with a thick coloured side border. Tint the surface inside a 1px border of the same family.",
+      "Don't use vw units anywhere in the customer stylesheet.",
+      "Don't spend mango on anything that is not the diner's order or an active marker.",
+      "Don't introduce a second typeface, a gradient, or a glass effect; this world is one grotesque on flat paper.",
+      "Don't let a photo or a chip set a row's height when the copy can; the dish row is content-driven and the photo column is sized to stay under it.",
+      "Don't drop the restaurant name, table label or search from the diner header at any viewport, including sideways phones."
+    ]
+  }
+}

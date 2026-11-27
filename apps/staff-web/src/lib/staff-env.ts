@@ -32,6 +32,31 @@ export function staffApiBaseUrl(env: NodeJS.ProcessEnv = process.env): string {
   return configured;
 }
 
+export interface StaffLoginDefaults {
+  restaurantSlug: string;
+  email: string;
+  password: string;
+}
+
+/** Test-only form defaults. Production profiles and incomplete settings always return an empty form. */
+export function staffLoginDefaults(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): StaffLoginDefaults | undefined {
+  const profiles = (env.QUICKDISH_PROFILE ?? "")
+    .split(",")
+    .map((profile) => profile.trim().toLowerCase())
+    .filter(Boolean);
+  if (!profiles.includes("local-e2e") || profiles.some((profile) => profile === "prod" || profile === "production")) {
+    return undefined;
+  }
+
+  const restaurantSlug = env.QUICKDISH_E2E_STAFF_RESTAURANT_CODE?.trim();
+  const email = env.QUICKDISH_E2E_STAFF_EMAIL?.trim();
+  const password = env.QUICKDISH_E2E_STAFF_PASSWORD;
+  if (!restaurantSlug || !email || !password || password.trim() === "") return undefined;
+  return { restaurantSlug, email, password };
+}
+
 /**
  * The key material that protects the profile session cookie: base64 of at least 32 random bytes, separate from
  * the API's JWT secret. There is no default, in any environment.
