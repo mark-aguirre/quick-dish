@@ -118,7 +118,7 @@ describe("CategoriesWorkspace", () => {
 
     expect(await screen.findByRole("heading", { level: 1, name: "Your categories" })).toBeInTheDocument();
     expect(screen.getByText("A little order for your delicious menu.")).toBeInTheDocument();
-    expect(screen.getByText("Restaurant open")).toBeInTheDocument();
+    expect(await screen.findByText("Restaurant open")).toBeInTheDocument();
     expect(screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent))
       .toEqual(["Mains", "Sides", "Drinks"]);
 
@@ -135,11 +135,11 @@ describe("CategoriesWorkspace", () => {
     expect(await screen.findByRole("heading", { level: 3, name: "Mains" })).toBeInTheDocument();
     expect(within(card("Mains")).getByText("4 products")).toBeInTheDocument();
     expect(within(card("Mains")).getByText("Hearty favorites for every appetite.")).toBeInTheDocument();
-    expect(within(card("Mains")).getAllByRole("listitem").map((item) => item.textContent))
+    expect(within(card("Mains")).getAllByRole("listitem").map((item) => item.querySelector(".qc-preview__name")?.textContent))
       .toEqual(["Chicken Adobo", "Pancit Canton", "Beef Tapa", "Pork Sisig"]);
     expect(within(card("Sides")).getByText("2 products")).toBeInTheDocument();
     expect(within(card("Sides")).getAllByRole("listitem")).toHaveLength(2);
-    expect(within(card("Drinks")).getByRole("img", { name: /Drinks, illustrated with Calamansi Juice and Iced Tea/ }))
+    expect(within(card("Drinks")).getByRole("img", { name: "Drinks, no dish illustration yet" }))
       .toBeInTheDocument();
   });
 

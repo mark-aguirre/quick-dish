@@ -5,7 +5,6 @@ import { useState } from "react";
 import { AccessibleDialog } from "../shared/AccessibleDialog";
 import { formatPhp } from "../shared/format";
 import { AvailabilityToggle } from "./AvailabilityToggle";
-import { foodImageFor } from "./food-images";
 
 type Product = components["schemas"]["Product"];
 
@@ -41,8 +40,7 @@ export function ProductCard({ product, categoryName, busy, onEdit, onToggle, onD
   const [failedImageUrls, setFailedImageUrls] = useState<ReadonlySet<string>>(() => new Set());
   const [confirmDelete, setConfirmDelete] = useState(false);
   const titleId = `product-${product.id}-title`;
-  const suggestedImageUrl = foodImageFor(product.name);
-  const imageUrl = [product.imageUrl ?? undefined, suggestedImageUrl].find((candidate) => candidate && !failedImageUrls.has(candidate));
+  const imageUrl = product.imageUrl && !failedImageUrls.has(product.imageUrl) ? product.imageUrl : undefined;
   const showImage = Boolean(imageUrl);
 
   return (

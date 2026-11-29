@@ -1,5 +1,4 @@
 import type { components } from "@quickdish/api-client";
-import { foodImageFor } from "./food-images";
 
 type Category = components["schemas"]["Category"];
 type Product = components["schemas"]["Product"];
@@ -18,7 +17,7 @@ export const PREVIEW_LIMIT = 4;
 export interface CategoryProductView {
   id: string;
   name: string;
-  /** The product photo, or the matching QuickDish illustration; `undefined` when neither exists. */
+  /** The uploaded product photo; `undefined` when the product has no photo. */
   imageUrl?: string;
   available: boolean;
 }
@@ -75,7 +74,7 @@ export function toCategoryViews(categories: readonly Category[], products: reado
     list.push({
       id: product.id,
       name: product.name,
-      imageUrl: product.imageUrl ?? foodImageFor(product.name),
+      imageUrl: product.imageUrl ?? undefined,
       available: product.available,
     });
     grouped.set(product.categoryId, list);

@@ -48,10 +48,13 @@ describe("category view model", () => {
     expect(views[2].products).toEqual([]);
   });
 
-  it("draws each category from the QuickDish illustrations of the dishes inside it", () => {
-    const [view] = toCategoryViews([mains], products);
+  it("uses only the uploaded product photo shown to customers", () => {
+    const uploadedUrl = "https://images.example.test/adobo.webp";
+    const withPhoto = { ...products[0], imageId: "bbbbbbbb-0000-4000-8000-000000000001", imageUrl: uploadedUrl };
+    const [view] = toCategoryViews([mains], [withPhoto, ...products.slice(1)]);
 
-    expect(view.products[0].imageUrl).toBe("/assets/quickdish/menu/chicken-adobo.webp");
+    expect(view.products[0].imageUrl).toBe(uploadedUrl);
+    expect(view.products[1].imageUrl).toBeUndefined();
     expect(view.palette).toBe("peach");
     expect(view.caption).toBe("Hearty favorites for every appetite.");
   });

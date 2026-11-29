@@ -125,9 +125,6 @@ it("shows uploaded product photos and a stable missing-photo fallback", async ()
   expect(within(sinigangCard).getByText("No photo")).toBeInTheDocument();
 
   fireEvent.error(photo);
-  const suggestedPhoto = screen.getByRole("img", { name: "Chicken Adobo product photo" });
-  expect(suggestedPhoto).toHaveAttribute("src", "/assets/quickdish/menu/chicken-adobo.webp");
-  fireEvent.error(suggestedPhoto);
   expect(within(screen.getByRole("article", { name: "Chicken Adobo" })).getByText("No photo")).toBeInTheDocument();
 });
 
@@ -140,7 +137,7 @@ it("shows a replacement image after the previous product image failed", async ()
   const view = render(<ProductTable categories={[mains, soups]} onEdit={vi.fn()} refreshKey={0} />);
   const failedPhoto = await screen.findByRole("img", { name: "Chicken Adobo product photo" });
   fireEvent.error(failedPhoto);
-  expect(screen.getByRole("img", { name: "Chicken Adobo product photo" })).toHaveAttribute("src", "/assets/quickdish/menu/chicken-adobo.webp");
+  expect(within(screen.getByRole("article", { name: "Chicken Adobo" })).getByText("No photo")).toBeInTheDocument();
 
   view.rerender(<ProductTable categories={[mains, soups]} onEdit={vi.fn()} refreshKey={1} />);
   await waitFor(() => expect(screen.getByRole("img", { name: "Chicken Adobo product photo" })).toHaveAttribute("src", replacement.imageUrl));
