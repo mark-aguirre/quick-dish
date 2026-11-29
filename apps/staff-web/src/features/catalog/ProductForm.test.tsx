@@ -13,6 +13,9 @@ describe("ProductForm", () => {
     fireEvent.change(screen.getByLabelText("Product name"), { target: { value: "Adobo" } });
     fireEvent.change(screen.getByLabelText("Price in pesos"), { target: { value: "199.50" } });
     fireEvent.change(screen.getByLabelText("Product image"), { target: { files: [new File(["image"], "adobo.png", { type: "image/png" })] } });
+    expect(screen.getByLabelText("Chef recommends today")).not.toBeChecked();
+    expect(screen.getByText(/disappears tomorrow/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("Chef recommends today"));
     fireEvent.click(screen.getByRole("button", { name: "Add modifier group" }));
     fireEvent.change(screen.getByLabelText("Modifier group name"), { target: { value: "Rice" } });
     fireEvent.click(screen.getByLabelText("Required group"));
@@ -25,14 +28,15 @@ describe("ProductForm", () => {
     await waitFor(() => expect(saved).toHaveBeenCalled());
     expect(fetchMock).toHaveBeenCalledTimes(2);
     const payload = JSON.parse(String(fetchMock.mock.calls[1][1]?.body));
-    expect(payload).toMatchObject({ name: "Adobo", priceCentavos: 19950, imageId: "33333333-3333-4333-8333-333333333333" });
+    expect(payload).toMatchObject({ name: "Adobo", priceCentavos: 19950, imageId: "33333333-3333-4333-8333-333333333333", chefRecommended: true });
     expect(payload.modifierGroups[0]).toMatchObject({ name: "Rice", minSelections: 1, maxSelections: 1 });
     expect(payload.modifierGroups[0].options[0]).toMatchObject({ name: "Garlic rice", priceDeltaCentavos: 2500 });
     expect(screen.getByRole("status")).toHaveTextContent("Product saved");
   });
   it("shows existing attachment state without dereferencing it and keeps input after an API error", async () => {
-    render(<ProductForm categories={[category]} product={{ id: "44444444-4444-4444-8444-444444444444", categoryId: category.id, name: "Sinigang", description: null, priceCentavos: 28000, currency: "PHP", position: 1, available: true, imageId: "33333333-3333-4333-8333-333333333333", imageUrl: "https://invalid.example/no-scene", modifierGroups: [] }} />);
+    render(<ProductForm categories={[category]} product={{ id: "44444444-4444-4444-8444-444444444444", categoryId: category.id, name: "Sinigang", description: null, priceCentavos: 28000, currency: "PHP", position: 1, available: true, chefRecommended: true, imageId: "33333333-3333-4333-8333-333333333333", imageUrl: "https://invalid.example/no-scene", modifierGroups: [] }} />);
     expect(screen.getByText("Image attached")).toBeInTheDocument();
+    expect(screen.getByLabelText("Chef recommends today")).toBeChecked();
     expect(screen.queryByRole("img")).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Product name"), { target: { value: "Sinigang special" } });
     fetchMock.mockImplementationOnce(() => json({ title: "No" }, 500));
@@ -50,6 +54,7 @@ describe("ProductForm", () => {
       currency: "PHP" as const,
       position: 1,
       available: true,
+      chefRecommended: false,
       imageId: null,
       imageUrl: null,
       modifierGroups: [{

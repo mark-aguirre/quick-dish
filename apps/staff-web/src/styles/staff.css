@@ -541,6 +541,8 @@
 .qa-form label,
 .qa-filters label { display: grid; gap: var(--qd-space-1); font-weight: 600; }
 .qa-check { display: flex !important; align-items: center; gap: var(--qd-space-2) !important; min-height: var(--qd-target-min); }
+.qa-recommendation { display: grid; align-content: center; gap: 0.125rem; padding: var(--qd-space-2) var(--qd-space-3); border: 1px solid var(--qd-line); border-radius: var(--qd-radius-md); background: var(--qd-mint-soft); }
+.qa-recommendation p { margin: 0; color: var(--qd-text-muted); font-size: 0.8125rem; font-weight: 500; }
 
 .qa-form input,
 .qa-form select,

@@ -15,6 +15,7 @@ export function ProductForm({ categories, product, onSaved, onCancel }: { catego
   const [price, setPrice] = useState(product ? centavosToPesos(product.priceCentavos) : "0.00");
   const [position, setPosition] = useState(String(product?.position ?? 0));
   const [available, setAvailable] = useState(product?.available ?? true);
+  const [chefRecommended, setChefRecommended] = useState(product?.chefRecommended ?? false);
   const [groups, setGroups] = useState<GroupDraft[]>(product ? groupsFromProduct(product.modifierGroups) : []);
   const [file, setFile] = useState<File>();
   const [preview, setPreview] = useState<string>();
@@ -30,7 +31,7 @@ export function ProductForm({ categories, product, onSaved, onCancel }: { catego
     try {
       let imageId = product?.imageId ?? null;
       if (file) { const form = new FormData(); form.set("file", file); imageId = (await adminRequest("/api/catalog/product-images", productImageSchema, { method: "POST", body: form })).id; }
-      const payload: ProductRequest = { categoryId, name: name.trim(), description: description.trim() || null, priceCentavos, position: numericPosition, available, imageId, modifierGroups: modifierGroups as ProductRequest["modifierGroups"] };
+      const payload: ProductRequest = { categoryId, name: name.trim(), description: description.trim() || null, priceCentavos, position: numericPosition, available, chefRecommended, imageId, modifierGroups: modifierGroups as ProductRequest["modifierGroups"] };
       const saved = await adminRequest(product ? `/api/catalog/products/${product.id}` : "/api/catalog/products", productSchema, { method: product ? "PUT" : "POST", body: JSON.stringify(payload) });
       setMessage("Product saved."); onSaved?.(saved);
     } catch { setMessage("We couldn't save the product. Your entries are still here."); }
@@ -44,6 +45,10 @@ export function ProductForm({ categories, product, onSaved, onCancel }: { catego
       <label>Price in pesos<input inputMode="decimal" value={price} onChange={(event) => setPrice(event.target.value)} /></label>
       <label>Product position<input type="number" step="1" value={position} onChange={(event) => setPosition(event.target.value)} /></label>
       <label className="qa-check"><input type="checkbox" checked={available} onChange={(event) => setAvailable(event.target.checked)} /> Available</label>
+      <div className="qa-recommendation">
+        <label className="qa-check"><input type="checkbox" checked={chefRecommended} onChange={(event) => setChefRecommended(event.target.checked)} /> Chef recommends today</label>
+        <p>This recommendation disappears tomorrow unless you select it again.</p>
+      </div>
       <label className="qa-span">Product image<input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => selectFile(event.target.files?.[0])} /></label>
       {preview ? <>
         {/* eslint-disable-next-line @next/next/no-img-element */}

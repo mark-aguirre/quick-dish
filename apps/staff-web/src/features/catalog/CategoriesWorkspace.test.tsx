@@ -26,6 +26,7 @@ function product(id: string, categoryId: string, name: string, position: number)
     currency: "PHP",
     position,
     available: true,
+    chefRecommended: false,
     imageId: null,
     imageUrl: null,
     modifierGroups: [],

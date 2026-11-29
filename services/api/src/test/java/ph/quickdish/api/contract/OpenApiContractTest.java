@@ -150,7 +150,12 @@ class OpenApiContractTest {
             assertThat(at(schemas, name, "additionalProperties")).as(name).isEqualTo(false);
         }
         assertThat(at(schemas, "ProductRequest", "required"))
-                .asList().contains("categoryId", "name", "priceCentavos", "position", "available", "modifierGroups");
+                .asList().contains("categoryId", "name", "priceCentavos", "position", "available",
+                        "chefRecommended", "modifierGroups");
+        assertThat(at(schemas, "Product", "required")).asList().contains("chefRecommended");
+        assertThat(at(schemas, "PublicProduct", "required"))
+                .asList().contains("chefRecommended", "mostOrderedRank");
+        assertThat(at(schemas, "PublicProduct", "properties", "mostOrderedRank", "minimum")).isEqualTo(1);
         assertThat(at(schemas, "Centavos", "type")).isEqualTo("integer");
         assertThat(at(schemas, "Centavos", "minimum")).isEqualTo(0);
         assertThat(at(schemas, "Centavos", "maximum")).isEqualTo(100000000);

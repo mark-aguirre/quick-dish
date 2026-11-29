@@ -2395,7 +2395,7 @@ components:
     ProductRequest:
       type: object
       additionalProperties: false
-      required: [categoryId, name, priceCentavos, position, available, modifierGroups]
+      required: [categoryId, name, priceCentavos, position, available, chefRecommended, modifierGroups]
       properties:
         categoryId:
           type: string
@@ -2417,6 +2417,9 @@ components:
           $ref: '#/components/schemas/DisplayPosition'
         available:
           type: boolean
+        chefRecommended:
+          type: boolean
+          description: True to recommend the product for the current Asia/Manila calendar day.
         imageId:
           type:
             - string
@@ -2492,7 +2495,7 @@ components:
           type: boolean
     Product:
       type: object
-      required: [id, categoryId, name, priceCentavos, currency, position, available, modifierGroups]
+      required: [id, categoryId, name, priceCentavos, currency, position, available, chefRecommended, modifierGroups]
       properties:
         id:
           type: string
@@ -2515,6 +2518,9 @@ components:
           $ref: '#/components/schemas/DisplayPosition'
         available:
           type: boolean
+        chefRecommended:
+          type: boolean
+          description: True only when staff selected this product for the current Asia/Manila day.
         imageId:
           type:
             - string
@@ -2897,7 +2903,7 @@ components:
             $ref: '#/components/schemas/PublicProduct'
     PublicProduct:
       type: object
-      required: [id, name, priceCentavos, currency, modifierGroups]
+      required: [id, name, priceCentavos, currency, mostOrderedRank, chefRecommended, modifierGroups]
       properties:
         id:
           type: string
@@ -2919,6 +2925,16 @@ components:
             - 'null'
           pattern: '^/api/public/v1/tables/[A-Za-z0-9_-]{32}/product-images/[0-9a-f-]{36}$'
           description: Image of the same scene, served by `getPublicProductImage`. Null when the product has no image.
+        mostOrderedRank:
+          type:
+            - integer
+            - 'null'
+          minimum: 1
+          maximum: 5
+          description: Merchant-scoped popularity rank. Null when the product is outside the top five.
+        chefRecommended:
+          type: boolean
+          description: True when staff selected the product for the current Asia/Manila day.
         modifierGroups:
           type: array
           items:

@@ -1151,6 +1151,8 @@ export interface components {
             priceCentavos: components["schemas"]["Centavos"];
             position: components["schemas"]["DisplayPosition"];
             available: boolean;
+            /** @description True to recommend the product for the current Asia/Manila calendar day. */
+            chefRecommended: boolean;
             /**
              * Format: uuid
              * @description An image uploaded by this restaurant and not used by another product. Null or absent means no image.
@@ -1199,6 +1201,8 @@ export interface components {
             currency: "PHP";
             position: components["schemas"]["DisplayPosition"];
             available: boolean;
+            /** @description True only when staff selected this product for the current Asia/Manila day. */
+            chefRecommended: boolean;
             /** Format: uuid */
             imageId?: string | null;
             /** @description Application URL of the image, for later public menu use. Never a storage key. */
@@ -1397,6 +1401,10 @@ export interface components {
             currency: "PHP";
             /** @description Image of the same scene, served by `getPublicProductImage`. Null when the product has no image. */
             imageUrl?: string | null;
+            /** @description Merchant-scoped popularity rank. Null when the product is outside the top five. */
+            mostOrderedRank: number | null;
+            /** @description True when staff selected the product for the current Asia/Manila day. */
+            chefRecommended: boolean;
             modifierGroups: components["schemas"]["PublicModifierGroup"][];
         };
         PublicModifierGroup: {

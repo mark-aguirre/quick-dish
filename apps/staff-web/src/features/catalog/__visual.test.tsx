@@ -41,6 +41,7 @@ const PRODUCTS = DISHES.map(([name, position, categoryId], index) => ({
   currency: "PHP",
   position,
   available: true,
+  chefRecommended: false,
   imageId: null,
   imageUrl: null,
   modifierGroups: [],
