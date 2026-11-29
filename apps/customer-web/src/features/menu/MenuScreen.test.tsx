@@ -4,7 +4,7 @@ import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CartProvider } from "../cart/CartProvider";
 import { cartStorageKey } from "../cart/cart-storage";
-import { SCENE, menu } from "./menu.fixture";
+import { INASAL_ID, RICE_ID, SCENE, SISIG_ID, menu } from "./menu.fixture";
 import { MenuScreen } from "./MenuScreen";
 import type { PublicMenu } from "./menu-model";
 
@@ -18,6 +18,20 @@ function screenFor(data: PublicMenu = menu, etag = '"7-aaaaaaaa"') {
 
 function renderMenu(data: PublicMenu = menu) {
   return render(screenFor(data));
+}
+
+function highlightedMenu(): PublicMenu {
+  return {
+    ...menu,
+    categories: menu.categories.map((category) => ({
+      ...category,
+      products: category.products.map((product) => ({
+        ...product,
+        mostOrderedRank: product.id === RICE_ID ? 1 : product.id === SISIG_ID ? 2 : null,
+        chefRecommended: product.id === SISIG_ID || product.id === INASAL_ID,
+      })),
+    })),
+  };
 }
 
 function dock() {
@@ -38,6 +52,31 @@ describe("MenuScreen identity and categories", () => {
     expect(screen.getByRole("heading", { level: 2, name: "Best sellers" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Pork sisig" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Iced tea" })).not.toBeInTheDocument();
+  });
+
+  it("shows merchant highlights in rank and menu order with the existing order actions", () => {
+    renderMenu(highlightedMenu());
+
+    const mostOrdered = screen.getByRole("region", { name: "Most ordered" });
+    const recommended = screen.getByRole("region", { name: "Chef recommends" });
+    expect(within(mostOrdered).getAllByRole("listitem").map((item) => item.textContent))
+      .toEqual(expect.arrayContaining([expect.stringContaining("Garlic fried rice"), expect.stringContaining("Pork sisig")]));
+    expect(within(mostOrdered).getAllByRole("listitem")[0]).toHaveTextContent("Garlic fried rice");
+    expect(within(recommended).getAllByRole("listitem")[0]).toHaveTextContent("Pork sisig");
+    expect(within(recommended).getAllByRole("listitem")[1]).toHaveTextContent("Chicken inasal");
+    fireEvent.click(within(mostOrdered).getByRole("button", { name: "Add Garlic fried rice" }));
+    expect(dock()).toHaveTextContent("₱55.00");
+    fireEvent.click(within(recommended).getByRole("button", { name: "Choose options for Pork sisig" }));
+    expect(screen.getByRole("dialog", { name: "Pork sisig" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "Best sellers" })).toBeInTheDocument();
+  });
+
+  it("hides merchant highlights while searching", () => {
+    renderMenu(highlightedMenu());
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search the menu" }), { target: { value: "tea" } });
+    expect(screen.queryByRole("region", { name: "Most ordered" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Chef recommends" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Iced tea" })).toBeInTheDocument();
   });
 
   it("switches category with a native button, so keyboard and touch both work", () => {

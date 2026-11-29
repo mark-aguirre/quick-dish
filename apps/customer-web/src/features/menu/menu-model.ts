@@ -100,6 +100,24 @@ export function searchProducts(menu: PublicMenu, query: string): PublicProduct[]
   );
 }
 
+export interface MenuHighlights {
+  mostOrdered: PublicProduct[];
+  chefRecommended: PublicProduct[];
+}
+
+/** Merchant-scoped highlights from the already authorized public menu, without exposing sales totals. */
+export function menuHighlights(menu: PublicMenu): MenuHighlights {
+  const products = menu.categories.flatMap((category) => category.products);
+  const unique = (items: PublicProduct[]) => {
+    const seen = new Set<string>();
+    return items.filter((product) => !seen.has(product.id) && seen.add(product.id));
+  };
+  const mostOrdered = unique(products.filter((product) => product.mostOrderedRank !== null))
+    .sort((left, right) => (left.mostOrderedRank ?? Number.MAX_SAFE_INTEGER) - (right.mostOrderedRank ?? Number.MAX_SAFE_INTEGER));
+  const chefRecommended = unique(products.filter((product) => product.chefRecommended));
+  return { mostOrdered, chefRecommended };
+}
+
 /** Accepts only the contract's own image path for this scene, so nothing else can be loaded as a dish photo. */
 export function safeImageUrl(url: string | null | undefined, scene: string): string | null {
   if (!url) return null;

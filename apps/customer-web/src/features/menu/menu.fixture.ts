@@ -28,6 +28,8 @@ export const menu: PublicMenu = {
           priceCentavos: 16500,
           currency: "PHP",
           imageUrl: `/api/public/v1/tables/${SCENE}/product-images/${id(900)}`,
+          mostOrderedRank: null,
+          chefRecommended: false,
           modifierGroups: [
             {
               id: id(200),
@@ -49,6 +51,8 @@ export const menu: PublicMenu = {
           priceCentavos: 5500,
           currency: "PHP",
           imageUrl: null,
+          mostOrderedRank: null,
+          chefRecommended: false,
           modifierGroups: [],
         },
         {
@@ -58,6 +62,8 @@ export const menu: PublicMenu = {
           priceCentavos: 15000,
           currency: "PHP",
           imageUrl: null,
+          mostOrderedRank: null,
+          chefRecommended: false,
           modifierGroups: [
             {
               id: id(210),
@@ -79,7 +85,7 @@ export const menu: PublicMenu = {
       id: id(101),
       name: "Drinks",
       products: [
-        { id: TEA_ID, name: "Iced tea", description: "House blend.", priceCentavos: 6000, currency: "PHP", imageUrl: null, modifierGroups: [] },
+        { id: TEA_ID, name: "Iced tea", description: "House blend.", priceCentavos: 6000, currency: "PHP", imageUrl: null, mostOrderedRank: null, chefRecommended: false, modifierGroups: [] },
         {
           id: SOUP_ID,
           name: "Mystery soup",
@@ -87,6 +93,8 @@ export const menu: PublicMenu = {
           priceCentavos: 9000,
           currency: "PHP",
           imageUrl: null,
+          mostOrderedRank: null,
+          chefRecommended: false,
           modifierGroups: [
             {
               id: id(220),

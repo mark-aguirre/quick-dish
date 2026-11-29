@@ -66,6 +66,12 @@ describe("short-viewport (landscape) layout", () => {
     expect(document.querySelector(".cm-table")).toHaveTextContent("Table 12");
   });
 
+  it("keeps highlight rows horizontally scrollable without hiding them in short viewports", () => {
+    expect(css).toMatch(/\.cm-highlights__list\s*\{[^}]*overflow-x:\s*auto/);
+    const hidden = compactRules.filter((entry) => /display:\s*none/.test(entry.body)).flatMap((entry) => entry.selectors);
+    expect(hidden).not.toContain(".cm-highlights");
+  });
+
   it("keeps the restaurant name on one line and the search at a 44px target", () => {
     expect(compact).toMatch(/\.cm-header__title\s*\{[^}]*line-clamp:\s*1/);
     expect(compact).toMatch(/\.cm-search\s*\{[^}]*min-height:\s*var\(--qd-target-min\)/);
