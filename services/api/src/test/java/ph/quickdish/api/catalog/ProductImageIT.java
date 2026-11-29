@@ -392,6 +392,7 @@ class ProductImageIT {
         body.put("priceCentavos", 18_000);
         body.put("position", 0);
         body.put("available", true);
+        body.put("chefRecommended", false);
         body.put("imageId", imageId);
         body.put("modifierGroups", List.of());
         return body;
