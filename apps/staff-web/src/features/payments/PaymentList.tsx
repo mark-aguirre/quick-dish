@@ -196,7 +196,7 @@ export function PaymentWorkspace() {
   return (
     <div className="qp-workspace">
       <header className="qp-header">
-        <div className="qp-header__titles"><h1>Your payments</h1><p>Every order. Every payment. All in view.</p></div>
+        <div className="qp-header__titles"><h1 className="qd-title-accent">Your payments</h1><p>Every order. Every payment. All in view.</p></div>
         <div className="qp-header__actions">
           <p className="qp-open-status" data-state={restaurantState}><span aria-hidden="true" />{statusText(restaurantState)}</p>
           <Link className="qp-bell qd-focusable" href="/orders" aria-label="Open orders and notifications"><Bell aria-hidden="true" />{hasAttention && <span aria-hidden="true" />}</Link>

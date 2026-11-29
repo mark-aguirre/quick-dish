@@ -895,17 +895,41 @@
   text-wrap: balance;
 }
 
-.qm-header h1::after,
-.qc-header h1::after {
+/*
+ * Butter-yellow title accent, shared by every workspace page heading.
+ * Two tapered strokes sit in the title's own right padding, so the mark never
+ * overlaps header actions and scales with whatever font size the page sets.
+ */
+.qd-title-accent {
+  position: relative;
+  width: fit-content;
+  max-width: 100%;
+  padding-right: 1.15em;
+}
+
+.qd-title-accent::before,
+.qd-title-accent::after {
   position: absolute;
-  top: -5px;
-  right: -22px;
-  width: 9px;
-  height: 18px;
   border-radius: 999px;
   background: var(--qd-mango);
   content: "";
-  transform: rotate(32deg);
+  transform: rotate(28deg);
+}
+
+/* Long upper stroke. */
+.qd-title-accent::after {
+  top: 0.02em;
+  right: 0.46em;
+  width: 0.2em;
+  height: 0.48em;
+}
+
+/* Short lower stroke. */
+.qd-title-accent::before {
+  top: 0.52em;
+  right: 0.16em;
+  width: 0.17em;
+  height: 0.3em;
 }
 
 .qm-header p,

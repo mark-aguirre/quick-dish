@@ -68,7 +68,7 @@ export function CatalogAdmin({ initialCategoryId }: CatalogAdminProps = {}) {
     <section className="qm-dashboard" aria-labelledby="menu-heading">
       <header className="qm-header">
         <div>
-          <h1 id="menu-heading">Your menu</h1>
+          <h1 id="menu-heading" className="qd-title-accent">Your menu</h1>
           <p>Good food, ready to serve.</p>
         </div>
         {state === "ready" && categories.length > 0 && (

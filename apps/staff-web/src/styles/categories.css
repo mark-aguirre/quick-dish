@@ -24,11 +24,6 @@
   font: inherit;
 }
 
-/* The title's box would otherwise stretch to the header column, dragging the yellow tick away from it. */
-.qc-header h1 {
-  width: fit-content;
-}
-
 .qc-header__titles {
   min-width: 0;
 }

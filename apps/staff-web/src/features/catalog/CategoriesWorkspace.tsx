@@ -197,7 +197,7 @@ export function CategoriesWorkspace() {
     <section className="qc-workspace" aria-labelledby="categories-heading">
       <header className="qc-header">
         <div className="qc-header__titles">
-          <h1 id="categories-heading">Your categories</h1>
+          <h1 id="categories-heading" className="qd-title-accent">Your categories</h1>
           <p>A little order for your delicious menu.</p>
         </div>
         <div className="qc-header__actions">

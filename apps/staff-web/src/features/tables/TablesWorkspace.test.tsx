@@ -91,7 +91,7 @@ describe("TablesWorkspace chair management", () => {
 
     const card = await screen.findByRole("article", { name: "Table 01" });
     expect(within(card).getByText("4 chairs · 4 enabled")).toBeInTheDocument();
-    expect(within(card).getByRole("button", { name: "View chairs" })).toBeInTheDocument();
+    expect(within(card).getByRole("button", { name: "Select Table 01" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 2, name: "Table 01" })).toBeInTheDocument();
     expect(screen.getByText("Manage chairs and ordering QR codes.")).toBeInTheDocument();
     const map = screen.getByRole("group", { name: "Chair map for Table 01" });
@@ -165,6 +165,7 @@ describe("TablesWorkspace chair management", () => {
     render(<TablesWorkspace restaurant="Casa Verde" />);
     const card = await screen.findByRole("article", { name: "Table 01" });
 
+    fireEvent.click(within(card).getByLabelText("More actions for Table 01"));
     fireEvent.click(within(card).getByRole("button", { name: "Edit table" }));
     const dialog = screen.getByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Remove one chair" }));

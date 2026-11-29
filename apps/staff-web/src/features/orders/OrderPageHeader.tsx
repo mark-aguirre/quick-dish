@@ -20,7 +20,7 @@ export function OrderPageHeader({ connection, lastUpdated }: Readonly<{
   return (
     <header className="qo-header">
       <div className="qo-header__titles">
-        <h1 id="orders-page-title">Your orders</h1>
+        <h1 id="orders-page-title" className="qd-title-accent">Your orders</h1>
         <p className="qo-header__subtitle">Every order, from first bite to last.</p>
         <p className="qo-header__meta">Order history · Manila time (UTC+8)</p>
       </div>

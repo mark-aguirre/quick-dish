@@ -44,18 +44,6 @@
   text-wrap: balance;
 }
 
-.qk-header h1::after {
-  position: absolute;
-  top: 3px;
-  right: -21px;
-  width: 8px;
-  height: 18px;
-  border-radius: 999px;
-  background: var(--qk-new);
-  content: "";
-  transform: rotate(34deg);
-}
-
 .qk-header__copy p {
   margin: var(--qd-space-1) 0 0;
   color: var(--color-primary);

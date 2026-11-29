@@ -61,6 +61,7 @@ test("administrator manages catalog items and chair-specific table QR codes", as
   await preview.getByRole("button", { name: "Close print view" }).click();
 
   const card = page.getByRole("article", { name: "Table 12" });
+  await card.getByLabel("More actions for Table 12").click();
   await card.getByRole("button", { name: "Edit table" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: "Remove one chair" }).click();

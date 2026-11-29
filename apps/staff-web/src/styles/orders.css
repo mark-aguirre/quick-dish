@@ -37,18 +37,6 @@
   line-height: 0.95;
 }
 
-.qo-header h1::after {
-  position: absolute;
-  top: 2px;
-  right: -20px;
-  width: 8px;
-  height: 18px;
-  border-radius: 999px;
-  background: var(--color-accent);
-  content: "";
-  transform: rotate(34deg);
-}
-
 .qo-header__subtitle,
 .qo-header__meta {
   margin: 0;

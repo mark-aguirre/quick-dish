@@ -33,18 +33,6 @@
   text-wrap: balance;
 }
 
-.qp-header__titles h1::after {
-  position: absolute;
-  top: -4px;
-  right: -22px;
-  width: 9px;
-  height: 18px;
-  border-radius: 999px;
-  background: var(--qd-mango);
-  content: "";
-  transform: rotate(32deg);
-}
-
 .qp-header__titles p {
   margin: var(--qd-space-1) 0 0;
   color: var(--qd-green);

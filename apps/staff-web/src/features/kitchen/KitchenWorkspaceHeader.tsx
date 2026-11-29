@@ -37,7 +37,7 @@ export function KitchenWorkspaceHeader({
   return (
     <header className="qk-header">
       <div className="qk-header__copy">
-        <h1 id="kitchen-heading">Your kitchen</h1>
+        <h1 id="kitchen-heading" className="qd-title-accent">Your kitchen</h1>
         <p>Fresh orders. Smooth service.</p>
       </div>
       <div className="qk-header__tools" aria-label="Kitchen display controls">
