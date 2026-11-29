@@ -163,6 +163,22 @@ class ProductImageIT {
         assertThat(keys()).hasSize(2);
     }
 
+    @Test
+    void letsAnAdministratorReadTheRestaurantsUploadedImage() {
+        byte[] png = TestImages.png(24, 16);
+        Response upload = api.multipart(UPLOAD, casaAdmin, List.of(Part.file("file", "dish.png", "image/png", png)));
+        String id = upload.json("$.id");
+
+        Response own = api.get(UPLOAD + "/" + id, casaAdmin);
+        assertThat(own.status()).isEqualTo(200);
+        assertThat(own.header("Content-Type")).startsWith("image/png");
+        assertThat(own.header("Cache-Control")).isEqualTo("private, max-age=31536000, immutable");
+        assertThat(own.bytes()).isEqualTo(png);
+
+        assertThat(api.get(UPLOAD + "/" + id, azulAdmin).status()).isEqualTo(404);
+        assertThat(api.get(UPLOAD + "/" + id, casaKitchen).status()).isEqualTo(403);
+    }
+
     // ----------------------------------------------------------------------------------- size limit
 
     @Test

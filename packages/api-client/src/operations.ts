@@ -30,6 +30,7 @@ export const ALLOWED_OPERATIONS = {
   "/api/staff/v1/products/{productId}": { get: true, put: true, delete: true },
   "/api/staff/v1/products/{productId}/availability": { patch: true },
   "/api/staff/v1/product-images": { post: true },
+  "/api/staff/v1/product-images/{imageId}": { get: true },
   "/api/staff/v1/tables": { get: true, post: true },
   "/api/staff/v1/tables/{tableId}": { patch: true },
   "/api/staff/v1/tables/{tableId}/chairs": { get: true, post: true },

@@ -1,4 +1,5 @@
 import type { components } from "@quickdish/api-client";
+import { staffProductImageUrl } from "./product-image-url";
 
 type Category = components["schemas"]["Category"];
 type Product = components["schemas"]["Product"];
@@ -74,7 +75,7 @@ export function toCategoryViews(categories: readonly Category[], products: reado
     list.push({
       id: product.id,
       name: product.name,
-      imageUrl: product.imageUrl ?? undefined,
+      imageUrl: staffProductImageUrl(product.imageId),
       available: product.available,
     });
     grouped.set(product.categoryId, list);

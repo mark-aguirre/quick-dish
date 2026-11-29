@@ -26,6 +26,10 @@ async function handle(request: Request, context: RouteContext, method: string): 
     operation = "setProductAvailability";
     pathParams = { productId: path[1] };
   } else if (path.length === 1 && path[0] === "product-images" && method === "POST") operation = "uploadProductImage";
+  else if (path.length === 2 && path[0] === "product-images" && UUID.test(path[1]) && method === "GET") {
+    operation = "getProductImage";
+    pathParams = { imageId: path[1] };
+  }
   return operation ? backendProxy(request, operation, { pathParams }) : notFound(request);
 }
 

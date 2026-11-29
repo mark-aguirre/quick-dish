@@ -39,6 +39,18 @@ describe("catalog resource route", () => {
     expect(new URL(String(fetchMock.mock.calls[0][0])).pathname).toBe(upstreamPath);
   });
 
+  it("proxies an authenticated product image as binary content", async () => {
+    const bytes = new Uint8Array([137, 80, 78, 71]);
+    fetchMock.mockResolvedValueOnce(new Response(bytes, { status: 200, headers: { "content-type": "image/png", "x-request-id": "image-request" } }));
+
+    const response = await GET(request("GET", `product-images/${id}`), context(["product-images", id]));
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("image/png");
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
+    expect(new URL(String(fetchMock.mock.calls[0][0])).pathname).toBe(`/api/staff/v1/product-images/${id}`);
+  });
+
   it.each([["GET", ["..", "auth", "login"]], ["POST", ["products", id, "availability"]], ["PATCH", ["categories", id]], ["GET", ["unknown"]]])("rejects unknown or traversal-shaped %s paths before backend access", async (method, segments) => {
     const handler = { GET, POST, PATCH }[method as "GET" | "POST" | "PATCH"];
     const response = await handler(request(method, segments.join("/"), method === "GET" ? undefined : {}), context(segments));

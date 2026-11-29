@@ -120,7 +120,8 @@ class OpenApiContractTest {
                 Map.entry("put /api/staff/v1/products/{productId}", "updateProduct"),
                 Map.entry("delete /api/staff/v1/products/{productId}", "deleteProduct"),
                 Map.entry("patch /api/staff/v1/products/{productId}/availability", "setProductAvailability"),
-                Map.entry("post /api/staff/v1/product-images", "uploadProductImage"));
+                Map.entry("post /api/staff/v1/product-images", "uploadProductImage"),
+                Map.entry("get /api/staff/v1/product-images/{imageId}", "getProductImage"));
 
         operations.forEach((route, operationId) -> {
             String[] parts = route.split(" ");

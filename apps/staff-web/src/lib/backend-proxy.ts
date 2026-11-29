@@ -50,6 +50,7 @@ export const STAFF_OPERATIONS = {
   deleteProduct: operation({ method: "delete", path: "/api/staff/v1/products/{productId}", roles: ADMIN, body: "none", response: "json" }),
   setProductAvailability: operation({ method: "patch", path: "/api/staff/v1/products/{productId}/availability", roles: ADMIN, body: "json", response: "json" }),
   uploadProductImage: operation({ method: "post", path: "/api/staff/v1/product-images", roles: ADMIN, body: "multipart", response: "json" }),
+  getProductImage: operation({ method: "get", path: "/api/staff/v1/product-images/{imageId}", roles: ADMIN, body: "none", response: "binary" }),
   listTables: operation({ method: "get", path: "/api/staff/v1/tables", roles: ADMIN, body: "none", response: "json" }),
   createTable: operation({ method: "post", path: "/api/staff/v1/tables", roles: ADMIN, body: "json", response: "json" }),
   updateTable: operation({ method: "patch", path: "/api/staff/v1/tables/{tableId}", roles: ADMIN, body: "json", response: "json" }),

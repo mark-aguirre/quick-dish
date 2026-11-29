@@ -118,7 +118,7 @@ it("shows uploaded product photos and a stable missing-photo fallback", async ()
   renderTable();
 
   const photo = await screen.findByRole("img", { name: "Chicken Adobo product photo" });
-  expect(photo).toHaveAttribute("src", adobo.imageUrl);
+  expect(photo).toHaveAttribute("src", `/api/catalog/product-images/${adobo.imageId}`);
   expect(photo).toHaveAttribute("loading", "lazy");
   expect(photo).toHaveAttribute("decoding", "async");
   const sinigangCard = screen.getByRole("article", { name: "Sinigang" });
@@ -129,7 +129,7 @@ it("shows uploaded product photos and a stable missing-photo fallback", async ()
 });
 
 it("shows a replacement image after the previous product image failed", async () => {
-  const replacement = { ...adobo, imageUrl: "https://images.example.test/adobo-new.webp" };
+  const replacement = { ...adobo, imageId: "77777777-7777-4777-8777-777777777777", imageUrl: "https://images.example.test/adobo-new.webp" };
   fetchMock
     .mockImplementationOnce(() => json(productPage([adobo])))
     .mockImplementationOnce(() => json(productPage([replacement])));
@@ -140,7 +140,7 @@ it("shows a replacement image after the previous product image failed", async ()
   expect(within(screen.getByRole("article", { name: "Chicken Adobo" })).getByText("No photo")).toBeInTheDocument();
 
   view.rerender(<ProductTable categories={[mains, soups]} onEdit={vi.fn()} refreshKey={1} />);
-  await waitFor(() => expect(screen.getByRole("img", { name: "Chicken Adobo product photo" })).toHaveAttribute("src", replacement.imageUrl));
+  await waitFor(() => expect(screen.getByRole("img", { name: "Chicken Adobo product photo" })).toHaveAttribute("src", `/api/catalog/product-images/${replacement.imageId}`));
 });
 
 it("keeps each product busy until its own concurrent mutation finishes", async () => {

@@ -53,7 +53,7 @@ describe("category view model", () => {
     const withPhoto = { ...products[0], imageId: "bbbbbbbb-0000-4000-8000-000000000001", imageUrl: uploadedUrl };
     const [view] = toCategoryViews([mains], [withPhoto, ...products.slice(1)]);
 
-    expect(view.products[0].imageUrl).toBe(uploadedUrl);
+    expect(view.products[0].imageUrl).toBe(`/api/catalog/product-images/${withPhoto.imageId}`);
     expect(view.products[1].imageUrl).toBeUndefined();
     expect(view.palette).toBe("peach");
     expect(view.caption).toBe("Hearty favorites for every appetite.");
