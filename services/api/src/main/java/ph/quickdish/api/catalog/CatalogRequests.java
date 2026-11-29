@@ -37,6 +37,7 @@ public final class CatalogRequests {
             @NotNull @Min(0) @Max(CatalogRules.MAX_CENTAVOS) Long priceCentavos,
             @NotNull @Min(0) @Max(CatalogRules.POSITION_MAX) Integer position,
             @NotNull Boolean available,
+            @NotNull Boolean chefRecommended,
             UUID imageId,
             @NotNull @Size(max = CatalogRules.MAX_GROUPS_PER_PRODUCT)
             List<@NotNull @Valid ModifierGroupRequest> modifierGroups) {

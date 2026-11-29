@@ -9,6 +9,7 @@ import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.Objects;
 import java.util.UUID;
 import ph.quickdish.api.common.tenant.TenantId;
@@ -49,6 +50,9 @@ class Product implements TenantScoped {
     @Column(name = "image_id")
     private UUID imageId;
 
+    @Column(name = "chef_recommended_on")
+    private LocalDate chefRecommendedOn;
+
     @Column(name = "deleted_at")
     private Instant deletedAt;
 
@@ -67,14 +71,15 @@ class Product implements TenantScoped {
 
     /** Creates a product; every value must already be validated. */
     static Product create(TenantId tenantId, UUID categoryId, String name, String description, long priceCentavos,
-            int displayPosition, boolean available, UUID imageId) {
+            int displayPosition, boolean available, UUID imageId, LocalDate chefRecommendedOn) {
         Product product = new Product(Objects.requireNonNull(tenantId, "tenantId").value());
-        product.update(categoryId, name, description, priceCentavos, displayPosition, available, imageId);
+        product.update(categoryId, name, description, priceCentavos, displayPosition, available, imageId,
+                chefRecommendedOn);
         return product;
     }
 
     void update(UUID categoryId, String name, String description, long priceCentavos, int displayPosition,
-            boolean available, UUID imageId) {
+            boolean available, UUID imageId, LocalDate chefRecommendedOn) {
         this.categoryId = Objects.requireNonNull(categoryId, "categoryId");
         this.name = name;
         this.description = description;
@@ -82,6 +87,7 @@ class Product implements TenantScoped {
         this.displayPosition = displayPosition;
         this.available = available;
         this.imageId = imageId;
+        this.chefRecommendedOn = chefRecommendedOn;
     }
 
     void setAvailable(boolean available) {
@@ -92,6 +98,7 @@ class Product implements TenantScoped {
     void softDelete() {
         this.deletedAt = Instant.now();
         this.imageId = null;
+        this.chefRecommendedOn = null;
     }
 
     @PrePersist
@@ -141,6 +148,10 @@ class Product implements TenantScoped {
 
     UUID getImageId() {
         return imageId;
+    }
+
+    boolean isChefRecommended(LocalDate date) {
+        return chefRecommendedOn != null && chefRecommendedOn.equals(date);
     }
 
     Instant getCreatedAt() {

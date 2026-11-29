@@ -151,7 +151,8 @@ public class CatalogService {
             requireAttachableImage(tenant, draft.imageId());
         }
         Product product = products.save(Product.create(tenant, draft.categoryId(), draft.name(),
-                draft.description(), draft.priceCentavos(), draft.position(), draft.available(), draft.imageId()));
+                draft.description(), draft.priceCentavos(), draft.position(), draft.available(), draft.imageId(),
+                draft.chefRecommended() ? CatalogTime.today() : null));
         List<GroupNode> nodes = syncModifiers(tenant, product, draft.groups());
         menuVersions.bump(tenant);
         return CatalogMapper.toView(product, nodes);
@@ -178,7 +179,8 @@ public class CatalogService {
         }
 
         product.update(draft.categoryId(), draft.name(), draft.description(), draft.priceCentavos(),
-                draft.position(), draft.available(), draft.imageId());
+                draft.position(), draft.available(), draft.imageId(),
+                draft.chefRecommended() ? CatalogTime.today() : null);
         List<GroupNode> nodes = syncModifiers(tenant, product, draft.groups());
         ProductView after = CatalogMapper.toView(product, nodes);
         if (after.equals(before)) {

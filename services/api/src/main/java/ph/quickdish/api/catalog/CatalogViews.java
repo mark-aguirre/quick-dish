@@ -23,6 +23,7 @@ public final class CatalogViews {
             String currency,
             int position,
             boolean available,
+            boolean chefRecommended,
             UUID imageId,
             String imageUrl,
             List<ModifierGroupView> modifierGroups) {

@@ -20,6 +20,7 @@ record ProductDraft(
         long priceCentavos,
         int position,
         boolean available,
+        boolean chefRecommended,
         UUID imageId,
         List<GroupDraft> groups) {
 
@@ -48,6 +49,7 @@ record ProductDraft(
                 request.priceCentavos(),
                 request.position(),
                 request.available(),
+                request.chefRecommended(),
                 request.imageId(),
                 groups);
     }

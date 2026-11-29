@@ -21,7 +21,8 @@ final class CatalogMapper {
         UUID imageId = product.getImageId();
         return new ProductView(product.getId(), product.getCategoryId(), product.getName(),
                 product.getDescription(), product.getPriceCentavos(), CatalogViews.CURRENCY,
-                product.getDisplayPosition(), product.isAvailable(), imageId,
+                product.getDisplayPosition(), product.isAvailable(),
+                product.isChefRecommended(CatalogTime.today()), imageId,
                 imageId == null ? null : ProductImageService.urlFor(imageId),
                 groups.stream().map(CatalogMapper::toView).toList());
     }

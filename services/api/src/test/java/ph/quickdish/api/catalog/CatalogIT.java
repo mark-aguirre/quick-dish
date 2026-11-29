@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -408,6 +410,42 @@ class CatalogIT {
         assertThat(count("modifier_groups", casaId)).isZero();
         assertThat(count("modifier_options", casaId)).isZero();
         assertThat(menuVersion(casaId)).isEqualTo(versionBefore);
+    }
+
+    @Test
+    void chefRecommendationIsTenantScopedExpiresDailyAndBumpsTheMenuVersionOncePerChange() {
+        String casaCategory = createCategory(casaAdmin, "Mains", 0);
+        String azulCategory = createCategory(azulAdmin, "Mains", 0);
+        Map<String, Object> recommended = product(casaCategory, "Sisig", 18_000);
+        recommended.put("chefRecommended", true);
+        long beforeCreate = menuVersion(casaId);
+
+        Response created = api.send("POST", PRODUCTS, casaAdmin, recommended);
+        String productId = created.json("$.id");
+
+        assertThat(created.<Boolean>json("$.chefRecommended")).isTrue();
+        assertThat(menuVersion(casaId)).isEqualTo(beforeCreate + 1);
+        assertThat(jdbc.queryForObject("select chef_recommended_on from products where id = ?::uuid",
+                LocalDate.class, productId)).isEqualTo(LocalDate.now(ZoneId.of("Asia/Manila")));
+        Response foreign = api.send("POST", PRODUCTS, azulAdmin, product(azulCategory, "Sisig", 18_000));
+        assertThat(foreign.<Boolean>json("$.chefRecommended")).isFalse();
+
+        jdbc.update("update products set chef_recommended_on = ? where id = ?::uuid",
+                LocalDate.now(ZoneId.of("Asia/Manila")).minusDays(1), productId);
+        assertThat(api.get(PRODUCTS + "/" + productId, casaAdmin).<Boolean>json("$.chefRecommended")).isFalse();
+        assertThat(api.get(PRODUCTS + "/" + foreign.json("$.id"), azulAdmin)
+                .<Boolean>json("$.chefRecommended")).isFalse();
+
+        jdbc.update("update products set chef_recommended_on = ? where id = ?::uuid",
+                LocalDate.now(ZoneId.of("Asia/Manila")), productId);
+        Map<String, Object> update = requestFrom(created);
+        update.put("chefRecommended", false);
+        long beforeUpdate = menuVersion(casaId);
+        Response cleared = api.send("PUT", PRODUCTS + "/" + productId, casaAdmin, update);
+        assertThat(cleared.<Boolean>json("$.chefRecommended")).isFalse();
+        assertThat(menuVersion(casaId)).isEqualTo(beforeUpdate + 1);
+        assertThat(jdbc.queryForObject("select chef_recommended_on is null from products where id = ?::uuid",
+                Boolean.class, productId)).isTrue();
     }
 
     @Test
@@ -1051,13 +1089,14 @@ class CatalogIT {
         body.put("priceCentavos", price);
         body.put("position", position);
         body.put("available", available);
+        body.put("chefRecommended", false);
         body.put("modifierGroups", List.of());
         return body;
     }
 
     private static String productJson(String categoryId, String name, String rawPrice) {
         return "{\"categoryId\":\"%s\",\"name\":\"%s\",\"priceCentavos\":%s,\"position\":0,\"available\":true,"
-                + "\"modifierGroups\":[]}".formatted(categoryId, name, rawPrice);
+                + "\"chefRecommended\":false,\"modifierGroups\":[]}".formatted(categoryId, name, rawPrice);
     }
 
     @SafeVarargs
