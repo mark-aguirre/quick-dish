@@ -57,7 +57,7 @@ public class PublicMenuService {
                 new PublicMenuView.Chair(table.chairLabel()),
                 published.menuVersion(),
                 published.categories().stream().map(category -> category(category, scene)).toList());
-        return new PublicMenu(view, etag(published.menuVersion(), table));
+        return new PublicMenu(view, etag(published.menuVersion(), table, view));
     }
 
     /**
@@ -75,6 +75,7 @@ public class PublicMenuService {
     private static PublicMenuView.Product product(PublishedProduct product, String scene) {
         return new PublicMenuView.Product(product.id(), product.name(), product.description(),
                 product.priceCentavos(), product.currency(), imageUrl(scene, product.imageId()),
+                product.mostOrderedRank(), product.chefRecommended(),
                 product.modifierGroups().stream().map(PublicMenuService::group).toList());
     }
 
@@ -92,12 +93,20 @@ public class PublicMenuService {
         return imageId == null ? null : PATH_PREFIX + scene + "/product-images/" + imageId;
     }
 
-    private static String etag(long menuVersion, TableResolution table) {
-        String identity = String.join("\0", table.restaurantName(), table.restaurantSlug(), table.tableLabel(),
-                table.chairLabel());
+    private static String etag(long menuVersion, TableResolution table, PublicMenuView view) {
+        StringBuilder identity = new StringBuilder(String.join("\0", table.restaurantName(), table.restaurantSlug(),
+                table.tableLabel(), table.chairLabel()));
+        for (PublicMenuView.Category category : view.categories()) {
+            for (PublicMenuView.Product product : category.products()) {
+                if (product.mostOrderedRank() != null || product.chefRecommended()) {
+                    identity.append('\0').append(product.id()).append(':')
+                            .append(product.mostOrderedRank()).append(':').append(product.chefRecommended());
+                }
+            }
+        }
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256")
-                    .digest(identity.getBytes(StandardCharsets.UTF_8));
+                    .digest(identity.toString().getBytes(StandardCharsets.UTF_8));
             return "\"" + menuVersion + "-" + HexFormat.of().formatHex(digest).substring(0, ETAG_DIGEST_HEX) + "\"";
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException("SHA-256 is unavailable", e);

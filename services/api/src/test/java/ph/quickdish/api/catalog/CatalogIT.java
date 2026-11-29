@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -45,6 +46,7 @@ import ph.quickdish.api.catalog.ApiClient.Response;
 import ph.quickdish.api.common.security.JwtService;
 import ph.quickdish.api.common.tenant.TenantContext;
 import ph.quickdish.api.common.tenant.TenantId;
+import ph.quickdish.api.kitchen.KitchenFixtures;
 import tools.jackson.databind.json.JsonMapper;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -814,6 +816,42 @@ class CatalogIT {
     // ---------------------------------------------------------------------------- published menu
 
     @Test
+    void publishedMenuRanksTheTopFiveQualifyingOrdersWithinOneTenantAfterOrderabilityFiltering() {
+        String category = createCategory(casaAdmin, "Mains", 0);
+        List<String> ids = IntStream.rangeClosed(1, 7)
+                .mapToObj(index -> createProduct(casaAdmin, product(category, "Dish " + index, 100, index)))
+                .toList();
+        Map<String, Object> recommended = requestFrom(api.get(PRODUCTS + "/" + ids.get(0), casaAdmin));
+        recommended.put("chefRecommended", true);
+        api.send("PUT", PRODUCTS + "/" + ids.get(0), casaAdmin, recommended);
+        String hidden = createProduct(casaAdmin, product(category, "Hidden", 100, 20, false));
+        String azulCategory = createCategory(azulAdmin, "Mains", 0);
+        String azulProduct = createProduct(azulAdmin, product(azulCategory, "Dish 1", 100));
+        Instant base = Instant.parse("2026-11-29T08:00:00Z");
+
+        seedOrderedQuantity(casaId, ids.get(0), "NEW", 10, 1, base.plusSeconds(60));
+        seedOrderedQuantity(casaId, ids.get(1), "COMPLETED", 10, 2, base);
+        seedOrderedQuantity(casaId, ids.get(2), "ACCEPTED", 8, 3, base);
+        seedOrderedQuantity(casaId, ids.get(3), "PREPARING", 7, 4, base);
+        seedOrderedQuantity(casaId, ids.get(4), "READY", 6, 5, base);
+        seedOrderedQuantity(casaId, ids.get(5), "NEW", 5, 6, base);
+        seedOrderedQuantity(casaId, ids.get(6), "AWAITING_PAYMENT", 99, 7, base);
+        seedOrderedQuantity(casaId, ids.get(6), "PAYMENT_FAILED", 99, 8, base);
+        seedOrderedQuantity(casaId, hidden, "COMPLETED", 99, 9, base);
+        seedOrderedQuantity(azulId, azulProduct, "COMPLETED", 99, 10, base);
+
+        List<PublishedMenu.PublishedProduct> published = catalog.getPublishedMenu(new TenantId(casaId)).categories()
+                .stream().flatMap(item -> item.products().stream()).toList();
+
+        assertThat(published).extracting(PublishedMenu.PublishedProduct::name)
+                .containsExactly("Dish 1", "Dish 2", "Dish 3", "Dish 4", "Dish 5", "Dish 6", "Dish 7");
+        assertThat(published).extracting(PublishedMenu.PublishedProduct::mostOrderedRank)
+                .containsExactly(1, 2, 3, 4, 5, null, null);
+        assertThat(published).extracting(PublishedMenu.PublishedProduct::chefRecommended)
+                .containsExactly(true, false, false, false, false, false, false);
+    }
+
+    @Test
     void theMenuContainsOnlyAvailableOrderableItemsInDisplayOrder() {
         String drinks = createCategory(casaAdmin, "Drinks", 0);
         String mains = createCategory(casaAdmin, "Mains", 1);
@@ -1008,6 +1046,19 @@ class CatalogIT {
     }
 
     // ------------------------------------------------------------------------------------ helpers
+
+    private void seedOrderedQuantity(UUID restaurantId, String productId, String status, int quantity,
+            int sequence, Instant createdAt) {
+        UUID tableId = KitchenFixtures.table(jdbc, restaurantId, "Popularity " + sequence);
+        KitchenFixtures.Seeded order = KitchenFixtures.order(jdbc, restaurantId, tableId,
+                "Popularity " + sequence, sequence, status, quantity * 100L, createdAt);
+        jdbc.update("update products set available = false where id in "
+                + "(select product_id from order_items where order_id = ?)", order.orderId());
+        jdbc.update("insert into order_items (id, restaurant_id, order_id, position, product_id, product_name, "
+                + "unit_price_centavos, quantity, note, line_total_centavos) values (?, ?, ?, 2, ?::uuid, "
+                + "'Ranked dish', 100, ?, null, ?)", UUID.randomUUID(), restaurantId, order.orderId(), productId,
+                quantity, quantity * 100L);
+    }
 
     private UUID restaurant(String slug) {
         UUID id = UUID.randomUUID();

@@ -20,6 +20,8 @@ public record PublishedMenu(long menuVersion, List<PublishedCategory> categories
             long priceCentavos,
             String currency,
             UUID imageId,
+            Integer mostOrderedRank,
+            boolean chefRecommended,
             List<PublishedModifierGroup> modifierGroups) {
     }
 

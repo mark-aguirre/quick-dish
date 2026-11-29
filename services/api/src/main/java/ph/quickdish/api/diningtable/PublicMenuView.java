@@ -30,6 +30,8 @@ public record PublicMenuView(
             long priceCentavos,
             String currency,
             String imageUrl,
+            Integer mostOrderedRank,
+            boolean chefRecommended,
             List<ModifierGroup> modifierGroups) {
     }
 

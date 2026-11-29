@@ -4,6 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
@@ -38,6 +41,7 @@ import ph.quickdish.api.common.storage.ObjectStorageException;
 import ph.quickdish.api.common.web.PublicRateLimitFilter;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.diningtable.HttpTestClient.Response;
+import ph.quickdish.api.kitchen.KitchenFixtures;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("test")
@@ -197,6 +201,25 @@ class PublicMenuIT {
     }
 
     // ------------------------------------------------------------------------------ version and ETag
+
+    @Test
+    void popularityChangesTheEtagAndPublicMetadataWithoutChangingTheCheckoutMenuVersion() {
+        Seeded casa = seedCasaMenu();
+        Response before = api.get(menuPath(casa.scene));
+        long version = before.<Number>json("$.menuVersion").longValue();
+        jdbc.update("update products set chef_recommended_on = ? where id = ?::uuid",
+                LocalDate.now(ZoneId.of("Asia/Manila")), casa.sisigId);
+        seedOrderedQuantity(casaId, casa.tableId, casa.sisigId, 4, Instant.parse("2026-11-29T08:00:00Z"));
+
+        Response after = api.get(menuPath(casa.scene), Map.of("If-None-Match", before.header("ETag")));
+
+        assertThat(after.status()).isEqualTo(200);
+        assertThat(after.<Number>json("$.menuVersion").longValue()).isEqualTo(version);
+        assertThat(after.header("ETag")).isNotEqualTo(before.header("ETag"));
+        assertThat(after.<Number>json("$.categories[0].products[0].mostOrderedRank").intValue()).isEqualTo(1);
+        assertThat(after.<Boolean>json("$.categories[0].products[0].chefRecommended")).isTrue();
+        assertThat(after.body()).doesNotContain("orderedQuantity").doesNotContain("revenue");
+    }
 
     @Test
     void readingNeverChangesTheVersionAndACatalogMutationAlwaysDoes() {
@@ -584,6 +607,7 @@ class PublicMenuIT {
         body.put("priceCentavos", price);
         body.put("position", 0);
         body.put("available", available);
+        body.put("chefRecommended", false);
         body.put("modifierGroups", List.of());
         if (imageId != null) {
             body.put("imageId", imageId.toString());
@@ -668,6 +692,18 @@ class PublicMenuIT {
         return jdbc.queryForObject(
                 "select coalesce(max(version), 0) from restaurant_menu_versions where restaurant_id = ?", Long.class,
                 restaurantId);
+    }
+
+    private void seedOrderedQuantity(UUID restaurantId, UUID tableId, String productId, int quantity,
+            Instant createdAt) {
+        KitchenFixtures.Seeded order = KitchenFixtures.order(jdbc, restaurantId, tableId, "Table 7", 99,
+                "NEW", quantity * 100L, createdAt);
+        jdbc.update("update products set available = false where id in "
+                + "(select product_id from order_items where order_id = ?)", order.orderId());
+        jdbc.update("insert into order_items (id, restaurant_id, order_id, position, product_id, product_name, "
+                + "unit_price_centavos, quantity, note, line_total_centavos) values (?, ?, ?, 2, ?::uuid, "
+                + "'Sisig', 100, ?, null, ?)", UUID.randomUUID(), restaurantId, order.orderId(), productId,
+                quantity, quantity * 100L);
     }
 
     private UUID restaurant(String slug, String name) {

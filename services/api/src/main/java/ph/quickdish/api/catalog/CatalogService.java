@@ -48,6 +48,7 @@ import ph.quickdish.api.common.tenant.TenantId;
 @PreAuthorize("hasRole('ADMIN')")
 public class CatalogService {
     private static final Sort DISPLAY_ORDER = Sort.by("displayPosition", "createdAt", "id");
+    private static final int MOST_ORDERED_LIMIT = 5;
 
     private final CategoryRepository categories;
     private final ProductRepository products;
@@ -55,15 +56,18 @@ public class CatalogService {
     private final ModifierOptionRepository options;
     private final ProductImageService images;
     private final MenuVersions menuVersions;
+    private final ProductPopularityRepository popularity;
 
     CatalogService(CategoryRepository categories, ProductRepository products, ModifierGroupRepository groups,
-            ModifierOptionRepository options, ProductImageService images, MenuVersions menuVersions) {
+            ModifierOptionRepository options, ProductImageService images, MenuVersions menuVersions,
+            ProductPopularityRepository popularity) {
         this.categories = categories;
         this.products = products;
         this.groups = groups;
         this.options = options;
         this.images = images;
         this.menuVersions = menuVersions;
+        this.popularity = popularity;
     }
 
     // ------------------------------------------------------------------------------------ categories
@@ -252,12 +256,29 @@ public class CatalogService {
                     .ifPresent(published -> byCategory
                             .computeIfAbsent(product.getCategoryId(), key -> new ArrayList<>()).add(published));
         }
+        List<UUID> eligibleProductIds = availableCategories.stream()
+                .flatMap(category -> byCategory.getOrDefault(category.getId(), List.of()).stream())
+                .map(PublishedProduct::id)
+                .toList();
+        List<UUID> popularProductIds = popularity.topProductIds(
+                tenant.value(), eligibleProductIds, MOST_ORDERED_LIMIT);
+        Map<UUID, Integer> ranks = new HashMap<>();
+        for (int index = 0; index < popularProductIds.size(); index++) {
+            ranks.put(popularProductIds.get(index), index + 1);
+        }
         List<PublishedCategory> menu = availableCategories.stream()
                 .filter(category -> byCategory.containsKey(category.getId()))
                 .map(category -> new PublishedCategory(category.getId(), category.getName(),
-                        List.copyOf(byCategory.get(category.getId()))))
+                        byCategory.get(category.getId()).stream()
+                                .map(product -> withRank(product, ranks.get(product.id())))
+                                .toList()))
                 .toList();
         return new PublishedMenu(version, menu);
+    }
+
+    private static PublishedProduct withRank(PublishedProduct product, Integer rank) {
+        return new PublishedProduct(product.id(), product.name(), product.description(), product.priceCentavos(),
+                product.currency(), product.imageId(), rank, product.chefRecommended(), product.modifierGroups());
     }
 
     private static Optional<PublishedProduct> publishedProduct(Product product, List<GroupNode> nodes) {
@@ -281,7 +302,7 @@ public class CatalogService {
         UUID imageId = product.getImageId();
         return Optional.of(new PublishedProduct(product.getId(), product.getName(),
                 product.getDescription(), product.getPriceCentavos(), CatalogViews.CURRENCY,
-                imageId, List.copyOf(publishedGroups)));
+                imageId, null, product.isChefRecommended(CatalogTime.today()), List.copyOf(publishedGroups)));
     }
 
     // -------------------------------------------------------------------------------------- lookups
