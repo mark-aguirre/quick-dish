@@ -393,6 +393,8 @@ class ProductImageIT {
         body.put("position", 0);
         body.put("available", true);
         body.put("chefRecommended", false);
+        body.put("taxTreatment", "VATABLE");
+        body.put("statutoryDiscountEligible", true);
         body.put("imageId", imageId);
         body.put("modifierGroups", List.of());
         return body;

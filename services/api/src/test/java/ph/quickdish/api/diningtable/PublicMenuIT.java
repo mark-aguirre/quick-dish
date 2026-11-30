@@ -608,6 +608,8 @@ class PublicMenuIT {
         body.put("position", 0);
         body.put("available", available);
         body.put("chefRecommended", false);
+        body.put("taxTreatment", "VATABLE");
+        body.put("statutoryDiscountEligible", true);
         body.put("modifierGroups", List.of());
         if (imageId != null) {
             body.put("imageId", imageId.toString());
