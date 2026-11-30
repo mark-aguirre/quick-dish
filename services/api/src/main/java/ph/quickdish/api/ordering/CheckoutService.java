@@ -28,7 +28,6 @@ import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.diningtable.OrderableTableService;
 import ph.quickdish.api.diningtable.OrderableTableService.OrderableTable;
 import ph.quickdish.api.diningtable.TableResolution;
-import ph.quickdish.api.discount.CalculationSnapshot;
 import ph.quickdish.api.discount.StatutoryCalculation;
 import ph.quickdish.api.discount.StatutoryDiscountService;
 import ph.quickdish.api.discount.StatutoryDiscountService.CurrentCalculation;
@@ -146,8 +145,7 @@ public class CheckoutService {
 
         CurrentCalculation currentCalculation;
         if (command.statutoryClaim() == null) {
-            CalculationSnapshot snapshot = discounts.createRegularSnapshot(tenant, orderId, priced);
-            currentCalculation = new CurrentCalculation(snapshot.getId(), null, false, snapshot.calculation());
+            currentCalculation = discounts.createRegularCalculation(tenant, orderId, priced);
         } else {
             StartCheckoutCommand.StatutoryClaim requested = command.statutoryClaim();
             PendingClaim claim = discounts.createPending(tenant, orderId,

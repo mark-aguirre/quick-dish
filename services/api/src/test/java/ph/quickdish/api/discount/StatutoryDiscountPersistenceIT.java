@@ -170,6 +170,8 @@ class StatutoryDiscountPersistenceIT {
 
     @Test
     void regularSnapshotsAreVersionedAndPointTheOrderAtStoredAmounts() {
+        int before = jdbc.queryForObject("select count(*) from calculation_snapshots where order_id = ?",
+                Integer.class, order.orderId());
         CalculationSnapshot first = discounts.createRegularSnapshot(
                 new TenantId(restaurantId), order.orderId(), priced);
         PricedOrder changed = new PricedOrder(List.of(new PricedLine(productId, "Meal", 50_000,
@@ -181,7 +183,7 @@ class StatutoryDiscountPersistenceIT {
         assertThat(first.calculation().grossCentavos()).isEqualTo(112_000);
         assertThat(second.calculation().payableCentavos()).isEqualTo(50_000);
         assertThat(jdbc.queryForObject("select count(*) from calculation_snapshots where order_id = ?",
-                Integer.class, order.orderId())).isEqualTo(2);
+                Integer.class, order.orderId())).isEqualTo(before + 2);
         assertThat(jdbc.queryForObject(
                 "select current_calculation_snapshot_id from orders where id = ?", UUID.class, order.orderId()))
                 .isEqualTo(second.getId());

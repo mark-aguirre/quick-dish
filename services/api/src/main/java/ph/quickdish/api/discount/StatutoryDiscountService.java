@@ -64,6 +64,12 @@ public class StatutoryDiscountService {
     }
 
     @Transactional
+    public CurrentCalculation createRegularCalculation(TenantId tenant, UUID orderId, PricedOrder priced) {
+        CalculationSnapshot snapshot = createRegularSnapshot(tenant, orderId, priced);
+        return new CurrentCalculation(snapshot.getId(), null, false, snapshot.calculation());
+    }
+
+    @Transactional
     public CalculationSnapshot createRegularSnapshot(TenantId tenant, UUID orderId, PricedOrder priced) {
         Objects.requireNonNull(tenant, "tenant");
         Objects.requireNonNull(orderId, "orderId");
