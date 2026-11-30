@@ -19,6 +19,9 @@ interface ProductView {
   id: string;
   name: string;
   imageId: string | null;
+  chefRecommended: boolean;
+  taxTreatment: "VATABLE" | "VAT_EXEMPT" | "ZERO_RATED";
+  statutoryDiscountEligible: boolean;
 }
 
 export default async function globalSetup() {
@@ -118,6 +121,9 @@ async function seedProducts(
       priceCentavos: fixture.priceCentavos,
       position: fixture.position,
       available: true,
+      chefRecommended: current?.chefRecommended ?? false,
+      taxTreatment: current?.taxTreatment ?? "VATABLE",
+      statutoryDiscountEligible: current?.statutoryDiscountEligible ?? true,
       imageId,
       modifierGroups: fixture.modifierGroups,
     };
