@@ -6,6 +6,7 @@ import { discountClaimDetailSchema, discountClaimPageSchema } from "../shared/ad
 import { DiscountClaimList } from "./DiscountClaimList";
 import { DiscountClaimReviewPanel } from "./DiscountClaimReviewPanel";
 import { RejectClaimDialog } from "./RejectClaimDialog";
+import { VerifyClaimDialog } from "./VerifyClaimDialog";
 import { newestFirst } from "./discount-view";
 
 type Summary = components["schemas"]["DiscountClaimSummary"];
@@ -18,6 +19,7 @@ export function DiscountClaimWorkspace() {
   const [selected, setSelected] = useState<Detail>();
   const [detailLoading, setDetailLoading] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [verifying, setVerifying] = useState(false);
   const [rejecting, setRejecting] = useState(false);
   const [notice, setNotice] = useState("");
   const busyRef = useRef(false);
@@ -44,11 +46,11 @@ export function DiscountClaimWorkspace() {
     busyRef.current = true; setBusy(true); setNotice("");
     try {
       await adminRequest(`/api/discount-claims/${selected.id}/${kind}`, discountClaimDetailSchema, { method: "POST", body: JSON.stringify(kind === "verify" ? { expectedVersion: selected.version } : { expectedVersion: selected.version, reason }) });
-      setSelected(undefined); setRejecting(false); setNotice(kind === "verify" ? "Discount claim verified." : "Discount claim rejected.");
+      setSelected(undefined); setVerifying(false); setRejecting(false); setNotice(kind === "verify" ? "Discount claim verified." : "Discount claim rejected.");
       await load();
     } catch {
       setNotice("The claim changed or could not be saved. The queue has been refreshed.");
-      setRejecting(false);
+      setVerifying(false); setRejecting(false);
       await load();
       try { setSelected(await adminRequest(`/api/discount-claims/${selected.id}`, discountClaimDetailSchema)); } catch { setSelected(undefined); }
     } finally { busyRef.current = false; setBusy(false); }
@@ -62,8 +64,9 @@ export function DiscountClaimWorkspace() {
     {state === "ready" && claims.length === 0 ? <section className="qd-discounts__state"><h2>No pending discount claims</h2><p>New Senior Citizen and PWD claims will appear here.</p></section> : null}
     {state === "ready" && claims.length > 0 ? <div className={`qd-discounts__layout${selected ? " qd-discounts__layout--selected" : ""}`}>
       <section className="qd-discounts__queue" aria-label="Discount claim queue"><h2>Pending review</h2><DiscountClaimList claims={claims} selectedId={selected?.id} onSelect={(claim) => void select(claim)} />{detailLoading ? <p role="status">Loading claim review…</p> : null}</section>
-      {selected ? <DiscountClaimReviewPanel claim={selected} busy={busy} onBack={() => setSelected(undefined)} onVerify={() => void decide("verify")} onReject={() => setRejecting(true)} /> : <aside className="qd-discounts__placeholder"><p>Select a claim to review its evidence and calculation.</p></aside>}
+      {selected ? <DiscountClaimReviewPanel claim={selected} busy={busy} onBack={() => setSelected(undefined)} onVerify={() => setVerifying(true)} onReject={() => setRejecting(true)} /> : <aside className="qd-discounts__placeholder"><p>Select a claim to review its evidence and calculation.</p></aside>}
     </div> : null}
+    {verifying && selected ? <VerifyClaimDialog customerName={selected.customerName} busy={busy} onClose={() => setVerifying(false)} onVerify={() => void decide("verify")} /> : null}
     {rejecting && selected ? <RejectClaimDialog customerName={selected.customerName} busy={busy} onClose={() => setRejecting(false)} onReject={(reason) => void decide("reject", reason)} /> : null}
   </main>;
 }

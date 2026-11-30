@@ -45,7 +45,10 @@ export function useCheckoutStart({ scene, menuVersion, policy }: Options) {
         }
         const { started } = outcome;
         const storage = getSessionStorage();
-        if (storage) saveOrderRecord(storage, started.orderId, { scene, menuVersion, request });
+        const storedRequest: CheckoutRequest = request.statutoryClaim
+          ? { clientRequestId: request.clientRequestId, items: request.items }
+          : request;
+        if (storage) saveOrderRecord(storage, started.orderId, { scene, menuVersion, request: storedRequest });
         if (started.state === "AWAITING_VERIFICATION") {
           setPhase({ kind: "awaiting-verification", started });
           return;

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Button, Money } from "@quickdish/ui";
 import type { CheckoutPolicy } from "../../lib/checkout-policy";
 import { useCart } from "../cart/CartProvider";
@@ -34,6 +34,7 @@ interface CheckoutSummaryProps {
 export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel, chairLabel, policy, navigate }: CheckoutSummaryProps) {
   const cart = useCart();
   const [statutoryClaim, setStatutoryClaim] = useState<StatutoryClaimInput | null>(null);
+  const claimRequest = useRef<{ fingerprint: string; clientRequestId: string } | undefined>(undefined);
   const { phase, start, confirm } = useCheckoutStart({ scene, menuVersion, policy });
   const empty = cart.items.length === 0;
   const tooMany = cart.items.length > MAX_CHECKOUT_LINES;
@@ -46,7 +47,13 @@ export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel
     if (empty || tooMany || !claimValid) return;
     const storage = getSessionStorage();
     const fingerprint = checkoutFingerprint(cart.items, statutoryClaim);
-    const clientRequestId = storage ? getClientRequestId(storage, scene, fingerprint) : newClientRequestId();
+    let clientRequestId: string;
+    if (statutoryClaim) {
+      if (claimRequest.current?.fingerprint !== fingerprint) claimRequest.current = { fingerprint, clientRequestId: newClientRequestId() };
+      clientRequestId = claimRequest.current.clientRequestId;
+    } else {
+      clientRequestId = storage ? getClientRequestId(storage, scene, fingerprint) : newClientRequestId();
+    }
     void start(buildCheckoutRequest(cart.items, clientRequestId, statutoryClaim), cart.totalCentavos);
   }
 

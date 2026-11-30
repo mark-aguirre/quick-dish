@@ -86,7 +86,10 @@ describe("CheckoutSummary", () => {
     const sent = bodyOf(fetchMock) as ReturnType<typeof bodyOf> & { statutoryClaim: Record<string, string> };
     expect(sent.statutoryClaim).toEqual({ type: "PWD", customerName: "Maria Santos", idType: "PWD_ID", idReference: "PWD-12345678" });
     expect(JSON.stringify(sent)).not.toMatch(/discountCentavos|vatExemptCentavos|amountCentavos/);
-    expect(loadOrderRecord(window.sessionStorage, ORDER_ID)?.request).toEqual(sent);
+    const stored = loadOrderRecord(window.sessionStorage, ORDER_ID);
+    expect(stored?.request.statutoryClaim).toBeUndefined();
+    expect(JSON.stringify(Object.fromEntries(Object.entries(window.sessionStorage))))
+      .not.toMatch(/Maria Santos|PWD-12345678/);
   });
 
   it("starts checkout with ids, quantities, notes and modifier option ids only, then redirects when the total matches", async () => {

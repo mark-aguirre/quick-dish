@@ -54,7 +54,11 @@ describe("DiscountClaimWorkspace", () => {
     fireEvent.click(await screen.findByRole("button", { name: /review Maria Santos/i }));
     const verify = await screen.findByRole("button", { name: /^verify claim$/i });
     fireEvent.click(verify);
-    fireEvent.click(verify);
+    const dialog = screen.getByRole("dialog", { name: /verify discount claim/i });
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/verify"))).toHaveLength(0);
+    const confirm = within(dialog).getByRole("button", { name: /confirm verification/i });
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
     await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/verify"))).toHaveLength(1));
     expect(await screen.findByText(/no pending discount claims/i)).toBeInTheDocument();
   });
