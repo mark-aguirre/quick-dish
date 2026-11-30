@@ -1,7 +1,7 @@
 # QuickDish Statutory Discounts Design
 
-**Date:** 2026-11-30  
-**Source requirements:** `.data/discounts-raw.md`, `.data/discounts-requirements.md`  
+**Date:** 2026-11-30
+**Source requirements:** `.data/discounts-raw.md`, `.data/discounts-requirements.md`
 **First release:** Philippine Senior Citizen and PWD discounts for chair-based QR checkout
 
 ## Intent
