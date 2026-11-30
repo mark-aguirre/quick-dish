@@ -36,3 +36,4 @@ e2e/.state/
 .vscode/
 .DS_Store
 Thumbs.db
+docs/runbooks/paymongo-chrome-testing.md
