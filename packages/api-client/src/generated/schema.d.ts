@@ -1453,6 +1453,16 @@ export interface components {
         CheckoutRequest: {
             clientRequestId: components["schemas"]["ClientRequestId"];
             items: components["schemas"]["CheckoutItemRequest"][];
+            /** @description Optional Senior Citizen or PWD claim. Calculated amounts are never accepted from the client. */
+            statutoryClaim?: components["schemas"]["StatutoryClaimRequest"] | null;
+        };
+        /** @enum {string} */
+        StatutoryClaimType: "SENIOR_CITIZEN" | "PWD";
+        StatutoryClaimRequest: {
+            type: components["schemas"]["StatutoryClaimType"];
+            customerName: string;
+            idType: string;
+            idReference: string;
         };
         CheckoutItemRequest: {
             /** Format: uuid */
@@ -1505,38 +1515,34 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** @enum {string} */
+        CheckoutState: "READY_FOR_PAYMENT" | "AWAITING_VERIFICATION";
+        CheckoutCalculation: {
+            grossCentavos: components["schemas"]["OrderCentavos"];
+            eligibleGrossCentavos: components["schemas"]["OrderCentavos"];
+            eligibleBaseCentavos: components["schemas"]["OrderCentavos"];
+            vatExemptCentavos: components["schemas"]["OrderCentavos"];
+            discountCentavos: components["schemas"]["OrderCentavos"];
+            nonEligibleCentavos: components["schemas"]["OrderCentavos"];
+            payableCentavos: components["schemas"]["OrderCentavos"];
+        };
         /**
-         * @description Where to send the customer to pay, and the credential for reading the order afterwards. It is for the customer
-         *     BFF only: keep `orderAccessToken` in an `HttpOnly` cookie and send the browser only `orderPublicId` and
-         *     `checkoutUrl`. It carries no merchant credential, no internal id and nothing of PayMongo's response beyond the
-         *     checkout URL.
+         * @description Discriminated checkout result for the customer BFF. READY_FOR_PAYMENT carries an approved hosted-checkout URL.
+         *     AWAITING_VERIFICATION carries a null URL and no payment exists yet. The BFF keeps the access token in an
+         *     HttpOnly cookie and never exposes it in browser JSON.
          */
         CheckoutStart: {
-            /**
-             * Format: uuid
-             * @description The order's public id, as used in `GET /api/public/v1/orders/{publicId}`.
-             */
+            state: components["schemas"]["CheckoutState"];
+            /** Format: uuid */
             orderPublicId: string;
-            /**
-             * @description The order's 256-bit access token (`X-Order-Token`). The same value on every repeat of the same checkout
-             *     request. Never log it, never put it in a URL or in browser JSON.
-             */
+            /** @description The order's 256-bit access token. Never log it or put it in a URL. */
             orderAccessToken: string;
-            /**
-             * Format: uri
-             * @description PayMongo's hosted checkout page, `https` on exactly `checkout.paymongo.com` (the schema pattern). It may carry a
-             *     fragment that is a key to the page, so do not log it. Exception for test and `local-e2e` runs only: the fake
-             *     gateway returns the configured local checkout base plus the session id, which does not match the pattern;
-             *     production never does this.
-             */
-            checkoutUrl: string;
-            /**
-             * Format: int64
-             * @description What the customer will pay, in whole PHP centavos, as priced by the server.
-             */
-            amountCentavos: number;
+            /** @description Null while a statutory claim awaits verification. */
+            checkoutUrl: string | null;
+            amountCentavos: components["schemas"]["OrderCentavos"];
             /** @constant */
             currency: "PHP";
+            calculation: components["schemas"]["CheckoutCalculation"];
         };
         /**
          * Format: int64

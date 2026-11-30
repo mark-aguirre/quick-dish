@@ -164,8 +164,9 @@ class PaymentCheckoutIT {
         assertThat(response.status()).isEqualTo(201);
         assertThat(response.header("Cache-Control")).contains("no-store");
         Map<String, Object> body = response.json("$");
-        assertThat(body.keySet()).containsExactlyInAnyOrder("orderPublicId", "orderAccessToken", "checkoutUrl",
-                "amountCentavos", "currency");
+        assertThat(body.keySet()).containsExactlyInAnyOrder("state", "orderPublicId", "orderAccessToken",
+                "checkoutUrl", "amountCentavos", "currency", "calculation");
+        assertThat(body.get("state")).isEqualTo("READY_FOR_PAYMENT");
         assertThat(body.get("amountCentavos")).isEqualTo(59_000);
         assertThat(body.get("currency")).isEqualTo("PHP");
         assertThat((String) body.get("orderAccessToken")).matches("^[A-Za-z0-9_-]{43}$");
@@ -200,6 +201,31 @@ class PaymentCheckoutIT {
         assertThat(output.getAll()).doesNotContain(KEY_CASA).doesNotContain(WEBHOOK_SECRET)
                 .doesNotContain((String) body.get("orderAccessToken")).doesNotContain("a2V5LWZyYWdtZW50")
                 .doesNotContain("PROVIDERSECRETMARKER");
+    }
+
+    @Test
+    void statutoryClaimWaitsForVerificationWithoutCreatingAPaymentOrCallingProvider(CapturedOutput output) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("clientRequestId", key("claim-1").toString());
+        body.put("items", List.of(item(adobo, 1, null)));
+        body.put("statutoryClaim", Map.of(
+                "type", "PWD",
+                "customerName", "Maria Santos",
+                "idType", "PWD_ID",
+                "idReference", "PWD-12345678"));
+
+        Response response = httpPost("/api/public/v1/tables/" + casaScene + "/checkout",
+                JSON.writeValueAsString(body), Map.of("Content-Type", "application/json"));
+
+        assertThat(response.status()).isEqualTo(201);
+        assertThat(response.<String>json("$.state")).isEqualTo("AWAITING_VERIFICATION");
+        assertThat((Object) response.json("$.checkoutUrl")).isNull();
+        assertThat(response.<Number>json("$.calculation.grossCentavos").longValue()).isEqualTo(15_000L);
+        assertThat(providerRequests()).isEmpty();
+        assertThat(jdbc.queryForObject("select count(*) from payments", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from statutory_claims", Integer.class)).isEqualTo(1);
+        assertThat(output.getAll()).doesNotContain("PWD-12345678");
+        assertThat(response.body()).doesNotContain("PWD-12345678");
     }
 
     @Test

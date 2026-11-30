@@ -327,7 +327,10 @@ class OpenApiContractTest {
         assertThat(at(schemas, "CheckoutRequest", "properties", "clientRequestId", "$ref"))
                 .isEqualTo("#/components/schemas/ClientRequestId");
         assertThat(map(at(schemas, "CheckoutRequest", "properties")).keySet())
-                .containsExactlyInAnyOrder("clientRequestId", "items");
+                .containsExactlyInAnyOrder("clientRequestId", "items", "statutoryClaim");
+        assertThat(at(schemas, "StatutoryClaimRequest", "additionalProperties")).isEqualTo(false);
+        assertThat(at(schemas, "StatutoryClaimType", "enum"))
+                .isEqualTo(List.of("SENIOR_CITIZEN", "PWD"));
         assertThat(map(at(schemas, "CheckoutItemRequest", "properties")).keySet())
                 .containsExactlyInAnyOrder("productId", "quantity", "note", "modifierOptionIds");
         assertThat(at(schemas, "CheckoutItemRequest", "additionalProperties")).isEqualTo(false);
@@ -360,18 +363,24 @@ class OpenApiContractTest {
     @Test
     void checkoutStartCarriesTheTokenAndUrlAndNoSecretOrProviderPayload() {
         Map<String, Object> schemas = map(at(document, "components", "schemas"));
-        assertThat(at(schemas, "CheckoutStart", "required")).isEqualTo(
-                List.of("orderPublicId", "orderAccessToken", "checkoutUrl", "amountCentavos", "currency"));
-        assertThat(map(at(schemas, "CheckoutStart", "properties")).keySet()).containsExactly("orderPublicId",
-                "orderAccessToken", "checkoutUrl", "amountCentavos", "currency");
+        assertThat(at(schemas, "CheckoutStart", "required")).isEqualTo(List.of(
+                "state", "orderPublicId", "orderAccessToken", "checkoutUrl", "amountCentavos", "currency",
+                "calculation"));
+        assertThat(map(at(schemas, "CheckoutStart", "properties")).keySet()).containsExactly(
+                "state", "orderPublicId", "orderAccessToken", "checkoutUrl", "amountCentavos", "currency",
+                "calculation");
         assertThat(at(schemas, "CheckoutStart", "properties", "currency", "const")).isEqualTo("PHP");
-        assertThat(at(schemas, "CheckoutStart", "properties", "amountCentavos", "type")).isEqualTo("integer");
-        String pattern = String.valueOf(at(schemas, "CheckoutStart", "properties", "checkoutUrl", "pattern"));
+        assertThat(at(schemas, "CheckoutStart", "properties", "amountCentavos", "$ref"))
+                .isEqualTo("#/components/schemas/OrderCentavos");
+        List<?> checkoutUrlVariants = (List<?>) at(schemas, "CheckoutStart", "properties", "checkoutUrl", "oneOf");
+        String pattern = String.valueOf(map(checkoutUrlVariants.getFirst()).get("pattern"));
         assertThat("https://checkout.paymongo.com/cs_AbCdEf1234567890#a2V5").matches(pattern + ".*");
         assertThat(List.of("http://checkout.paymongo.com/x", "https://checkout.paymongo.com.evil.example/x",
                 "https://evil.example/checkout.paymongo.com/x")).noneMatch(url -> url.matches(pattern + ".*"));
         assertThat(String.valueOf(at(schemas, "CheckoutStart", "properties", "orderAccessToken", "pattern")))
                 .isEqualTo("^[A-Za-z0-9_-]{43}$");
+        assertThat(at(schemas, "CheckoutState", "enum"))
+                .isEqualTo(List.of("READY_FOR_PAYMENT", "AWAITING_VERIFICATION"));
         assertThat(map(at(schemas, "CheckoutStart", "properties")).keySet())
                 .noneMatch(property -> property.toLowerCase().matches(".*(secret|credential|webhook|session|provider).*"));
     }

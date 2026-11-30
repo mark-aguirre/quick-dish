@@ -10,6 +10,7 @@ import org.springframework.http.HttpStatus;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.common.web.ApiProblemException;
 import ph.quickdish.api.diningtable.TableResolution;
+import ph.quickdish.api.discount.StatutoryClaimType;
 import tools.jackson.databind.DatabindException;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.json.JsonMapper;
@@ -78,6 +79,45 @@ class CheckoutRequestTest {
         assertThatThrownBy(() -> JSON.readValue(("{\"clientRequestId\":\"%s\",\"items\":[{\"productId\":\"%s\","
                 + "\"quantity\":1,\"priceCentavos\":1}]}").formatted(KEY, PRODUCT), CheckoutRequest.class))
                 .isInstanceOf(DatabindException.class);
+    }
+
+    @Test
+    void aStatutoryClaimIsNormalizedAndAddedToTheCommand() {
+        CheckoutRequest request = JSON.readValue(("""
+                {"clientRequestId":"%s","items":[{"productId":"%s","quantity":1}],
+                 "statutoryClaim":{"type":"SENIOR_CITIZEN","customerName":"  Juan Dela Cruz  ",
+                 "idType":" NCSC ","idReference":" NCSC-12345678 "}}
+                """).formatted(KEY, PRODUCT), CheckoutRequest.class);
+
+        StartCheckoutCommand command = request.toCommand(TABLE);
+        assertThat(command.statutoryClaim()).isNotNull();
+        assertThat(command.statutoryClaim().type().name()).isEqualTo("SENIOR_CITIZEN");
+        assertThat(command.statutoryClaim().customerName()).isEqualTo("Juan Dela Cruz");
+        assertThat(command.statutoryClaim().idType()).isEqualTo("NCSC");
+        assertThat(command.statutoryClaim().idReference()).isEqualTo("NCSC-12345678");
+    }
+
+    @Test
+    void invalidOrClientCalculatedClaimContentIsRefused() {
+        String prefix = "{\"clientRequestId\":\"%s\",\"items\":[{\"productId\":\"%s\",\"quantity\":1}],"
+                .formatted(KEY, PRODUCT);
+        for (String claim : List.of(
+                "{\"type\":\"SENIOR_AND_PWD\",\"customerName\":\"Juan\",\"idType\":\"NCSC\",\"idReference\":\"1234\"}",
+                "{\"type\":\"PWD\",\"customerName\":\" \",\"idType\":\"PWD\",\"idReference\":\"1234\"}",
+                "{\"type\":\"PWD\",\"customerName\":\"Juan\",\"idType\":\"PWD\",\"idReference\":\"" + "x".repeat(101) + "\"}",
+                "{\"type\":\"PWD\",\"customerName\":\"Juan\",\"idType\":\"PWD\",\"idReference\":\"1234\",\"discountCentavos\":1}")) {
+            try {
+                CheckoutRequest parsed = JSON.readValue(prefix + "\"statutoryClaim\":" + claim + "}",
+                        CheckoutRequest.class);
+                parsed.toCommand(TABLE);
+                throw new AssertionError("Accepted invalid claim: " + claim);
+            } catch (DatabindException | ApiProblemException expected) {
+                // Expected: malformed JSON shape or domain validation.
+            }
+        }
+        assertThatThrownBy(() -> new CheckoutRequest.StatutoryClaimRequest(
+                StatutoryClaimType.PWD, "Juan" + (char) 0 + "Cruz", "PWD", "1234"))
+                .isInstanceOf(ApiProblemException.class);
     }
 
     @Test

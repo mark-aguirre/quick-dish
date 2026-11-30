@@ -94,6 +94,18 @@ public class StatutoryDiscountService {
         });
     }
 
+    @Transactional(readOnly = true)
+    public Optional<CurrentCalculation> findCurrentCalculation(TenantId tenant, UUID orderId) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(orderId, "orderId");
+        return currentSnapshotId(tenant, orderId).map(snapshotId -> {
+            CalculationSnapshot snapshot = snapshots.findByIdAndRestaurantId(snapshotId, tenant.value())
+                    .orElseThrow(() -> new IllegalStateException("Current calculation snapshot is missing"));
+            return new CurrentCalculation(snapshot.getId(), snapshot.getClaimStatus(), snapshot.isProvisional(),
+                    snapshot.calculation());
+        });
+    }
+
     private void requireOrder(TenantId tenant, UUID orderId) {
         boolean present = jdbc.sql("select exists(select 1 from orders where restaurant_id = :tenant and id = :id)")
                 .param("tenant", tenant.value())
@@ -156,6 +168,10 @@ public class StatutoryDiscountService {
     }
 
     public record PendingClaim(UUID claimId, UUID snapshotId, long version, StatutoryClaimStatus status,
+            StatutoryCalculation calculation) {
+    }
+
+    public record CurrentCalculation(UUID snapshotId, StatutoryClaimStatus claimStatus, boolean provisional,
             StatutoryCalculation calculation) {
     }
 

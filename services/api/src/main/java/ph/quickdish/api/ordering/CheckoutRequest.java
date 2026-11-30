@@ -4,40 +4,46 @@ import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import ph.quickdish.api.diningtable.TableResolution;
+import ph.quickdish.api.discount.StatutoryClaimType;
 import tools.jackson.databind.annotation.JsonDeserialize;
 
-/**
- * The body of a checkout request: the customer's idempotency key and what they want, and nothing else. There is no
- * price, total, restaurant or table field; the table comes from the scene token and every amount from the catalog.
- *
- * <p>{@code clientRequestId} is a UUID the client generates once per order attempt and repeats on every retry of it.
- * It is read in canonical lowercase form only (see {@link CanonicalUuidDeserializer}), so a short or hand-made key
- * cannot be sent, and it is a {@link UUID} from here to the database. Unknown properties are rejected by the Jackson
- * configuration. Required fields are boxed or nullable so an absent value is a {@code 400}, not a default.
- *
- * @param clientRequestId the idempotency key
- * @param items the lines of the order
- */
+/** The strict browser checkout body; all prices and calculated amounts remain server-owned. */
 public record CheckoutRequest(
         @JsonDeserialize(using = CanonicalUuidDeserializer.class) UUID clientRequestId,
-        List<ItemRequest> items) {
+        List<ItemRequest> items,
+        StatutoryClaimRequest statutoryClaim) {
 
-    /**
-     * One line of the request.
-     *
-     * @param productId the product
-     * @param quantity 1 to 99
-     * @param note optional note for the kitchen, at most 500 characters
-     * @param modifierOptionIds the chosen options, each at most once; absent means none
-     */
+    public static final int CUSTOMER_NAME_MAX = 120;
+    public static final int ID_TYPE_MAX = 40;
+    public static final int ID_REFERENCE_MAX = 100;
+
+    /** Compatibility constructor for regular orders and existing tests. */
+    public CheckoutRequest(UUID clientRequestId, List<ItemRequest> items) {
+        this(clientRequestId, items, null);
+    }
+
+    /** One catalog line. */
     public record ItemRequest(UUID productId, Integer quantity, String note, List<UUID> modifierOptionIds) {
     }
 
-    /**
-     * @param table the table the scene token resolved to
-     * @throws ph.quickdish.api.common.web.ApiProblemException {@code 400} when the request is incomplete or breaks an
-     *         order limit
-     */
+    /** One mutually exclusive Senior Citizen or PWD claim. */
+    public record StatutoryClaimRequest(
+            StatutoryClaimType type,
+            String customerName,
+            String idType,
+            String idReference) {
+
+        public StatutoryClaimRequest {
+            if (type == null) {
+                throw OrderRules.invalid("statutoryClaim.type is required.");
+            }
+            customerName = evidence(customerName, "customerName", CUSTOMER_NAME_MAX);
+            idType = evidence(idType, "idType", ID_TYPE_MAX);
+            idReference = evidence(idReference, "idReference", ID_REFERENCE_MAX);
+        }
+    }
+
+    /** Converts customer identifiers into a validated, server-pricing command. */
     public StartCheckoutCommand toCommand(TableResolution table) {
         Objects.requireNonNull(table, "table");
         if (items == null) {
@@ -49,6 +55,22 @@ public record CheckoutRequest(
             }
             return new CheckoutItems.Line(item.productId(), item.quantity(), item.note(), item.modifierOptionIds());
         }).toList();
-        return new StartCheckoutCommand(table, clientRequestId, new CheckoutItems(lines));
+        StartCheckoutCommand.StatutoryClaim claim = statutoryClaim == null ? null
+                : new StartCheckoutCommand.StatutoryClaim(statutoryClaim.type(), statutoryClaim.customerName(),
+                        statutoryClaim.idType(), statutoryClaim.idReference());
+        return new StartCheckoutCommand(table, clientRequestId, new CheckoutItems(lines), claim);
+    }
+
+    private static String evidence(String value, String field, int max) {
+        if (value == null) {
+            throw OrderRules.invalid("statutoryClaim.%s is required.".formatted(field));
+        }
+        String normalized = value.trim();
+        int length = normalized.codePointCount(0, normalized.length());
+        if (length < 1 || length > max || normalized.codePoints().anyMatch(Character::isISOControl)) {
+            throw OrderRules.invalid("statutoryClaim.%s must contain 1 to %d safe characters."
+                    .formatted(field, max));
+        }
+        return normalized;
     }
 }

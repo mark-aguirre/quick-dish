@@ -51,6 +51,7 @@ import ph.quickdish.api.common.security.JwtService;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.common.web.ApiProblemException;
 import ph.quickdish.api.diningtable.TableResolution;
+import ph.quickdish.api.discount.StatutoryClaimType;
 import ph.quickdish.api.ordering.CheckoutItems.Line;
 import ph.quickdish.api.ordering.OrderingHttpClient.Response;
 
@@ -168,6 +169,34 @@ class CheckoutIT {
                 "select chair_id, chair_label from orders where id = ?", pending.orderId());
         assertThat(context.get("chair_id")).isNotNull();
         assertThat(context.get("chair_label")).isEqualTo("Chair 01");
+    }
+
+    @Test
+    void claimedCheckoutStoresOnePendingClaimAndReplaysOnlyIdenticalEvidence(CapturedOutput output) {
+        UUID key = key("claim-1");
+        StartCheckoutCommand.StatutoryClaim claim = new StartCheckoutCommand.StatutoryClaim(
+                StatutoryClaimType.SENIOR_CITIZEN, "Juan Dela Cruz", "NCSC", "NCSC-12345678");
+
+        PendingCheckout first = checkout.start(new StartCheckoutCommand(casaTable, key,
+                new CheckoutItems(List.of(new Line(adobo, 1, null, List.of()))), claim));
+        PendingCheckout replay = checkout.start(new StartCheckoutCommand(casaTable, key,
+                new CheckoutItems(List.of(new Line(adobo, 1, null, List.of()))), claim));
+
+        assertThat(first.claimStatus()).isEqualTo(ph.quickdish.api.discount.StatutoryClaimStatus.PENDING);
+        assertThat(first.calculationSnapshotId()).isNotNull().isEqualTo(replay.calculationSnapshotId());
+        assertThat(first.calculation().payableCentavos()).isEqualTo(replay.calculation().payableCentavos());
+        assertThat(first.replayed()).isFalse();
+        assertThat(replay.replayed()).isTrue();
+        assertThat(count("select count(*) from statutory_claims where order_id = ?", first.orderId())).isEqualTo(1);
+        assertThat(count("select count(*) from calculation_snapshots where order_id = ?", first.orderId()))
+                .isEqualTo(1);
+        assertThat(output.getAll()).doesNotContain("NCSC-12345678");
+
+        StartCheckoutCommand.StatutoryClaim changed = new StartCheckoutCommand.StatutoryClaim(
+                StatutoryClaimType.SENIOR_CITIZEN, "Juan Dela Cruz", "NCSC", "NCSC-87654321");
+        assertThat(rejection(() -> checkout.start(new StartCheckoutCommand(casaTable, key,
+                new CheckoutItems(List.of(new Line(adobo, 1, null, List.of()))), changed))).status())
+                .isEqualTo(HttpStatus.CONFLICT);
     }
 
     @Test

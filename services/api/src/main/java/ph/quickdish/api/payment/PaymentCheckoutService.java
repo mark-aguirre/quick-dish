@@ -46,7 +46,6 @@ import ph.quickdish.api.payment.PaymentStore.Claim;
 public class PaymentCheckoutService {
 
     private static final Logger LOG = LoggerFactory.getLogger(PaymentCheckoutService.class);
-    private static final String CURRENCY = "PHP";
     private static final long RETRY_AFTER_SECONDS = 3;
 
     private final CheckoutService checkouts;
@@ -83,6 +82,10 @@ public class PaymentCheckoutService {
         Objects.requireNonNull(command, "command");
         PendingCheckout pending = checkouts.start(command);
         TenantId tenant = pending.tenantId();
+        if (pending.awaitingVerification()) {
+            return new Started(CheckoutStart.awaitingVerification(pending.publicId(), pending.orderToken(),
+                    pending.calculation()), !pending.replayed());
+        }
         PayableOrder order = orders.find(tenant, pending.orderId())
                 .orElseThrow(() -> new IllegalStateException("A just-created order cannot be read"));
         if (order.status() != OrderStatus.AWAITING_PAYMENT) {
@@ -95,8 +98,8 @@ public class PaymentCheckoutService {
             throw paymentUnavailable();
         }
         HostedCheckoutSession session = obtainSession(tenant, order);
-        return new Started(new CheckoutStart(order.publicId(), pending.orderToken(), session.checkoutUrl(),
-                order.totalCentavos(), CURRENCY), !pending.replayed());
+        return new Started(CheckoutStart.ready(order.publicId(), pending.orderToken(), session.checkoutUrl(),
+                pending.calculation()), !pending.replayed());
     }
 
     private HostedCheckoutSession obtainSession(TenantId tenant, PayableOrder order) {

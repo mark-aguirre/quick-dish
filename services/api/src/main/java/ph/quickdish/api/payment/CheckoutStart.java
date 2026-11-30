@@ -1,27 +1,47 @@
 package ph.quickdish.api.payment;
 
 import java.util.UUID;
+import ph.quickdish.api.discount.StatutoryCalculation;
 
-/**
- * The result of starting a checkout: where to send the customer to pay, and the credentials to read the order later.
- * It is a server-to-server value for the customer BFF, which keeps {@code orderAccessToken} in an HttpOnly cookie and
- * gives the browser only the order's public id and the checkout URL. It carries no merchant credential, no internal id
- * and nothing of the provider's response beyond the checkout URL.
- *
- * @param orderPublicId the order's public id, as used in status URLs
- * @param orderAccessToken the 256-bit order access token (43 URL-safe Base64 characters). It is the same value on a
- *        repeat of the same checkout request, so a lost response loses nothing. Never log it
- * @param checkoutUrl the provider's hosted checkout page: HTTPS on the approved checkout host
- * @param amountCentavos what the customer will pay, in PHP centavos
- * @param currency always {@code PHP} in V1
- */
-public record CheckoutStart(UUID orderPublicId, String orderAccessToken, String checkoutUrl, long amountCentavos,
-        String currency) {
+/** Discriminated result of creating an order and, when allowed, its hosted payment session. */
+public record CheckoutStart(
+        State state,
+        UUID orderPublicId,
+        String orderAccessToken,
+        String checkoutUrl,
+        long amountCentavos,
+        String currency,
+        Calculation calculation) {
 
-    /** Omits the token and the URL (its fragment is a key to the hosted page) so neither reaches a log. */
+    public enum State {
+        READY_FOR_PAYMENT,
+        AWAITING_VERIFICATION
+    }
+
+    public static CheckoutStart ready(UUID publicId, String token, String url, StatutoryCalculation calculation) {
+        return new CheckoutStart(State.READY_FOR_PAYMENT, publicId, token, url, calculation.payableCentavos(),
+                "PHP", Calculation.from(calculation));
+    }
+
+    public static CheckoutStart awaitingVerification(UUID publicId, String token, StatutoryCalculation calculation) {
+        return new CheckoutStart(State.AWAITING_VERIFICATION, publicId, token, null,
+                calculation.payableCentavos(), "PHP", Calculation.from(calculation));
+    }
+
+    /** Public-safe calculation components; claim evidence is intentionally absent. */
+    public record Calculation(long grossCentavos, long eligibleGrossCentavos, long eligibleBaseCentavos,
+            long vatExemptCentavos, long discountCentavos, long nonEligibleCentavos, long payableCentavos) {
+        static Calculation from(StatutoryCalculation value) {
+            return new Calculation(value.grossCentavos(), value.eligibleGrossCentavos(),
+                    value.eligibleBaseCentavos(), value.vatExemptCentavos(), value.discountCentavos(),
+                    value.nonEligibleCentavos(), value.payableCentavos());
+        }
+    }
+
+    /** Omits the token and URL so neither reaches logs. */
     @Override
     public String toString() {
-        return "CheckoutStart[orderPublicId=%s, amountCentavos=%d, currency=%s]".formatted(orderPublicId,
-                amountCentavos, currency);
+        return "CheckoutStart[state=%s, orderPublicId=%s, amountCentavos=%d, currency=%s]"
+                .formatted(state, orderPublicId, amountCentavos, currency);
     }
 }

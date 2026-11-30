@@ -3014,6 +3014,33 @@ components:
           maxItems: 50
           items:
             $ref: '#/components/schemas/CheckoutItemRequest'
+        statutoryClaim:
+          oneOf:
+            - $ref: '#/components/schemas/StatutoryClaimRequest'
+            - type: 'null'
+          description: Optional Senior Citizen or PWD claim. Calculated amounts are never accepted from the client.
+    StatutoryClaimType:
+      type: string
+      enum: [SENIOR_CITIZEN, PWD]
+    StatutoryClaimRequest:
+      type: object
+      additionalProperties: false
+      required: [type, customerName, idType, idReference]
+      properties:
+        type:
+          $ref: '#/components/schemas/StatutoryClaimType'
+        customerName:
+          type: string
+          minLength: 1
+          maxLength: 120
+        idType:
+          type: string
+          minLength: 1
+          maxLength: 40
+        idReference:
+          type: string
+          minLength: 1
+          maxLength: 100
     CheckoutItemRequest:
       type: object
       additionalProperties: false
@@ -3108,42 +3135,60 @@ components:
                                     const: PHP
                                   status:
                                     type: string
+    CheckoutState:
+      type: string
+      enum: [READY_FOR_PAYMENT, AWAITING_VERIFICATION]
+    CheckoutCalculation:
+      type: object
+      additionalProperties: false
+      required: [grossCentavos, eligibleGrossCentavos, eligibleBaseCentavos, vatExemptCentavos, discountCentavos, nonEligibleCentavos, payableCentavos]
+      properties:
+        grossCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        eligibleGrossCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        eligibleBaseCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        vatExemptCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        discountCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        nonEligibleCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        payableCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
     CheckoutStart:
       type: object
+      additionalProperties: false
       description: |
-        Where to send the customer to pay, and the credential for reading the order afterwards. It is for the customer
-        BFF only: keep `orderAccessToken` in an `HttpOnly` cookie and send the browser only `orderPublicId` and
-        `checkoutUrl`. It carries no merchant credential, no internal id and nothing of PayMongo's response beyond the
-        checkout URL.
-      required: [orderPublicId, orderAccessToken, checkoutUrl, amountCentavos, currency]
+        Discriminated checkout result for the customer BFF. READY_FOR_PAYMENT carries an approved hosted-checkout URL.
+        AWAITING_VERIFICATION carries a null URL and no payment exists yet. The BFF keeps the access token in an
+        HttpOnly cookie and never exposes it in browser JSON.
+      required: [state, orderPublicId, orderAccessToken, checkoutUrl, amountCentavos, currency, calculation]
       properties:
+        state:
+          $ref: '#/components/schemas/CheckoutState'
         orderPublicId:
           type: string
           format: uuid
-          description: The order's public id, as used in `GET /api/public/v1/orders/{publicId}`.
         orderAccessToken:
           type: string
           pattern: '^[A-Za-z0-9_-]{43}$'
-          description: |
-            The order's 256-bit access token (`X-Order-Token`). The same value on every repeat of the same checkout
-            request. Never log it, never put it in a URL or in browser JSON.
+          description: The order's 256-bit access token. Never log it or put it in a URL.
         checkoutUrl:
-          type: string
-          format: uri
-          pattern: '^https://checkout\.paymongo\.com/'
-          description: |
-            PayMongo's hosted checkout page, `https` on exactly `checkout.paymongo.com` (the schema pattern). It may carry a
-            fragment that is a key to the page, so do not log it. Exception for test and `local-e2e` runs only: the fake
-            gateway returns the configured local checkout base plus the session id, which does not match the pattern;
-            production never does this.
+          oneOf:
+            - type: string
+              format: uri
+              pattern: '^https://checkout\.paymongo\.com/'
+            - type: 'null'
+          description: Null while a statutory claim awaits verification.
         amountCentavos:
-          type: integer
-          format: int64
-          minimum: 1
-          description: What the customer will pay, in whole PHP centavos, as priced by the server.
+          $ref: '#/components/schemas/OrderCentavos'
         currency:
           type: string
           const: PHP
+        calculation:
+          $ref: '#/components/schemas/CheckoutCalculation'
     OrderCentavos:
       type: integer
       format: int64

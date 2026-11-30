@@ -28,6 +28,11 @@ import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.diningtable.OrderableTableService;
 import ph.quickdish.api.diningtable.OrderableTableService.OrderableTable;
 import ph.quickdish.api.diningtable.TableResolution;
+import ph.quickdish.api.discount.CalculationSnapshot;
+import ph.quickdish.api.discount.StatutoryCalculation;
+import ph.quickdish.api.discount.StatutoryDiscountService;
+import ph.quickdish.api.discount.StatutoryDiscountService.CurrentCalculation;
+import ph.quickdish.api.discount.StatutoryDiscountService.PendingClaim;
 import ph.quickdish.api.ordering.CheckoutItems.Line;
 import ph.quickdish.api.ordering.PricedOrder.PricedLine;
 import ph.quickdish.api.ordering.PricedOrder.PricedModifier;
@@ -60,13 +65,15 @@ import ph.quickdish.api.ordering.PricedOrder.PricedModifier;
 public class CheckoutService {
 
     private static final Logger LOG = LoggerFactory.getLogger(CheckoutService.class);
-    private static final String FINGERPRINT_VERSION = "quickdish-checkout-v2";
+    private static final String FINGERPRINT_VERSION_REGULAR = "quickdish-checkout-v2";
+    private static final String FINGERPRINT_VERSION_CLAIM = "quickdish-checkout-v3";
 
     private final OrderRepository orders;
     private final OrderItemRepository items;
     private final OrderItemModifierRepository modifiers;
     private final OrderStatusEventRepository events;
     private final OrderPricingService pricing;
+    private final StatutoryDiscountService discounts;
     private final OrderNumbers numbers;
     private final OrderTokenSealer sealer;
     private final OrderableTableService tables;
@@ -76,21 +83,23 @@ public class CheckoutService {
 
     @Autowired
     CheckoutService(OrderRepository orders, OrderItemRepository items, OrderItemModifierRepository modifiers,
-            OrderStatusEventRepository events, OrderPricingService pricing, OrderNumbers numbers,
-            OrderTokenSealer sealer, OrderableTableService tables, JdbcClient jdbc, Clock clock) {
-        this(orders, items, modifiers, events, pricing, numbers, sealer, tables, jdbc, clock, new SecureRandom());
+            OrderStatusEventRepository events, OrderPricingService pricing, StatutoryDiscountService discounts,
+            OrderNumbers numbers, OrderTokenSealer sealer, OrderableTableService tables, JdbcClient jdbc, Clock clock) {
+        this(orders, items, modifiers, events, pricing, discounts, numbers, sealer, tables, jdbc, clock,
+                new SecureRandom());
     }
 
     /** For tests that need a scripted source of randomness. */
     CheckoutService(OrderRepository orders, OrderItemRepository items, OrderItemModifierRepository modifiers,
-            OrderStatusEventRepository events, OrderPricingService pricing, OrderNumbers numbers,
-            OrderTokenSealer sealer, OrderableTableService tables, JdbcClient jdbc, Clock clock,
+            OrderStatusEventRepository events, OrderPricingService pricing, StatutoryDiscountService discounts,
+            OrderNumbers numbers, OrderTokenSealer sealer, OrderableTableService tables, JdbcClient jdbc, Clock clock,
             RandomGenerator random) {
         this.orders = orders;
         this.items = items;
         this.modifiers = modifiers;
         this.events = events;
         this.pricing = pricing;
+        this.discounts = discounts;
         this.numbers = numbers;
         this.sealer = sealer;
         this.tables = tables;
@@ -110,7 +119,8 @@ public class CheckoutService {
         TableResolution table = command.table();
         UUID key = requireClientRequestId(command.clientRequestId());
         TenantId tenant = table.tenantId();
-        byte[] fingerprint = fingerprint(table.tableId(), table.chairId(), command.items());
+        byte[] fingerprint = fingerprint(table.tableId(), table.chairId(), command.items(),
+                command.statutoryClaim());
 
         lockRequestKey(tenant, key);
         Optional<Order> earlier = orders.findByRestaurantIdAndClientRequestId(tenant.value(), key);
@@ -134,10 +144,25 @@ public class CheckoutService {
         storeSnapshots(tenant, orderId, priced, now);
         events.save(new OrderStatusEvent(tenant, orderId, 1, OrderStatus.AWAITING_PAYMENT, now));
 
-        LOG.info("Pending order created orderNumber={} lines={} totalCentavos={}", orderNumber,
-                priced.lines().size(), priced.totalCentavos());
+        CurrentCalculation currentCalculation;
+        if (command.statutoryClaim() == null) {
+            CalculationSnapshot snapshot = discounts.createRegularSnapshot(tenant, orderId, priced);
+            currentCalculation = new CurrentCalculation(snapshot.getId(), null, false, snapshot.calculation());
+        } else {
+            StartCheckoutCommand.StatutoryClaim requested = command.statutoryClaim();
+            PendingClaim claim = discounts.createPending(tenant, orderId,
+                    new StatutoryDiscountService.ClaimEvidence(requested.type(), requested.customerName(),
+                            requested.idType(), requested.idReference()), priced);
+            currentCalculation = new CurrentCalculation(claim.snapshotId(), claim.status(), true,
+                    claim.calculation());
+        }
+
+        long payable = currentCalculation.calculation().payableCentavos();
+        LOG.info("Pending order created orderNumber={} lines={} totalCentavos={} claimStatus={}", orderNumber,
+                priced.lines().size(), payable, currentCalculation.claimStatus());
         return new PendingCheckout(order.getId(), tenant, order.getPublicId(), orderNumber, order.getStatus(),
-                priced.totalCentavos(), token, false);
+                payable, token, false, currentCalculation.snapshotId(), currentCalculation.calculation(),
+                currentCalculation.claimStatus());
     }
 
     private PendingCheckout replay(Order earlier, byte[] fingerprint) {
@@ -146,9 +171,19 @@ public class CheckoutService {
         }
         String token = sealer.open(earlier.sealedAccessToken(), earlier.getAccessTokenHash(), earlier.tenantId(),
                 earlier.getId());
-        LOG.info("Pending order replayed orderNumber={} status={}", earlier.getOrderNumber(), earlier.getStatus());
+        CurrentCalculation current = discounts.findCurrentCalculation(earlier.tenantId(), earlier.getId())
+                .orElseGet(() -> legacyCalculation(earlier));
+        LOG.info("Pending order replayed orderNumber={} status={} claimStatus={}", earlier.getOrderNumber(),
+                earlier.getStatus(), current.claimStatus());
         return new PendingCheckout(earlier.getId(), earlier.tenantId(), earlier.getPublicId(),
-                earlier.getOrderNumber(), earlier.getStatus(), earlier.getTotalCentavos(), token, true);
+                earlier.getOrderNumber(), earlier.getStatus(), current.calculation().payableCentavos(), token, true,
+                current.snapshotId(), current.calculation(), current.claimStatus());
+    }
+
+    private static CurrentCalculation legacyCalculation(Order order) {
+        long total = order.getTotalCentavos();
+        return new CurrentCalculation(null, null, false,
+                new StatutoryCalculation(total, 0, 0, 0, 0, total, total));
     }
 
     private void storeSnapshots(TenantId tenant, UUID orderId, PricedOrder priced, Instant now) {
@@ -187,9 +222,14 @@ public class CheckoutService {
      * order the client listed them in does not matter. It deliberately contains no price: prices are the server's.
      */
     static byte[] fingerprint(UUID tableId, UUID chairId, CheckoutItems items) {
+        return fingerprint(tableId, chairId, items, null);
+    }
+
+    static byte[] fingerprint(UUID tableId, UUID chairId, CheckoutItems items,
+            StartCheckoutCommand.StatutoryClaim claim) {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try (DataOutputStream out = new DataOutputStream(bytes)) {
-            out.writeUTF(FINGERPRINT_VERSION);
+            out.writeUTF(claim == null ? FINGERPRINT_VERSION_REGULAR : FINGERPRINT_VERSION_CLAIM);
             out.writeUTF(tableId.toString());
             out.writeUTF(Objects.requireNonNull(chairId, "chairId").toString());
             out.writeInt(items.lines().size());
@@ -204,6 +244,12 @@ public class CheckoutService {
                 for (UUID option : options) {
                     out.writeUTF(option.toString());
                 }
+            }
+            if (claim != null) {
+                out.writeUTF(claim.type().name());
+                out.writeUTF(claim.customerName());
+                out.writeUTF(claim.idType());
+                out.writeUTF(claim.idReference());
             }
         } catch (IOException e) {
             throw new UncheckedIOException(e);
