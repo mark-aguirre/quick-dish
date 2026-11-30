@@ -154,4 +154,26 @@ class StatutoryClaim implements TenantScoped {
     EncryptedValue sealedIdReference() {
         return new EncryptedValue(idReferenceKeyVersion, idReferenceNonce, idReferenceCiphertext);
     }
+
+    void verify(UUID actor, Instant now) {
+        requirePending();
+        status = StatutoryClaimStatus.VERIFIED;
+        decidedBy = actor;
+        decidedAt = now;
+        rejectionReason = null;
+    }
+
+    void reject(UUID actor, Instant now, String reason) {
+        requirePending();
+        status = StatutoryClaimStatus.REJECTED;
+        decidedBy = actor;
+        decidedAt = now;
+        rejectionReason = reason;
+    }
+
+    private void requirePending() {
+        if (status != StatutoryClaimStatus.PENDING) {
+            throw new IllegalStateException("Claim is already " + status);
+        }
+    }
 }

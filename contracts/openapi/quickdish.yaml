@@ -1762,6 +1762,124 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/StaffOrderNotFound'
+  /api/staff/v1/discount-claims:
+    get:
+      tags: [Staff Discounts]
+      operationId: listDiscountClaims
+      summary: List statutory discount claims
+      description: Requires the `ADMIN` role. Lists only the signed-in restaurant's claims, newest first. Responses are never cached.
+      security:
+        - StaffBearer: []
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/StatutoryClaimStatus'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: One page of discount claims.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiscountClaimPage'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/staff/v1/discount-claims/{claimId}:
+    parameters:
+      - name: claimId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Staff Discounts]
+      operationId: getDiscountClaim
+      summary: Read one statutory discount claim
+      description: Requires the `ADMIN` role. Another restaurant's claim and an unknown id return the same `404`.
+      security:
+        - StaffBearer: []
+      responses:
+        '200':
+          description: Claim review detail.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DiscountClaimDetail' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/staff/v1/discount-claims/{claimId}/verify:
+    parameters:
+      - name: claimId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [Staff Discounts]
+      operationId: verifyDiscountClaim
+      summary: Verify one pending statutory claim
+      description: Requires the `ADMIN` role. Uses optimistic concurrency and is idempotent for an already verified claim.
+      security:
+        - StaffBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VerifyDiscountClaimRequest' }
+      responses:
+        '200':
+          description: Verified claim and final calculation.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DiscountClaimDetail' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/staff/v1/discount-claims/{claimId}/reject:
+    parameters:
+      - name: claimId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [Staff Discounts]
+      operationId: rejectDiscountClaim
+      summary: Reject one pending statutory claim
+      description: Requires the `ADMIN` role. A reason is mandatory; the regular-price calculation becomes final.
+      security:
+        - StaffBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RejectDiscountClaimRequest' }
+      responses:
+        '200':
+          description: Rejected claim and final regular calculation.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DiscountClaimDetail' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /api/staff/v1/payments:
     get:
       tags: [Staff Payments]
@@ -2986,6 +3104,92 @@ components:
         priceDeltaCentavos:
           $ref: '#/components/schemas/Centavos'
 
+    StatutoryClaimStatus:
+      type: string
+      enum: [PENDING, VERIFIED, REJECTED, CANCELLED]
+    VerifyDiscountClaimRequest:
+      type: object
+      additionalProperties: false
+      required: [expectedVersion]
+      properties:
+        expectedVersion: { type: integer, format: int64, minimum: 0 }
+    RejectDiscountClaimRequest:
+      type: object
+      additionalProperties: false
+      required: [expectedVersion, reason]
+      properties:
+        expectedVersion: { type: integer, format: int64, minimum: 0 }
+        reason: { type: string, minLength: 1, maxLength: 500 }
+    DiscountCalculation:
+      type: object
+      additionalProperties: false
+      required: [calculationVersion, policyVersion, provisional, grossCentavos, eligibleGrossCentavos, eligibleBaseCentavos, vatExemptCentavos, discountCentavos, nonEligibleCentavos, payableCentavos]
+      properties:
+        calculationVersion: { type: string }
+        policyVersion: { type: string }
+        provisional: { type: boolean }
+        grossCentavos: { $ref: '#/components/schemas/OrderCentavos' }
+        eligibleGrossCentavos: { $ref: '#/components/schemas/OrderCentavos' }
+        eligibleBaseCentavos: { $ref: '#/components/schemas/OrderCentavos' }
+        vatExemptCentavos: { $ref: '#/components/schemas/OrderCentavos' }
+        discountCentavos: { $ref: '#/components/schemas/OrderCentavos' }
+        nonEligibleCentavos: { $ref: '#/components/schemas/OrderCentavos' }
+        payableCentavos: { $ref: '#/components/schemas/OrderCentavos' }
+    DiscountClaimItem:
+      type: object
+      additionalProperties: false
+      required: [name, quantity, lineTotalCentavos, taxTreatment, statutoryDiscountEligible]
+      properties:
+        name: { type: string }
+        quantity: { type: integer, minimum: 1 }
+        lineTotalCentavos: { $ref: '#/components/schemas/OrderCentavos' }
+        taxTreatment: { $ref: '#/components/schemas/TaxTreatment' }
+        statutoryDiscountEligible: { type: boolean }
+    DiscountClaimSummary:
+      type: object
+      additionalProperties: false
+      required: [id, orderId, orderNumber, tableNumber, chairNumber, type, status, version, customerName, idType, idReferenceMasked, submittedAt, payableCentavos, currency]
+      properties:
+        id: { type: string, format: uuid }
+        orderId: { type: string, format: uuid }
+        orderNumber: { type: string }
+        tableNumber: { type: string }
+        chairNumber: { type: [string, 'null'] }
+        type: { $ref: '#/components/schemas/StatutoryClaimType' }
+        status: { $ref: '#/components/schemas/StatutoryClaimStatus' }
+        version: { type: integer, format: int64, minimum: 0 }
+        customerName: { type: string }
+        idType: { type: string }
+        idReferenceMasked: { type: string }
+        submittedAt: { type: string, format: date-time }
+        payableCentavos: { $ref: '#/components/schemas/OrderCentavos' }
+        currency: { type: string, const: PHP }
+    DiscountClaimDetail:
+      allOf:
+        - $ref: '#/components/schemas/DiscountClaimSummary'
+        - type: object
+          additionalProperties: false
+          required: [decidedAt, decidedBy, rejectionReason, calculation, items]
+          properties:
+            decidedAt: { type: [string, 'null'], format: date-time }
+            decidedBy: { type: [string, 'null'], format: uuid }
+            rejectionReason: { type: [string, 'null'] }
+            calculation: { $ref: '#/components/schemas/DiscountCalculation' }
+            items:
+              type: array
+              items: { $ref: '#/components/schemas/DiscountClaimItem' }
+    DiscountClaimPage:
+      type: object
+      additionalProperties: false
+      required: [items, page, size, totalElements, totalPages]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/DiscountClaimSummary' }
+        page: { type: integer, minimum: 0 }
+        size: { type: integer, minimum: 1, maximum: 100 }
+        totalElements: { type: integer, format: int64, minimum: 0 }
+        totalPages: { type: integer, minimum: 0 }
     ClientRequestId:
       type: string
       format: uuid

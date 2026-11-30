@@ -1,0 +1,76 @@
+package ph.quickdish.api.discount;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+import ph.quickdish.api.catalog.TaxTreatment;
+
+/** Safe ADMIN response bodies for statutory-claim review. */
+public final class DiscountClaimViews {
+    private DiscountClaimViews() {
+    }
+
+    public record ClaimSummary(
+            UUID id,
+            UUID orderId,
+            String orderNumber,
+            String tableNumber,
+            String chairNumber,
+            StatutoryClaimType type,
+            StatutoryClaimStatus status,
+            long version,
+            String customerName,
+            String idType,
+            String idReferenceMasked,
+            Instant submittedAt,
+            long payableCentavos,
+            String currency) {
+    }
+
+    public record ClaimDetail(
+            UUID id,
+            UUID orderId,
+            String orderNumber,
+            String tableNumber,
+            String chairNumber,
+            StatutoryClaimType type,
+            StatutoryClaimStatus status,
+            long version,
+            String customerName,
+            String idType,
+            String idReferenceMasked,
+            Instant submittedAt,
+            Instant decidedAt,
+            UUID decidedBy,
+            String rejectionReason,
+            CalculationView calculation,
+            List<ItemView> items,
+            String currency) {
+        public ClaimDetail {
+            items = List.copyOf(items);
+        }
+    }
+
+    public record CalculationView(
+            String calculationVersion,
+            String policyVersion,
+            boolean provisional,
+            long grossCentavos,
+            long eligibleGrossCentavos,
+            long eligibleBaseCentavos,
+            long vatExemptCentavos,
+            long discountCentavos,
+            long nonEligibleCentavos,
+            long payableCentavos) {
+    }
+
+    public record ItemView(String name, int quantity, long lineTotalCentavos, TaxTreatment taxTreatment,
+            boolean statutoryDiscountEligible) {
+    }
+
+    public record ClaimPage(List<ClaimSummary> items, int page, int size, long totalElements, int totalPages) {
+        public ClaimPage {
+            items = List.copyOf(items);
+        }
+    }
+}

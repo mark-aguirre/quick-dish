@@ -93,6 +93,8 @@ class SecurityConfiguration {
                         // kitchen staff and administrators; the controllers and services repeat the check.
                         .requestMatchers("/api/staff/v1/kitchen/**", "/api/staff/v1/orders/**")
                         .hasAnyRole("ADMIN", "KITCHEN")
+                        // Statutory claim evidence and decisions are financial administration for restaurant admins.
+                        .requestMatchers("/api/staff/v1/discount-claims/**").hasRole("ADMIN")
                         // The staff payment list is for restaurant administrators; the controller and service repeat the check.
                         .requestMatchers("/api/staff/v1/payments/**").hasRole("ADMIN")
                         .anyRequest().authenticated();

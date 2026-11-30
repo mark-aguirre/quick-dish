@@ -964,6 +964,92 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/staff/v1/discount-claims": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List statutory discount claims
+         * @description Requires the `ADMIN` role. Lists only the signed-in restaurant's claims, newest first. Responses are never cached.
+         */
+        get: operations["listDiscountClaims"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/discount-claims/{claimId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                claimId: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Read one statutory discount claim
+         * @description Requires the `ADMIN` role. Another restaurant's claim and an unknown id return the same `404`.
+         */
+        get: operations["getDiscountClaim"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/discount-claims/{claimId}/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                claimId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify one pending statutory claim
+         * @description Requires the `ADMIN` role. Uses optimistic concurrency and is idempotent for an already verified claim.
+         */
+        post: operations["verifyDiscountClaim"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/discount-claims/{claimId}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                claimId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reject one pending statutory claim
+         * @description Requires the `ADMIN` role. A reason is mandatory; the regular-price calculation becomes final.
+         */
+        post: operations["rejectDiscountClaim"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/staff/v1/payments": {
         parameters: {
             query?: never;
@@ -1434,6 +1520,74 @@ export interface components {
             id: string;
             name: string;
             priceDeltaCentavos: components["schemas"]["Centavos"];
+        };
+        /** @enum {string} */
+        StatutoryClaimStatus: "PENDING" | "VERIFIED" | "REJECTED" | "CANCELLED";
+        VerifyDiscountClaimRequest: {
+            /** Format: int64 */
+            expectedVersion: number;
+        };
+        RejectDiscountClaimRequest: {
+            /** Format: int64 */
+            expectedVersion: number;
+            reason: string;
+        };
+        DiscountCalculation: {
+            calculationVersion: string;
+            policyVersion: string;
+            provisional: boolean;
+            grossCentavos: components["schemas"]["OrderCentavos"];
+            eligibleGrossCentavos: components["schemas"]["OrderCentavos"];
+            eligibleBaseCentavos: components["schemas"]["OrderCentavos"];
+            vatExemptCentavos: components["schemas"]["OrderCentavos"];
+            discountCentavos: components["schemas"]["OrderCentavos"];
+            nonEligibleCentavos: components["schemas"]["OrderCentavos"];
+            payableCentavos: components["schemas"]["OrderCentavos"];
+        };
+        DiscountClaimItem: {
+            name: string;
+            quantity: number;
+            lineTotalCentavos: components["schemas"]["OrderCentavos"];
+            taxTreatment: components["schemas"]["TaxTreatment"];
+            statutoryDiscountEligible: boolean;
+        };
+        DiscountClaimSummary: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            orderId: string;
+            orderNumber: string;
+            tableNumber: string;
+            chairNumber: string | null;
+            type: components["schemas"]["StatutoryClaimType"];
+            status: components["schemas"]["StatutoryClaimStatus"];
+            /** Format: int64 */
+            version: number;
+            customerName: string;
+            idType: string;
+            idReferenceMasked: string;
+            /** Format: date-time */
+            submittedAt: string;
+            payableCentavos: components["schemas"]["OrderCentavos"];
+            /** @constant */
+            currency: "PHP";
+        };
+        DiscountClaimDetail: components["schemas"]["DiscountClaimSummary"] & {
+            /** Format: date-time */
+            decidedAt: string | null;
+            /** Format: uuid */
+            decidedBy: string | null;
+            rejectionReason: string | null;
+            calculation: components["schemas"]["DiscountCalculation"];
+            items: components["schemas"]["DiscountClaimItem"][];
+        };
+        DiscountClaimPage: {
+            items: components["schemas"]["DiscountClaimSummary"][];
+            page: number;
+            size: number;
+            /** Format: int64 */
+            totalElements: number;
+            totalPages: number;
         };
         /**
          * Format: uuid
@@ -3476,6 +3630,126 @@ export interface operations {
             401: components["responses"]["StaffUnauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["StaffOrderNotFound"];
+        };
+    };
+    listDiscountClaims: {
+        parameters: {
+            query?: {
+                status?: components["schemas"]["StatutoryClaimStatus"];
+                /** @description Zero-based page number. */
+                page?: components["parameters"]["Page"];
+                /** @description Items per page. */
+                size?: components["parameters"]["PageSize"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of discount claims. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscountClaimPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getDiscountClaim: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                claimId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Claim review detail. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscountClaimDetail"];
+                };
+            };
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    verifyDiscountClaim: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                claimId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VerifyDiscountClaimRequest"];
+            };
+        };
+        responses: {
+            /** @description Verified claim and final calculation. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscountClaimDetail"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    rejectDiscountClaim: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                claimId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RejectDiscountClaimRequest"];
+            };
+        };
+        responses: {
+            /** @description Rejected claim and final regular calculation. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscountClaimDetail"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     listStaffPayments: {

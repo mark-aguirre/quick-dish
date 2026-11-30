@@ -8,10 +8,13 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import ph.quickdish.api.catalog.TaxTreatment;
 import ph.quickdish.api.common.tenant.TenantId;
+import ph.quickdish.api.common.web.ApiProblemException;
 import ph.quickdish.api.ordering.PricedOrder;
 
 /** Stores encrypted claims and immutable versioned calculations for one tenant's orders. */
@@ -86,18 +89,81 @@ public class StatutoryDiscountService {
     public Optional<ClaimView> findForOrder(TenantId tenant, UUID orderId) {
         Objects.requireNonNull(tenant, "tenant");
         Objects.requireNonNull(orderId, "orderId");
-        return claims.findByRestaurantIdAndOrderId(tenant.value(), orderId).map(claim -> {
-            UUID snapshotId = currentSnapshotId(tenant, orderId)
-                    .orElseThrow(() -> new IllegalStateException("Claimed order has no calculation snapshot"));
-            CalculationSnapshot snapshot = snapshots.findByIdAndRestaurantId(snapshotId, tenant.value())
-                    .orElseThrow(() -> new IllegalStateException("Current calculation snapshot is missing"));
-            ClaimEvidenceCipher.OpenedEvidence evidence = evidenceCipher.open(tenant, claim.getId(),
-                    claim.sealedName(), claim.sealedIdReference());
-            return new ClaimView(claim.getId(), claim.getOrderId(), claim.getClaimType(), claim.getStatus(),
-                    claim.getVersion(), evidence.customerName(), claim.getIdType(), claim.getIdReferenceMasked(),
-                    claim.getSubmittedAt(), claim.getDecidedAt(), claim.getDecidedBy(), claim.getRejectionReason(),
-                    snapshot.getId(), snapshot.isProvisional(), snapshot.calculation());
-        });
+        return claims.findByRestaurantIdAndOrderId(tenant.value(), orderId)
+                .map(claim -> toView(tenant, claim, currentSnapshot(tenant, orderId)));
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<ClaimView> findByClaimId(TenantId tenant, UUID claimId) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(claimId, "claimId");
+        return claims.findByIdAndRestaurantId(claimId, tenant.value())
+                .map(claim -> toView(tenant, claim, currentSnapshot(tenant, claim.getOrderId())));
+    }
+
+    @Transactional
+    public ClaimView verify(TenantId tenant, UUID claimId, long expectedVersion, UUID actor) {
+        return decide(tenant, claimId, expectedVersion, actor, StatutoryClaimStatus.VERIFIED, null);
+    }
+
+    @Transactional
+    public ClaimView reject(TenantId tenant, UUID claimId, long expectedVersion, UUID actor, String reason) {
+        String normalizedReason = required(reason, "reason");
+        if (normalizedReason.codePointCount(0, normalizedReason.length()) > 500) {
+            throw new ApiProblemException(HttpStatus.BAD_REQUEST, "reason must be at most 500 characters.");
+        }
+        return decide(tenant, claimId, expectedVersion, actor, StatutoryClaimStatus.REJECTED, normalizedReason);
+    }
+
+    private ClaimView decide(TenantId tenant, UUID claimId, long expectedVersion, UUID actor,
+            StatutoryClaimStatus target, String reason) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(claimId, "claimId");
+        Objects.requireNonNull(actor, "actor");
+        StatutoryClaim claim = claims.lockByIdAndRestaurantId(claimId, tenant.value())
+                .orElseThrow(() -> new ApiProblemException(HttpStatus.NOT_FOUND, "Discount claim not found."));
+        if (claim.getStatus() == target) {
+            return toView(tenant, claim, currentSnapshot(tenant, claim.getOrderId()));
+        }
+        if (claim.getStatus() != StatutoryClaimStatus.PENDING) {
+            throw new ApiProblemException(HttpStatus.CONFLICT, "The discount claim already has a decision.");
+        }
+        if (claim.getVersion() != expectedVersion) {
+            throw new ApiProblemException(HttpStatus.CONFLICT,
+                    "The discount claim changed. Refresh it and try again.");
+        }
+
+        StatutoryClaimType calculationType = target == StatutoryClaimStatus.VERIFIED
+                ? claim.getClaimType() : null;
+        StatutoryCalculation calculation = calculator.calculate(storedInput(calculationType, tenant,
+                claim.getOrderId()));
+        Instant now = clock.instant();
+        if (target == StatutoryClaimStatus.VERIFIED) {
+            claim.verify(actor, now);
+        } else {
+            claim.reject(actor, now, reason);
+        }
+        claims.saveAndFlush(claim);
+        CalculationSnapshot snapshot = snapshots.saveAndFlush(CalculationSnapshot.create(tenant,
+                claim.getOrderId(), claim.getId(), claim.getClaimType(), target, false, calculation, now));
+        pointOrderAt(tenant, claim.getOrderId(), snapshot);
+        return toView(tenant, claim, snapshot);
+    }
+
+    private ClaimView toView(TenantId tenant, StatutoryClaim claim, CalculationSnapshot snapshot) {
+        ClaimEvidenceCipher.OpenedEvidence evidence = evidenceCipher.open(tenant, claim.getId(),
+                claim.sealedName(), claim.sealedIdReference());
+        return new ClaimView(claim.getId(), claim.getOrderId(), claim.getClaimType(), claim.getStatus(),
+                claim.getVersion(), evidence.customerName(), claim.getIdType(), claim.getIdReferenceMasked(),
+                claim.getSubmittedAt(), claim.getDecidedAt(), claim.getDecidedBy(), claim.getRejectionReason(),
+                snapshot.getId(), snapshot.isProvisional(), snapshot.calculation());
+    }
+
+    private CalculationSnapshot currentSnapshot(TenantId tenant, UUID orderId) {
+        UUID snapshotId = currentSnapshotId(tenant, orderId)
+                .orElseThrow(() -> new IllegalStateException("Claimed order has no calculation snapshot"));
+        return snapshots.findByIdAndRestaurantId(snapshotId, tenant.value())
+                .orElseThrow(() -> new IllegalStateException("Current calculation snapshot is missing"));
     }
 
     @Transactional(readOnly = true)
@@ -153,6 +219,26 @@ public class StatutoryDiscountService {
                 .param("orderId", orderId)
                 .query(UUID.class)
                 .optional();
+    }
+
+    private StatutoryCalculationInput storedInput(StatutoryClaimType type, TenantId tenant, UUID orderId) {
+        List<StatutoryCalculationInput.Line> lines = jdbc.sql("""
+                select line_total_centavos, tax_treatment, statutory_discount_eligible
+                  from order_items
+                 where restaurant_id = :tenant and order_id = :orderId
+                 order by position
+                """)
+                .param("tenant", tenant.value())
+                .param("orderId", orderId)
+                .query((row, number) -> new StatutoryCalculationInput.Line(
+                        row.getLong("line_total_centavos"),
+                        TaxTreatment.valueOf(row.getString("tax_treatment")),
+                        row.getBoolean("statutory_discount_eligible")))
+                .list();
+        if (lines.isEmpty()) {
+            throw new IllegalStateException("Discount claim order has no item snapshots");
+        }
+        return new StatutoryCalculationInput(type, lines);
     }
 
     private static StatutoryCalculationInput input(StatutoryClaimType type, PricedOrder priced) {

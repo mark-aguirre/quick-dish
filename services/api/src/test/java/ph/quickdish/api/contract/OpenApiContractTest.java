@@ -386,6 +386,31 @@ class OpenApiContractTest {
     }
 
     @Test
+    void documentsAdminOnlyDiscountClaimReviewAndDecisionOperations() {
+        Map<String, String> operations = Map.of(
+                "get /api/staff/v1/discount-claims", "listDiscountClaims",
+                "get /api/staff/v1/discount-claims/{claimId}", "getDiscountClaim",
+                "post /api/staff/v1/discount-claims/{claimId}/verify", "verifyDiscountClaim",
+                "post /api/staff/v1/discount-claims/{claimId}/reject", "rejectDiscountClaim");
+        operations.forEach((route, operationId) -> {
+            String[] parts = route.split(" ");
+            Object operation = at(document, "paths", parts[1], parts[0]);
+            assertThat(at(operation, "operationId")).isEqualTo(operationId);
+            assertThat(at(operation, "security")).isEqualTo(List.of(Map.of("StaffBearer", List.of())));
+            assertThat(String.valueOf(at(operation, "description"))).contains("`ADMIN` role");
+            assertThat(map(at(operation, "responses")).keySet()).contains("200", "401", "403");
+        });
+        Map<String, Object> schemas = map(at(document, "components", "schemas"));
+        assertThat(at(schemas, "StatutoryClaimStatus", "enum"))
+                .isEqualTo(List.of("PENDING", "VERIFIED", "REJECTED", "CANCELLED"));
+        assertThat(at(schemas, "VerifyDiscountClaimRequest", "additionalProperties")).isEqualTo(false);
+        assertThat(at(schemas, "RejectDiscountClaimRequest", "additionalProperties")).isEqualTo(false);
+        assertThat(map(at(schemas, "DiscountClaimSummary", "properties")).keySet())
+                .contains("idReferenceMasked", "customerName", "payableCentavos")
+                .doesNotContain("idReference");
+    }
+
+    @Test
     void everyLocalReferenceResolves() throws IOException {
         List<String> unresolved = new ArrayList<>();
         for (String line : Files.readAllLines(CONTRACT)) {
