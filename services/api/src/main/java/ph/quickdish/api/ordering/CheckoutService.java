@@ -184,6 +184,21 @@ public class CheckoutService {
                 new StatutoryCalculation(total, 0, 0, 0, 0, total, total));
     }
 
+    /** Rehydrates an existing token-authorized order for a later payment-start request. */
+    @Transactional(readOnly = true)
+    public Optional<PendingCheckout> resume(TenantId tenant, UUID orderId) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(orderId, "orderId");
+        return orders.findByIdAndRestaurantId(orderId, tenant.value()).map(order -> {
+            String token = sealer.open(order.sealedAccessToken(), order.getAccessTokenHash(), tenant, orderId);
+            CurrentCalculation current = discounts.findCurrentCalculation(tenant, orderId)
+                    .orElseGet(() -> legacyCalculation(order));
+            return new PendingCheckout(orderId, tenant, order.getPublicId(), order.getOrderNumber(),
+                    order.getStatus(), current.calculation().payableCentavos(), token, true,
+                    current.snapshotId(), current.calculation(), current.claimStatus());
+        });
+    }
+
     private void storeSnapshots(TenantId tenant, UUID orderId, PricedOrder priced, Instant now) {
         int position = 0;
         for (PricedLine line : priced.lines()) {

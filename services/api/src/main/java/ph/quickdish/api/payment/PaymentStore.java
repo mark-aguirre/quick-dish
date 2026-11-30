@@ -64,16 +64,23 @@ class PaymentStore {
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    Claim claim(TenantId tenant, UUID orderId, long amountCentavos, String provider, PaymentEnvironment environment,
-            Duration lease) {
+    Claim claim(TenantId tenant, UUID orderId, long amountCentavos, String provider,
+            PaymentEnvironment environment, Duration lease) {
+        return claim(tenant, orderId, null, amountCentavos, provider, environment, lease);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    Claim claim(TenantId tenant, UUID orderId, UUID calculationSnapshotId, long amountCentavos, String provider,
+            PaymentEnvironment environment, Duration lease) {
         Instant now = clock.instant();
-        jdbc.sql("insert into payments (id, restaurant_id, order_id, provider, environment, status, amount_centavos, "
+        jdbc.sql("insert into payments (id, restaurant_id, order_id, calculation_snapshot_id, provider, environment, status, amount_centavos, "
                         + "created_at, updated_at) "
-                        + "values (:id, :restaurantId, :orderId, :provider, :environment, 'CREATING', :amount, "
+                        + "values (:id, :restaurantId, :orderId, :snapshotId, :provider, :environment, 'CREATING', :amount, "
                         + ":now, :now) on conflict (restaurant_id, order_id) do nothing")
                 .param("id", UUID.randomUUID())
                 .param("restaurantId", tenant.value())
                 .param("orderId", orderId)
+                .param("snapshotId", calculationSnapshotId)
                 .param("provider", provider)
                 .param("environment", environment.name())
                 .param("amount", amountCentavos)
@@ -81,6 +88,13 @@ class PaymentStore {
                 .update();
         Payment payment = payments.lockByRestaurantIdAndOrderId(tenant.value(), orderId)
                 .orElseThrow(() -> new IllegalStateException("The payment row of an order could not be reserved"));
+        if (payment.getAmountCentavos() != amountCentavos) {
+            throw new IllegalStateException("The existing payment amount differs from the frozen order calculation");
+        }
+        if (payment.getCalculationSnapshotId() != null
+                && !payment.getCalculationSnapshotId().equals(calculationSnapshotId)) {
+            throw new IllegalStateException("The existing payment belongs to a different calculation snapshot");
+        }
         return switch (payment.getStatus()) {
             case PENDING -> new Claim.Existing(payment.session());
             case CREATING -> {

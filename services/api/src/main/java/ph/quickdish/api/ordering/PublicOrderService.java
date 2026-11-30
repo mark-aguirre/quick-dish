@@ -9,6 +9,7 @@ import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.ordering.PublicOrderView.Item;
 import ph.quickdish.api.ordering.PublicOrderView.Modifier;
 import ph.quickdish.api.ordering.PublicOrderView.TimelineEntry;
@@ -45,6 +46,13 @@ public class PublicOrderService {
      */
     @Transactional(readOnly = true)
     public Optional<PublicOrderView> find(String publicId, String token) {
+        return authorize(publicId, token)
+                .flatMap(order -> view(new Holder(order.orderId(), order.tenantId().value())));
+    }
+
+    /** Validates the public-id/token pair without exposing whether either value exists. */
+    @Transactional(readOnly = true)
+    public Optional<AuthorizedOrder> authorize(String publicId, String token) {
         if (!OrderTokens.isWellFormed(token)) {
             return Optional.empty();
         }
@@ -56,10 +64,9 @@ public class PublicOrderService {
                         + "and access_token_hash = :hash")
                 .param("publicId", id.get())
                 .param("hash", OrderTokens.hash(token))
-                .query((rs, row) -> new Holder(rs.getObject("id", UUID.class),
-                        rs.getObject("restaurant_id", UUID.class)))
-                .optional()
-                .flatMap(this::view);
+                .query((rs, row) -> new AuthorizedOrder(rs.getObject("id", UUID.class),
+                        new TenantId(rs.getObject("restaurant_id", UUID.class))))
+                .optional();
     }
 
     private Optional<PublicOrderView> view(Holder holder) {
@@ -93,6 +100,10 @@ public class PublicOrderService {
         } catch (IllegalArgumentException | NullPointerException e) {
             return Optional.empty();
         }
+    }
+
+    /** Internal identity returned only after the public token is verified. */
+    public record AuthorizedOrder(UUID orderId, TenantId tenantId) {
     }
 
     private record Holder(UUID orderId, UUID restaurantId) {

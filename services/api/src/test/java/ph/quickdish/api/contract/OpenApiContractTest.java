@@ -411,6 +411,19 @@ class OpenApiContractTest {
     }
 
     @Test
+    void documentsTokenProtectedExistingOrderPaymentStart() {
+        Object operation = at(document, "paths", "/api/public/v1/orders/{publicId}/payment", "post");
+        assertThat(at(operation, "operationId")).isEqualTo("startExistingOrderPayment");
+        assertThat(at(operation, "security")).isEqualTo(List.of());
+        assertThat(map(at(operation, "responses")).keySet())
+                .containsExactlyInAnyOrder("200", "404", "409", "422", "503");
+        assertThat(at(operation, "responses", "200", "content", "application/json", "schema", "$ref"))
+                .isEqualTo("#/components/schemas/CheckoutStart");
+        assertThat(at(document, "paths", "/api/public/v1/orders/{publicId}/payment", "parameters").toString())
+                .contains("X-Order-Token");
+    }
+
+    @Test
     void everyLocalReferenceResolves() throws IOException {
         List<String> unresolved = new ArrayList<>();
         for (String line : Files.readAllLines(CONTRACT)) {

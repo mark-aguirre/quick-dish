@@ -76,6 +76,8 @@ class SecurityConfiguration {
                         // The customer's order status: exactly one path segment (the order's public id), GET only. It
                         // is still useless without the order's X-Order-Token, which the controller checks.
                         .requestMatchers(HttpMethod.GET, "/api/public/v1/orders/*").permitAll()
+                        // A customer holding the order token may start payment after claim verification.
+                        .requestMatchers(HttpMethod.POST, "/api/public/v1/orders/*/payment").permitAll()
                         // Starting a checkout at a table: exactly one path segment (the scene token) under /tables, POST only.
                         // The controller resolves the scene (non-disclosing 404, rate limited) and the body can carry no price.
                         .requestMatchers(HttpMethod.POST, "/api/public/v1/tables/*/checkout").permitAll()

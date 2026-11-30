@@ -1431,6 +1431,38 @@ paths:
                 $ref: '#/components/schemas/PublicOrder'
         '404':
           $ref: '#/components/responses/OrderNotFound'
+  /api/public/v1/orders/{publicId}/payment:
+    parameters:
+      - name: publicId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - name: X-Order-Token
+        in: header
+        required: true
+        schema: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+        description: The order access token. Missing, malformed, or wrong tokens receive the same non-disclosing 404.
+    post:
+      tags: [Orders]
+      operationId: startExistingOrderPayment
+      summary: Start payment after statutory claim review
+      description: |
+        Token-protected public operation. It atomically freezes the order's final calculation and creates or reuses one
+        hosted payment session. A pending claim returns 409. Repeated calls return the same provider session.
+      security: []
+      responses:
+        '200':
+          description: Payment is ready.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CheckoutStart' }
+        '404': { $ref: '#/components/responses/OrderNotFound' }
+        '409': { $ref: '#/components/responses/CheckoutConflict' }
+        '422': { $ref: '#/components/responses/CheckoutUnprocessable' }
+        '503': { $ref: '#/components/responses/CheckoutUnavailable' }
   /api/webhooks/paymongo/test:
     post:
       tags: [Webhooks]

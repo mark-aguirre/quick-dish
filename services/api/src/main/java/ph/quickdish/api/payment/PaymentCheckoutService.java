@@ -81,13 +81,33 @@ public class PaymentCheckoutService {
     public Started start(StartCheckoutCommand command) {
         Objects.requireNonNull(command, "command");
         PendingCheckout pending = checkouts.start(command);
-        TenantId tenant = pending.tenantId();
         if (pending.awaitingVerification()) {
             return new Started(CheckoutStart.awaitingVerification(pending.publicId(), pending.orderToken(),
                     pending.calculation()), !pending.replayed());
         }
-        PayableOrder order = orders.find(tenant, pending.orderId())
+        PayableOrder order = orders.freezeForPayment(pending.tenantId(), pending.orderId())
                 .orElseThrow(() -> new IllegalStateException("A just-created order cannot be read"));
+        return new Started(startPayment(pending, order), !pending.replayed());
+    }
+
+    /** Starts or reuses payment for a token-authorized order after its claim decision. */
+    public CheckoutStart startExisting(TenantId tenant, UUID orderId) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(orderId, "orderId");
+        PendingCheckout pending = checkouts.resume(tenant, orderId)
+                .orElseThrow(() -> new ApiProblemException(HttpStatus.NOT_FOUND,
+                        "The requested resource was not found."));
+        if (pending.awaitingVerification()) {
+            throw new ApiProblemException(HttpStatus.CONFLICT,
+                    "The statutory discount claim is still waiting for verification.");
+        }
+        PayableOrder order = orders.freezeForPayment(tenant, orderId)
+                .orElseThrow(() -> new ApiProblemException(HttpStatus.NOT_FOUND,
+                        "The requested resource was not found."));
+        return startPayment(pending, order);
+    }
+
+    private CheckoutStart startPayment(PendingCheckout pending, PayableOrder order) {
         if (order.status() != OrderStatus.AWAITING_PAYMENT) {
             LOG.info("Checkout refused: order is not awaiting payment orderNumber={} status={}",
                     order.orderNumber(), order.status());
@@ -97,17 +117,17 @@ public class PaymentCheckoutService {
             LOG.warn("Checkout refused: nothing to pay orderNumber={}", order.orderNumber());
             throw paymentUnavailable();
         }
-        HostedCheckoutSession session = obtainSession(tenant, order);
-        return new Started(CheckoutStart.ready(order.publicId(), pending.orderToken(), session.checkoutUrl(),
-                pending.calculation()), !pending.replayed());
+        HostedCheckoutSession session = obtainSession(pending.tenantId(), order);
+        return CheckoutStart.ready(order.publicId(), pending.orderToken(), session.checkoutUrl(),
+                pending.calculation());
     }
 
     private HostedCheckoutSession obtainSession(TenantId tenant, PayableOrder order) {
         PaymentProperties.Reservation reservation = properties.reservation();
         long deadline = System.nanoTime() + reservation.maxWait().toNanos();
         while (true) {
-            Claim claim = store.claim(tenant, order.orderId(), order.totalCentavos(), gateway.provider(),
-                    properties.environment(), reservation.lease());
+            Claim claim = store.claim(tenant, order.orderId(), order.calculationSnapshotId(),
+                    order.totalCentavos(), gateway.provider(), properties.environment(), reservation.lease());
             switch (claim) {
                 case Claim.Existing existing -> {
                     return existing.session();

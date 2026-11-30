@@ -736,6 +736,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/public/v1/orders/{publicId}/payment": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The order access token. Missing, malformed, or wrong tokens receive the same non-disclosing 404. */
+                "X-Order-Token": string;
+            };
+            path: {
+                publicId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start payment after statutory claim review
+         * @description Token-protected public operation. It atomically freezes the order's final calculation and creates or reuses one
+         *     hosted payment session. A pending claim returns 409. Repeated calls return the same provider session.
+         */
+        post: operations["startExistingOrderPayment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/webhooks/paymongo/test": {
         parameters: {
             query?: never;
@@ -3435,6 +3461,36 @@ export interface operations {
                 };
             };
             404: components["responses"]["OrderNotFound"];
+        };
+    };
+    startExistingOrderPayment: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The order access token. Missing, malformed, or wrong tokens receive the same non-disclosing 404. */
+                "X-Order-Token": string;
+            };
+            path: {
+                publicId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Payment is ready. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckoutStart"];
+                };
+            };
+            404: components["responses"]["OrderNotFound"];
+            409: components["responses"]["CheckoutConflict"];
+            422: components["responses"]["CheckoutUnprocessable"];
+            503: components["responses"]["CheckoutUnavailable"];
         };
     };
     receivePaymongoTestWebhook: {

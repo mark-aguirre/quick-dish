@@ -1,5 +1,8 @@
 package ph.quickdish.api.ordering;
 
+import java.time.Clock;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -8,59 +11,146 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ph.quickdish.api.common.tenant.TenantId;
+import ph.quickdish.api.common.web.ApiProblemException;
 
-/**
- * Read access for the payment step: an order's total and charged lines, taken from its immutable snapshots. It changes
- * nothing, and it looks an order up by restaurant and id together, so another restaurant's order is simply absent.
- */
+/** Reads payable order snapshots and atomically freezes the calculation before payment reservation. */
 @Service
 public class PayableOrderService {
 
     private final OrderRepository orders;
     private final OrderItemRepository items;
     private final OrderItemModifierRepository modifiers;
+    private final JdbcClient jdbc;
+    private final Clock clock;
 
-    PayableOrderService(OrderRepository orders, OrderItemRepository items, OrderItemModifierRepository modifiers) {
+    PayableOrderService(OrderRepository orders, OrderItemRepository items, OrderItemModifierRepository modifiers,
+            JdbcClient jdbc, Clock clock) {
         this.orders = orders;
         this.items = items;
         this.modifiers = modifiers;
+        this.jdbc = jdbc;
+        this.clock = clock;
     }
 
-    /**
-     * @return the order, or empty when this restaurant has no such order
-     * @throws IllegalStateException when the stored lines do not add up to the stored total (a data fault)
-     */
     @Transactional(readOnly = true)
     public Optional<PayableOrder> find(TenantId tenant, UUID orderId) {
         Objects.requireNonNull(tenant, "tenant");
         Objects.requireNonNull(orderId, "orderId");
-        return orders.findByIdAndRestaurantId(orderId, tenant.value()).map(order -> {
-            Map<UUID, List<String>> optionsByItem = new HashMap<>();
-            for (OrderItemModifier modifier : modifiers.findByRestaurantIdAndOrderIdOrderByPositionAsc(
-                    tenant.value(), orderId)) {
-                optionsByItem.computeIfAbsent(modifier.getOrderItemId(), id -> new ArrayList<>())
-                        .add(modifier.getOptionName());
+        return orders.findByIdAndRestaurantId(orderId, tenant.value()).map(order -> payable(tenant, order));
+    }
+
+    /** Locks the order, requires a terminal calculation, and binds that snapshot before payment creation. */
+    @Transactional
+    public Optional<PayableOrder> freezeForPayment(TenantId tenant, UUID orderId) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(orderId, "orderId");
+        return orders.lockByIdAndRestaurantId(orderId, tenant.value()).map(order -> {
+            UUID snapshotId = order.getCurrentCalculationSnapshotId();
+            if (snapshotId == null) {
+                throw new ApiProblemException(HttpStatus.CONFLICT,
+                        "This order does not have a final calculation.");
             }
-            List<PayableOrder.Line> lines = new ArrayList<>();
-            long sum = 0;
-            for (OrderItem item : items.findByRestaurantIdAndOrderIdOrderByPositionAsc(tenant.value(), orderId)) {
-                if (item.getLineTotalCentavos() % item.getQuantity() != 0) {
-                    throw new IllegalStateException("An order line total is not a whole number of units");
+            SnapshotState snapshot = snapshot(tenant, snapshotId);
+            if (snapshot.provisional() || snapshot.claimStatus() == ClaimStatus.PENDING) {
+                throw new ApiProblemException(HttpStatus.CONFLICT,
+                        "The statutory discount claim is still waiting for verification.");
+            }
+            UUID frozen = order.getFrozenCalculationSnapshotId();
+            if (frozen != null && !frozen.equals(snapshotId)) {
+                throw new ApiProblemException(HttpStatus.CONFLICT, "This order's calculation changed after payment started.");
+            }
+            if (frozen == null) {
+                int changed = jdbc.sql("""
+                        update orders
+                           set frozen_calculation_snapshot_id = :snapshot,
+                               calculation_frozen_at = :now,
+                               updated_at = :now
+                         where restaurant_id = :tenant and id = :orderId
+                           and frozen_calculation_snapshot_id is null
+                           and current_calculation_snapshot_id = :snapshot
+                        """)
+                        .param("snapshot", snapshotId)
+                        .param("now", OffsetDateTime.ofInstant(clock.instant(), ZoneOffset.UTC))
+                        .param("tenant", tenant.value())
+                        .param("orderId", orderId)
+                        .update();
+                if (changed != 1) {
+                    throw new ApiProblemException(HttpStatus.CONFLICT,
+                            "This order's calculation changed while payment started.");
                 }
-                List<String> options = optionsByItem.getOrDefault(item.getId(), List.of());
-                lines.add(new PayableOrder.Line(item.getProductName(),
-                        options.isEmpty() ? null : options.stream().collect(Collectors.joining(", ")),
-                        item.getLineTotalCentavos() / item.getQuantity(), item.getQuantity()));
-                sum += item.getLineTotalCentavos();
             }
-            if (sum != order.getTotalCentavos()) {
-                throw new IllegalStateException("The order lines do not add up to the order total");
-            }
-            return new PayableOrder(order.getId(), tenant, order.getPublicId(), order.getOrderNumber(),
-                    order.getStatus(), order.getTotalCentavos(), lines);
+            return payable(tenant, order);
         });
+    }
+
+    private PayableOrder payable(TenantId tenant, Order order) {
+        UUID orderId = order.getId();
+        UUID snapshotId = order.getCurrentCalculationSnapshotId();
+        boolean claimed = snapshotId != null && snapshot(tenant, snapshotId).claimId() != null;
+        List<PayableOrder.Line> lines = claimed
+                ? List.of(new PayableOrder.Line("QuickDish order " + order.getOrderNumber(), null,
+                        order.getTotalCentavos(), 1))
+                : detailedLines(tenant, orderId, order.getTotalCentavos());
+        return new PayableOrder(orderId, tenant, order.getPublicId(), order.getOrderNumber(), order.getStatus(),
+                snapshotId, order.getTotalCentavos(), lines);
+    }
+
+    private List<PayableOrder.Line> detailedLines(TenantId tenant, UUID orderId, long expectedTotal) {
+        Map<UUID, List<String>> optionsByItem = new HashMap<>();
+        for (OrderItemModifier modifier : modifiers.findByRestaurantIdAndOrderIdOrderByPositionAsc(
+                tenant.value(), orderId)) {
+            optionsByItem.computeIfAbsent(modifier.getOrderItemId(), id -> new ArrayList<>())
+                    .add(modifier.getOptionName());
+        }
+        List<PayableOrder.Line> lines = new ArrayList<>();
+        long sum = 0;
+        for (OrderItem item : items.findByRestaurantIdAndOrderIdOrderByPositionAsc(tenant.value(), orderId)) {
+            if (item.getLineTotalCentavos() % item.getQuantity() != 0) {
+                throw new IllegalStateException("An order line total is not a whole number of units");
+            }
+            List<String> options = optionsByItem.getOrDefault(item.getId(), List.of());
+            lines.add(new PayableOrder.Line(item.getProductName(),
+                    options.isEmpty() ? null : options.stream().collect(Collectors.joining(", ")),
+                    item.getLineTotalCentavos() / item.getQuantity(), item.getQuantity()));
+            sum = Math.addExact(sum, item.getLineTotalCentavos());
+        }
+        if (sum != expectedTotal) {
+            throw new IllegalStateException("The order lines do not add up to the order total");
+        }
+        return lines;
+    }
+
+    private SnapshotState snapshot(TenantId tenant, UUID snapshotId) {
+        return jdbc.sql("""
+                select claim_id, claim_status, provisional
+                  from calculation_snapshots
+                 where restaurant_id = :tenant and id = :snapshotId
+                """)
+                .param("tenant", tenant.value())
+                .param("snapshotId", snapshotId)
+                .query((row, number) -> new SnapshotState(row.getObject("claim_id", UUID.class),
+                        ClaimStatus.from(row.getString("claim_status")), row.getBoolean("provisional")))
+                .optional()
+                .orElseThrow(() -> new IllegalStateException("The order's calculation snapshot is missing"));
+    }
+
+    private enum ClaimStatus {
+        NONE,
+        PENDING,
+        VERIFIED,
+        REJECTED,
+        CANCELLED;
+
+        static ClaimStatus from(String value) {
+            return value == null ? NONE : valueOf(value);
+        }
+    }
+
+    private record SnapshotState(UUID claimId, ClaimStatus claimStatus, boolean provisional) {
     }
 }

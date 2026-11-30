@@ -18,7 +18,7 @@ import ph.quickdish.api.common.tenant.TenantId;
  * @param lines the charged lines; {@code unitAmountCentavos x quantity} summed equals {@code totalCentavos}
  */
 public record PayableOrder(UUID orderId, TenantId tenantId, UUID publicId, String orderNumber, OrderStatus status,
-        long totalCentavos, List<Line> lines) {
+        UUID calculationSnapshotId, long totalCentavos, List<Line> lines) {
 
     public PayableOrder {
         lines = List.copyOf(lines);

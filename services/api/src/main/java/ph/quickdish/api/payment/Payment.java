@@ -32,6 +32,9 @@ class Payment implements TenantScoped {
     @Column(name = "order_id", nullable = false, updatable = false)
     private UUID orderId;
 
+    @Column(name = "calculation_snapshot_id", updatable = false)
+    private UUID calculationSnapshotId;
+
     @Column(nullable = false)
     private String provider;
 
@@ -183,6 +186,10 @@ class Payment implements TenantScoped {
 
     UUID getOrderId() {
         return orderId;
+    }
+
+    UUID getCalculationSnapshotId() {
+        return calculationSnapshotId;
     }
 
     PaymentStatus getStatus() {
