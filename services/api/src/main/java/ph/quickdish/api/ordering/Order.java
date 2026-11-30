@@ -70,6 +70,15 @@ class Order implements TenantScoped {
     @Column(name = "total_centavos", nullable = false, updatable = false)
     private long totalCentavos;
 
+    @Column(name = "current_calculation_snapshot_id")
+    private UUID currentCalculationSnapshotId;
+
+    @Column(name = "frozen_calculation_snapshot_id")
+    private UUID frozenCalculationSnapshotId;
+
+    @Column(name = "calculation_frozen_at")
+    private Instant calculationFrozenAt;
+
     @Column(name = "client_request_id", nullable = false, updatable = false)
     private UUID clientRequestId;
 
@@ -202,6 +211,18 @@ class Order implements TenantScoped {
 
     long getTotalCentavos() {
         return totalCentavos;
+    }
+
+    UUID getCurrentCalculationSnapshotId() {
+        return currentCalculationSnapshotId;
+    }
+
+    UUID getFrozenCalculationSnapshotId() {
+        return frozenCalculationSnapshotId;
+    }
+
+    Instant getCalculationFrozenAt() {
+        return calculationFrozenAt;
     }
 
     /** The sealed access token as stored; only {@link OrderTokenSealer} opens it. */

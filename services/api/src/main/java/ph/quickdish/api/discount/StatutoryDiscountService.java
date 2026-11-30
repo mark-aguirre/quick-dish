@@ -1,0 +1,167 @@
+package ph.quickdish.api.discount;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import ph.quickdish.api.common.tenant.TenantId;
+import ph.quickdish.api.ordering.PricedOrder;
+
+/** Stores encrypted claims and immutable versioned calculations for one tenant's orders. */
+@Service
+public class StatutoryDiscountService {
+
+    private final StatutoryClaimRepository claims;
+    private final CalculationSnapshotRepository snapshots;
+    private final ClaimEvidenceCipher evidenceCipher;
+    private final StatutoryDiscountCalculator calculator;
+    private final JdbcClient jdbc;
+    private final Clock clock;
+
+    StatutoryDiscountService(StatutoryClaimRepository claims, CalculationSnapshotRepository snapshots,
+            ClaimEvidenceCipher evidenceCipher, JdbcClient jdbc, Clock clock) {
+        this.claims = claims;
+        this.snapshots = snapshots;
+        this.evidenceCipher = evidenceCipher;
+        this.calculator = new StatutoryDiscountCalculator();
+        this.jdbc = jdbc;
+        this.clock = clock;
+    }
+
+    @Transactional
+    public PendingClaim createPending(TenantId tenant, UUID orderId, ClaimEvidence evidence, PricedOrder priced) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(orderId, "orderId");
+        Objects.requireNonNull(evidence, "evidence");
+        Objects.requireNonNull(priced, "priced");
+        requireOrder(tenant, orderId);
+        if (claims.existsByRestaurantIdAndOrderId(tenant.value(), orderId)) {
+            throw new IllegalStateException("This order already has a statutory claim");
+        }
+
+        String customerName = required(evidence.customerName(), "customerName");
+        String idType = required(evidence.idType(), "idType");
+        String idReference = required(evidence.idReference(), "idReference");
+        UUID claimId = UUID.randomUUID();
+        Instant now = clock.instant();
+        ClaimEvidenceCipher.SealedEvidence sealed = evidenceCipher.seal(
+                tenant, claimId, customerName, idReference);
+        StatutoryClaim claim = claims.saveAndFlush(StatutoryClaim.pending(tenant, claimId, orderId,
+                Objects.requireNonNull(evidence.type(), "type"), idType, ClaimEvidenceCipher.mask(idReference),
+                sealed, now));
+        StatutoryCalculation calculation = calculator.calculate(input(evidence.type(), priced));
+        CalculationSnapshot snapshot = snapshots.saveAndFlush(CalculationSnapshot.create(tenant, orderId,
+                claim.getId(), claim.getClaimType(), claim.getStatus(), true, calculation, now));
+        pointOrderAt(tenant, orderId, snapshot);
+        return new PendingClaim(claim.getId(), snapshot.getId(), claim.getVersion(), claim.getStatus(), calculation);
+    }
+
+    @Transactional
+    public CalculationSnapshot createRegularSnapshot(TenantId tenant, UUID orderId, PricedOrder priced) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(orderId, "orderId");
+        Objects.requireNonNull(priced, "priced");
+        requireOrder(tenant, orderId);
+        StatutoryCalculation calculation = calculator.calculate(input(null, priced));
+        CalculationSnapshot snapshot = snapshots.saveAndFlush(CalculationSnapshot.create(tenant, orderId,
+                null, null, null, false, calculation, clock.instant()));
+        pointOrderAt(tenant, orderId, snapshot);
+        return snapshot;
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<ClaimView> findForOrder(TenantId tenant, UUID orderId) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(orderId, "orderId");
+        return claims.findByRestaurantIdAndOrderId(tenant.value(), orderId).map(claim -> {
+            UUID snapshotId = currentSnapshotId(tenant, orderId)
+                    .orElseThrow(() -> new IllegalStateException("Claimed order has no calculation snapshot"));
+            CalculationSnapshot snapshot = snapshots.findByIdAndRestaurantId(snapshotId, tenant.value())
+                    .orElseThrow(() -> new IllegalStateException("Current calculation snapshot is missing"));
+            ClaimEvidenceCipher.OpenedEvidence evidence = evidenceCipher.open(tenant, claim.getId(),
+                    claim.sealedName(), claim.sealedIdReference());
+            return new ClaimView(claim.getId(), claim.getOrderId(), claim.getClaimType(), claim.getStatus(),
+                    claim.getVersion(), evidence.customerName(), claim.getIdType(), claim.getIdReferenceMasked(),
+                    claim.getSubmittedAt(), claim.getDecidedAt(), claim.getDecidedBy(), claim.getRejectionReason(),
+                    snapshot.getId(), snapshot.isProvisional(), snapshot.calculation());
+        });
+    }
+
+    private void requireOrder(TenantId tenant, UUID orderId) {
+        boolean present = jdbc.sql("select exists(select 1 from orders where restaurant_id = :tenant and id = :id)")
+                .param("tenant", tenant.value())
+                .param("id", orderId)
+                .query(Boolean.class)
+                .single();
+        if (!present) {
+            throw new IllegalArgumentException("The order does not belong to this restaurant");
+        }
+    }
+
+    private void pointOrderAt(TenantId tenant, UUID orderId, CalculationSnapshot snapshot) {
+        int changed = jdbc.sql("""
+                update orders
+                   set total_centavos = :payable,
+                       current_calculation_snapshot_id = :snapshot,
+                       updated_at = :updated
+                 where restaurant_id = :tenant and id = :orderId
+                   and frozen_calculation_snapshot_id is null
+                """)
+                .param("payable", snapshot.calculation().payableCentavos())
+                .param("snapshot", snapshot.getId())
+                .param("updated", OffsetDateTime.ofInstant(clock.instant(), ZoneOffset.UTC))
+                .param("tenant", tenant.value())
+                .param("orderId", orderId)
+                .update();
+        if (changed != 1) {
+            throw new IllegalStateException("The order calculation is frozen");
+        }
+    }
+
+    private Optional<UUID> currentSnapshotId(TenantId tenant, UUID orderId) {
+        return jdbc.sql("""
+                select current_calculation_snapshot_id
+                  from orders
+                 where restaurant_id = :tenant and id = :orderId
+                """)
+                .param("tenant", tenant.value())
+                .param("orderId", orderId)
+                .query(UUID.class)
+                .optional();
+    }
+
+    private static StatutoryCalculationInput input(StatutoryClaimType type, PricedOrder priced) {
+        List<StatutoryCalculationInput.Line> lines = priced.lines().stream()
+                .map(line -> new StatutoryCalculationInput.Line(line.lineTotalCentavos(), line.taxTreatment(),
+                        line.statutoryDiscountEligible()))
+                .toList();
+        return new StatutoryCalculationInput(type, lines);
+    }
+
+    private static String required(String value, String field) {
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException(field + " is required");
+        }
+        return value.trim();
+    }
+
+    public record ClaimEvidence(StatutoryClaimType type, String customerName, String idType, String idReference) {
+    }
+
+    public record PendingClaim(UUID claimId, UUID snapshotId, long version, StatutoryClaimStatus status,
+            StatutoryCalculation calculation) {
+    }
+
+    public record ClaimView(UUID claimId, UUID orderId, StatutoryClaimType type, StatutoryClaimStatus status,
+            long version, String customerName, String idType, String idReferenceMasked, Instant submittedAt,
+            Instant decidedAt, UUID decidedBy, String rejectionReason, UUID snapshotId, boolean provisional,
+            StatutoryCalculation calculation) {
+    }
+}

@@ -1,0 +1,157 @@
+package ph.quickdish.api.discount;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+import jakarta.persistence.Version;
+import java.time.Instant;
+import java.util.UUID;
+import ph.quickdish.api.common.crypto.EncryptedValue;
+import ph.quickdish.api.common.tenant.TenantId;
+import ph.quickdish.api.common.tenant.TenantScoped;
+
+/** Encrypted evidence and audit state for one order's statutory claim. */
+@Entity
+@Table(name = "statutory_claims")
+class StatutoryClaim implements TenantScoped {
+
+    @Id
+    private UUID id;
+
+    @Column(name = "restaurant_id", nullable = false, updatable = false)
+    private UUID restaurantId;
+
+    @Column(name = "order_id", nullable = false, updatable = false)
+    private UUID orderId;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "claim_type", nullable = false, updatable = false)
+    private StatutoryClaimType claimType;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false)
+    private StatutoryClaimStatus status;
+
+    @Version
+    @Column(nullable = false)
+    private Long version;
+
+    @Column(name = "id_type", nullable = false, updatable = false)
+    private String idType;
+
+    @Column(name = "id_reference_masked", nullable = false, updatable = false)
+    private String idReferenceMasked;
+
+    @Column(name = "customer_name_key_version", nullable = false, updatable = false)
+    private int customerNameKeyVersion;
+
+    @Column(name = "customer_name_nonce", nullable = false, updatable = false)
+    private byte[] customerNameNonce;
+
+    @Column(name = "customer_name_ciphertext", nullable = false, updatable = false)
+    private byte[] customerNameCiphertext;
+
+    @Column(name = "id_reference_key_version", nullable = false, updatable = false)
+    private int idReferenceKeyVersion;
+
+    @Column(name = "id_reference_nonce", nullable = false, updatable = false)
+    private byte[] idReferenceNonce;
+
+    @Column(name = "id_reference_ciphertext", nullable = false, updatable = false)
+    private byte[] idReferenceCiphertext;
+
+    @Column(name = "submitted_at", nullable = false, updatable = false)
+    private Instant submittedAt;
+
+    @Column(name = "decided_at")
+    private Instant decidedAt;
+
+    @Column(name = "decided_by")
+    private UUID decidedBy;
+
+    @Column(name = "rejection_reason")
+    private String rejectionReason;
+
+    protected StatutoryClaim() {
+    }
+
+    static StatutoryClaim pending(TenantId tenant, UUID id, UUID orderId, StatutoryClaimType claimType,
+            String idType, String maskedReference, ClaimEvidenceCipher.SealedEvidence evidence, Instant now) {
+        StatutoryClaim claim = new StatutoryClaim();
+        claim.id = id;
+        claim.restaurantId = tenant.value();
+        claim.orderId = orderId;
+        claim.claimType = claimType;
+        claim.status = StatutoryClaimStatus.PENDING;
+        claim.idType = idType;
+        claim.idReferenceMasked = maskedReference;
+        claim.customerNameKeyVersion = evidence.name().keyVersion();
+        claim.customerNameNonce = evidence.name().nonce();
+        claim.customerNameCiphertext = evidence.name().ciphertext();
+        claim.idReferenceKeyVersion = evidence.idReference().keyVersion();
+        claim.idReferenceNonce = evidence.idReference().nonce();
+        claim.idReferenceCiphertext = evidence.idReference().ciphertext();
+        claim.submittedAt = now;
+        return claim;
+    }
+
+    @Override
+    public TenantId tenantId() {
+        return new TenantId(restaurantId);
+    }
+
+    UUID getId() {
+        return id;
+    }
+
+    UUID getOrderId() {
+        return orderId;
+    }
+
+    StatutoryClaimType getClaimType() {
+        return claimType;
+    }
+
+    StatutoryClaimStatus getStatus() {
+        return status;
+    }
+
+    long getVersion() {
+        return version;
+    }
+
+    String getIdType() {
+        return idType;
+    }
+
+    String getIdReferenceMasked() {
+        return idReferenceMasked;
+    }
+
+    Instant getSubmittedAt() {
+        return submittedAt;
+    }
+
+    Instant getDecidedAt() {
+        return decidedAt;
+    }
+
+    UUID getDecidedBy() {
+        return decidedBy;
+    }
+
+    String getRejectionReason() {
+        return rejectionReason;
+    }
+
+    EncryptedValue sealedName() {
+        return new EncryptedValue(customerNameKeyVersion, customerNameNonce, customerNameCiphertext);
+    }
+
+    EncryptedValue sealedIdReference() {
+        return new EncryptedValue(idReferenceKeyVersion, idReferenceNonce, idReferenceCiphertext);
+    }
+}
