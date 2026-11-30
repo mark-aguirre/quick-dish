@@ -25,8 +25,9 @@ import ph.quickdish.api.ordering.KitchenOrderView.Item;
 import ph.quickdish.api.ordering.KitchenOrderView.Modifier;
 
 /**
- * What the kitchen reads and does with orders: the board of paid, unfinished orders and the one-step workflow
- * {@code NEW -> ACCEPTED -> PREPARING -> READY -> COMPLETED}. Both are for {@code ADMIN} and {@code KITCHEN} staff and
+ * What the kitchen reads and does with orders: the board of paid, unfinished orders and the two-action workflow
+ * {@code NEW -> PREPARING -> COMPLETED}. Historical {@code ACCEPTED} and {@code READY} orders can complete directly.
+ * Both operations are for {@code ADMIN} and {@code KITCHEN} staff and
  * work only on the restaurant bound in {@link TenantContext}, which comes from the verified access token; no parameter
  * selects another restaurant, and every query names the restaurant.
  *

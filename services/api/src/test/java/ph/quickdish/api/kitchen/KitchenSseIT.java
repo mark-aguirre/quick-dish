@@ -211,21 +211,21 @@ class KitchenSseIT {
         azul.nextEvent(WAIT);
 
         var response = http.post("/api/staff/v1/kitchen/orders/%s/transitions".formatted(order.orderId()), casaKitchen,
-                "{\"expectedVersion\":%d,\"targetStatus\":\"ACCEPTED\"}".formatted(order.version()));
+                "{\"expectedVersion\":%d,\"targetStatus\":\"PREPARING\"}".formatted(order.version()));
         assertThat(response.status()).isEqualTo(200);
 
         Frame frame = casa.nextEvent(WAIT);
         assertThat(frame).isNotNull();
         assertThat(frame.event()).isEqualTo("order-status-changed");
         assertThat((String) frame.json("$.orderId")).isEqualTo(order.orderId().toString());
-        assertThat((String) frame.json("$.status")).isEqualTo("ACCEPTED");
+        assertThat((String) frame.json("$.status")).isEqualTo("PREPARING");
         assertThat(((Number) frame.json("$.version")).longValue()).isEqualTo(order.version() + 1);
         assertThat((String) frame.json("$.tableNumber")).isEqualTo("Table 7");
         assertThat(azul.nextEvent(QUIET)).isNull();
 
         // A tenant cannot make events about another tenant's order: that is a 404 and says nothing to anyone.
         var refused = http.post("/api/staff/v1/kitchen/orders/%s/transitions".formatted(foreign.orderId()),
-                casaKitchen, "{\"expectedVersion\":%d,\"targetStatus\":\"ACCEPTED\"}".formatted(foreign.version()));
+                casaKitchen, "{\"expectedVersion\":%d,\"targetStatus\":\"PREPARING\"}".formatted(foreign.version()));
         assertThat(refused.status()).isEqualTo(404);
         assertThat(casa.nextEvent(QUIET)).isNull();
         assertThat(azul.nextEvent(QUIET)).isNull();
@@ -240,7 +240,7 @@ class KitchenSseIT {
         String url = "/api/staff/v1/kitchen/orders/%s/transitions".formatted(order.orderId());
         assertThat(http.post(url, casaKitchen, "{\"expectedVersion\":0,\"targetStatus\":\"READY\"}").status())
                 .isEqualTo(409);
-        assertThat(http.post(url, casaKitchen, "{\"expectedVersion\":9,\"targetStatus\":\"ACCEPTED\"}").status())
+        assertThat(http.post(url, casaKitchen, "{\"expectedVersion\":9,\"targetStatus\":\"PREPARING\"}").status())
                 .isEqualTo(409);
 
         assertThat(casa.nextEvent(QUIET)).isNull();
@@ -299,10 +299,10 @@ class KitchenSseIT {
         awaitTrue(() -> broker.connectedClients(casa) == 1);
 
         var response = http.post("/api/staff/v1/kitchen/orders/%s/transitions".formatted(order.orderId()),
-                casaKitchen, "{\"expectedVersion\":%d,\"targetStatus\":\"ACCEPTED\"}".formatted(order.version()));
+                casaKitchen, "{\"expectedVersion\":%d,\"targetStatus\":\"PREPARING\"}".formatted(order.version()));
         assertThat(response.status()).isEqualTo(200);
         assertThat(jdbc.queryForObject("select status from orders where id = ?", String.class, order.orderId()))
-                .isEqualTo("ACCEPTED");
+                .isEqualTo("PREPARING");
         assertThat(stays.nextEvent(WAIT).event()).isEqualTo("order-status-changed");
     }
 

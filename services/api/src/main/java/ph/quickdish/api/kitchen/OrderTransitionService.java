@@ -9,8 +9,9 @@ import ph.quickdish.api.ordering.KitchenOrderView;
 import ph.quickdish.api.ordering.OrderStatus;
 
 /**
- * The kitchen's use cases: read the board and move an order one step along
- * {@code NEW -> ACCEPTED -> PREPARING -> READY -> COMPLETED}. They are open to {@code ADMIN} and {@code KITCHEN}
+ * The kitchen's use cases: read the board and move an order through
+ * {@code NEW -> PREPARING -> COMPLETED}; historical {@code ACCEPTED} and {@code READY} orders can complete directly.
+ * They are open to {@code ADMIN} and {@code KITCHEN}
  * staff (a user may hold either role; neither implies the other) and act only on the restaurant bound from the
  * verified access token. The orders themselves, the one-step rule and the version check belong to
  * {@link KitchenOrderService}, which owns them and repeats the role check; this class is the kitchen's entry point to

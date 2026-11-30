@@ -42,7 +42,7 @@ class OrderTransitionIT {
     private static final List<String> ALL = List.of(
             "AWAITING_PAYMENT", "PAYMENT_FAILED", "NEW", "ACCEPTED", "PREPARING", "READY", "COMPLETED");
     private static final Map<String, String> NEXT = Map.of(
-            "NEW", "ACCEPTED", "ACCEPTED", "PREPARING", "PREPARING", "READY", "READY", "COMPLETED");
+            "NEW", "PREPARING", "ACCEPTED", "COMPLETED", "PREPARING", "COMPLETED", "READY", "COMPLETED");
     private static final Instant BASE = Instant.parse("2026-03-23T02:00:00Z");
 
     @Container
@@ -83,10 +83,10 @@ class OrderTransitionIT {
     // ------------------------------------------------------------------------------------------- the chain
 
     @Test
-    void anOrderWalksNewAcceptedPreparingReadyCompletedAndEachStepAppendsOneTimelineEntry() {
+    void anOrderWalksNewPreparingCompletedAndEachActionAppendsOneTimelineEntry() {
         Seeded order = casaOrder("NEW");
-        String[] actors = {casaKitchen, casaAdmin, casaKitchen, casaAdmin};
-        String[] path = {"ACCEPTED", "PREPARING", "READY", "COMPLETED"};
+        String[] actors = {casaKitchen, casaAdmin};
+        String[] path = {"PREPARING", "COMPLETED"};
         long version = order.version();
         int timeline = timelineSize(order);
         for (int i = 0; i < path.length; i++) {
@@ -106,6 +106,23 @@ class OrderTransitionIT {
             assertThat(((java.sql.Timestamp) last.get("occurred_at")).toInstant()).isAfterOrEqualTo(before.minusSeconds(1));
             assertThat(orderStatus(order)).isEqualTo(path[i]);
             assertThat(orderVersion(order)).isEqualTo(version);
+        }
+    }
+
+    @Test
+    void legacyAcceptedAndReadyOrdersCanCompleteInOneTransition() {
+        for (String legacy : List.of("ACCEPTED", "READY")) {
+            Seeded order = casaOrder(legacy);
+            int timeline = timelineSize(order);
+
+            Response response = transition(casaKitchen, order.orderId(), order.version(), "COMPLETED");
+
+            assertThat(response.status()).as(legacy).isEqualTo(200);
+            assertThat((String) response.json("$.status")).isEqualTo("COMPLETED");
+            assertThat(((Number) response.json("$.version")).longValue()).isEqualTo(order.version() + 1);
+            assertThat(orderStatus(order)).isEqualTo("COMPLETED");
+            assertThat(orderVersion(order)).isEqualTo(order.version() + 1);
+            assertThat(timelineSize(order)).isEqualTo(timeline + 1);
         }
     }
 
@@ -147,15 +164,15 @@ class OrderTransitionIT {
     @Test
     void aStaleExpectedVersionIsAConflictAndReportsAnotherChangeNotAnIllegalMove() {
         Seeded order = casaOrder("NEW");
-        assertThat(transition(casaKitchen, order.orderId(), order.version(), "ACCEPTED").status()).isEqualTo(200);
+        assertThat(transition(casaKitchen, order.orderId(), order.version(), "PREPARING").status()).isEqualTo(200);
 
-        Response stale = transition(casaKitchen, order.orderId(), order.version(), "PREPARING");
+        Response stale = transition(casaKitchen, order.orderId(), order.version(), "COMPLETED");
         assertThat(stale.status()).isEqualTo(409);
         assertThat((String) stale.json("$.detail")).containsIgnoringCase("refresh");
-        Response ahead = transition(casaKitchen, order.orderId(), order.version() + 5, "PREPARING");
+        Response ahead = transition(casaKitchen, order.orderId(), order.version() + 5, "COMPLETED");
         assertThat(ahead.status()).isEqualTo(409);
 
-        assertThat(orderStatus(order)).isEqualTo("ACCEPTED");
+        assertThat(orderStatus(order)).isEqualTo("PREPARING");
         assertThat(orderVersion(order)).isEqualTo(order.version() + 1);
     }
 
@@ -172,11 +189,11 @@ class OrderTransitionIT {
                 List<Callable<Response>> calls = List.of(
                         () -> {
                             start.await();
-                            return transition(casaKitchen, order.orderId(), order.version(), "ACCEPTED");
+                            return transition(casaKitchen, order.orderId(), order.version(), "PREPARING");
                         },
                         () -> {
                             start.await();
-                            return transition(casaAdmin, order.orderId(), order.version(), "ACCEPTED");
+                            return transition(casaAdmin, order.orderId(), order.version(), "PREPARING");
                         });
                 List<Future<Response>> results = new ArrayList<>();
                 calls.forEach(call -> results.add(pool.submit(call)));
@@ -186,7 +203,7 @@ class OrderTransitionIT {
                     statuses.add(result.get(30, TimeUnit.SECONDS).status());
                 }
                 assertThat(statuses).as("round " + round).containsExactlyInAnyOrder(200, 409);
-                assertThat(orderStatus(order)).isEqualTo("ACCEPTED");
+                assertThat(orderStatus(order)).isEqualTo("PREPARING");
                 assertThat(orderVersion(order)).isEqualTo(order.version() + 1);
                 assertThat(timelineSize(order)).isEqualTo(timeline + 1);
             }
@@ -200,8 +217,8 @@ class OrderTransitionIT {
     @Test
     void anotherRestaurantsOrderAnswersTheSame404AsAnOrderThatDoesNotExist() {
         Seeded casa = casaOrder("NEW");
-        Response foreign = transition(azulKitchen, casa.orderId(), casa.version(), "ACCEPTED");
-        Response missing = transition(azulKitchen, UUID.randomUUID(), 0, "ACCEPTED");
+        Response foreign = transition(azulKitchen, casa.orderId(), casa.version(), "PREPARING");
+        Response missing = transition(azulKitchen, UUID.randomUUID(), 0, "PREPARING");
 
         assertThat(foreign.status()).isEqualTo(404);
         assertThat(missing.status()).isEqualTo(404);
@@ -215,13 +232,13 @@ class OrderTransitionIT {
     @Test
     void theRestaurantComesFromTheTokenNeverFromTheRequest() {
         Seeded casa = casaOrder("NEW");
-        String body = "{\"expectedVersion\":%d,\"targetStatus\":\"ACCEPTED\",\"restaurantId\":\"%s\"}"
+        String body = "{\"expectedVersion\":%d,\"targetStatus\":\"PREPARING\",\"restaurantId\":\"%s\"}"
                 .formatted(casa.version(), casaId);
         Response response = http.post(path(casa.orderId()), azulKitchen, body);
         assertThat(response.status()).isEqualTo(400);
 
         Response viaParameter = http.post(path(casa.orderId()) + "?restaurantId=" + casaId, azulKitchen,
-                request(casa.version(), "ACCEPTED"));
+                request(casa.version(), "PREPARING"));
         assertThat(viaParameter.status()).isEqualTo(404);
         assertThat(orderStatus(casa)).isEqualTo("NEW");
     }
@@ -229,10 +246,10 @@ class OrderTransitionIT {
     @Test
     void anAnonymousOrForgedCallerGets401AndNothingChanges() {
         Seeded order = casaOrder("NEW");
-        assertThat(http.post(path(order.orderId()), null, request(order.version(), "ACCEPTED")).status())
+        assertThat(http.post(path(order.orderId()), null, request(order.version(), "PREPARING")).status())
                 .isEqualTo(401);
         assertThat(http.get("/api/staff/v1/kitchen/orders", null).status()).isEqualTo(401);
-        assertThat(http.post(path(order.orderId()), "not.a.token", request(order.version(), "ACCEPTED")).status())
+        assertThat(http.post(path(order.orderId()), "not.a.token", request(order.version(), "PREPARING")).status())
                 .isEqualTo(401);
         assertThat(http.get("/api/staff/v1/kitchen/orders", "not.a.token").status()).isEqualTo(401);
         assertThat(orderStatus(order)).isEqualTo("NEW");
@@ -243,18 +260,18 @@ class OrderTransitionIT {
         Seeded order = casaOrder("NEW");
         String url = path(order.orderId());
         for (String body : List.of(
-                "{}", "{\"expectedVersion\":0}", "{\"targetStatus\":\"ACCEPTED\"}",
-                "{\"expectedVersion\":\"x\",\"targetStatus\":\"ACCEPTED\"}",
-                "{\"expectedVersion\":-1,\"targetStatus\":\"ACCEPTED\"}",
+                "{}", "{\"expectedVersion\":0}", "{\"targetStatus\":\"PREPARING\"}",
+                "{\"expectedVersion\":\"x\",\"targetStatus\":\"PREPARING\"}",
+                "{\"expectedVersion\":-1,\"targetStatus\":\"PREPARING\"}",
                 "{\"expectedVersion\":0,\"targetStatus\":\"SHIPPED\"}",
                 "{\"expectedVersion\":0,\"targetStatus\":null}",
-                "{\"expectedVersion\":0,\"targetStatus\":\"ACCEPTED\",\"extra\":1}", "[]", "not json")) {
+                "{\"expectedVersion\":0,\"targetStatus\":\"PREPARING\",\"extra\":1}", "[]", "not json")) {
             Response response = http.post(url, casaKitchen, body);
             assertThat(response.status()).as(body).isEqualTo(400);
             assertThat(response.header("Content-Type")).contains("problem+json");
         }
         assertThat(http.post("/api/staff/v1/kitchen/orders/not-a-uuid/transitions", casaKitchen,
-                request(0, "ACCEPTED")).status()).isEqualTo(400);
+                request(0, "PREPARING")).status()).isEqualTo(400);
         assertThat(orderStatus(order)).isEqualTo("NEW");
     }
 
@@ -326,10 +343,10 @@ class OrderTransitionIT {
     }
 
     @Test
-    void aTransitionedOrderLeavesTheBoardOnceCompletedAndMovesColumnsBefore() {
-        Seeded order = casaOrder("READY");
+    void aPreparingOrderLeavesTheBoardOnceCompleted() {
+        Seeded order = casaOrder("PREPARING");
         assertThat(http.get("/api/staff/v1/kitchen/orders", casaKitchen).<List<String>>json("$.orders[*].status"))
-                .containsExactly("READY");
+                .containsExactly("PREPARING");
 
         assertThat(transition(casaKitchen, order.orderId(), order.version(), "COMPLETED").status()).isEqualTo(200);
 
