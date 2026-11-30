@@ -1,40 +1,40 @@
 import { z } from "zod";
 import type { CheckoutRequest } from "./checkout-request";
 
-/** What the same-origin checkout route returns on success: no token, only what the browser needs. */
-const startedSchema = z.object({
-  orderId: z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/),
-  checkoutUrl: z.string().min(1).max(2048),
-  amountCentavos: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
-  currency: z.literal("PHP"),
+const calculationSchema = z.object({
+  grossCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  eligibleGrossCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  eligibleBaseCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  vatExemptCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  discountCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  nonEligibleCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  payableCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
 });
+const common = {
+  orderId: z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/),
+  amountCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  currency: z.literal("PHP"),
+  calculation: calculationSchema,
+};
+const startedSchema = z.discriminatedUnion("state", [
+  z.object({ ...common, state: z.literal("READY_FOR_PAYMENT"), checkoutUrl: z.string().min(1).max(2048) }),
+  z.object({ ...common, state: z.literal("AWAITING_VERIFICATION"), checkoutUrl: z.null() }),
+]);
 
 export type StartedCheckout = z.infer<typeof startedSchema>;
-
-/** Why a checkout did not start, in terms the diner can act on. */
 export type CheckoutFailure = "invalid" | "not-found" | "conflict" | "payment-unavailable" | "rate-limited" | "busy" | "unavailable" | "network" | "unsafe-url";
-
 export type CheckoutOutcome = { ok: true; started: StartedCheckout } | { ok: false; failure: CheckoutFailure; retryAfterSeconds?: number };
 
 const FAILURE_BY_STATUS: Readonly<Record<number, CheckoutFailure>> = {
-  400: "invalid",
-  404: "not-found",
-  409: "conflict",
-  422: "payment-unavailable",
-  429: "rate-limited",
-  503: "busy",
+  400: "invalid", 404: "not-found", 409: "conflict", 422: "payment-unavailable", 429: "rate-limited", 503: "busy",
 };
 
-/** Asks the same-origin checkout route to start (or, with the same request id, recover) an order. */
 export async function requestCheckout(scene: string, request: CheckoutRequest): Promise<CheckoutOutcome> {
   let response: Response;
   try {
     response = await fetch(`/api/checkout/${encodeURIComponent(scene)}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify(request),
-      cache: "no-store",
-      credentials: "same-origin",
+      method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(request), cache: "no-store", credentials: "same-origin",
     });
   } catch {
     return { ok: false, failure: "network" };
@@ -43,9 +43,27 @@ export async function requestCheckout(scene: string, request: CheckoutRequest): 
     try {
       const parsed = startedSchema.safeParse(await response.json());
       if (parsed.success) return { ok: true, started: parsed.data };
-    } catch {
-      // Falls through to the unavailable answer below.
-    }
+    } catch { /* fixed unavailable result below */ }
+    return { ok: false, failure: "unavailable" };
+  }
+  const retryAfterSeconds = parseRetryAfter(response.headers.get("Retry-After"));
+  return { ok: false, failure: FAILURE_BY_STATUS[response.status] ?? "unavailable", ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }) };
+}
+
+export async function requestExistingOrderPayment(orderId: string): Promise<CheckoutOutcome> {
+  let response: Response;
+  try {
+    response = await fetch(`/api/orders/${encodeURIComponent(orderId)}/payment`, {
+      method: "POST", headers: { Accept: "application/json" }, cache: "no-store", credentials: "same-origin",
+    });
+  } catch {
+    return { ok: false, failure: "network" };
+  }
+  if (response.status === 200) {
+    try {
+      const parsed = startedSchema.safeParse(await response.json());
+      if (parsed.success && parsed.data.state === "READY_FOR_PAYMENT") return { ok: true, started: parsed.data };
+    } catch { /* fixed unavailable result below */ }
     return { ok: false, failure: "unavailable" };
   }
   const retryAfterSeconds = parseRetryAfter(response.headers.get("Retry-After"));

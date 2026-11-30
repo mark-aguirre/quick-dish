@@ -12,6 +12,15 @@ export const CLIENT_REQUEST_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export type CheckoutRequest = components["schemas"]["CheckoutRequest"];
+export type StatutoryClaimInput = NonNullable<CheckoutRequest["statutoryClaim"]>;
+
+const evidence = (max: number) => z.string().trim().min(1).max(max).refine((value) => !/[\u0000-\u001f\u007f]/.test(value));
+const statutoryClaimSchema = z.strictObject({
+  type: z.enum(["SENIOR_CITIZEN", "PWD"]),
+  customerName: evidence(120),
+  idType: evidence(40),
+  idReference: evidence(100),
+});
 
 const uuid = z.string().regex(UUID_PATTERN);
 
@@ -30,14 +39,17 @@ const checkoutItemSchema = z.strictObject({
 export const checkoutRequestSchema: z.ZodType<CheckoutRequest> = z.strictObject({
   clientRequestId: z.string().regex(CLIENT_REQUEST_ID_PATTERN),
   items: z.array(checkoutItemSchema).min(1).max(MAX_CHECKOUT_LINES),
+  statutoryClaim: statutoryClaimSchema.optional(),
 });
 
 /**
  * Builds the checkout body from the cart: product ids, quantities, notes and modifier option ids. Prices,
  * names and totals are never sent; the server prices the order.
  */
-export function buildCheckoutRequest(items: readonly CartItem[], clientRequestId: string): CheckoutRequest {
-  return { clientRequestId, items: items.map(toRequestItem) };
+export function buildCheckoutRequest(items: readonly CartItem[], clientRequestId: string,
+  statutoryClaim?: StatutoryClaimInput | null): CheckoutRequest {
+  const claim = statutoryClaim ? statutoryClaimSchema.parse(statutoryClaim) : undefined;
+  return { clientRequestId, items: items.map(toRequestItem), ...(claim ? { statutoryClaim: claim } : {}) };
 }
 
 function toRequestItem(line: CartItem): CheckoutRequest["items"][number] {
@@ -55,8 +67,10 @@ function toRequestItem(line: CartItem): CheckoutRequest["items"][number] {
  * A stable description of what would be ordered: the same lines in any order and the same modifiers in any
  * order give the same text. Prices and names are left out because the server decides them.
  */
-export function checkoutFingerprint(items: readonly CartItem[]): string {
-  return fingerprintOfRequestItems(items.map(toRequestItem));
+export function checkoutFingerprint(items: readonly CartItem[], statutoryClaim?: StatutoryClaimInput | null): string {
+  const itemFingerprint = fingerprintOfRequestItems(items.map(toRequestItem));
+  if (!statutoryClaim) return itemFingerprint;
+  return JSON.stringify([itemFingerprint, statutoryClaimSchema.parse(statutoryClaim)]);
 }
 
 /** The fingerprint of an already built request, so a stored order can be compared with the current cart. */

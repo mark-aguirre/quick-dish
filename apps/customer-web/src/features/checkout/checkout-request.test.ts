@@ -21,6 +21,13 @@ describe("buildCheckoutRequest", () => {
     }
   });
 
+  it("adds only normalized statutory claim evidence when selected", () => {
+    const claim = { type: "PWD" as const, customerName: "  Maria Santos  ", idType: " PWD_ID ", idReference: " PWD-12345678 " };
+    const request = buildCheckoutRequest(cartItems(), CLIENT_REQUEST_ID, claim);
+    expect(request.statutoryClaim).toEqual({ type: "PWD", customerName: "Maria Santos", idType: "PWD_ID", idReference: "PWD-12345678" });
+    expect(JSON.stringify(request)).not.toMatch(/discountCentavos|vatExempt|amountCentavos|totalCentavos/);
+  });
+
   it("omits an empty note and an empty modifier list, and trims the note", () => {
     const [line] = cartItems();
     const request = buildCheckoutRequest([{ ...line!, note: "  ", selectedModifiers: [] }], CLIENT_REQUEST_ID);
@@ -40,6 +47,14 @@ describe("checkoutFingerprint", () => {
     const items = cartItems();
     const repriced = items.map((line) => ({ ...line, unitPriceCentavos: line.unitPriceCentavos + 500, productName: "Renamed" }));
     expect(checkoutFingerprint(repriced)).toBe(checkoutFingerprint(items));
+  });
+
+  it("changes when statutory claim evidence changes", () => {
+    const items = cartItems();
+    const senior = { type: "SENIOR_CITIZEN" as const, customerName: "Juan", idType: "NCSC", idReference: "1234" };
+    const pwd = { type: "PWD" as const, customerName: "Juan", idType: "PWD_ID", idReference: "1234" };
+    expect(checkoutFingerprint(items, senior)).not.toBe(checkoutFingerprint(items));
+    expect(checkoutFingerprint(items, senior)).not.toBe(checkoutFingerprint(items, pwd));
   });
 
   it("changes with quantity, note, modifiers and lines", () => {

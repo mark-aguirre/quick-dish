@@ -1,14 +1,18 @@
 "use client";
 
 import Link from "next/link";
+import { useState } from "react";
 import { Button, Money } from "@quickdish/ui";
 import type { CheckoutPolicy } from "../../lib/checkout-policy";
 import { useCart } from "../cart/CartProvider";
 import { lineKey } from "../cart/cart-reducer";
 import { checkoutFailureMessage } from "./checkout-messages";
 import { MAX_CHECKOUT_LINES, buildCheckoutRequest, checkoutFingerprint, newClientRequestId } from "./checkout-request";
+import type { StatutoryClaimInput } from "./checkout-request";
+import { CalculationBreakdown } from "./CalculationBreakdown";
 import { getClientRequestId, getSessionStorage } from "./checkout-storage";
 import { PaymentRedirect } from "./PaymentRedirect";
+import { StatutoryClaimForm } from "./StatutoryClaimForm";
 import { useCheckoutStart } from "./use-checkout-start";
 
 interface CheckoutSummaryProps {
@@ -29,17 +33,21 @@ interface CheckoutSummaryProps {
  */
 export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel, chairLabel, policy, navigate }: CheckoutSummaryProps) {
   const cart = useCart();
+  const [statutoryClaim, setStatutoryClaim] = useState<StatutoryClaimInput | null>(null);
   const { phase, start, confirm } = useCheckoutStart({ scene, menuVersion, policy });
   const empty = cart.items.length === 0;
   const tooMany = cart.items.length > MAX_CHECKOUT_LINES;
+  const claimValid = statutoryClaim === null || [statutoryClaim.customerName, statutoryClaim.idType, statutoryClaim.idReference]
+    .every((value) => value.trim().length > 0 && !/[\u0000-\u001f\u007f]/.test(value));
   const busy = phase.kind === "starting";
-  const leaving = phase.kind === "redirecting" || phase.kind === "confirm-total";
+  const leaving = phase.kind === "redirecting" || phase.kind === "confirm-total" || phase.kind === "awaiting-verification";
 
   function pay() {
-    if (empty || tooMany) return;
+    if (empty || tooMany || !claimValid) return;
     const storage = getSessionStorage();
-    const clientRequestId = storage ? getClientRequestId(storage, scene, checkoutFingerprint(cart.items)) : newClientRequestId();
-    void start(buildCheckoutRequest(cart.items, clientRequestId), cart.totalCentavos);
+    const fingerprint = checkoutFingerprint(cart.items, statutoryClaim);
+    const clientRequestId = storage ? getClientRequestId(storage, scene, fingerprint) : newClientRequestId();
+    void start(buildCheckoutRequest(cart.items, clientRequestId, statutoryClaim), cart.totalCentavos);
   }
 
   return (
@@ -75,6 +83,8 @@ export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel
             {tooMany ? <p className="cm-notice-card cm-notice-card--danger">An order can have up to {MAX_CHECKOUT_LINES} different items. Remove some from the menu to continue.</p> : null}
           </>
         )}
+        {empty ? null : <StatutoryClaimForm value={statutoryClaim} onChange={setStatutoryClaim} />}
+        {!claimValid ? <p className="cm-notice-card cm-notice-card--danger" role="alert">Enter the customer name and identification details to request this discount.</p> : null}
         {busy ? (
           <p className="cm-notice-card" role="status">
             Starting payment…
@@ -93,20 +103,29 @@ export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel
             <p>Your order is saved. Continue only if the new total is fine.</p>
           </div>
         ) : null}
+        {phase.kind === "awaiting-verification" ? (
+          <div className="cm-notice-card cm-notice-card--warning" role="status">
+            <p>Your order is waiting for restaurant verification. Payment has not started.</p>
+            <CalculationBreakdown calculation={phase.started.calculation} label={statutoryClaim?.type === "SENIOR_CITIZEN" ? "Senior Citizen" : "PWD"} provisional />
+            <Link className="qd-button qd-button--primary qd-focusable cm-order__action" href={`/order/${phase.started.orderId}`}>View verification status</Link>
+          </div>
+        ) : null}
         {phase.kind === "redirecting" ? <PaymentRedirect checkoutUrl={phase.checkoutUrl} policy={policy} navigate={navigate} /> : null}
       </main>
       {empty ? null : (
         <footer className="cm-co__bar">
           <p className="cm-cart__total">
             <span>Total</span>
-            <Money centavos={phase.kind === "confirm-total" ? phase.started.amountCentavos : cart.totalCentavos} />
+            <Money centavos={phase.kind === "confirm-total" || phase.kind === "awaiting-verification" ? phase.started.amountCentavos : cart.totalCentavos} />
           </p>
           {phase.kind === "confirm-total" ? (
             <Button onClick={confirm}>Continue to payment</Button>
-          ) : (
-            <Button loading={busy} disabled={tooMany || leaving} onClick={pay}>
+          ) : phase.kind === "awaiting-verification" ? null : (
+            <Button loading={busy} disabled={tooMany || !claimValid || leaving} onClick={pay}>
               {busy ? (
                 "Starting payment…"
+              ) : statutoryClaim ? (
+                "Submit for verification"
               ) : (
                 <>
                   Pay <Money centavos={cart.totalCentavos} />

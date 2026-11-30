@@ -9,6 +9,7 @@ import { OrderStatus } from "./OrderStatus";
 const POLICY = { fakeCheckoutBase: null };
 const ORDER_URL = `/api/orders/${ORDER_ID}`;
 const CHECKOUT_PATH = `/api/checkout/${SCENE}`;
+const PAYMENT_PATH = `/api/orders/${ORDER_ID}/payment`;
 
 let visibility: DocumentVisibilityState = "visible";
 
@@ -20,7 +21,7 @@ function setVisibility(next: DocumentVisibilityState) {
 type OrderReply = Response | Error | (() => Response | Error);
 
 /** Routes the page's two same-origin calls: the order poll and the resume-payment checkout. */
-function stubApi({ order, checkout }: { order: OrderReply[] | OrderReply; checkout?: OrderReply }) {
+function stubApi({ order, checkout, payment }: { order: OrderReply[] | OrderReply; checkout?: OrderReply; payment?: OrderReply }) {
   const orders = Array.isArray(order) ? [...order] : [order];
   const answer = (reply: OrderReply | undefined) => {
     const value = typeof reply === "function" ? reply() : reply;
@@ -30,6 +31,7 @@ function stubApi({ order, checkout }: { order: OrderReply[] | OrderReply; checko
   const fetchMock = vi.fn().mockImplementation((url: string) => {
     if (url === ORDER_URL) return answer(orders.length > 1 ? orders.shift() : orders[0]);
     if (url === CHECKOUT_PATH) return answer(checkout);
+    if (url === PAYMENT_PATH) return answer(payment);
     return Promise.reject(new Error(`unexpected request ${url}`));
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -350,6 +352,34 @@ describe("statutory discount status", () => {
     expect(within(breakdown).getByText("VAT exemption")).toBeInTheDocument();
     expect(within(breakdown).getByText("Senior Citizen discount")).toBeInTheDocument();
     expect(within(breakdown).getAllByText("₱100.00").length).toBeGreaterThan(0);
+  });
+
+  it("does not start payment automatically while a claim is pending", async () => {
+    placeOrderHere();
+    const fetchMock = stubApi({ order: ok("AWAITING_PAYMENT", {
+      statutoryClaim: { type: "PWD", status: "PENDING", maskedIdReference: "••••5678", rejectionReason: null }, calculation,
+    }), payment: bffStarted() });
+    const { navigate } = renderOrder();
+    await flush();
+    expect(screen.queryByRole("button", { name: /continue to payment/i })).toBeNull();
+    expect(fetchMock.mock.calls.filter(([url]) => url === PAYMENT_PATH)).toHaveLength(0);
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("requires an explicit payment click after verification and uses the existing-order endpoint", async () => {
+    placeOrderHere();
+    const fetchMock = stubApi({ order: ok("AWAITING_PAYMENT", {
+      statutoryClaim: { type: "SENIOR_CITIZEN", status: "VERIFIED", maskedIdReference: "••••1234", rejectionReason: null },
+      calculation: { ...calculation, provisional: false },
+    }), payment: bffStarted() });
+    const { navigate } = renderOrder();
+    await flush();
+    expect(fetchMock.mock.calls.filter(([url]) => url === PAYMENT_PATH)).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: /continue to payment/i }));
+    await flush();
+    expect(fetchMock.mock.calls.filter(([url]) => url === PAYMENT_PATH)).toHaveLength(1);
+    expect(fetchMock.mock.calls.filter(([url]) => url === CHECKOUT_PATH)).toHaveLength(0);
+    expect(navigate).toHaveBeenCalledWith(CHECKOUT_URL);
   });
 
   it("explains a rejected claim and shows the stored regular total", async () => {

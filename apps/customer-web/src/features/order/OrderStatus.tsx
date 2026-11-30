@@ -1,10 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { Button, Money } from "@quickdish/ui";
+import { isApprovedCheckoutUrl } from "../../lib/checkout-policy";
 import type { CheckoutPolicy } from "../../lib/checkout-policy";
 import { checkoutFailureMessage } from "../checkout/checkout-messages";
+import { requestExistingOrderPayment } from "../checkout/checkout-client";
 import { getSessionStorage, orderRecordKey, parseOrderRecord, releaseFailedOrder, settlePaidOrder } from "../checkout/checkout-storage";
 import type { OrderRecord } from "../checkout/checkout-storage";
 import { PaymentRedirect } from "../checkout/PaymentRedirect";
@@ -190,6 +192,12 @@ interface OrderActionsProps {
 function OrderActions({ order, record, policy, navigate, refresh }: OrderActionsProps) {
   switch (order.status) {
     case "AWAITING_PAYMENT":
+      if (order.statutoryClaim?.status === "PENDING") {
+        return <p className="cm-order__body">Payment becomes available after restaurant staff verify this claim.</p>;
+      }
+      if (order.statutoryClaim?.status === "VERIFIED" || order.statutoryClaim?.status === "REJECTED") {
+        return <ExistingOrderPayment order={order} policy={policy} navigate={navigate} refresh={refresh} />;
+      }
       return record ? (
         <ResumePayment orderTotalCentavos={order.totalCentavos} record={record} policy={policy} navigate={navigate} refresh={refresh} />
       ) : (
@@ -212,6 +220,45 @@ function OrderActions({ order, record, policy, navigate, refresh }: OrderActions
     default:
       return null;
   }
+}
+
+function ExistingOrderPayment({ order, policy, navigate, refresh }: Readonly<{
+  order: PublicOrder;
+  policy: CheckoutPolicy;
+  navigate?: (url: string) => void;
+  refresh: () => void;
+}>) {
+  const [phase, setPhase] = useState<{ kind: "idle" | "starting" } | { kind: "redirecting"; url: string } | { kind: "failed"; message: string }>({ kind: "idle" });
+
+  async function startPayment() {
+    if (phase.kind === "starting" || phase.kind === "redirecting") return;
+    setPhase({ kind: "starting" });
+    const outcome = await requestExistingOrderPayment(order.id);
+    if (!outcome.ok) {
+      setPhase({ kind: "failed", message: checkoutFailureMessage(outcome.failure, { retryAfterSeconds: outcome.retryAfterSeconds, context: "resume" }) });
+      if (outcome.failure === "conflict") refresh();
+      return;
+    }
+    if (outcome.started.state !== "READY_FOR_PAYMENT" || !isApprovedCheckoutUrl(outcome.started.checkoutUrl, policy)) {
+      setPhase({ kind: "failed", message: "We couldn’t open the payment page. Try again." });
+      return;
+    }
+    setPhase({ kind: "redirecting", url: outcome.started.checkoutUrl });
+  }
+
+  return (
+    <div className="cm-order__resume">
+      {phase.kind === "failed" ? <p className="cm-notice-card cm-notice-card--danger" role="alert">{phase.message}</p> : null}
+      {phase.kind === "redirecting" ? <PaymentRedirect checkoutUrl={phase.url} policy={policy} navigate={navigate} /> : (
+        <>
+          <p className="cm-order__body">The calculation is final. Continue when you’re ready to open the payment page.</p>
+          <Button className="cm-order__action" loading={phase.kind === "starting"} onClick={() => void startPayment()}>
+            {phase.kind === "starting" ? "Starting payment…" : "Continue to payment"}
+          </Button>
+        </>
+      )}
+    </div>
+  );
 }
 
 interface ResumePaymentProps {

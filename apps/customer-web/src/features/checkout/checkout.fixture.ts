@@ -35,13 +35,16 @@ export function cartItems(): CartItem[] {
 
 export const LOCAL_TOTAL = 40000;
 
-export function checkoutStart(overrides: Partial<{ amountCentavos: number; checkoutUrl: string }> = {}) {
+export function checkoutStart(overrides: Partial<{ state: "READY_FOR_PAYMENT" | "AWAITING_VERIFICATION"; amountCentavos: number; checkoutUrl: string | null }> = {}) {
+  const amount = overrides.amountCentavos ?? LOCAL_TOTAL;
   return {
+    state: overrides.state ?? "READY_FOR_PAYMENT",
     orderPublicId: ORDER_ID,
     orderAccessToken: ORDER_TOKEN,
-    checkoutUrl: overrides.checkoutUrl ?? CHECKOUT_URL,
-    amountCentavos: overrides.amountCentavos ?? LOCAL_TOTAL,
+    checkoutUrl: Object.hasOwn(overrides, "checkoutUrl") ? overrides.checkoutUrl ?? null : CHECKOUT_URL,
+    amountCentavos: amount,
     currency: "PHP",
+    calculation: { grossCentavos: LOCAL_TOTAL, eligibleGrossCentavos: 0, eligibleBaseCentavos: 0, vatExemptCentavos: 0, discountCentavos: 0, nonEligibleCentavos: LOCAL_TOTAL, payableCentavos: amount },
   };
 }
 
@@ -83,12 +86,15 @@ export function publicOrder(status: string, overrides: Record<string, unknown> =
 }
 
 /** What the same-origin checkout route answers the browser on success. */
-export function bffStarted(overrides: Partial<{ amountCentavos: number; checkoutUrl: string; orderId: string }> = {}): Response {
+export function bffStarted(overrides: Partial<{ state: "READY_FOR_PAYMENT" | "AWAITING_VERIFICATION"; amountCentavos: number; checkoutUrl: string | null; orderId: string }> = {}): Response {
+  const amount = overrides.amountCentavos ?? LOCAL_TOTAL;
   return Response.json({
+    state: overrides.state ?? "READY_FOR_PAYMENT",
     orderId: overrides.orderId ?? ORDER_ID,
-    checkoutUrl: overrides.checkoutUrl ?? CHECKOUT_URL,
-    amountCentavos: overrides.amountCentavos ?? LOCAL_TOTAL,
+    checkoutUrl: Object.hasOwn(overrides, "checkoutUrl") ? overrides.checkoutUrl ?? null : CHECKOUT_URL,
+    amountCentavos: amount,
     currency: "PHP",
+    calculation: { grossCentavos: LOCAL_TOTAL, eligibleGrossCentavos: 0, eligibleBaseCentavos: 0, vatExemptCentavos: 0, discountCentavos: 0, nonEligibleCentavos: LOCAL_TOTAL, payableCentavos: amount },
   });
 }
 

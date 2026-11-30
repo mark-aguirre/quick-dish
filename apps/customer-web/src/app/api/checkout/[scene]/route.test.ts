@@ -74,7 +74,9 @@ describe("POST /api/checkout/[scene]", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     const text = await response.text();
-    expect(JSON.parse(text)).toEqual({ orderId: ORDER_ID, checkoutUrl: CHECKOUT_URL, amountCentavos: 40000, currency: "PHP" });
+    const parsed = JSON.parse(text) as Record<string, unknown>;
+    expect(parsed).toMatchObject({ state: "READY_FOR_PAYMENT", orderId: ORDER_ID, checkoutUrl: CHECKOUT_URL, amountCentavos: 40000, currency: "PHP" });
+    expect(Object.keys(parsed).sort()).toEqual(["amountCentavos", "calculation", "checkoutUrl", "currency", "orderId", "state"]);
     expect(text).not.toContain(ORDER_TOKEN);
     expect(text).not.toContain("orderAccessToken");
     const cookie = response.headers.get("Set-Cookie") ?? "";
@@ -82,6 +84,14 @@ describe("POST /api/checkout/[scene]", () => {
     for (const [name, value] of response.headers) {
       if (name.toLowerCase() !== "set-cookie") expect(value).not.toContain(ORDER_TOKEN);
     }
+  });
+
+  it("stores the token and returns a safe pending-verification response without requiring a URL", async () => {
+    backendReplies(Response.json(checkoutStart({ state: "AWAITING_VERIFICATION", checkoutUrl: null }), { status: 201 }));
+    const response = await call(SCENE);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ state: "AWAITING_VERIFICATION", orderId: ORDER_ID, checkoutUrl: null });
+    expect(response.headers.get("Set-Cookie")).toContain(`qd_order_${ORDER_ID}=${ORDER_TOKEN}`);
   });
 
   it("answers a repeat (200) the same way, so a retry recovers the same order", async () => {

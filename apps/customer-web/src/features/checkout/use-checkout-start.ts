@@ -11,8 +11,9 @@ import { getSessionStorage, saveOrderRecord } from "./checkout-storage";
 export type StartPhase =
   | { kind: "idle" }
   | { kind: "starting" }
+  | { kind: "awaiting-verification"; started: Extract<StartedCheckout, { state: "AWAITING_VERIFICATION" }> }
   /** The server priced the order differently from what the diner saw; nothing happens until they confirm. */
-  | { kind: "confirm-total"; started: StartedCheckout; displayedCentavos: number }
+  | { kind: "confirm-total"; started: Extract<StartedCheckout, { state: "READY_FOR_PAYMENT" }>; displayedCentavos: number }
   | { kind: "redirecting"; checkoutUrl: string }
   | { kind: "failed"; failure: CheckoutFailure; retryAfterSeconds?: number };
 
@@ -43,12 +44,16 @@ export function useCheckoutStart({ scene, menuVersion, policy }: Options) {
           return;
         }
         const { started } = outcome;
+        const storage = getSessionStorage();
+        if (storage) saveOrderRecord(storage, started.orderId, { scene, menuVersion, request });
+        if (started.state === "AWAITING_VERIFICATION") {
+          setPhase({ kind: "awaiting-verification", started });
+          return;
+        }
         if (!isApprovedCheckoutUrl(started.checkoutUrl, policy)) {
           setPhase({ kind: "failed", failure: "unsafe-url" });
           return;
         }
-        const storage = getSessionStorage();
-        if (storage) saveOrderRecord(storage, started.orderId, { scene, menuVersion, request });
         setPhase(started.amountCentavos === displayedCentavos ? { kind: "redirecting", checkoutUrl: started.checkoutUrl } : { kind: "confirm-total", started, displayedCentavos });
       } finally {
         running.current = false;

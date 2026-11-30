@@ -37,7 +37,7 @@ function notFound(requestId: string | undefined): Response {
 }
 
 /** The value of `qd_order_{orderId}` when it is present exactly once and shaped like a token. */
-function readOrderToken(cookieHeader: string | null, orderId: string): string | undefined {
+export function readOrderToken(cookieHeader: string | null, orderId: string): string | undefined {
   if (!cookieHeader) return undefined;
   const wanted = `qd_order_${orderId}`;
   const values: string[] = [];

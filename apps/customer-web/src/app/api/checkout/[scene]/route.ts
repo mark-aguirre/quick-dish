@@ -68,11 +68,16 @@ function respond(result: CheckoutResult, requestId: string | undefined): Respons
 
 function started(result: Extract<CheckoutResult, { kind: "started" }>, requestId: string | undefined): Response {
   const { checkout } = result;
-  if (!isApprovedCheckoutUrl(checkout.checkoutUrl, readCheckoutPolicy(process.env))) {
+  if (checkout.state === "READY_FOR_PAYMENT") {
+    if (!checkout.checkoutUrl || !isApprovedCheckoutUrl(checkout.checkoutUrl, readCheckoutPolicy(process.env))) {
+      return problemResponse(502, "checkout-unavailable", "Checkout is unavailable right now.", result.requestId ?? requestId);
+    }
+  } else if (checkout.checkoutUrl !== null) {
     return problemResponse(502, "checkout-unavailable", "Checkout is unavailable right now.", result.requestId ?? requestId);
   }
   const orderId = checkout.orderPublicId.toLowerCase();
   const headers = new Headers({ "Content-Type": "application/json", "Cache-Control": "no-store", "X-Request-ID": result.requestId });
   headers.append("Set-Cookie", `qd_order_${orderId}=${checkout.orderAccessToken}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${ORDER_COOKIE_MAX_AGE_SECONDS}`);
-  return new Response(JSON.stringify({ orderId, checkoutUrl: checkout.checkoutUrl, amountCentavos: checkout.amountCentavos, currency: checkout.currency }), { status: 200, headers });
+  return new Response(JSON.stringify({ state: checkout.state, orderId, checkoutUrl: checkout.checkoutUrl,
+    amountCentavos: checkout.amountCentavos, currency: checkout.currency, calculation: checkout.calculation }), { status: 200, headers });
 }

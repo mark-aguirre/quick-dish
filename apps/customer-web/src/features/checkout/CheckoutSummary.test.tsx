@@ -63,6 +63,32 @@ describe("CheckoutSummary", () => {
     expect(screen.getByRole("link", { name: /back to menu/i })).toHaveAttribute("href", `/t/${SCENE}`);
   });
 
+  it("submits a PWD claim, stores the order, and waits without redirecting", async () => {
+    const pending = Response.json({
+      state: "AWAITING_VERIFICATION",
+      orderId: ORDER_ID,
+      checkoutUrl: null,
+      amountCentavos: 35714,
+      currency: "PHP",
+      calculation: { grossCentavos: 40000, eligibleGrossCentavos: 40000, eligibleBaseCentavos: 35714, vatExemptCentavos: 4286, discountCentavos: 7143, nonEligibleCentavos: 0, payableCentavos: 28571 },
+    });
+    const fetchMock = stubFetch(pending);
+    const { navigate } = renderCheckout();
+    fireEvent.click(screen.getByRole("radio", { name: "PWD" }));
+    fireEvent.change(screen.getByLabelText("Customer name"), { target: { value: "  Maria Santos  " } });
+    fireEvent.change(screen.getByLabelText("ID reference"), { target: { value: " PWD-12345678 " } });
+    await tap(screen.getByRole("button", { name: /submit for verification/i }));
+
+    const waiting = await screen.findByRole("status");
+    expect(waiting).toHaveTextContent(/waiting for restaurant verification/i);
+    expect(screen.getByRole("link", { name: /view verification status/i })).toHaveAttribute("href", `/order/${ORDER_ID}`);
+    expect(navigate).not.toHaveBeenCalled();
+    const sent = bodyOf(fetchMock) as ReturnType<typeof bodyOf> & { statutoryClaim: Record<string, string> };
+    expect(sent.statutoryClaim).toEqual({ type: "PWD", customerName: "Maria Santos", idType: "PWD_ID", idReference: "PWD-12345678" });
+    expect(JSON.stringify(sent)).not.toMatch(/discountCentavos|vatExemptCentavos|amountCentavos/);
+    expect(loadOrderRecord(window.sessionStorage, ORDER_ID)?.request).toEqual(sent);
+  });
+
   it("starts checkout with ids, quantities, notes and modifier option ids only, then redirects when the total matches", async () => {
     const fetchMock = stubFetch(bffStarted());
     const { navigate } = renderCheckout();

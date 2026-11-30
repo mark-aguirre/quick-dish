@@ -148,12 +148,23 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const ORDER_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 export const orderIdSchema = z.string().regex(UUID);
 
+const checkoutCalculationSchema = z.object({
+  grossCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  eligibleGrossCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  eligibleBaseCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  vatExemptCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  discountCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  nonEligibleCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  payableCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+});
 const checkoutStartSchema = z.object({
+  state: z.enum(["READY_FOR_PAYMENT", "AWAITING_VERIFICATION"]),
   orderPublicId: z.string().regex(UUID),
   orderAccessToken: z.string().regex(ORDER_TOKEN_PATTERN),
-  checkoutUrl: z.string().min(1).max(2048),
-  amountCentavos: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
+  checkoutUrl: z.string().min(1).max(2048).nullable(),
+  amountCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   currency: z.literal("PHP"),
+  calculation: checkoutCalculationSchema,
 });
 export type CheckoutStart = z.infer<typeof checkoutStartSchema>;
 
@@ -184,6 +195,32 @@ export async function startCheckout(scene: string, body: CheckoutRequestBody, re
     });
     const parsed = checkoutStartSchema.safeParse(result.data);
     if (!parsed.success) return { kind: "unavailable", requestId: result.requestId };
+    return { kind: "started", checkout: parsed.data, requestId: result.requestId };
+  } catch (error) {
+    if (error instanceof ApiHttpError) return checkoutFailure(error);
+    if (error instanceof ApiClientError) return { kind: "unavailable", requestId: error.requestId };
+    if (error instanceof Error && error.name === "AbortError") throw error;
+    return { kind: "unavailable", requestId: undefined };
+  }
+}
+
+export async function startExistingOrderPayment(orderId: string, token: string,
+  request: Pick<MenuRequest, "requestId" | "signal"> = {}): Promise<CheckoutResult> {
+  if (!orderIdSchema.safeParse(orderId).success || !ORDER_TOKEN_PATTERN.test(token)) {
+    return { kind: "not-found", requestId: undefined };
+  }
+  try {
+    const client = createApiClient({ baseUrl: apiBaseUrl(), fetchImpl: noStoreFetch });
+    const result = await client.request("post", "/api/public/v1/orders/{publicId}/payment", {
+      pathParams: { publicId: orderId.toLowerCase() },
+      headers: { "X-Order-Token": token },
+      requestId: request.requestId,
+      signal: request.signal,
+    });
+    const parsed = checkoutStartSchema.safeParse(result.data);
+    if (!parsed.success || parsed.data.state !== "READY_FOR_PAYMENT" || !parsed.data.checkoutUrl) {
+      return { kind: "unavailable", requestId: result.requestId };
+    }
     return { kind: "started", checkout: parsed.data, requestId: result.requestId };
   } catch (error) {
     if (error instanceof ApiHttpError) return checkoutFailure(error);
