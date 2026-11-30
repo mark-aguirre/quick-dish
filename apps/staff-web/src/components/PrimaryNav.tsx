@@ -28,10 +28,12 @@ export function PrimaryNav({ items }: Readonly<{ items: readonly NavItem[] }>) {
       <ul className="qs-nav__list" ref={list}>
         {items.map((item) => {
           const current = pathname === item.href || pathname.startsWith(`${item.href}/`);
-          const count = item.id === "orders" || item.id === "kitchen" ? counts[item.id] : undefined;
+          const count = item.id === "orders" || item.id === "discounts" || item.id === "kitchen" ? counts[item.id] : undefined;
           const countLabel = item.id === "orders"
             ? `${count} new ${count === 1 ? "order" : "orders"}`
-            : `${count} kitchen ${count === 1 ? "order" : "orders"}`;
+            : item.id === "discounts"
+              ? `${count} pending discount ${count === 1 ? "claim" : "claims"}`
+              : `${count} kitchen ${count === 1 ? "order" : "orders"}`;
           return (
             <li key={item.id}>
               <Link className="qs-nav__link qd-focusable" href={item.href} aria-current={current ? "page" : undefined}>

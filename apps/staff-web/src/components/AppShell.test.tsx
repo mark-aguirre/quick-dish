@@ -40,10 +40,13 @@ function kitchenOrders(count: number) {
   }));
 }
 
-function navigationFetch(input: RequestInfo | URL, init?: RequestInit, counts = { orders: 0, kitchen: 0 }) {
+function navigationFetch(input: RequestInfo | URL, init?: RequestInit, counts = { orders: 0, kitchen: 0, discounts: 0 }) {
   const url = String(input);
   if (url.startsWith("/api/orders/list")) {
     return json({ items: [], page: 0, size: 1, totalElements: counts.orders, totalPages: counts.orders ? 1 : 0 });
+  }
+  if (url.startsWith("/api/discount-claims/list")) {
+    return json({ items: [], page: 0, size: 1, totalElements: counts.discounts, totalPages: counts.discounts ? 1 : 0 });
   }
   if (url === "/api/kitchen/orders") return json({ orders: kitchenOrders(counts.kitchen), truncated: false });
   if (url === "/api/auth/logout" && init?.method === "POST") return Promise.resolve(new Response(null, { status: 204 }));
@@ -128,19 +131,29 @@ describe("AppShell", () => {
     expect(within(navigationLandmark).queryAllByRole("img")).toHaveLength(0);
   });
   it("shows actionable navigation counts and refreshes them from live events", async () => {
-    let counts = { orders: 6, kitchen: 3 };
+    let counts = { orders: 6, kitchen: 3, discounts: 5 };
     fetchMock.mockImplementation((input, init) => navigationFetch(input, init, counts));
 
     renderShell();
 
     expect(await screen.findByLabelText("6 new orders")).toHaveTextContent("6");
     expect(screen.getByLabelText("3 kitchen orders")).toHaveTextContent("3");
+    expect(screen.getByLabelText("5 pending discount claims")).toHaveTextContent("5");
 
-    counts = { orders: 4, kitchen: 2 };
+    counts = { orders: 4, kitchen: 2, discounts: 1 };
     act(() => Events.instance.emit("snapshot-required"));
 
     expect(await screen.findByLabelText("4 new orders")).toHaveTextContent("4");
     expect(screen.getByLabelText("2 kitchen orders")).toHaveTextContent("2");
+    expect(screen.getByLabelText("1 pending discount claim")).toHaveTextContent("1");
+  });
+
+  it("hides zero counters and caps large discount counts", async () => {
+    fetchMock.mockImplementation((input, init) => navigationFetch(input, init, { orders: 0, kitchen: 0, discounts: 120 }));
+    renderShell();
+    expect(await screen.findByLabelText("120 pending discount claims")).toHaveTextContent("99+");
+    expect(screen.queryByLabelText("0 new orders")).toBeNull();
+    expect(screen.queryByLabelText("0 kitchen orders")).toBeNull();
   });
 });
 
