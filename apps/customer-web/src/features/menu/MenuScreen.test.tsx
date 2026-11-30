@@ -51,31 +51,37 @@ describe("MenuScreen identity and categories", () => {
     expect(screen.getByText("QuickDish")).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 2, name: "Best sellers" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Pork sisig" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Most ordered/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Chef recommends/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Iced tea" })).not.toBeInTheDocument();
   });
 
-  it("shows merchant highlights in rank and menu order with the existing order actions", () => {
+  it("puts merchant highlights first in the category side panel and reuses the normal dish list", () => {
     renderMenu(highlightedMenu());
 
-    const mostOrdered = screen.getByRole("region", { name: "Most ordered" });
-    const recommended = screen.getByRole("region", { name: "Chef recommends" });
-    expect(within(mostOrdered).getAllByRole("listitem").map((item) => item.textContent))
-      .toEqual(expect.arrayContaining([expect.stringContaining("Garlic fried rice"), expect.stringContaining("Pork sisig")]));
-    expect(within(mostOrdered).getAllByRole("listitem")[0]).toHaveTextContent("Garlic fried rice");
-    expect(within(recommended).getAllByRole("listitem")[0]).toHaveTextContent("Pork sisig");
-    expect(within(recommended).getAllByRole("listitem")[1]).toHaveTextContent("Chicken inasal");
-    fireEvent.click(within(mostOrdered).getByRole("button", { name: "Add Garlic fried rice" }));
+    const rail = screen.getByRole("navigation", { name: "Menu categories" });
+    const mostOrdered = within(rail).getByRole("button", { name: /Most ordered/ });
+    const recommended = within(rail).getByRole("button", { name: /Chef recommends/ });
+    expect(within(rail).getAllByRole("button").slice(0, 2)).toEqual([mostOrdered, recommended]);
+    expect(mostOrdered).toHaveAttribute("aria-current", "true");
+    expect(screen.getByRole("heading", { level: 2, name: "Most ordered" })).toBeInTheDocument();
+    expect(screen.getAllByRole("listitem").filter((item) => item.closest(".cm-menu__list"))[0]).toHaveTextContent("Garlic fried rice");
+    fireEvent.click(screen.getByRole("button", { name: "Add Garlic fried rice" }));
     expect(dock()).toHaveTextContent("₱55.00");
-    fireEvent.click(within(recommended).getByRole("button", { name: "Choose options for Pork sisig" }));
-    expect(screen.getByRole("dialog", { name: "Pork sisig" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 2, name: "Best sellers" })).toBeInTheDocument();
+
+    fireEvent.click(recommended);
+    expect(recommended).toHaveAttribute("aria-current", "true");
+    expect(screen.getByRole("heading", { level: 2, name: "Chef recommends" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Choose options for Pork sisig" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Chicken inasal" })).toBeInTheDocument();
   });
 
-  it("hides merchant highlights while searching", () => {
+  it("keeps highlight choices in the side panel while search temporarily clears the selection", () => {
     renderMenu(highlightedMenu());
+    const rail = screen.getByRole("navigation", { name: "Menu categories" });
     fireEvent.change(screen.getByRole("searchbox", { name: "Search the menu" }), { target: { value: "tea" } });
-    expect(screen.queryByRole("region", { name: "Most ordered" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "Chef recommends" })).not.toBeInTheDocument();
+    expect(within(rail).getByRole("button", { name: /Most ordered/ })).not.toHaveAttribute("aria-current");
+    expect(within(rail).getByRole("button", { name: /Chef recommends/ })).not.toHaveAttribute("aria-current");
     expect(screen.getByRole("button", { name: "Iced tea" })).toBeInTheDocument();
   });
 

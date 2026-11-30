@@ -7,10 +7,9 @@ import { CartSheet } from "../cart/CartSheet";
 import { CategoryRail } from "./CategoryRail";
 import { DishRow } from "./DishRow";
 import { MenuHeader } from "./MenuHeader";
-import { MenuHighlights } from "./MenuHighlights";
 import { ModifierSheet } from "./ModifierSheet";
 import { menuHighlights, searchProducts } from "./menu-model";
-import type { PublicMenu, PublicProduct } from "./menu-model";
+import type { PublicCategory, PublicMenu, PublicProduct } from "./menu-model";
 import { useMenuUpdate } from "./use-menu-update";
 
 interface MenuScreenProps {
@@ -20,9 +19,18 @@ interface MenuScreenProps {
   etag: string;
 }
 
+const MOST_ORDERED_ID = "highlight:most-ordered";
+const CHEF_RECOMMENDS_ID = "highlight:chef-recommends";
+
 /** The diner's menu: header and search, category rail, scrollable dish list, order dock and the two sheets. */
 export function MenuScreen({ scene, menu, etag }: MenuScreenProps) {
-  const [activeId, setActiveId] = useState(menu.categories[0]?.id);
+  const highlights = menuHighlights(menu);
+  const sections: PublicCategory[] = [
+    ...(highlights.mostOrdered.length > 0 ? [{ id: MOST_ORDERED_ID, name: "Most ordered", products: highlights.mostOrdered }] : []),
+    ...(highlights.chefRecommended.length > 0 ? [{ id: CHEF_RECOMMENDS_ID, name: "Chef recommends", products: highlights.chefRecommended }] : []),
+    ...menu.categories,
+  ];
+  const [activeId, setActiveId] = useState(sections[0]?.id);
   const [query, setQuery] = useState("");
   const [product, setProduct] = useState<PublicProduct | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
@@ -30,9 +38,8 @@ export function MenuScreen({ scene, menu, etag }: MenuScreenProps) {
   const menuChanged = useMenuUpdate(scene, etag);
 
   const searching = query.trim() !== "";
-  const category = menu.categories.find((candidate) => candidate.id === activeId) ?? menu.categories[0];
-  const shown = searching ? searchProducts(menu, query) : (category?.products ?? []);
-  const highlights = menuHighlights(menu);
+  const section = sections.find((candidate) => candidate.id === activeId) ?? sections[0];
+  const shown = searching ? searchProducts(menu, query) : (section?.products ?? []);
 
   function selectCategory(categoryId: string) {
     setActiveId(categoryId);
@@ -52,13 +59,11 @@ export function MenuScreen({ scene, menu, etag }: MenuScreenProps) {
           </Button>
         </div>
       ) : null}
-      <main className="cm-content-wrap">
-        {!searching ? <MenuHighlights highlights={highlights} scene={scene} onOpen={setProduct} /> : null}
-        <div className="cm-content">
-          <CategoryRail categories={menu.categories} activeId={searching ? undefined : category?.id} onSelect={selectCategory} />
-          <section className="cm-menu" aria-labelledby="cm-menu-title">
+      <main className="cm-content">
+        <CategoryRail categories={sections} activeId={searching ? undefined : section?.id} onSelect={selectCategory} />
+        <section className="cm-menu" aria-labelledby="cm-menu-title">
           <div className="cm-menu__title">
-            <h2 id="cm-menu-title">{searching ? "Search results" : (category?.name ?? "Menu")}</h2>
+            <h2 id="cm-menu-title">{searching ? "Search results" : (section?.name ?? "Menu")}</h2>
             <p>{shown.length === 1 ? "1 item" : `${shown.length} items`}</p>
           </div>
           {shown.length > 0 ? (
@@ -70,8 +75,7 @@ export function MenuScreen({ scene, menu, etag }: MenuScreenProps) {
           ) : (
             <p className="cm-empty">{emptyMessage(menu, searching, query)}</p>
           )}
-          </section>
-        </div>
+        </section>
       </main>
       <CartDock onViewOrder={() => setCartOpen(true)} />
       {product ? <ModifierSheet key={product.id} product={product} onClose={() => setProduct(null)} /> : null}
