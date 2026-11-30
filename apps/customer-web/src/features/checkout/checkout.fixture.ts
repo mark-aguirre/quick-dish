@@ -68,6 +68,16 @@ export function publicOrder(status: string, overrides: Record<string, unknown> =
       { name: "Garlic rice", quantity: 1, unitPriceCentavos: 3000, note: null, lineTotalCentavos: 3000, modifiers: [] },
     ],
     timeline: [{ status: "AWAITING_PAYMENT", at: "2026-11-24T04:15:00Z" }],
+    statutoryClaim: null,
+    calculation: {
+      version: "QUICKDISH_CALCULATION_1.0",
+      grossCentavos: LOCAL_TOTAL,
+      eligibleBaseCentavos: 0,
+      vatExemptCentavos: 0,
+      statutoryDiscountCentavos: 0,
+      payableCentavos: LOCAL_TOTAL,
+      provisional: false,
+    },
     ...overrides,
   };
 }

@@ -86,12 +86,45 @@ public class PublicOrderService {
             List<TimelineEntry> timeline = events
                     .findByRestaurantIdAndOrderIdOrderBySequenceAsc(holder.restaurantId(), holder.orderId())
                     .stream().map(event -> new TimelineEntry(event.getStatus(), event.getOccurredAt())).toList();
+            PricingView pricing = pricing(holder);
             return new PublicOrderView(order.getPublicId(), order.getOrderNumber(), order.getStatus(),
                     order.getTotalCentavos(), CURRENCY, new PublicOrderView.Restaurant(order.getRestaurantName()),
                     new PublicOrderView.Table(order.getTableLabel()),
                     order.getChairLabel() == null ? null : new PublicOrderView.Chair(order.getChairLabel()),
-                    order.getCreatedAt(), lines, timeline);
+                    order.getCreatedAt(), lines, timeline, pricing.claim(), pricing.calculation());
         });
+    }
+
+    private PricingView pricing(Holder holder) {
+        return jdbc.sql("""
+                select cs.calculation_version, cs.gross_centavos, cs.eligible_base_centavos,
+                       cs.vat_exempt_centavos, cs.discount_centavos, cs.payable_centavos, cs.provisional,
+                       sc.claim_type, sc.status as claim_status, sc.id_reference_masked, sc.rejection_reason
+                  from orders o
+                  left join calculation_snapshots cs
+                    on cs.restaurant_id = o.restaurant_id and cs.id = o.current_calculation_snapshot_id
+                  left join statutory_claims sc
+                    on sc.restaurant_id = cs.restaurant_id and sc.id = cs.claim_id
+                 where o.restaurant_id = :tenant and o.id = :orderId
+                """)
+                .param("tenant", holder.restaurantId())
+                .param("orderId", holder.orderId())
+                .query((row, number) -> {
+                    String version = row.getString("calculation_version");
+                    if (version == null) {
+                        return new PricingView(null, null);
+                    }
+                    String claimType = row.getString("claim_type");
+                    PublicOrderView.StatutoryClaim claim = claimType == null ? null
+                            : new PublicOrderView.StatutoryClaim(claimType, row.getString("claim_status"),
+                                    row.getString("id_reference_masked"), row.getString("rejection_reason"));
+                    PublicOrderView.Calculation calculation = new PublicOrderView.Calculation(version,
+                            row.getLong("gross_centavos"), row.getLong("eligible_base_centavos"),
+                            row.getLong("vat_exempt_centavos"), row.getLong("discount_centavos"),
+                            row.getLong("payable_centavos"), row.getBoolean("provisional"));
+                    return new PricingView(claim, calculation);
+                })
+                .single();
     }
 
     private static Optional<UUID> parse(String publicId) {
@@ -100,6 +133,9 @@ public class PublicOrderService {
         } catch (IllegalArgumentException | NullPointerException e) {
             return Optional.empty();
         }
+    }
+
+    private record PricingView(PublicOrderView.StatutoryClaim claim, PublicOrderView.Calculation calculation) {
     }
 
     /** Internal identity returned only after the public token is verified. */

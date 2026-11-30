@@ -294,7 +294,12 @@ class OpenApiContractTest {
                 "ACCEPTED", "PREPARING", "READY", "COMPLETED"));
         assertThat(map(at(schemas, "PublicOrder", "properties")).keySet()).containsExactlyInAnyOrder("id",
                 "orderNumber", "status", "totalCentavos", "currency", "restaurant", "table", "chair", "createdAt", "items",
-                "timeline");
+                "timeline", "statutoryClaim", "calculation");
+        assertThat(map(at(schemas, "PublicStatutoryClaim", "properties")).keySet())
+                .containsExactlyInAnyOrder("type", "status", "maskedIdReference", "rejectionReason")
+                .doesNotContain("customerName", "idReference");
+        assertThat(map(at(schemas, "PublicOrderCalculation", "properties")).keySet())
+                .contains("version", "vatExemptCentavos", "statutoryDiscountCentavos", "payableCentavos", "provisional");
         assertThat(map(at(schemas, "PublicOrderRestaurant", "properties")).keySet()).containsExactly("name");
         assertThat(map(at(schemas, "PublicOrderItem", "properties")).keySet()).containsExactlyInAnyOrder("name",
                 "quantity", "unitPriceCentavos", "note", "lineTotalCentavos", "modifiers");

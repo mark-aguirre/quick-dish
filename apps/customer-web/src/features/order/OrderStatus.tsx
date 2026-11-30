@@ -9,7 +9,7 @@ import { getSessionStorage, orderRecordKey, parseOrderRecord, releaseFailedOrder
 import type { OrderRecord } from "../checkout/checkout-storage";
 import { PaymentRedirect } from "../checkout/PaymentRedirect";
 import { useCheckoutStart } from "../checkout/use-checkout-start";
-import { isPaidStatus, STATUS_COPY } from "./order-model";
+import { isPaidStatus, statutoryClaimLabel, STATUS_COPY } from "./order-model";
 import type { PublicOrder } from "./order-schema";
 import { OrderTimeline } from "./OrderTimeline";
 import { useOrderStatus } from "./use-order-status";
@@ -104,6 +104,7 @@ export function OrderStatus({ orderId, variant, policy, navigate }: OrderStatusP
         {state.refreshFailed ? <p className="cm-order__stale">We couldn’t refresh just now. Showing the last update. We’ll keep trying.</p> : null}
         <OrderActions order={order} record={record} policy={policy} navigate={navigate} refresh={refresh} />
       </section>
+      <StatutoryDiscountStatus order={order} />
       <section className="cm-order__card" aria-labelledby="cm-progress-title">
         <h2 id="cm-progress-title" className="cm-order__subhead">
           Progress
@@ -133,6 +134,47 @@ export function OrderStatus({ orderId, variant, policy, navigate }: OrderStatusP
         </p>
       </section>
     </main>
+  );
+}
+
+function StatutoryDiscountStatus({ order }: Readonly<{ order: PublicOrder }>) {
+  const claim = order.statutoryClaim;
+  const calculation = order.calculation;
+  if (!claim || !calculation) return null;
+
+  const label = statutoryClaimLabel(claim.type);
+  const title = claim.status === "PENDING"
+    ? `${label} discount verification pending`
+    : claim.status === "VERIFIED"
+      ? `${label} discount verified`
+      : claim.status === "REJECTED"
+        ? `${label} discount not applied`
+        : `${label} discount claim cancelled`;
+  const explanation = claim.status === "PENDING"
+    ? "Restaurant staff must verify your claim before payment can start."
+    : claim.status === "VERIFIED"
+      ? "Your statutory VAT exemption and discount are included in the amount due."
+      : claim.status === "REJECTED"
+        ? claim.rejectionReason ?? "The restaurant could not verify this claim."
+        : "This order uses the regular price.";
+  const calculationLabel = calculation.provisional ? "Estimated price calculation" : "Final price calculation";
+
+  return (
+    <section className="cm-order__card" aria-labelledby="cm-discount-title">
+      <h2 id="cm-discount-title" className="cm-order__subhead">{title}</h2>
+      <p className="cm-order__body">{explanation}</p>
+      <p className="cm-line__detail">Identification reference {claim.maskedIdReference}</p>
+      <div className="cm-order__calculation" role="region" aria-label={calculationLabel}>
+        <h3 className="cm-order__calc-title">{calculationLabel}</h3>
+        <dl className="cm-order__breakdown">
+          <div><dt>Gross</dt><dd><Money centavos={calculation.grossCentavos} /></dd></div>
+          <div><dt>Eligible amount</dt><dd><Money centavos={calculation.eligibleBaseCentavos} /></dd></div>
+          <div><dt>VAT exemption</dt><dd>-<Money centavos={calculation.vatExemptCentavos} /></dd></div>
+          <div><dt>{label} discount</dt><dd>-<Money centavos={calculation.statutoryDiscountCentavos} /></dd></div>
+          <div className="cm-order__amount-due"><dt>Amount due</dt><dd><Money centavos={calculation.payableCentavos} /></dd></div>
+        </dl>
+      </div>
+    </section>
   );
 }
 

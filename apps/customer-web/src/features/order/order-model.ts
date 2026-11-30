@@ -1,4 +1,10 @@
-import type { OrderStatusName } from "./order-schema";
+import type { OrderStatusName, PublicOrder } from "./order-schema";
+
+export type StatutoryClaimType = NonNullable<PublicOrder["statutoryClaim"]>["type"];
+
+export function statutoryClaimLabel(type: StatutoryClaimType): string {
+  return type === "SENIOR_CITIZEN" ? "Senior Citizen" : "PWD";
+}
 
 export type StatusTone = "neutral" | "info" | "success" | "warning" | "danger";
 

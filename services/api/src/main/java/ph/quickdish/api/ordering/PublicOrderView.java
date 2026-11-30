@@ -20,7 +20,9 @@ public record PublicOrderView(
         Chair chair,
         Instant createdAt,
         List<Item> items,
-        List<TimelineEntry> timeline) {
+        List<TimelineEntry> timeline,
+        StatutoryClaim statutoryClaim,
+        Calculation calculation) {
 
     public record Restaurant(String name) {
     }
@@ -39,5 +41,14 @@ public record PublicOrderView(
     }
 
     public record TimelineEntry(OrderStatus status, Instant at) {
+    }
+
+    /** Safe claim metadata; customer name and full identification reference are intentionally absent. */
+    public record StatutoryClaim(String type, String status, String maskedIdReference, String rejectionReason) {
+    }
+
+    /** Stored calculation snapshot; never recomputed from current catalog or policy data. */
+    public record Calculation(String version, long grossCentavos, long eligibleBaseCentavos,
+            long vatExemptCentavos, long statutoryDiscountCentavos, long payableCentavos, boolean provisional) {
     }
 }

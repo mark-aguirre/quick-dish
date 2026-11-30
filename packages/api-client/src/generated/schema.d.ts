@@ -1760,6 +1760,25 @@ export interface components {
             items: components["schemas"]["PublicOrderItem"][];
             /** @description Every status the order has entered, oldest first. */
             timeline: components["schemas"]["PublicOrderTimelineEntry"][];
+            /** @description Safe masked claim status, or null for a regular order. */
+            statutoryClaim: components["schemas"]["PublicStatutoryClaim"] | null;
+            /** @description Stored versioned calculation, or null only for a historical order created before snapshots. */
+            calculation: components["schemas"]["PublicOrderCalculation"] | null;
+        };
+        PublicStatutoryClaim: {
+            type: components["schemas"]["StatutoryClaimType"];
+            status: components["schemas"]["StatutoryClaimStatus"];
+            maskedIdReference: string;
+            rejectionReason: string | null;
+        };
+        PublicOrderCalculation: {
+            version: string;
+            grossCentavos: components["schemas"]["OrderCentavos"];
+            eligibleBaseCentavos: components["schemas"]["OrderCentavos"];
+            vatExemptCentavos: components["schemas"]["OrderCentavos"];
+            statutoryDiscountCentavos: components["schemas"]["OrderCentavos"];
+            payableCentavos: components["schemas"]["OrderCentavos"];
+            provisional: boolean;
         };
         PublicOrderRestaurant: {
             /** @description The restaurant name when the order was placed. */

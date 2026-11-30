@@ -117,7 +117,7 @@ describe("GET /api/orders/[orderId]", () => {
   it("returns only fields of the public order", async () => {
     backendReplies(Response.json({ ...publicOrder("READY"), orderAccessToken: ORDER_TOKEN, restaurantId: "internal", payment: { secret: "x" } }));
     const body = (await (await call(ORDER_ID, COOKIE)).json()) as Record<string, unknown>;
-    expect(Object.keys(body).sort()).toEqual(["chair", "createdAt", "currency", "id", "items", "orderNumber", "restaurant", "status", "table", "timeline", "totalCentavos"]);
+    expect(Object.keys(body).sort()).toEqual(["calculation", "chair", "createdAt", "currency", "id", "items", "orderNumber", "restaurant", "status", "statutoryClaim", "table", "timeline", "totalCentavos"]);
   });
 
   it("does not set or clear any cookie", async () => {

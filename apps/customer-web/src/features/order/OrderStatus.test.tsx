@@ -309,6 +309,64 @@ describe("status copy and cart rules", () => {
   });
 });
 
+describe("statutory discount status", () => {
+  const calculation = {
+    version: "QUICKDISH_CALCULATION_1.0",
+    grossCentavos: 56000,
+    eligibleBaseCentavos: 50000,
+    vatExemptCentavos: 6000,
+    statutoryDiscountCentavos: 10000,
+    payableCentavos: 40000,
+    provisional: true,
+  };
+
+  it("shows a pending masked claim and labels the calculation as an estimate", async () => {
+    stubApi({ order: ok("AWAITING_PAYMENT", {
+      statutoryClaim: { type: "PWD", status: "PENDING", maskedIdReference: "••••5678", rejectionReason: null },
+      calculation,
+    }) });
+    renderOrder();
+    await flush();
+
+    expect(screen.getByRole("heading", { name: /PWD discount verification pending/i })).toBeInTheDocument();
+    expect(screen.getByText(/••••5678/)).toBeInTheDocument();
+    const breakdown = screen.getByRole("region", { name: /estimated price calculation/i });
+    expect(within(breakdown).getByText("VAT exemption")).toBeInTheDocument();
+    expect(within(breakdown).getByText("PWD discount")).toBeInTheDocument();
+    expect(within(breakdown).getByText("Amount due")).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/PWD-12345678|Juan Dela Cruz/);
+  });
+
+  it("shows a verified claim and separate final VAT and discount rows", async () => {
+    stubApi({ order: ok("AWAITING_PAYMENT", {
+      statutoryClaim: { type: "SENIOR_CITIZEN", status: "VERIFIED", maskedIdReference: "••••1234", rejectionReason: null },
+      calculation: { ...calculation, provisional: false },
+    }) });
+    renderOrder();
+    await flush();
+
+    expect(screen.getByRole("heading", { name: /Senior Citizen discount verified/i })).toBeInTheDocument();
+    const breakdown = screen.getByRole("region", { name: /final price calculation/i });
+    expect(within(breakdown).getByText("VAT exemption")).toBeInTheDocument();
+    expect(within(breakdown).getByText("Senior Citizen discount")).toBeInTheDocument();
+    expect(within(breakdown).getAllByText("₱100.00").length).toBeGreaterThan(0);
+  });
+
+  it("explains a rejected claim and shows the stored regular total", async () => {
+    stubApi({ order: ok("AWAITING_PAYMENT", {
+      statutoryClaim: { type: "PWD", status: "REJECTED", maskedIdReference: "••••5678", rejectionReason: "ID could not be verified" },
+      calculation: { ...calculation, grossCentavos: 56000, eligibleBaseCentavos: 0, vatExemptCentavos: 0, statutoryDiscountCentavos: 0, payableCentavos: 56000, provisional: false },
+      totalCentavos: 56000,
+    }) });
+    renderOrder();
+    await flush();
+
+    expect(screen.getByRole("heading", { name: /PWD discount not applied/i })).toBeInTheDocument();
+    expect(screen.getByText("ID could not be verified")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: /final price calculation/i })).toHaveTextContent("₱560.00");
+  });
+});
+
 describe("timeline", () => {
   it("marks finished steps, the current step and the steps to come", async () => {
     stubApi({

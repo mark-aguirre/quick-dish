@@ -39,4 +39,19 @@ export const publicOrderSchema: z.ZodType<PublicOrder> = z.object({
       }),
     )
     .max(50),
+  statutoryClaim: z.object({
+    type: z.enum(["SENIOR_CITIZEN", "PWD"]),
+    status: z.enum(["PENDING", "VERIFIED", "REJECTED", "CANCELLED"]),
+    maskedIdReference: z.string().max(100),
+    rejectionReason: z.string().max(500).nullable(),
+  }).nullable(),
+  calculation: z.object({
+    version: z.string().max(100),
+    grossCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    eligibleBaseCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    vatExemptCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    statutoryDiscountCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    payableCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    provisional: z.boolean(),
+  }).nullable(),
 });

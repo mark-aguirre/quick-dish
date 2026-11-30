@@ -52,6 +52,7 @@ import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.common.web.ApiProblemException;
 import ph.quickdish.api.diningtable.TableResolution;
 import ph.quickdish.api.discount.StatutoryClaimType;
+import ph.quickdish.api.discount.StatutoryDiscountService;
 import ph.quickdish.api.ordering.CheckoutItems.Line;
 import ph.quickdish.api.ordering.OrderingHttpClient.Response;
 
@@ -78,6 +79,8 @@ class CheckoutIT {
     private JdbcTemplate jdbc;
     @Autowired
     private CheckoutService checkout;
+    @Autowired
+    private StatutoryDiscountService discounts;
     @Autowired
     private OrderNumbers numbers;
     @Autowired
@@ -169,6 +172,11 @@ class CheckoutIT {
                 "select chair_id, chair_label from orders where id = ?", pending.orderId());
         assertThat(context.get("chair_id")).isNotNull();
         assertThat(context.get("chair_label")).isEqualTo("Chair 01");
+        Response status = status(pending.publicId(), pending.orderToken());
+        assertThat((Object) status.json("$.statutoryClaim")).isNull();
+        assertThat(status.<Boolean>json("$.calculation.provisional")).isFalse();
+        assertThat(status.<Number>json("$.calculation.payableCentavos").longValue())
+                .isEqualTo(pending.totalCentavos());
     }
 
     @Test
@@ -192,11 +200,53 @@ class CheckoutIT {
                 .isEqualTo(1);
         assertThat(output.getAll()).doesNotContain("NCSC-12345678");
 
+        Response pendingView = status(first.publicId(), first.orderToken());
+        assertThat(pendingView.<String>json("$.statutoryClaim.type")).isEqualTo("SENIOR_CITIZEN");
+        assertThat(pendingView.<String>json("$.statutoryClaim.status")).isEqualTo("PENDING");
+        assertThat(pendingView.<String>json("$.statutoryClaim.maskedIdReference")).isEqualTo("••••5678");
+        assertThat(pendingView.body()).doesNotContain("Juan Dela Cruz").doesNotContain("NCSC-12345678");
+        assertThat(pendingView.<Boolean>json("$.calculation.provisional")).isTrue();
+        assertThat(pendingView.<Number>json("$.calculation.vatExemptCentavos").longValue()).isEqualTo(1_607L);
+        assertThat(pendingView.<Number>json("$.calculation.statutoryDiscountCentavos").longValue())
+                .isEqualTo(2_679L);
+        assertThat(pendingView.<Number>json("$.calculation.payableCentavos").longValue()).isEqualTo(10_714L);
+
+        UUID claimId = jdbc.queryForObject("select id from statutory_claims where order_id = ?", UUID.class,
+                first.orderId());
+        discounts.verify(new TenantId(casaId), claimId, 0, UUID.randomUUID());
+        Response verifiedView = status(first.publicId(), first.orderToken());
+        assertThat(verifiedView.<String>json("$.statutoryClaim.status")).isEqualTo("VERIFIED");
+        assertThat(verifiedView.<Boolean>json("$.calculation.provisional")).isFalse();
+        assertThat(count("select count(*) from calculation_snapshots where order_id = ?", first.orderId()))
+                .isEqualTo(2);
+
         StartCheckoutCommand.StatutoryClaim changed = new StartCheckoutCommand.StatutoryClaim(
                 StatutoryClaimType.SENIOR_CITIZEN, "Juan Dela Cruz", "NCSC", "NCSC-87654321");
         assertThat(rejection(() -> checkout.start(new StartCheckoutCommand(casaTable, key,
                 new CheckoutItems(List.of(new Line(adobo, 1, null, List.of()))), changed))).status())
                 .isEqualTo(HttpStatus.CONFLICT);
+    }
+
+    @Test
+    void rejectedClaimStatusShowsReasonAndStoredRegularCalculationWithoutEvidence() {
+        StartCheckoutCommand.StatutoryClaim claim = new StartCheckoutCommand.StatutoryClaim(
+                StatutoryClaimType.PWD, "Maria Santos", "PWD_ID", "PWD-87654321");
+        PendingCheckout pending = checkout.start(new StartCheckoutCommand(casaTable, key("claim-rejected"),
+                new CheckoutItems(List.of(new Line(adobo, 1, null, List.of()))), claim));
+        UUID claimId = jdbc.queryForObject("select id from statutory_claims where order_id = ?", UUID.class,
+                pending.orderId());
+        discounts.reject(new TenantId(casaId), claimId, 0, UUID.randomUUID(), "ID could not be verified");
+        jdbc.update("update products set price_centavos = 99999 where id = ?", adobo);
+
+        Response view = status(pending.publicId(), pending.orderToken());
+
+        assertThat(view.<String>json("$.statutoryClaim.status")).isEqualTo("REJECTED");
+        assertThat(view.<String>json("$.statutoryClaim.rejectionReason")).isEqualTo("ID could not be verified");
+        assertThat(view.<Number>json("$.calculation.grossCentavos").longValue()).isEqualTo(15_000L);
+        assertThat(view.<Number>json("$.calculation.vatExemptCentavos").longValue()).isZero();
+        assertThat(view.<Number>json("$.calculation.statutoryDiscountCentavos").longValue()).isZero();
+        assertThat(view.<Number>json("$.calculation.payableCentavos").longValue()).isEqualTo(15_000L);
+        assertThat(view.body()).doesNotContain("Maria Santos").doesNotContain("PWD-87654321");
     }
 
     @Test
@@ -963,12 +1013,13 @@ class CheckoutIT {
         assertThat(response.<List<String>>json("$.items[0].modifiers[*].group")).containsExactly("Rice", "Extras");
         assertThat(response.<List<String>>json("$.timeline[*].status")).containsExactly("AWAITING_PAYMENT");
         assertThat(response.<String>json("$.timeline[0].at")).isNotBlank();
+        assertThat(response.<Map<String, Object>>json("$").keySet()).doesNotContain("version");
         assertThat(response.body())
                 .doesNotContain(casaId.toString()).doesNotContain(casaTable.tableId().toString())
                 .doesNotContain(pending.orderId().toString()).doesNotContain(sisig.toString())
                 .doesNotContain(garlic.toString()).doesNotContain(pending.orderToken())
                 .doesNotContain("restaurantId").doesNotContain("tenant").doesNotContain("casa-verde")
-                .doesNotContain("hash").doesNotContain("clientRequestId").doesNotContain("version");
+                .doesNotContain("hash").doesNotContain("clientRequestId");
     }
 
     @Test

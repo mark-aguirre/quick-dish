@@ -3439,7 +3439,7 @@ components:
     PublicOrder:
       type: object
       description: An order as its holder sees it. It carries no restaurant, table, product or option identifier.
-      required: [id, orderNumber, status, totalCentavos, currency, restaurant, table, chair, createdAt, items, timeline]
+      required: [id, orderNumber, status, totalCentavos, currency, restaurant, table, chair, createdAt, items, timeline, statutoryClaim, calculation]
       properties:
         id:
           type: string
@@ -3478,6 +3478,37 @@ components:
           description: Every status the order has entered, oldest first.
           items:
             $ref: '#/components/schemas/PublicOrderTimelineEntry'
+        statutoryClaim:
+          oneOf:
+            - $ref: '#/components/schemas/PublicStatutoryClaim'
+            - type: 'null'
+          description: Safe masked claim status, or null for a regular order.
+        calculation:
+          oneOf:
+            - $ref: '#/components/schemas/PublicOrderCalculation'
+            - type: 'null'
+          description: Stored versioned calculation, or null only for a historical order created before snapshots.
+    PublicStatutoryClaim:
+      type: object
+      additionalProperties: false
+      required: [type, status, maskedIdReference, rejectionReason]
+      properties:
+        type: { $ref: '#/components/schemas/StatutoryClaimType' }
+        status: { $ref: '#/components/schemas/StatutoryClaimStatus' }
+        maskedIdReference: { type: string }
+        rejectionReason: { type: [string, 'null'] }
+    PublicOrderCalculation:
+      type: object
+      additionalProperties: false
+      required: [version, grossCentavos, eligibleBaseCentavos, vatExemptCentavos, statutoryDiscountCentavos, payableCentavos, provisional]
+      properties:
+        version: { type: string }
+        grossCentavos: { $ref: '#/components/schemas/OrderCentavos' }
+        eligibleBaseCentavos: { $ref: '#/components/schemas/OrderCentavos' }
+        vatExemptCentavos: { $ref: '#/components/schemas/OrderCentavos' }
+        statutoryDiscountCentavos: { $ref: '#/components/schemas/OrderCentavos' }
+        payableCentavos: { $ref: '#/components/schemas/OrderCentavos' }
+        provisional: { type: boolean }
     PublicOrderRestaurant:
       type: object
       required: [name]
