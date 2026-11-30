@@ -64,7 +64,7 @@ function post(body: unknown, cookie: string = sessionCookies(), extra: Record<st
 describe("operation table", () => {
   it("reaches the backend only through staff paths of the generated contract", async () => {
     const entries = Object.entries(proxyModule.STAFF_OPERATIONS);
-    expect(entries).toHaveLength(32);
+    expect(entries).toHaveLength(36);
     for (const [name, operation] of entries) {
       fetchMock.mockReset();
       fetchMock.mockResolvedValue(jsonResponse({}));
@@ -94,6 +94,8 @@ describe("operation table", () => {
     expect(operations.listCategories.roles).toEqual(["ADMIN"]);
     expect(operations.createTable.roles).toEqual(["ADMIN"]);
     expect(operations.listStaffOrders.roles).toEqual(["ADMIN"]);
+    expect(operations.listDiscountClaims.roles).toEqual(["ADMIN"]);
+    expect(operations.verifyDiscountClaim.roles).toEqual(["ADMIN"]);
     expect(operations.listStaffPayments.roles).toEqual(["ADMIN"]);
     expect(operations.listKitchenOrders.roles).toEqual(["ADMIN", "KITCHEN"]);
     expect(operations.streamKitchenEvents.roles).toEqual(["ADMIN", "KITCHEN"]);

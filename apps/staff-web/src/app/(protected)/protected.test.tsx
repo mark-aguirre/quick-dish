@@ -6,6 +6,7 @@ import { sealStaffSession } from "../../lib/staff-session";
 import ProtectedLayout from "./layout";
 import HomePage from "./page";
 import CategoriesPage from "./categories/page";
+import DiscountsPage from "./discounts/page";
 import KitchenPage from "./kitchen/page";
 import MenuPage from "./menu/page";
 import OrdersPage from "./orders/page";
@@ -20,6 +21,7 @@ const pages = [
   ["categories", CategoriesPage, "Your categories"],
   ["tables", TablesPage, "Your tables & QR"],
   ["orders", OrdersPage, "Your orders"],
+  ["discounts", DiscountsPage, "Discount claims"],
   ["payments", PaymentsPage, "Your payments"],
   ["kitchen", KitchenPage, "Your kitchen"],
 ] as const;
@@ -38,7 +40,7 @@ describe("protected layout", () => {
     setRequestCookies(sessionCookies(ADMIN_PROFILE));
     render(await ProtectedLayout({ children: <p>Page body</p> }));
     expect(screen.getByRole("banner")).toHaveTextContent("QuickDish");
-    expect(within(screen.getByRole("navigation", { name: "Primary" })).getAllByRole("link")).toHaveLength(6);
+    expect(within(screen.getByRole("navigation", { name: "Primary" })).getAllByRole("link")).toHaveLength(7);
     expect(screen.getByRole("main")).toHaveTextContent("Page body");
   });
 

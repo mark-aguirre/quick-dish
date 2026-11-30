@@ -1,0 +1,38 @@
+.qd-discounts { display: grid; gap: 16px; min-width: 0; }
+.qd-discounts__header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.qd-discounts__header h1 { margin: 0; color: var(--qd-green); }
+.qd-discounts__header p { margin: 4px 0 0; color: var(--qd-muted); }
+.qd-discounts__refresh, .qd-discounts__verify, .qd-discounts__reject, .qd-discounts__back { min-height: 44px; padding: 8px 14px; border: 1px solid var(--qd-green); border-radius: 10px; background: var(--qd-surface); color: var(--qd-green); font-weight: 800; }
+.qd-discounts__verify { background: var(--qd-mango); color: var(--qd-ink); }
+.qd-discounts__reject { border-color: var(--qd-danger); color: var(--qd-danger); }
+.qd-discounts__layout { display: grid; grid-template-columns: minmax(320px, .9fr) minmax(360px, 1.1fr); gap: 16px; }
+.qd-discounts__queue, .qd-discounts__review, .qd-discounts__placeholder, .qd-discounts__state { padding: 16px; border: 1px solid var(--qd-line); border-radius: 16px; background: var(--qd-surface); }
+.qd-discounts__queue h2, .qd-discounts__review h2, .qd-discounts__review h3 { margin-top: 0; }
+.qd-discounts__list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.qd-discounts__row { display: grid; grid-template-columns: 1.3fr 1fr auto; align-items: center; width: 100%; min-height: 64px; gap: 12px; padding: 10px; border: 1px solid var(--qd-line); border-radius: 12px; background: var(--qd-paper); color: var(--qd-ink); text-align: left; }
+.qd-discounts__row[aria-pressed="true"] { border-color: var(--qd-green); background: var(--qd-mint); }
+.qd-discounts__row span { display: grid; min-width: 0; }
+.qd-discounts__row small { color: var(--qd-muted); }
+.qd-discounts__review { display: grid; gap: 16px; }
+.qd-discounts__back { display: none; }
+.qd-discounts__eyebrow { margin: 0; color: var(--qd-muted); font-weight: 800; }
+.qd-discounts__review ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.qd-discounts__review li, .qd-discounts__calculation > div { display: flex; justify-content: space-between; gap: 12px; }
+.qd-discounts__calculation { display: grid; gap: 8px; margin: 0; }
+.qd-discounts__calculation dd { margin: 0; font-weight: 800; }
+.qd-discounts__actions { display: flex; justify-content: flex-end; gap: 12px; }
+.qd-discounts__notice { padding: 10px 12px; border: 1px solid var(--qd-green); border-radius: 10px; background: var(--qd-mint); }
+.qd-dialog-backdrop { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 16px; background: rgb(7 63 56 / .45); }
+.qd-dialog { width: min(480px, 100%); padding: 20px; border-radius: 16px; background: var(--qd-surface); }
+.qd-dialog textarea { width: 100%; min-height: 112px; margin-top: 6px; padding: 10px; border: 1px solid var(--qd-border-control); border-radius: 10px; }
+.qd-dialog__actions { display: flex; justify-content: flex-end; gap: 12px; margin-top: 16px; }
+.qd-dialog__actions button { min-height: 44px; padding: 8px 14px; }
+.qd-button--danger { border: 1px solid var(--qd-danger); background: var(--qd-danger); color: var(--qd-on-danger); }
+@media (max-width: 800px) {
+  .qd-discounts__layout { grid-template-columns: 1fr; }
+  .qd-discounts__layout--selected .qd-discounts__queue { display: none; }
+  .qd-discounts__layout:not(.qd-discounts__layout--selected) .qd-discounts__placeholder { display: none; }
+  .qd-discounts__back { display: inline-flex; justify-self: start; align-items: center; }
+  .qd-discounts__row { grid-template-columns: 1fr auto; }
+  .qd-discounts__row > span:nth-child(2) { grid-column: 1; }
+}
