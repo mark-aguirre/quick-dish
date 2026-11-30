@@ -95,6 +95,7 @@ class StaffDiscountClaimIT {
         assertThat(detail.<String>json("$.tableNumber")).isEqualTo("Table 7");
         assertThat(detail.<String>json("$.chairNumber")).isEqualTo("Chair 01");
         assertThat(detail.<Number>json("$.calculation.grossCentavos").longValue()).isEqualTo(112_000L);
+        assertThat(detail.<Number>json("$.payableCentavos").longValue()).isEqualTo(80_000L);
         assertThat(detail.<List<String>>json("$.items[*].name")).containsExactly("Meal");
 
         Response verified = send("POST", PATH + "/" + claimId + "/verify", "{\"expectedVersion\":0}", admin);

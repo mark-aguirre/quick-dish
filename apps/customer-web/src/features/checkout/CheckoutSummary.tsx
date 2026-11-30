@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 import { Button, Money } from "@quickdish/ui";
 import type { CheckoutPolicy } from "../../lib/checkout-policy";
 import { useCart } from "../cart/CartProvider";
@@ -10,7 +10,7 @@ import { checkoutFailureMessage } from "./checkout-messages";
 import { MAX_CHECKOUT_LINES, buildCheckoutRequest, checkoutFingerprint, newClientRequestId } from "./checkout-request";
 import type { StatutoryClaimInput } from "./checkout-request";
 import { CalculationBreakdown } from "./CalculationBreakdown";
-import { getClientRequestId, getSessionStorage } from "./checkout-storage";
+import { getClientRequestId, getSessionStorage, loadPendingClaimPointer } from "./checkout-storage";
 import { PaymentRedirect } from "./PaymentRedirect";
 import { StatutoryClaimForm } from "./StatutoryClaimForm";
 import { useCheckoutStart } from "./use-checkout-start";
@@ -26,6 +26,8 @@ interface CheckoutSummaryProps {
   navigate?: (url: string) => void;
 }
 
+const noSubscription = () => () => undefined;
+
 /**
  * The last look before paying: every line, the total from the cart, and one Pay action. The browser sends
  * ids, quantities, notes and modifier ids only. When the server prices the order differently the diner sees
@@ -36,12 +38,18 @@ export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel
   const [statutoryClaim, setStatutoryClaim] = useState<StatutoryClaimInput | null>(null);
   const claimRequest = useRef<{ fingerprint: string; clientRequestId: string } | undefined>(undefined);
   const { phase, start, confirm } = useCheckoutStart({ scene, menuVersion, policy });
+  const cartFingerprint = checkoutFingerprint(cart.items);
+  const restoredPendingOrderId = useSyncExternalStore(noSubscription, () => {
+    const storage = getSessionStorage();
+    return storage ? loadPendingClaimPointer(storage, scene, menuVersion, cartFingerprint)?.orderId ?? "" : "";
+  }, () => "") || undefined;
   const empty = cart.items.length === 0;
   const tooMany = cart.items.length > MAX_CHECKOUT_LINES;
   const claimValid = statutoryClaim === null || [statutoryClaim.customerName, statutoryClaim.idType, statutoryClaim.idReference]
     .every((value) => value.trim().length > 0 && !/[\u0000-\u001f\u007f]/.test(value));
   const busy = phase.kind === "starting";
-  const leaving = phase.kind === "redirecting" || phase.kind === "confirm-total" || phase.kind === "awaiting-verification";
+  const restoredPending = phase.kind === "idle" ? restoredPendingOrderId : undefined;
+  const leaving = phase.kind === "redirecting" || phase.kind === "confirm-total" || phase.kind === "awaiting-verification" || restoredPending !== undefined;
 
   function pay() {
     if (empty || tooMany || !claimValid) return;
@@ -90,7 +98,13 @@ export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel
             {tooMany ? <p className="cm-notice-card cm-notice-card--danger">An order can have up to {MAX_CHECKOUT_LINES} different items. Remove some from the menu to continue.</p> : null}
           </>
         )}
-        {empty ? null : <StatutoryClaimForm value={statutoryClaim} onChange={setStatutoryClaim} />}
+        {empty || restoredPending ? null : <StatutoryClaimForm value={statutoryClaim} onChange={setStatutoryClaim} />}
+        {restoredPending ? (
+          <div className="cm-notice-card cm-notice-card--warning" role="status">
+            <p>Verification in progress. Your request is still waiting for restaurant review.</p>
+            <Link className="qd-button qd-button--primary qd-focusable cm-order__action" href={`/order/${restoredPending}`}>View verification status</Link>
+          </div>
+        ) : null}
         {!claimValid ? <p className="cm-notice-card cm-notice-card--danger" role="alert">Enter the customer name and identification details to request this discount.</p> : null}
         {busy ? (
           <p className="cm-notice-card" role="status">
@@ -127,7 +141,7 @@ export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel
           </p>
           {phase.kind === "confirm-total" ? (
             <Button onClick={confirm}>Continue to payment</Button>
-          ) : phase.kind === "awaiting-verification" ? null : (
+          ) : phase.kind === "awaiting-verification" || restoredPending ? null : (
             <Button loading={busy} disabled={tooMany || !claimValid || leaving} onClick={pay}>
               {busy ? (
                 "Starting payment…"

@@ -43,6 +43,7 @@ public final class DiscountClaimViews {
             Instant decidedAt,
             UUID decidedBy,
             String rejectionReason,
+            long payableCentavos,
             CalculationView calculation,
             List<ItemView> items,
             String currency) {

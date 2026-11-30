@@ -5,8 +5,9 @@ import { isApprovedCheckoutUrl } from "../../lib/checkout-policy";
 import type { CheckoutPolicy } from "../../lib/checkout-policy";
 import { requestCheckout } from "./checkout-client";
 import type { CheckoutFailure, StartedCheckout } from "./checkout-client";
+import { fingerprintOfRequestItems } from "./checkout-request";
 import type { CheckoutRequest } from "./checkout-request";
-import { getSessionStorage, saveOrderRecord } from "./checkout-storage";
+import { getSessionStorage, saveOrderRecord, savePendingClaimPointer } from "./checkout-storage";
 
 export type StartPhase =
   | { kind: "idle" }
@@ -50,6 +51,8 @@ export function useCheckoutStart({ scene, menuVersion, policy }: Options) {
           : request;
         if (storage) saveOrderRecord(storage, started.orderId, { scene, menuVersion, request: storedRequest });
         if (started.state === "AWAITING_VERIFICATION") {
+          if (storage) savePendingClaimPointer(storage, { orderId: started.orderId, scene, menuVersion,
+            cartFingerprint: fingerprintOfRequestItems(request.items) });
           setPhase({ kind: "awaiting-verification", started });
           return;
         }

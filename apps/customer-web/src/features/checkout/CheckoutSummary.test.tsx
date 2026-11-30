@@ -73,7 +73,8 @@ describe("CheckoutSummary", () => {
       calculation: { grossCentavos: 40000, eligibleGrossCentavos: 40000, eligibleBaseCentavos: 35714, vatExemptCentavos: 4286, discountCentavos: 7143, nonEligibleCentavos: 0, payableCentavos: 28571 },
     });
     const fetchMock = stubFetch(pending);
-    const { navigate } = renderCheckout();
+    const view = renderCheckout();
+    const { navigate } = view;
     fireEvent.click(screen.getByRole("radio", { name: "PWD" }));
     fireEvent.change(screen.getByLabelText("Customer name"), { target: { value: "  Maria Santos  " } });
     fireEvent.change(screen.getByLabelText("ID reference"), { target: { value: " PWD-12345678 " } });
@@ -90,6 +91,12 @@ describe("CheckoutSummary", () => {
     expect(stored?.request.statutoryClaim).toBeUndefined();
     expect(JSON.stringify(Object.fromEntries(Object.entries(window.sessionStorage))))
       .not.toMatch(/Maria Santos|PWD-12345678/);
+
+    view.unmount();
+    renderCheckout();
+    expect(screen.getByRole("status")).toHaveTextContent(/verification in progress/i);
+    expect(screen.getByRole("link", { name: /view verification status/i })).toHaveAttribute("href", `/order/${ORDER_ID}`);
+    expect(fetchMock).toHaveBeenCalledOnce();
   });
 
   it("starts checkout with ids, quantities, notes and modifier option ids only, then redirects when the total matches", async () => {

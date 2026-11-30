@@ -6,6 +6,7 @@ import type { CheckoutRequest } from "./checkout-request";
 // sessionStorage only: the values below are ids and a cart copy, never a token, a checkout URL or a price.
 const REQUEST_ID_PREFIX = "quickdish.checkout.";
 const ORDER_PREFIX = "quickdish.order.";
+const PENDING_CLAIM_PREFIX = "quickdish.pending-discount.";
 
 const requestIdRecordSchema = z.object({
   fingerprint: z.string().max(200_000),
@@ -26,8 +27,43 @@ const orderRecordSchema: z.ZodType<OrderRecord> = z.object({
   request: checkoutRequestSchema,
 });
 
+export interface PendingClaimPointer {
+  orderId: string;
+  scene: string;
+  menuVersion: number;
+  cartFingerprint: string;
+}
+
+const pendingClaimSchema: z.ZodType<PendingClaimPointer> = z.object({
+  orderId: z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i),
+  scene: z.string().regex(/^[A-Za-z0-9_-]{32}$/),
+  menuVersion: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  cartFingerprint: z.string().max(200_000),
+});
+
 const requestIdKey = (scene: string) => `${REQUEST_ID_PREFIX}${scene}`;
 const orderKey = (orderId: string) => `${ORDER_PREFIX}${orderId.toLowerCase()}`;
+const pendingClaimKey = (scene: string) => `${PENDING_CLAIM_PREFIX}${scene}`;
+
+/** Stores only the non-sensitive pointer needed to restore a pending verification banner. */
+export function savePendingClaimPointer(storage: Storage, pointer: PendingClaimPointer): void {
+  try { storage.setItem(pendingClaimKey(pointer.scene), JSON.stringify(pointer)); } catch { /* unavailable */ }
+}
+
+export function loadPendingClaimPointer(storage: Storage, scene: string, menuVersion: number,
+  cartFingerprint: string): PendingClaimPointer | null {
+  try {
+    const raw = storage.getItem(pendingClaimKey(scene));
+    if (!raw) return null;
+    const parsed = pendingClaimSchema.safeParse(JSON.parse(raw));
+    return parsed.success && parsed.data.scene === scene && parsed.data.menuVersion === menuVersion
+      && parsed.data.cartFingerprint === cartFingerprint ? parsed.data : null;
+  } catch { return null; }
+}
+
+export function clearPendingClaimPointer(storage: Storage, scene: string): void {
+  try { storage.removeItem(pendingClaimKey(scene)); } catch { /* unavailable */ }
+}
 
 /**
  * The one idempotency key for this scene and cart. The same cart always gets the same id (duplicate taps,
@@ -97,11 +133,13 @@ export function settlePaidOrder(storage: Storage, record: OrderRecord): void {
     saveCart(storage, record.scene, record.menuVersion, []);
   }
   retireRequestId(storage, record);
+  clearPendingClaimPointer(storage, record.scene);
 }
 
 /** The payment failed for good: keep the cart, but make the next checkout a new order with a new request id. */
 export function releaseFailedOrder(storage: Storage, record: OrderRecord): void {
   retireRequestId(storage, record);
+  clearPendingClaimPointer(storage, record.scene);
 }
 
 function retireRequestId(storage: Storage, record: OrderRecord): void {

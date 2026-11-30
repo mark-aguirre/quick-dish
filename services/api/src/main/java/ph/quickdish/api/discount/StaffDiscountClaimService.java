@@ -95,7 +95,8 @@ public class StaffDiscountClaimService {
         return new ClaimDetail(claim.claimId(), claim.orderId(), order.orderNumber(), order.tableNumber(),
                 order.chairNumber(), claim.type(), claim.status(), claim.version(), claim.customerName(),
                 claim.idType(), claim.idReferenceMasked(), claim.submittedAt(), claim.decidedAt(), claim.decidedBy(),
-                claim.rejectionReason(), calculation, items(tenant, claim.orderId()), CURRENCY);
+                claim.rejectionReason(), claim.calculation().payableCentavos(), calculation,
+                items(tenant, claim.orderId()), CURRENCY);
     }
 
     private StatutoryDiscountService.ClaimView claimView(TenantId tenant, UUID claimId) {
