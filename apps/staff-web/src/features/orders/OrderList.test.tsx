@@ -84,7 +84,7 @@ describe("OrderList", () => {
     expect(await screen.findByRole("heading", { name: "Your orders" })).toBeInTheDocument();
     expect(screen.getByText("Every order, from first bite to last.")).toBeInTheDocument();
     expect(screen.getByText("Order history · Manila time (UTC+8)")).toBeInTheDocument();
-    const currentResults = screen.getByRole("region", { name: "Current order results" });
+    const currentResults = await screen.findByRole("region", { name: "Current order results" });
     expect(within(currentResults).getByText("2 orders shown")).toBeInTheDocument();
     expect(within(currentResults).getByText("1 awaiting payment")).toBeInTheDocument();
     expect(within(currentResults).getByText("1 completed")).toBeInTheDocument();
