@@ -10,6 +10,7 @@ import { KitchenWorkspaceHeader } from "./KitchenWorkspaceHeader";
 import { OrderColumn } from "./OrderColumn";
 import { lastUpdatedLabel, matchesKitchenOrder, stageFor } from "./kitchen-view";
 import type { FulfillmentFilter, KitchenStage } from "./kitchen-view";
+import { useCompletionGracePeriod, type PendingCompletion } from "./useCompletionGracePeriod";
 import { useKitchenEvents } from "./useKitchenEvents";
 
 let sessionSoundPreference = false;
@@ -72,6 +73,14 @@ export function KitchenBoard() {
   const audioContext = useRef<AudioContext | null>(null);
   const inFlight = useRef(new Set<string>());
   const recentTimer = useRef<number | undefined>(undefined);
+  const commitCompletionRef = useRef<(completion: PendingCompletion) => void>(() => undefined);
+  const {
+    pending: pendingCompletions,
+    schedule: scheduleCompletion,
+    undo: undoScheduledCompletion,
+    settle: settleScheduledCompletion,
+    isPending: isCompletionPending,
+  } = useCompletionGracePeriod((completion) => commitCompletionRef.current(completion));
 
   const playNotification = useCallback(() => {
     const context = audioContext.current;
@@ -137,9 +146,20 @@ export function KitchenBoard() {
     recentTimer.current = window.setTimeout(() => setRecentIds(new Set()), 5_000);
   }, []);
 
+  const restoreCompletion = useCallback((completion: PendingCompletion) => {
+    if (ordersRef.current.some((order) => order.id === completion.order.id)) return;
+    const next = [...ordersRef.current];
+    const index = Math.min(Math.max(completion.originalIndex, 0), next.length);
+    next.splice(index, 0, completion.order);
+    ordersRef.current = next;
+    setOrders(next);
+    focusOrderAction(completion.order.id);
+  }, []);
+
   const applyBoard = useCallback((board: KitchenBoardSnapshot) => {
     const currentById = new Map(ordersRef.current.map((order) => [order.id, order]));
     const reconciled = board.orders.flatMap((snapshot) => {
+      if (isCompletionPending(snapshot.id)) return [];
       const hint = latestEvents.current.get(snapshot.id);
       if (hint && hint.version > snapshot.version) {
         if (hint.status === "COMPLETED") return [];
@@ -173,7 +193,7 @@ export function KitchenBoard() {
     setLastUpdatedAt(updated);
     setNow(updated);
     loaded.current = true;
-  }, [markRecent, playNotification]);
+  }, [isCompletionPending, markRecent, playNotification]);
 
   const load = useCallback((): Promise<KitchenBoardSnapshot | undefined> => {
     if (loadInFlight.current) {
@@ -208,6 +228,7 @@ export function KitchenBoard() {
   }, [load]);
 
   const changed = useCallback((event: KitchenEventHint) => {
+    const pendingCompletion = isCompletionPending(event.orderId);
     const current = ordersRef.current.find((order) => order.id === event.orderId);
     if (current && event.version <= current.version) return;
     const previousHint = latestEvents.current.get(event.orderId);
@@ -215,6 +236,12 @@ export function KitchenBoard() {
 
     latestEvents.current.set(event.orderId, event);
     if (loadInFlight.current) loadDirty.current = true;
+    if (pendingCompletion && event.status === "COMPLETED") {
+      settleScheduledCompletion(event.orderId);
+      setLastUpdatedAt(Date.now());
+      if (truncatedRef.current) void load();
+      return;
+    }
     if (!current) {
       void load();
       return;
@@ -239,11 +266,15 @@ export function KitchenBoard() {
       const refreshed = truncatedRef.current ? load() : Promise.resolve(undefined);
       if (restoreFocus) void refreshed.then(() => focusPreparingAfterRemoval(focusIndex));
     }
-  }, [load]);
+  }, [isCompletionPending, load, settleScheduledCompletion]);
 
   const connection = useKitchenEvents(load, changed);
 
-  const advance = useCallback(async (order: KitchenOrder, target: string) => {
+  const advance = useCallback(async (
+    order: KitchenOrder,
+    target: string,
+    pendingCompletion?: PendingCompletion,
+  ) => {
     if (inFlight.current.has(order.id)) return;
     inFlight.current.add(order.id);
     const focusIndex = preparingActionIndex(order.id);
@@ -258,6 +289,10 @@ export function KitchenBoard() {
       if (!response.ok) {
         if (response.status !== 409) throw new AdminApiError(response.status);
         const board = await load();
+        if (!board && pendingCompletion) {
+          restoreCompletion(pendingCompletion);
+          return;
+        }
         if (board?.orders.some((item) => item.id === order.id)) focusOrderAction(order.id);
         else focusPreparingAfterRemoval(focusIndex);
         return;
@@ -268,7 +303,7 @@ export function KitchenBoard() {
         ordersRef.current = next;
         setOrders(next);
         if (truncatedRef.current) await load();
-        focusPreparingAfterRemoval(focusIndex);
+        if (!pendingCompletion) focusPreparingAfterRemoval(focusIndex);
       } else {
         const data: unknown = await response.json();
         const parsed = kitchenOrderSchema.safeParse(data);
@@ -283,12 +318,40 @@ export function KitchenBoard() {
       setAnnouncement(`Order ${order.orderNumber} moved to ${stageLabels[target] ?? target}`);
       setLastUpdatedAt(Date.now());
     } catch {
+      if (pendingCompletion) restoreCompletion(pendingCompletion);
       setUpdateError({ order, target });
     } finally {
       inFlight.current.delete(order.id);
       setBusyId(undefined);
     }
-  }, [load]);
+  }, [load, restoreCompletion]);
+
+  useEffect(() => {
+    commitCompletionRef.current = (completion) => {
+      void advance(completion.order, "COMPLETED", completion);
+    };
+  }, [advance]);
+
+  const beginCompletion = useCallback((order: KitchenOrder) => {
+    if (inFlight.current.has(order.id) || isCompletionPending(order.id)) return;
+    const originalIndex = ordersRef.current.findIndex((item) => item.id === order.id);
+    if (originalIndex < 0) return;
+    const focusIndex = preparingActionIndex(order.id);
+    const next = ordersRef.current.filter((item) => item.id !== order.id);
+    ordersRef.current = next;
+    setOrders(next);
+    setUpdateError(null);
+    scheduleCompletion(order, originalIndex);
+    setAnnouncement(`Order ${order.orderNumber} will complete shortly`);
+    focusPreparingAfterRemoval(focusIndex);
+  }, [isCompletionPending, scheduleCompletion]);
+
+  const undoCompletion = useCallback((orderId: string) => {
+    const completion = undoScheduledCompletion(orderId);
+    if (!completion) return;
+    restoreCompletion(completion);
+    setAnnouncement(`Completion canceled for order ${completion.order.orderNumber}.`);
+  }, [restoreCompletion, undoScheduledCompletion]);
 
   async function toggleSound() {
     if (soundEnabled.current) {
@@ -453,10 +516,35 @@ export function KitchenBoard() {
                 selected={selectedStage === stage}
                 now={now}
                 recentIds={recentIds}
-                onAdvance={(order, target) => void advance(order, target)}
+                onAdvance={(order, target) => {
+                  if (target === "COMPLETED") beginCompletion(order);
+                  else void advance(order, target);
+                }}
               />
             ))}
           </div>
+
+          {pendingCompletions.length > 0 && (
+            <div className="qk-completion-notices" aria-label="Pending order completions" aria-live="polite">
+              {pendingCompletions.map((completion) => {
+                const number = completion.order.orderNumber.startsWith("#")
+                  ? completion.order.orderNumber
+                  : `#${completion.order.orderNumber}`;
+                return (
+                  <div className="qk-completion-notice" key={completion.order.id}>
+                    <span>Order {number} will complete shortly.</span>
+                    <button
+                      type="button"
+                      onClick={() => undoCompletion(completion.order.id)}
+                      aria-label={`Undo completion for ${completion.order.orderNumber}`}
+                    >
+                      Undo
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
 
           <aside className="qk-help">
             <Lightbulb aria-hidden="true" />

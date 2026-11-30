@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { KitchenBoard } from "./KitchenBoard";
+import { COMPLETION_GRACE_MS } from "./useCompletionGracePeriod";
 
 const fetchMock = vi.fn<typeof fetch>();
 
@@ -77,6 +78,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   vi.unstubAllGlobals();
 });
@@ -175,7 +177,11 @@ it("moves a new order to preparing and refetches completion conflicts", async ()
   fetchMock
     .mockImplementationOnce(() => response({}, 409))
     .mockImplementationOnce(() => response(board([])));
+  vi.useFakeTimers();
   fireEvent.click(screen.getByRole("button", { name: /Complete order/ }));
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  await act(async () => { await vi.advanceTimersByTimeAsync(COMPLETION_GRACE_MS); });
+  vi.useRealTimers();
   await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
 });
 
@@ -271,6 +277,123 @@ it("does not let a stale deferred snapshot regress a newer visible version", asy
   expect(screen.queryByRole("button", { name: /Start order/ })).not.toBeInTheDocument();
 });
 
+it("undo restores the ticket without sending a completion request", async () => {
+  fetchMock.mockImplementationOnce(() => response(board([order("PREPARING")])));
+  render(<KitchenBoard />);
+
+  const complete = await screen.findByRole("button", { name: /Complete order/ });
+  vi.useFakeTimers();
+  fireEvent.click(complete);
+  fireEvent.click(screen.getByRole("button", { name: "Undo completion for 20261123-PREPARING" }));
+  act(() => vi.advanceTimersByTime(0));
+
+  expect(screen.getByRole("button", { name: /Complete order/ })).toHaveFocus();
+  expect(screen.getByText("Completion canceled for order 20261123-PREPARING.")).toBeInTheDocument();
+  expect(fetchMock).toHaveBeenCalledOnce();
+  act(() => vi.advanceTimersByTime(COMPLETION_GRACE_MS));
+  expect(fetchMock).toHaveBeenCalledOnce();
+});
+
+it("tracks several pending completions independently", async () => {
+  const next = order("PREPARING", {
+    id: "7a1d8f8e-3c1b-4d1a-9a52-0e6f3b6d3a22",
+    orderNumber: "20261123-NEXT",
+  });
+  fetchMock
+    .mockImplementationOnce(() => response(board([order("PREPARING"), next])))
+    .mockImplementationOnce(() => response({}));
+  render(<KitchenBoard />);
+
+  const first = await screen.findByRole("button", { name: "Complete order 20261123-PREPARING" });
+  vi.useFakeTimers();
+  fireEvent.click(first);
+  fireEvent.click(screen.getByRole("button", { name: "Complete order 20261123-NEXT" }));
+  fireEvent.click(screen.getByRole("button", { name: "Undo completion for 20261123-PREPARING" }));
+
+  await act(async () => { await vi.advanceTimersByTimeAsync(COMPLETION_GRACE_MS); });
+
+  expect(screen.getByRole("button", { name: "Complete order 20261123-PREPARING" })).toBeInTheDocument();
+  expect(screen.queryByText("Order #20261123-NEXT")).not.toBeInTheDocument();
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(String(fetchMock.mock.calls[1]?.[0])).toContain(next.id);
+});
+
+it("settles a local grace period when another screen completes the order", async () => {
+  fetchMock.mockImplementationOnce(() => response(board([order("PREPARING")])));
+  render(<KitchenBoard />);
+
+  const complete = await screen.findByRole("button", { name: /Complete order/ });
+  vi.useFakeTimers();
+  fireEvent.click(complete);
+  act(() => Events.instance.emit("order-status-changed", JSON.stringify({
+    orderId: ids.PREPARING,
+    status: "COMPLETED",
+    version: 2,
+  })));
+
+  expect(screen.queryByRole("button", { name: "Undo completion for 20261123-PREPARING" })).not.toBeInTheDocument();
+  act(() => vi.advanceTimersByTime(COMPLETION_GRACE_MS));
+  expect(fetchMock).toHaveBeenCalledOnce();
+});
+
+it("keeps a pending completion hidden when a snapshot still contains it", async () => {
+  fetchMock
+    .mockImplementationOnce(() => response(board([order("PREPARING")])))
+    .mockImplementationOnce(() => response(board([order("PREPARING")])));
+  render(<KitchenBoard />);
+
+  const complete = await screen.findByRole("button", { name: /Complete order/ });
+  vi.useFakeTimers();
+  fireEvent.click(complete);
+  await act(async () => {
+    Events.instance.emit("snapshot-required");
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(screen.queryByText("Order #20261123-PREPARING")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Undo completion for 20261123-PREPARING" })).toBeInTheDocument();
+});
+
+it("restores a ticket when the delayed completion fails and lets Retry complete it", async () => {
+  fetchMock
+    .mockImplementationOnce(() => response(board([order("PREPARING")])))
+    .mockImplementationOnce(() => response({}, 503))
+    .mockImplementationOnce(() => response({}));
+  render(<KitchenBoard />);
+
+  const complete = await screen.findByRole("button", { name: /Complete order/ });
+  vi.useFakeTimers();
+  fireEvent.click(complete);
+  await act(async () => { await vi.advanceTimersByTimeAsync(COMPLETION_GRACE_MS); });
+
+  expect(screen.getByRole("button", { name: /Complete order/ })).toBeInTheDocument();
+  expect(screen.getByRole("alert")).toHaveTextContent("Order status could not be updated");
+
+  vi.useRealTimers();
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(screen.queryByText("Order #20261123-PREPARING")).not.toBeInTheDocument());
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+});
+
+it("restores a ticket when conflict reconciliation cannot refresh", async () => {
+  fetchMock
+    .mockImplementationOnce(() => response(board([order("PREPARING")])))
+    .mockImplementationOnce(() => response({}, 409))
+    .mockImplementationOnce(() => response({}, 503));
+  render(<KitchenBoard />);
+
+  const complete = await screen.findByRole("button", { name: /Complete order/ });
+  vi.useFakeTimers();
+  fireEvent.click(complete);
+  await act(async () => { await vi.advanceTimersByTimeAsync(COMPLETION_GRACE_MS); });
+  vi.useRealTimers();
+
+  expect(await screen.findByRole("button", { name: /Complete order/ })).toBeInTheDocument();
+  expect(screen.getByText(/Kitchen updates could not be refreshed/)).toBeInTheDocument();
+});
+
 it("removes an order completed remotely only for a newer event version", async () => {
   fetchMock.mockImplementationOnce(() => response(board([order("PREPARING")])))
   render(<KitchenBoard />);
@@ -285,7 +408,7 @@ it("removes an order completed remotely only for a newer event version", async (
   expect(await screen.findByText(/Nothing is being prepared/)).toBeInTheDocument();
 });
 
-it("refills a truncated board after local completion and clears the warning", async () => {
+it("hides a completed ticket during the grace period and refills a truncated board only after commit", async () => {
   const replacement = order("NEW", { id: "7a1d8f8e-3c1b-4d1a-9a52-0e6f3b6d3a20", orderNumber: "20261123-REPLACEMENT" });
   fetchMock
     .mockImplementationOnce(() => response(board([order("PREPARING")], true)))
@@ -293,10 +416,28 @@ it("refills a truncated board after local completion and clears the warning", as
     .mockImplementationOnce(() => response(board([replacement])));
   render(<KitchenBoard />);
 
-  fireEvent.click(await screen.findByRole("button", { name: /Complete order/ }));
+  const complete = await screen.findByRole("button", { name: /Complete order/ });
+  vi.useFakeTimers();
+  fireEvent.click(complete);
 
+  expect(screen.queryByText("Order #20261123-PREPARING")).not.toBeInTheDocument();
+  expect(screen.getByText("Order #20261123-PREPARING will complete shortly.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Undo completion for 20261123-PREPARING" })).toBeInTheDocument();
+  expect(fetchMock).toHaveBeenCalledOnce();
+
+  await act(async () => { await vi.advanceTimersByTimeAsync(COMPLETION_GRACE_MS - 1); });
+  expect(fetchMock).toHaveBeenCalledOnce();
+  expect(screen.getByText(/showing the 300 longest-waiting orders/i)).toBeInTheDocument();
+
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  vi.useRealTimers();
   expect(await screen.findByText("Order #20261123-REPLACEMENT")).toBeInTheDocument();
-  expect(screen.queryByText(/snapshot was limited/i)).not.toBeInTheDocument();
+  expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
+    expectedVersion: 1,
+    targetStatus: "COMPLETED",
+  });
+  expect(screen.queryByRole("button", { name: "Undo completion for 20261123-PREPARING" })).not.toBeInTheDocument();
+  expect(screen.queryByText(/showing the 300 longest-waiting orders/i)).not.toBeInTheDocument();
 });
 
 it("refills a truncated board after remote completion", async () => {
@@ -317,16 +458,18 @@ it("refills a truncated board after remote completion", async () => {
   expect(screen.queryByText(/snapshot was limited/i)).not.toBeInTheDocument();
 });
 
-it("moves focus to the next Preparing action after completion", async () => {
+it("moves focus to the next Preparing action during the grace period", async () => {
   const next = order("PREPARING", { id: "7a1d8f8e-3c1b-4d1a-9a52-0e6f3b6d3a22", orderNumber: "20261123-NEXT" });
-  fetchMock
-    .mockImplementationOnce(() => response(board([order("PREPARING"), next])))
-    .mockImplementationOnce(() => response({}));
+  fetchMock.mockImplementationOnce(() => response(board([order("PREPARING"), next])));
   render(<KitchenBoard />);
 
-  fireEvent.click(await screen.findByRole("button", { name: "Complete order 20261123-PREPARING" }));
+  const complete = await screen.findByRole("button", { name: "Complete order 20261123-PREPARING" });
+  vi.useFakeTimers();
+  fireEvent.click(complete);
+  act(() => vi.advanceTimersByTime(0));
 
-  expect(await screen.findByRole("button", { name: "Complete order 20261123-NEXT" })).toHaveFocus();
+  expect(screen.getByRole("button", { name: "Complete order 20261123-NEXT" })).toHaveFocus();
+  expect(fetchMock).toHaveBeenCalledOnce();
 });
 
 it("moves focus to the Preparing empty state when conflict recovery removes the ticket", async () => {
@@ -336,9 +479,13 @@ it("moves focus to the Preparing empty state when conflict recovery removes the 
     .mockImplementationOnce(() => response(board([])));
   render(<KitchenBoard />);
 
-  fireEvent.click(await screen.findByRole("button", { name: /Complete order/ }));
+  const complete = await screen.findByRole("button", { name: /Complete order/ });
+  vi.useFakeTimers();
+  fireEvent.click(complete);
+  await act(async () => { await vi.advanceTimersByTimeAsync(COMPLETION_GRACE_MS); });
+  act(() => vi.advanceTimersByTime(0));
 
-  const emptyPreparing = await screen.findByText(/Nothing is being prepared/);
+  const emptyPreparing = screen.getByText(/Nothing is being prepared/);
   expect(emptyPreparing.closest("[data-preparing-focus-fallback]")).toHaveFocus();
 });
 
