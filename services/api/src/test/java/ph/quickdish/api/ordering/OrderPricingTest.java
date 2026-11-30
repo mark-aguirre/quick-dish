@@ -20,6 +20,7 @@ import ph.quickdish.api.catalog.CatalogPricingService;
 import ph.quickdish.api.catalog.OrderableProduct;
 import ph.quickdish.api.catalog.OrderableProduct.OrderableGroup;
 import ph.quickdish.api.catalog.OrderableProduct.OrderableOption;
+import ph.quickdish.api.catalog.TaxTreatment;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.common.web.ApiProblemException;
 import ph.quickdish.api.diningtable.TableResolution;
@@ -113,6 +114,8 @@ class OrderPricingTest {
         assertThat(line.modifiers()).extracting(PricedOrder.PricedModifier::priceDeltaCentavos)
                 .containsExactly(2_500L, 1_500L);
         assertThat(line.lineTotalCentavos()).isEqualTo(2 * (18_000L + 2_500L + 1_500L));
+        assertThat(line.taxTreatment()).isEqualTo(TaxTreatment.VATABLE);
+        assertThat(line.statutoryDiscountEligible()).isTrue();
     }
 
     @Test

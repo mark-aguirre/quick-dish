@@ -679,7 +679,7 @@ class CheckoutIT {
             assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue();
             Future<Response> edit = pool.submit(() -> api.staff("PUT", "/api/staff/v1/products/" + adobo, admin,
                     Map.of("categoryId", mains.toString(), "name", "Adobo", "priceCentavos", 16_500,
-                            "position", 0, "available", true, "chefRecommended", false,
+                            "position", 0, "available", true, "chefRecommended", false, "taxTreatment", "VATABLE", "statutoryDiscountEligible", true,
                             "modifierGroups", List.of())));
             Thread.sleep(750);
             assertThat(edit.isDone()).as("the catalog write waits for the order in flight").isFalse();
@@ -811,7 +811,8 @@ class CheckoutIT {
         String admin = jwtService.issue(UUID.randomUUID(), new TenantId(casaId), List.of("ADMIN")).value();
         Response created = api.staff("POST", "/api/staff/v1/products", admin, Map.of(
                 "categoryId", mains.toString(), "name", "Pancit", "priceCentavos", 12_000, "position", 0,
-                "available", true, "chefRecommended", false, "modifierGroups", List.of(Map.of(
+                "available", true, "chefRecommended", false, "taxTreatment", "VAT_EXEMPT",
+                "statutoryDiscountEligible", false, "modifierGroups", List.of(Map.of(
                         "name", "Noodles", "minSelections", 1, "maxSelections", 1, "position", 0,
                         "options", List.of(
                                 Map.of("name", "Canton", "priceDeltaCentavos", 1_000, "position", 0,
@@ -825,12 +826,17 @@ class CheckoutIT {
         PendingCheckout pending = start(casaTable, "req-0000001", new Line(pancit, 3, "hot", List.of(canton)));
         String view = api.get(STATUS_PATH + pending.publicId(), Map.of(TOKEN_HEADER, pending.orderToken())).body();
         List<Map<String, Object>> itemsBefore = jdbc.queryForList("select * from order_items");
+        assertThat(itemsBefore).singleElement().satisfies(item -> {
+            assertThat(item.get("tax_treatment")).isEqualTo("VAT_EXEMPT");
+            assertThat(item.get("statutory_discount_eligible")).isEqualTo(false);
+        });
         List<Map<String, Object>> modifiersBefore = jdbc.queryForList("select * from order_item_modifiers");
 
         // Rename, reprice and strip every modifier (soft-deleting the group and its options) ...
         Response edited = api.staff("PUT", "/api/staff/v1/products/" + pancit, admin, Map.of(
                 "categoryId", mains.toString(), "name", "Renamed", "priceCentavos", 99_900, "position", 0,
-                "available", true, "chefRecommended", false, "modifierGroups", List.of()));
+                "available", true, "chefRecommended", false, "taxTreatment", "ZERO_RATED",
+                "statutoryDiscountEligible", true, "modifierGroups", List.of()));
         assertThat(edited.status()).as(edited.body()).isEqualTo(200);
         assertThat(count("select count(*) from modifier_options where id = ? and deleted_at is not null", canton))
                 .isEqualTo(1);

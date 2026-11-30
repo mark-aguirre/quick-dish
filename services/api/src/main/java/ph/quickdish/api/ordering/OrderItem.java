@@ -2,12 +2,15 @@ package ph.quickdish.api.ordering;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.Instant;
 import java.util.UUID;
+import ph.quickdish.api.catalog.TaxTreatment;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.common.tenant.TenantScoped;
 
@@ -42,6 +45,13 @@ class OrderItem implements TenantScoped {
     @Column(name = "unit_price_centavos", nullable = false, updatable = false)
     private long unitPriceCentavos;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "tax_treatment", nullable = false, updatable = false)
+    private TaxTreatment taxTreatment;
+
+    @Column(name = "statutory_discount_eligible", nullable = false, updatable = false)
+    private boolean statutoryDiscountEligible;
+
     @Column(nullable = false, updatable = false)
     private int quantity;
 
@@ -58,13 +68,16 @@ class OrderItem implements TenantScoped {
     }
 
     OrderItem(TenantId tenantId, UUID orderId, int position, UUID productId, String productName,
-            long unitPriceCentavos, int quantity, String note, long lineTotalCentavos, Instant now) {
+            long unitPriceCentavos, TaxTreatment taxTreatment, boolean statutoryDiscountEligible,
+            int quantity, String note, long lineTotalCentavos, Instant now) {
         this.restaurantId = tenantId.value();
         this.orderId = orderId;
         this.position = position;
         this.productId = productId;
         this.productName = productName;
         this.unitPriceCentavos = unitPriceCentavos;
+        this.taxTreatment = taxTreatment;
+        this.statutoryDiscountEligible = statutoryDiscountEligible;
         this.quantity = quantity;
         this.note = note == null || note.isEmpty() ? null : note;
         this.lineTotalCentavos = lineTotalCentavos;
@@ -90,6 +103,14 @@ class OrderItem implements TenantScoped {
 
     long getUnitPriceCentavos() {
         return unitPriceCentavos;
+    }
+
+    TaxTreatment getTaxTreatment() {
+        return taxTreatment;
+    }
+
+    boolean isStatutoryDiscountEligible() {
+        return statutoryDiscountEligible;
     }
 
     int getQuantity() {

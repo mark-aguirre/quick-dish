@@ -35,6 +35,8 @@ public final class CatalogRequests {
             @NotBlank @Size(max = CatalogRules.PRODUCT_NAME_MAX) String name,
             @Size(max = CatalogRules.DESCRIPTION_MAX) String description,
             @NotNull @Min(0) @Max(CatalogRules.MAX_CENTAVOS) Long priceCentavos,
+            @NotNull TaxTreatment taxTreatment,
+            @NotNull Boolean statutoryDiscountEligible,
             @NotNull @Min(0) @Max(CatalogRules.POSITION_MAX) Integer position,
             @NotNull Boolean available,
             @NotNull Boolean chefRecommended,

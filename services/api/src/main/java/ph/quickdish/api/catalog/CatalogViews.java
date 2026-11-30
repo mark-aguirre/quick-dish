@@ -21,6 +21,8 @@ public final class CatalogViews {
             String description,
             long priceCentavos,
             String currency,
+            TaxTreatment taxTreatment,
+            boolean statutoryDiscountEligible,
             int position,
             boolean available,
             boolean chefRecommended,

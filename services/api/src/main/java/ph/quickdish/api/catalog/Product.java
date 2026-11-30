@@ -2,6 +2,8 @@ package ph.quickdish.api.catalog;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.EnumType;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
@@ -41,6 +43,13 @@ class Product implements TenantScoped {
     @Column(name = "price_centavos", nullable = false)
     private long priceCentavos;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "tax_treatment", nullable = false)
+    private TaxTreatment taxTreatment;
+
+    @Column(name = "statutory_discount_eligible", nullable = false)
+    private boolean statutoryDiscountEligible;
+
     @Column(name = "display_position", nullable = false)
     private int displayPosition;
 
@@ -71,19 +80,23 @@ class Product implements TenantScoped {
 
     /** Creates a product; every value must already be validated. */
     static Product create(TenantId tenantId, UUID categoryId, String name, String description, long priceCentavos,
-            int displayPosition, boolean available, UUID imageId, LocalDate chefRecommendedOn) {
+            TaxTreatment taxTreatment, boolean statutoryDiscountEligible, int displayPosition, boolean available,
+            UUID imageId, LocalDate chefRecommendedOn) {
         Product product = new Product(Objects.requireNonNull(tenantId, "tenantId").value());
-        product.update(categoryId, name, description, priceCentavos, displayPosition, available, imageId,
-                chefRecommendedOn);
+        product.update(categoryId, name, description, priceCentavos, taxTreatment, statutoryDiscountEligible,
+                displayPosition, available, imageId, chefRecommendedOn);
         return product;
     }
 
-    void update(UUID categoryId, String name, String description, long priceCentavos, int displayPosition,
+    void update(UUID categoryId, String name, String description, long priceCentavos,
+            TaxTreatment taxTreatment, boolean statutoryDiscountEligible, int displayPosition,
             boolean available, UUID imageId, LocalDate chefRecommendedOn) {
         this.categoryId = Objects.requireNonNull(categoryId, "categoryId");
         this.name = name;
         this.description = description;
         this.priceCentavos = priceCentavos;
+        this.taxTreatment = Objects.requireNonNull(taxTreatment, "taxTreatment");
+        this.statutoryDiscountEligible = statutoryDiscountEligible;
         this.displayPosition = displayPosition;
         this.available = available;
         this.imageId = imageId;
@@ -136,6 +149,14 @@ class Product implements TenantScoped {
 
     long getPriceCentavos() {
         return priceCentavos;
+    }
+
+    TaxTreatment getTaxTreatment() {
+        return taxTreatment;
+    }
+
+    boolean isStatutoryDiscountEligible() {
+        return statutoryDiscountEligible;
     }
 
     int getDisplayPosition() {

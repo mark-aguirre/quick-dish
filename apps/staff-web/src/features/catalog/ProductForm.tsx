@@ -16,6 +16,8 @@ export function ProductForm({ categories, product, onSaved, onCancel }: { catego
   const [position, setPosition] = useState(String(product?.position ?? 0));
   const [available, setAvailable] = useState(product?.available ?? true);
   const [chefRecommended, setChefRecommended] = useState(product?.chefRecommended ?? false);
+  const [taxTreatment, setTaxTreatment] = useState<ProductRequest["taxTreatment"]>(product?.taxTreatment ?? "VATABLE");
+  const [statutoryDiscountEligible, setStatutoryDiscountEligible] = useState(product?.statutoryDiscountEligible ?? true);
   const [groups, setGroups] = useState<GroupDraft[]>(product ? groupsFromProduct(product.modifierGroups) : []);
   const [file, setFile] = useState<File>();
   const [preview, setPreview] = useState<string>();
@@ -31,7 +33,7 @@ export function ProductForm({ categories, product, onSaved, onCancel }: { catego
     try {
       let imageId = product?.imageId ?? null;
       if (file) { const form = new FormData(); form.set("file", file); imageId = (await adminRequest("/api/catalog/product-images", productImageSchema, { method: "POST", body: form })).id; }
-      const payload: ProductRequest = { categoryId, name: name.trim(), description: description.trim() || null, priceCentavos, position: numericPosition, available, chefRecommended, imageId, modifierGroups: modifierGroups as ProductRequest["modifierGroups"] };
+      const payload: ProductRequest = { categoryId, name: name.trim(), description: description.trim() || null, priceCentavos, taxTreatment, statutoryDiscountEligible, position: numericPosition, available, chefRecommended, imageId, modifierGroups: modifierGroups as ProductRequest["modifierGroups"] };
       const saved = await adminRequest(product ? `/api/catalog/products/${product.id}` : "/api/catalog/products", productSchema, { method: product ? "PUT" : "POST", body: JSON.stringify(payload) });
       setMessage("Product saved."); onSaved?.(saved);
     } catch { setMessage("We couldn't save the product. Your entries are still here."); }
@@ -43,6 +45,11 @@ export function ProductForm({ categories, product, onSaved, onCancel }: { catego
       <label>Product name<input value={name} onChange={(event) => setName(event.target.value)} /></label>
       <label className="qa-span">Description<textarea value={description ?? ""} onChange={(event) => setDescription(event.target.value)} /></label>
       <label>Price in pesos<input inputMode="decimal" value={price} onChange={(event) => setPrice(event.target.value)} /></label>
+      <label>Tax treatment<select value={taxTreatment} onChange={(event) => setTaxTreatment(event.target.value as ProductRequest["taxTreatment"])}><option value="VATABLE">VAT-able</option><option value="VAT_EXEMPT">VAT exempt</option><option value="ZERO_RATED">Zero-rated</option></select></label>
+      <div className="qa-span qa-recommendation">
+        <label className="qa-check"><input type="checkbox" checked={statutoryDiscountEligible} onChange={(event) => setStatutoryDiscountEligible(event.target.checked)} /> Eligible for Senior/PWD discount</label>
+        <p>Product classification controls VAT and statutory discount calculations.</p>
+      </div>
       <label>Product position<input type="number" step="1" value={position} onChange={(event) => setPosition(event.target.value)} /></label>
       <label className="qa-check"><input type="checkbox" checked={available} onChange={(event) => setAvailable(event.target.checked)} /> Available</label>
       <div className="qa-recommendation">

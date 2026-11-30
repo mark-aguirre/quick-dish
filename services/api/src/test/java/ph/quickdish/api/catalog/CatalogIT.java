@@ -320,6 +320,40 @@ class CatalogIT {
     }
 
     @Test
+    void productsPreserveTaxAndStatutoryClassificationPerTenant() {
+        String casaCategory = createCategory(casaAdmin, "Mains", 0);
+        String azulCategory = createCategory(azulAdmin, "Mains", 0);
+        Map<String, Object> classified = product(casaCategory, "Medicinal meal", 12_000);
+        classified.put("taxTreatment", "VAT_EXEMPT");
+        classified.put("statutoryDiscountEligible", false);
+
+        Response created = api.send("POST", PRODUCTS, casaAdmin, classified);
+
+        assertThat(created.status()).isEqualTo(201);
+        String productId = created.json("$.id");
+        assertThat(created.<String>json("$.taxTreatment")).isEqualTo("VAT_EXEMPT");
+        assertThat(created.<Boolean>json("$.statutoryDiscountEligible")).isFalse();
+        assertThat(jdbc.queryForObject("select tax_treatment from products where id = ?::uuid",
+                String.class, productId)).isEqualTo("VAT_EXEMPT");
+        assertThat(jdbc.queryForObject("select statutory_discount_eligible from products where id = ?::uuid",
+                Boolean.class, productId)).isFalse();
+
+        Map<String, Object> update = requestFrom(created);
+        update.put("taxTreatment", "ZERO_RATED");
+        update.put("statutoryDiscountEligible", true);
+        Response updated = api.send("PUT", PRODUCTS + "/" + productId, casaAdmin, update);
+        assertThat(updated.<String>json("$.taxTreatment")).isEqualTo("ZERO_RATED");
+        assertThat(updated.<Boolean>json("$.statutoryDiscountEligible")).isTrue();
+
+        String foreignId = createProduct(azulAdmin, product(azulCategory, "Foreign", 10_000));
+        assertThat(api.send("PUT", PRODUCTS + "/" + foreignId, casaAdmin, update).status()).isEqualTo(404);
+        assertThat(api.get(PRODUCTS + "/" + foreignId, azulAdmin).<String>json("$.taxTreatment"))
+                .isEqualTo("VATABLE");
+        assertThat(api.get(PRODUCTS + "/" + foreignId, azulAdmin)
+                .<Boolean>json("$.statutoryDiscountEligible")).isTrue();
+    }
+
+    @Test
     void productsKeepTheirModifierGroupsWithExplicitSelectionRules() {
         String category = createCategory(casaAdmin, "Mains", 0);
         Map<String, Object> body = product(category, "Sisig", 18_000);
@@ -1141,13 +1175,16 @@ class CatalogIT {
         body.put("position", position);
         body.put("available", available);
         body.put("chefRecommended", false);
+        body.put("taxTreatment", "VATABLE");
+        body.put("statutoryDiscountEligible", true);
         body.put("modifierGroups", List.of());
         return body;
     }
 
     private static String productJson(String categoryId, String name, String rawPrice) {
         return "{\"categoryId\":\"%s\",\"name\":\"%s\",\"priceCentavos\":%s,\"position\":0,\"available\":true,"
-                + "\"chefRecommended\":false,\"modifierGroups\":[]}".formatted(categoryId, name, rawPrice);
+                + "\"chefRecommended\":false,\"taxTreatment\":\"VATABLE\","
+                + "\"statutoryDiscountEligible\":true,\"modifierGroups\":[]}".formatted(categoryId, name, rawPrice);
     }
 
     @SafeVarargs

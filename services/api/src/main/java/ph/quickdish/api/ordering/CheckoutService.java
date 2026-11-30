@@ -155,7 +155,8 @@ public class CheckoutService {
         int position = 0;
         for (PricedLine line : priced.lines()) {
             OrderItem item = items.save(new OrderItem(tenant, orderId, position++, line.productId(),
-                    line.productName(), line.unitPriceCentavos(), line.quantity(), line.note(),
+                    line.productName(), line.unitPriceCentavos(), line.taxTreatment(),
+                    line.statutoryDiscountEligible(), line.quantity(), line.note(),
                     line.lineTotalCentavos(), now));
             int modifierPosition = 0;
             for (PricedModifier modifier : line.modifiers()) {

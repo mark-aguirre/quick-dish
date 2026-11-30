@@ -87,7 +87,9 @@ public class CatalogPricingService {
         Map<UUID, OrderableProduct> result = new LinkedHashMap<>();
         for (Product product : orderable) {
             result.put(product.getId(), new OrderableProduct(product.getId(), product.getName(),
-                    product.getPriceCentavos(), groupsByProduct.getOrDefault(product.getId(), List.of())));
+                    product.getPriceCentavos(), product.getTaxTreatment(),
+                    product.isStatutoryDiscountEligible(),
+                    groupsByProduct.getOrDefault(product.getId(), List.of())));
         }
         return result;
     }

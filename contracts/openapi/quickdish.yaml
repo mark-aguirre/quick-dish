@@ -2392,10 +2392,14 @@ components:
       minimum: 0
       maximum: 100000000
       description: Whole Philippine peso centavos (100 = PHP 1.00). Never a decimal.
+    TaxTreatment:
+      type: string
+      enum: [VATABLE, VAT_EXEMPT, ZERO_RATED]
+      description: Tax classification copied into immutable order snapshots for financial calculations.
     ProductRequest:
       type: object
       additionalProperties: false
-      required: [categoryId, name, priceCentavos, position, available, chefRecommended, modifierGroups]
+      required: [categoryId, name, priceCentavos, taxTreatment, statutoryDiscountEligible, position, available, chefRecommended, modifierGroups]
       properties:
         categoryId:
           type: string
@@ -2413,6 +2417,11 @@ components:
           description: Optional. Blank is stored as no description.
         priceCentavos:
           $ref: '#/components/schemas/Centavos'
+        taxTreatment:
+          $ref: '#/components/schemas/TaxTreatment'
+        statutoryDiscountEligible:
+          type: boolean
+          description: Whether this product may contribute to a qualifying Senior Citizen or PWD benefit.
         position:
           $ref: '#/components/schemas/DisplayPosition'
         available:
@@ -2495,7 +2504,7 @@ components:
           type: boolean
     Product:
       type: object
-      required: [id, categoryId, name, priceCentavos, currency, position, available, chefRecommended, modifierGroups]
+      required: [id, categoryId, name, priceCentavos, currency, taxTreatment, statutoryDiscountEligible, position, available, chefRecommended, modifierGroups]
       properties:
         id:
           type: string
@@ -2514,6 +2523,11 @@ components:
         currency:
           type: string
           const: PHP
+        taxTreatment:
+          $ref: '#/components/schemas/TaxTreatment'
+        statutoryDiscountEligible:
+          type: boolean
+          description: Whether this product may contribute to a qualifying Senior Citizen or PWD benefit.
         position:
           $ref: '#/components/schemas/DisplayPosition'
         available:

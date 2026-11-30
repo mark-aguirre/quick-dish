@@ -27,6 +27,8 @@ function product(id: string, categoryId: string, name: string, position: number)
     position,
     available: true,
     chefRecommended: false,
+    taxTreatment: "VATABLE" as const,
+    statutoryDiscountEligible: true,
     imageId: null,
     imageUrl: null,
     modifierGroups: [],

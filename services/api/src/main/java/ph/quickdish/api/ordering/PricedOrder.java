@@ -2,6 +2,7 @@ package ph.quickdish.api.ordering;
 
 import java.util.List;
 import java.util.UUID;
+import ph.quickdish.api.catalog.TaxTreatment;
 
 /**
  * An order priced by the server from the live catalog: the exact names and centavo amounts that will be stored as
@@ -14,7 +15,8 @@ public record PricedOrder(List<PricedLine> lines, long totalCentavos) {
         lines = List.copyOf(lines);
     }
 
-    public record PricedLine(UUID productId, String productName, long unitPriceCentavos, int quantity, String note,
+    public record PricedLine(UUID productId, String productName, long unitPriceCentavos,
+            TaxTreatment taxTreatment, boolean statutoryDiscountEligible, int quantity, String note,
             List<PricedModifier> modifiers, long lineTotalCentavos) {
 
         public PricedLine {

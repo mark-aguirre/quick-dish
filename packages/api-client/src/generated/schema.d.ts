@@ -1139,6 +1139,11 @@ export interface components {
          * @description Whole Philippine peso centavos (100 = PHP 1.00). Never a decimal.
          */
         Centavos: number;
+        /**
+         * @description Tax classification copied into immutable order snapshots for financial calculations.
+         * @enum {string}
+         */
+        TaxTreatment: "VATABLE" | "VAT_EXEMPT" | "ZERO_RATED";
         ProductRequest: {
             /**
              * Format: uuid
@@ -1149,6 +1154,9 @@ export interface components {
             /** @description Optional. Blank is stored as no description. */
             description?: string | null;
             priceCentavos: components["schemas"]["Centavos"];
+            taxTreatment: components["schemas"]["TaxTreatment"];
+            /** @description Whether this product may contribute to a qualifying Senior Citizen or PWD benefit. */
+            statutoryDiscountEligible: boolean;
             position: components["schemas"]["DisplayPosition"];
             available: boolean;
             /** @description True to recommend the product for the current Asia/Manila calendar day. */
@@ -1199,6 +1207,9 @@ export interface components {
             priceCentavos: components["schemas"]["Centavos"];
             /** @constant */
             currency: "PHP";
+            taxTreatment: components["schemas"]["TaxTreatment"];
+            /** @description Whether this product may contribute to a qualifying Senior Citizen or PWD benefit. */
+            statutoryDiscountEligible: boolean;
             position: components["schemas"]["DisplayPosition"];
             available: boolean;
             /** @description True only when staff selected this product for the current Asia/Manila day. */

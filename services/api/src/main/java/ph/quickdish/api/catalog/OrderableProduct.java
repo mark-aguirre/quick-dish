@@ -9,10 +9,16 @@ import java.util.UUID;
  * are whole PHP centavos. Only options a customer can pick right now are listed; a group whose options are all
  * switched off is still listed (with no options) so a required group is seen as unsatisfiable.
  */
-public record OrderableProduct(UUID id, String name, long priceCentavos, List<OrderableGroup> groups) {
+public record OrderableProduct(UUID id, String name, long priceCentavos, TaxTreatment taxTreatment,
+        boolean statutoryDiscountEligible, List<OrderableGroup> groups) {
 
     public OrderableProduct {
         groups = List.copyOf(groups);
+    }
+
+    /** Compatibility constructor for tests and callers that use the launch defaults. */
+    public OrderableProduct(UUID id, String name, long priceCentavos, List<OrderableGroup> groups) {
+        this(id, name, priceCentavos, TaxTreatment.VATABLE, true, groups);
     }
 
     public record OrderableGroup(UUID id, String name, int minSelections, int maxSelections,
