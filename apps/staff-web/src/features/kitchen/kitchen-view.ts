@@ -1,12 +1,10 @@
 import type { KitchenOrder } from "./kitchen-schema";
 
-export type KitchenStage = "new" | "preparing" | "ready";
+export type KitchenStage = "new" | "preparing";
 export type FulfillmentFilter = "all" | "dine-in" | "takeaway";
 
 export function stageFor(order: KitchenOrder): KitchenStage {
-  if (order.status === "NEW") return "new";
-  if (order.status === "READY") return "ready";
-  return "preparing";
+  return order.status === "NEW" ? "new" : "preparing";
 }
 
 export function isTakeaway(order: KitchenOrder): boolean {
@@ -44,11 +42,9 @@ function elapsedMinutes(iso: string | null, now: number): number | null {
 }
 
 export function orderRelativeTime(order: KitchenOrder, now: number): string {
-  const ready = order.status === "READY";
-  const minutes = elapsedMinutes(ready ? order.statusChangedAt : order.releasedAt, now);
-  if (minutes === null) return ready ? "Ready time unavailable" : "Received time unavailable";
-  const value = minutes < 1 ? "just now" : `${minutes} min ago`;
-  return ready ? `Ready ${value}` : value;
+  const minutes = elapsedMinutes(order.releasedAt, now);
+  if (minutes === null) return "Received time unavailable";
+  return minutes < 1 ? "just now" : `${minutes} min ago`;
 }
 
 export function lastUpdatedLabel(lastUpdatedAt: number | null, now: number): string {

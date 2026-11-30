@@ -1,4 +1,4 @@
-import { ChefHat, ClipboardList, ConciergeBell } from "lucide-react";
+import { ChefHat, ClipboardList } from "lucide-react";
 import type { KitchenOrder } from "./kitchen-schema";
 import type { KitchenStage } from "./kitchen-view";
 import { OrderTicket } from "./OrderTicket";
@@ -15,12 +15,6 @@ const stageDetails = {
     emptyTitle: "Nothing is being prepared",
     emptyCopy: "Start a new order when the kitchen is ready.",
     Icon: ChefHat,
-  },
-  ready: {
-    title: "Ready to serve",
-    emptyTitle: "Nothing is waiting to serve",
-    emptyCopy: "Prepared orders will appear here when marked ready.",
-    Icon: ConciergeBell,
   },
 } as const;
 
@@ -65,7 +59,11 @@ export function OrderColumn({
         </span>
       </header>
       {orders.length === 0 ? (
-        <div className="qk-column__empty" tabIndex={stage === "ready" ? -1 : undefined} data-ready-focus-fallback={stage === "ready" ? "" : undefined}>
+        <div
+          className="qk-column__empty"
+          tabIndex={stage === "preparing" ? -1 : undefined}
+          data-preparing-focus-fallback={stage === "preparing" ? "" : undefined}
+        >
           <Icon aria-hidden="true" />
           <strong>{details.emptyTitle}</strong>
           <p>{details.emptyCopy}</p>

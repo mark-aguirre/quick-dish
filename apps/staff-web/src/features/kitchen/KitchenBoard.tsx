@@ -16,14 +16,12 @@ let sessionSoundPreference = false;
 type ViewState = "loading" | "ready" | "error";
 
 const stageLabels: Record<string, string> = {
-  ACCEPTED: "Preparing",
   PREPARING: "Preparing",
-  READY: "Ready to serve",
-  COMPLETED: "Served",
+  COMPLETED: "Completed",
 };
 
-function readyActionIndex(orderId: string) {
-  return Array.from(document.querySelectorAll<HTMLElement>('[data-kitchen-column="ready"] [data-order-action]'))
+function preparingActionIndex(orderId: string) {
+  return Array.from(document.querySelectorAll<HTMLElement>('[data-kitchen-column="preparing"] [data-order-action]'))
     .findIndex((action) => action.dataset.orderAction === orderId);
 }
 
@@ -33,14 +31,14 @@ function focusOrderAction(orderId: string) {
   }, 0);
 }
 
-function focusReadyAfterRemoval(previousIndex: number) {
+function focusPreparingAfterRemoval(previousIndex: number) {
   window.setTimeout(() => {
     const actions = Array.from(
-      document.querySelectorAll<HTMLButtonElement>('[data-kitchen-column="ready"] [data-order-action]'),
+      document.querySelectorAll<HTMLButtonElement>('[data-kitchen-column="preparing"] [data-order-action]'),
     );
     const next = actions[Math.min(Math.max(previousIndex, 0), actions.length - 1)];
-    const fallback = document.querySelector<HTMLElement>("[data-ready-focus-fallback]")
-      ?? document.getElementById("column-ready");
+    const fallback = document.querySelector<HTMLElement>("[data-preparing-focus-fallback]")
+      ?? document.getElementById("column-preparing");
     (next ?? fallback)?.focus();
   }, 0);
 }
@@ -222,7 +220,7 @@ export function KitchenBoard() {
       return;
     }
 
-    const focusIndex = readyActionIndex(event.orderId);
+    const focusIndex = preparingActionIndex(event.orderId);
     const restoreFocus = document.activeElement === document.querySelector(`[data-order-action="${event.orderId}"]`);
     let next: KitchenOrder[];
     if (event.status === "COMPLETED") {
@@ -239,7 +237,7 @@ export function KitchenBoard() {
 
     if (event.status === "COMPLETED") {
       const refreshed = truncatedRef.current ? load() : Promise.resolve(undefined);
-      if (restoreFocus) void refreshed.then(() => focusReadyAfterRemoval(focusIndex));
+      if (restoreFocus) void refreshed.then(() => focusPreparingAfterRemoval(focusIndex));
     }
   }, [load]);
 
@@ -248,7 +246,7 @@ export function KitchenBoard() {
   const advance = useCallback(async (order: KitchenOrder, target: string) => {
     if (inFlight.current.has(order.id)) return;
     inFlight.current.add(order.id);
-    const focusIndex = readyActionIndex(order.id);
+    const focusIndex = preparingActionIndex(order.id);
     setBusyId(order.id);
     setUpdateError(null);
     try {
@@ -261,7 +259,7 @@ export function KitchenBoard() {
         if (response.status !== 409) throw new AdminApiError(response.status);
         const board = await load();
         if (board?.orders.some((item) => item.id === order.id)) focusOrderAction(order.id);
-        else focusReadyAfterRemoval(focusIndex);
+        else focusPreparingAfterRemoval(focusIndex);
         return;
       }
 
@@ -270,7 +268,7 @@ export function KitchenBoard() {
         ordersRef.current = next;
         setOrders(next);
         if (truncatedRef.current) await load();
-        focusReadyAfterRemoval(focusIndex);
+        focusPreparingAfterRemoval(focusIndex);
       } else {
         const data: unknown = await response.json();
         const parsed = kitchenOrderSchema.safeParse(data);
@@ -325,9 +323,8 @@ export function KitchenBoard() {
   const byStage = useMemo(() => ({
     new: visibleOrders.filter((order) => stageFor(order) === "new"),
     preparing: visibleOrders.filter((order) => stageFor(order) === "preparing"),
-    ready: visibleOrders.filter((order) => stageFor(order) === "ready"),
   }), [visibleOrders]);
-  const counts = { new: byStage.new.length, preparing: byStage.preparing.length, ready: byStage.ready.length };
+  const counts = { new: byStage.new.length, preparing: byStage.preparing.length };
   const transitionsDisabled = connection === "offline" || connection === "reconnecting";
 
   return (
@@ -378,7 +375,7 @@ export function KitchenBoard() {
 
       {state === "loading" && (
         <div className="qk-loading" role="status" aria-busy="true" aria-label="Loading kitchen orders">
-          <span /><span /><span />
+          <span /><span />
         </div>
       )}
 
@@ -430,7 +427,6 @@ export function KitchenBoard() {
             {([
               ["new", "New"],
               ["preparing", "Preparing"],
-              ["ready", "Ready"],
             ] as const).map(([stage, label]) => (
               <button
                 key={stage}
@@ -447,7 +443,7 @@ export function KitchenBoard() {
           </div>
 
           <div className="qk-columns">
-            {(["new", "preparing", "ready"] as const).map((stage) => (
+            {(["new", "preparing"] as const).map((stage) => (
               <OrderColumn
                 key={stage}
                 stage={stage}

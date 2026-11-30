@@ -96,7 +96,7 @@ it("renders the operational kitchen workspace with summary, search, filters, and
   expect(screen.getByRole("button", { name: "All orders" })).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByRole("heading", { name: "New orders" })).toBeInTheDocument();
   expect(screen.getByRole("heading", { name: "Preparing" })).toBeInTheDocument();
-  expect(screen.getByRole("heading", { name: "Ready to serve" })).toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "Ready to serve" })).not.toBeInTheDocument();
   expect(screen.getByText("Only confirmed, paid orders appear here. New orders arrive automatically.")).toBeInTheDocument();
 });
 
@@ -128,7 +128,7 @@ it("filters by order, table, product, and fulfillment without changing kitchen s
   expect(screen.queryByText("Order #QD-1045")).not.toBeInTheDocument();
 });
 
-it("renders three columns, complete paid tickets, legal actions, and truncation", async () => {
+it("renders two columns, complete paid tickets, simplified actions, and truncation", async () => {
   fetchMock.mockImplementation(() => response(board([
     order("NEW"), order("ACCEPTED"), order("PREPARING"), order("READY"),
   ], true)));
@@ -137,14 +137,12 @@ it("renders three columns, complete paid tickets, legal actions, and truncation"
 
   expect(await screen.findByRole("heading", { name: "New orders" })).toBeInTheDocument();
   expect(screen.getByRole("heading", { name: "Preparing" })).toBeInTheDocument();
-  expect(screen.getByRole("heading", { name: "Ready to serve" })).toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "Ready to serve" })).not.toBeInTheDocument();
   expect(screen.getAllByText(/Sinigang/)).toHaveLength(4);
   expect(screen.getAllByText(/No onions/)).toHaveLength(4);
   expect(screen.getByText(/showing the 300 longest-waiting orders/i)).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: /Start preparing/ })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: /Begin cooking/ })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: /Mark ready/ })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: /Mark served/ })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Start order 20261123-NEW" })).toBeInTheDocument();
+  expect(screen.getAllByRole("button", { name: /Complete order/ })).toHaveLength(3);
   expect(document.body).not.toHaveTextContent("AWAITING_PAYMENT");
 });
 
@@ -160,20 +158,24 @@ it("shows loading, error, retry and empty states", async () => {
   expect(await screen.findByText(/No new orders/)).toBeInTheDocument();
 });
 
-it("updates only after accepted transitions and refetches conflicts", async () => {
+it("moves a new order to preparing and refetches completion conflicts", async () => {
   fetchMock
     .mockImplementationOnce(() => response(board([order("NEW")])))
-    .mockImplementationOnce(() => response(order("ACCEPTED", { id: ids.NEW, version: 2 })));
+    .mockImplementationOnce(() => response(order("PREPARING", { id: ids.NEW, version: 2 })));
   render(<KitchenBoard />);
 
-  const action = await screen.findByRole("button", { name: /Start preparing/ });
+  const action = await screen.findByRole("button", { name: /Start order/ });
   fireEvent.click(action);
-  expect(await screen.findByRole("button", { name: /Begin cooking/ })).toHaveFocus();
+  expect(await screen.findByRole("button", { name: /Complete order/ })).toHaveFocus();
+  expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
+    expectedVersion: 1,
+    targetStatus: "PREPARING",
+  });
 
   fetchMock
     .mockImplementationOnce(() => response({}, 409))
     .mockImplementationOnce(() => response(board([])));
-  fireEvent.click(screen.getByRole("button", { name: /Begin cooking/ }));
+  fireEvent.click(screen.getByRole("button", { name: /Complete order/ }));
   await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
 });
 
@@ -184,28 +186,28 @@ it("prevents repeated taps from submitting the same transition twice", async () 
     .mockImplementationOnce(() => transition.promise);
   render(<KitchenBoard />);
 
-  const action = await screen.findByRole("button", { name: /Start preparing/ });
+  const action = await screen.findByRole("button", { name: /Start order/ });
   fireEvent.click(action);
   fireEvent.click(action);
 
   expect(fetchMock).toHaveBeenCalledTimes(2);
-  transition.resolve(order("ACCEPTED", { id: ids.NEW, version: 2 }));
-  expect(await screen.findByRole("button", { name: /Begin cooking/ })).toBeInTheDocument();
+  transition.resolve(order("PREPARING", { id: ids.NEW, version: 2 }));
+  expect(await screen.findByRole("button", { name: /Complete order/ })).toBeInTheDocument();
 });
 
 it("keeps a ticket in place and offers retry when a transition fails", async () => {
   fetchMock
     .mockImplementationOnce(() => response(board([order("NEW")])))
     .mockImplementationOnce(() => response({}, 503))
-    .mockImplementationOnce(() => response(order("ACCEPTED", { id: ids.NEW, version: 2 })));
+    .mockImplementationOnce(() => response(order("PREPARING", { id: ids.NEW, version: 2 })));
   render(<KitchenBoard />);
 
-  fireEvent.click(await screen.findByRole("button", { name: /Start preparing/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Start order/ }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Order status could not be updated");
-  expect(screen.getByRole("button", { name: /Start preparing/ })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /Start order/ })).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  expect(await screen.findByRole("button", { name: /Begin cooking/ })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: /Complete order/ })).toBeInTheDocument();
 });
 
 it("does not let a stale transition response regress a newer visible version", async () => {
@@ -215,18 +217,18 @@ it("does not let a stale transition response regress a newer visible version", a
     .mockImplementationOnce(() => transition.promise);
   render(<KitchenBoard />);
 
-  fireEvent.click(await screen.findByRole("button", { name: /Start preparing/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Start order/ }));
   act(() => Events.instance.emit("order-status-changed", JSON.stringify({
     orderId: ids.NEW,
     status: "PREPARING",
     version: 3,
   })));
-  expect(await screen.findByRole("button", { name: /Mark ready/ })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: /Complete order/ })).toBeInTheDocument();
 
-  transition.resolve(order("ACCEPTED", { id: ids.NEW, version: 2 }));
+  transition.resolve(order("PREPARING", { id: ids.NEW, version: 2 }));
 
-  await waitFor(() => expect(screen.getByRole("button", { name: /Mark ready/ })).toBeInTheDocument());
-  expect(screen.queryByRole("button", { name: /Start preparing/ })).not.toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole("button", { name: /Complete order/ })).toBeInTheDocument());
+  expect(screen.queryByRole("button", { name: /Start order/ })).not.toBeInTheDocument();
 });
 
 it("coalesces a snapshot dirtied by an event and applies the later response", async () => {
@@ -244,7 +246,7 @@ it("coalesces a snapshot dirtied by an event and applies the later response", as
   })));
   first.resolve(board([order("NEW")]));
 
-  expect(await screen.findByRole("button", { name: /Mark served/ })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: /Complete order/ })).toBeInTheDocument();
   expect(fetchMock).toHaveBeenCalledTimes(2);
 });
 
@@ -254,7 +256,7 @@ it("does not let a stale deferred snapshot regress a newer visible version", asy
     .mockImplementationOnce(() => response(board([order("READY", { id: ids.NEW, version: 3 })])))
     .mockImplementationOnce(() => stale.promise);
   render(<KitchenBoard />);
-  expect(await screen.findByRole("button", { name: /Mark served/ })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: /Complete order/ })).toBeInTheDocument();
 
   act(() => Events.instance.emit("snapshot-required"));
   await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
@@ -265,33 +267,33 @@ it("does not let a stale deferred snapshot regress a newer visible version", asy
   })));
   stale.resolve(board([order("NEW", { id: ids.NEW, version: 1 })]));
 
-  await waitFor(() => expect(screen.getByRole("button", { name: /Mark served/ })).toBeInTheDocument());
-  expect(screen.queryByRole("button", { name: /Start preparing/ })).not.toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole("button", { name: /Complete order/ })).toBeInTheDocument());
+  expect(screen.queryByRole("button", { name: /Start order/ })).not.toBeInTheDocument();
 });
 
 it("removes an order completed remotely only for a newer event version", async () => {
-  fetchMock.mockImplementationOnce(() => response(board([order("READY")])))
+  fetchMock.mockImplementationOnce(() => response(board([order("PREPARING")])))
   render(<KitchenBoard />);
-  expect(await screen.findByRole("button", { name: /Mark served/ })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: /Complete order/ })).toBeInTheDocument();
 
   act(() => Events.instance.emit("order-status-changed", JSON.stringify({
-    orderId: ids.READY,
+    orderId: ids.PREPARING,
     status: "COMPLETED",
     version: 2,
   })));
 
-  expect(await screen.findByText(/No new orders/)).toBeInTheDocument();
+  expect(await screen.findByText(/Nothing is being prepared/)).toBeInTheDocument();
 });
 
 it("refills a truncated board after local completion and clears the warning", async () => {
   const replacement = order("NEW", { id: "7a1d8f8e-3c1b-4d1a-9a52-0e6f3b6d3a20", orderNumber: "20261123-REPLACEMENT" });
   fetchMock
-    .mockImplementationOnce(() => response(board([order("READY")], true)))
+    .mockImplementationOnce(() => response(board([order("PREPARING")], true)))
     .mockImplementationOnce(() => response({}))
     .mockImplementationOnce(() => response(board([replacement])));
   render(<KitchenBoard />);
 
-  fireEvent.click(await screen.findByRole("button", { name: /Mark served/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Complete order/ }));
 
   expect(await screen.findByText("Order #20261123-REPLACEMENT")).toBeInTheDocument();
   expect(screen.queryByText(/snapshot was limited/i)).not.toBeInTheDocument();
@@ -303,7 +305,7 @@ it("refills a truncated board after remote completion", async () => {
     .mockImplementationOnce(() => response(board([order("READY")], true)))
     .mockImplementationOnce(() => response(board([replacement])));
   render(<KitchenBoard />);
-  expect(await screen.findByRole("button", { name: /Mark served/ })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: /Complete order/ })).toBeInTheDocument();
 
   act(() => Events.instance.emit("order-status-changed", JSON.stringify({
     orderId: ids.READY,
@@ -315,29 +317,42 @@ it("refills a truncated board after remote completion", async () => {
   expect(screen.queryByText(/snapshot was limited/i)).not.toBeInTheDocument();
 });
 
-it("moves focus to the next Ready action after completion", async () => {
-  const next = order("READY", { id: "7a1d8f8e-3c1b-4d1a-9a52-0e6f3b6d3a22", orderNumber: "20261123-NEXT" });
+it("moves focus to the next Preparing action after completion", async () => {
+  const next = order("PREPARING", { id: "7a1d8f8e-3c1b-4d1a-9a52-0e6f3b6d3a22", orderNumber: "20261123-NEXT" });
   fetchMock
-    .mockImplementationOnce(() => response(board([order("READY"), next])))
+    .mockImplementationOnce(() => response(board([order("PREPARING"), next])))
     .mockImplementationOnce(() => response({}));
   render(<KitchenBoard />);
 
-  fireEvent.click(await screen.findByRole("button", { name: "Mark served 20261123-READY" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Complete order 20261123-PREPARING" }));
 
-  expect(await screen.findByRole("button", { name: "Mark served 20261123-NEXT" })).toHaveFocus();
+  expect(await screen.findByRole("button", { name: "Complete order 20261123-NEXT" })).toHaveFocus();
 });
 
-it("moves focus to the Ready heading when conflict recovery removes the ticket", async () => {
+it("moves focus to the Preparing empty state when conflict recovery removes the ticket", async () => {
   fetchMock
-    .mockImplementationOnce(() => response(board([order("READY")])))
+    .mockImplementationOnce(() => response(board([order("PREPARING")])))
     .mockImplementationOnce(() => response({}, 409))
     .mockImplementationOnce(() => response(board([])));
   render(<KitchenBoard />);
 
-  fireEvent.click(await screen.findByRole("button", { name: /Mark served/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Complete order/ }));
 
-  const emptyReady = await screen.findByText(/Nothing is waiting to serve/);
-  expect(emptyReady.closest("[data-ready-focus-fallback]")).toHaveFocus();
+  const emptyPreparing = await screen.findByText(/Nothing is being prepared/);
+  expect(emptyPreparing.closest("[data-preparing-focus-fallback]")).toHaveFocus();
+});
+
+it("disables both actions while kitchen events reconnect", async () => {
+  fetchMock.mockImplementationOnce(() => response(board([order("NEW"), order("PREPARING")])));
+  render(<KitchenBoard />);
+
+  const start = await screen.findByRole("button", { name: /Start order/ });
+  const complete = screen.getByRole("button", { name: /Complete order/ });
+  act(() => Events.instance.onerror?.());
+
+  await waitFor(() => expect(start).toBeDisabled());
+  expect(complete).toBeDisabled();
+  expect(screen.getByText(/Reconnecting to kitchen updates/i)).toBeInTheDocument();
 });
 
 it("reuses one opted-in audio context for later new-order notifications and closes it", async () => {
@@ -376,7 +391,7 @@ it("reuses one opted-in audio context for later new-order notifications and clos
   fireEvent.click(screen.getByRole("button", { name: "Sound off" }));
   await waitFor(() => expect(resume).toHaveBeenCalledOnce());
   act(() => Events.instance.emit("order-released"));
-  await screen.findByRole("button", { name: /Start preparing/ });
+  await screen.findByRole("button", { name: /Start order/ });
 
   expect(AudioContext).toHaveBeenCalledOnce();
   expect(oscillators).toHaveLength(2);

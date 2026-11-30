@@ -3,7 +3,6 @@ import {
   CircleCheck,
   CircleCheckBig,
   Clock3,
-  ConciergeBell,
   LoaderCircle,
   NotepadText,
   ShoppingBag,
@@ -13,10 +12,10 @@ import type { KitchenOrder } from "./kitchen-schema";
 import { isTakeaway, orderRelativeTime } from "./kitchen-view";
 
 const actions = {
-  NEW: { label: "Start preparing", target: "ACCEPTED", Icon: ChefHat },
-  ACCEPTED: { label: "Begin cooking", target: "PREPARING", Icon: ChefHat },
-  PREPARING: { label: "Mark ready", target: "READY", Icon: CircleCheckBig },
-  READY: { label: "Mark served", target: "COMPLETED", Icon: ConciergeBell },
+  NEW: { label: "Start order", target: "PREPARING", Icon: ChefHat },
+  ACCEPTED: { label: "Complete order", target: "COMPLETED", Icon: CircleCheckBig },
+  PREPARING: { label: "Complete order", target: "COMPLETED", Icon: CircleCheckBig },
+  READY: { label: "Complete order", target: "COMPLETED", Icon: CircleCheckBig },
 } as const;
 
 interface OrderTicketProps {

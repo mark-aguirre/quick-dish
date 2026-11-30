@@ -1,4 +1,4 @@
-import { ChefHat, ClipboardList, ConciergeBell } from "lucide-react";
+import { ChefHat, ClipboardList } from "lucide-react";
 import type { KitchenStage } from "./kitchen-view";
 
 interface KitchenSummaryProps {
@@ -10,7 +10,6 @@ interface KitchenSummaryProps {
 const summaries = [
   { stage: "new", label: "new", Icon: ClipboardList },
   { stage: "preparing", label: "preparing", Icon: ChefHat },
-  { stage: "ready", label: "ready", Icon: ConciergeBell },
 ] as const;
 
 export function KitchenSummary({ counts, selectedStage, onSelectStage }: KitchenSummaryProps) {
