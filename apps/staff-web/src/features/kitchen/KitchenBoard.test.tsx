@@ -294,6 +294,30 @@ it("undo restores the ticket without sending a completion request", async () => 
   expect(fetchMock).toHaveBeenCalledOnce();
 });
 
+it("flushes a pending completion with keepalive when the board unmounts", async () => {
+  fetchMock
+    .mockImplementationOnce(() => response(board([order("PREPARING")])))
+    .mockImplementationOnce(() => response({}));
+  const view = render(<KitchenBoard />);
+
+  const complete = await screen.findByRole("button", { name: /Complete order/ });
+  vi.useFakeTimers();
+  fireEvent.click(complete);
+  expect(fetchMock).toHaveBeenCalledOnce();
+
+  view.unmount();
+
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(String(fetchMock.mock.calls[1]?.[0])).toContain(ids.PREPARING);
+  expect(fetchMock.mock.calls[1]?.[1]).toMatchObject({ keepalive: true });
+  expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
+    expectedVersion: 1,
+    targetStatus: "COMPLETED",
+  });
+  act(() => vi.advanceTimersByTime(COMPLETION_GRACE_MS));
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
 it("tracks several pending completions independently", async () => {
   const next = order("PREPARING", {
     id: "7a1d8f8e-3c1b-4d1a-9a52-0e6f3b6d3a22",
@@ -339,7 +363,8 @@ it("settles a local grace period when another screen completes the order", async
 it("keeps a pending completion hidden when a snapshot still contains it", async () => {
   fetchMock
     .mockImplementationOnce(() => response(board([order("PREPARING")])))
-    .mockImplementationOnce(() => response(board([order("PREPARING")])));
+    .mockImplementationOnce(() => response(board([order("PREPARING")])))
+    .mockImplementationOnce(() => response({}));
   render(<KitchenBoard />);
 
   const complete = await screen.findByRole("button", { name: /Complete order/ });
@@ -460,7 +485,9 @@ it("refills a truncated board after remote completion", async () => {
 
 it("moves focus to the next Preparing action during the grace period", async () => {
   const next = order("PREPARING", { id: "7a1d8f8e-3c1b-4d1a-9a52-0e6f3b6d3a22", orderNumber: "20261123-NEXT" });
-  fetchMock.mockImplementationOnce(() => response(board([order("PREPARING"), next])));
+  fetchMock
+    .mockImplementationOnce(() => response(board([order("PREPARING"), next])))
+    .mockImplementationOnce(() => response({}));
   render(<KitchenBoard />);
 
   const complete = await screen.findByRole("button", { name: "Complete order 20261123-PREPARING" });

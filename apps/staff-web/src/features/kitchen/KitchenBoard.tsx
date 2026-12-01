@@ -74,6 +74,7 @@ export function KitchenBoard() {
   const inFlight = useRef(new Set<string>());
   const recentTimer = useRef<number | undefined>(undefined);
   const commitCompletionRef = useRef<(completion: PendingCompletion) => void>(() => undefined);
+  const pendingCompletionsRef = useRef<readonly PendingCompletion[]>([]);
   const {
     pending: pendingCompletions,
     schedule: scheduleCompletion,
@@ -81,6 +82,23 @@ export function KitchenBoard() {
     settle: settleScheduledCompletion,
     isPending: isCompletionPending,
   } = useCompletionGracePeriod((completion) => commitCompletionRef.current(completion));
+
+  useEffect(() => {
+    pendingCompletionsRef.current = pendingCompletions;
+  }, [pendingCompletions]);
+
+  useEffect(() => () => {
+    const completions = pendingCompletionsRef.current;
+    pendingCompletionsRef.current = [];
+    completions.forEach(({ order }) => {
+      void fetch(`/api/kitchen/orders/${order.id}/transitions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ expectedVersion: order.version, targetStatus: "COMPLETED" }),
+        keepalive: true,
+      }).catch(() => undefined);
+    });
+  }, []);
 
   const playNotification = useCallback(() => {
     const context = audioContext.current;
