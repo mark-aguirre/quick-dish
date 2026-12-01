@@ -19,6 +19,8 @@ export interface PromotionDraft {
   minimumSpend: string;
   maximumDiscount: string;
   includeAddOns: boolean;
+  includedProductIds: string[];
+  includedCategoryIds: string[];
   excludedProductIds: string[];
   excludedCategoryIds: string[];
   tableIds: string[];
@@ -68,6 +70,8 @@ const EMPTY_DRAFT: PromotionDraft = {
   minimumSpend: "0",
   maximumDiscount: "",
   includeAddOns: false,
+  includedProductIds: [],
+  includedCategoryIds: [],
   excludedProductIds: [],
   excludedCategoryIds: [],
   tableIds: [],
@@ -126,6 +130,8 @@ export function initialPromotionDraft(promotion?: Promotion): PromotionDraft {
     minimumSpend: peso(promotion.minimumSpendCentavos),
     maximumDiscount: peso(promotion.reward.maximumDiscountCentavos),
     includeAddOns: promotion.includeAddOns,
+    includedProductIds: targetIds(promotion.targets, "INCLUDE", "PRODUCT"),
+    includedCategoryIds: targetIds(promotion.targets, "INCLUDE", "CATEGORY"),
     excludedProductIds: targetIds(promotion.targets, "EXCLUDE", "PRODUCT"),
     excludedCategoryIds: targetIds(promotion.targets, "EXCLUDE", "CATEGORY"),
     tableIds: targetIds(promotion.targets, "INCLUDE", "TABLE"),
@@ -215,11 +221,13 @@ export function buildPromotionPayload(draft: PromotionDraft, promotion?: Promoti
   if (!Number.isInteger(priority) || priority < 0 || priority > 1_000_000) throw new DraftValidationError("Priority must be a whole number from 0 to 1,000,000.");
 
   const targets: PromotionTarget[] = [
+    ...draft.includedProductIds.map((targetId) => ({ purpose: "INCLUDE" as const, type: "PRODUCT" as const, targetId })),
+    ...draft.includedCategoryIds.map((targetId) => ({ purpose: "INCLUDE" as const, type: "CATEGORY" as const, targetId })),
     ...draft.excludedProductIds.map((targetId) => ({ purpose: "EXCLUDE" as const, type: "PRODUCT" as const, targetId })),
     ...draft.excludedCategoryIds.map((targetId) => ({ purpose: "EXCLUDE" as const, type: "CATEGORY" as const, targetId })),
     ...draft.tableIds.map((targetId) => ({ purpose: "INCLUDE" as const, type: "TABLE" as const, targetId })),
     ...(promotion?.targets.filter((target) => !(
-      (target.purpose === "EXCLUDE" && (target.type === "PRODUCT" || target.type === "CATEGORY"))
+      ((target.purpose === "INCLUDE" || target.purpose === "EXCLUDE") && (target.type === "PRODUCT" || target.type === "CATEGORY"))
       || (target.purpose === "INCLUDE" && target.type === "TABLE")
     )) ?? []),
   ];

@@ -227,8 +227,14 @@ describe("PromotionWorkspace dashboard", () => {
         { dayOfWeek: "TUESDAY", startsAt: "11:00:00", endsAt: "13:00:00" },
       ],
     };
+    const nearMidnight = {
+      ...basePromotion,
+      id: "99999999-9999-4999-8999-999999999999",
+      name: "Near-midnight deal",
+      schedules: [{ dayOfWeek: "FRIDAY", startsAt: "00:00:00", endsAt: "23:59:00" }],
+    };
     fetchMock.mockImplementation((input, init) => String(input).startsWith("/api/promotions/list")
-      ? json(page([basePromotion, weekday, weekend, multiple]))
+      ? json(page([basePromotion, weekday, weekend, multiple, nearMidnight]))
       : defaultFetch(input, init));
     render(<PromotionWorkspace />);
 
@@ -236,8 +242,11 @@ describe("PromotionWorkspace dashboard", () => {
     const schedules = [...document.querySelectorAll<HTMLElement>('[data-label="Schedule"]')];
     expect(schedules[0]).toHaveTextContent("Dec 1, 2026, 12:00 AM – Dec 31, 2026, 11:59 PM");
     expect(schedules[1]).toHaveTextContent("Mon–Fri, 2:00 PM–5:00 PM");
-    expect(schedules[2]).toHaveTextContent("Weekend, All day");
+    expect(schedules[2]).toHaveTextContent("Weekend, 12:00 AM–11:59:59 PM");
+    expect(schedules[2]).not.toHaveTextContent("All day");
     expect(schedules[3]).toHaveTextContent("Mon, 2:00 PM–5:00 PM; Tue, 11:00 AM–1:00 PM");
+    expect(schedules[4]).toHaveTextContent("Fri, 12:00 AM–11:59 PM");
+    expect(schedules[4]).not.toHaveTextContent("All day");
   });
 
   it("publishes the latest saved revision of a live campaign", async () => {
@@ -468,6 +477,35 @@ describe("PromotionBuilder", () => {
         { purpose: "INCLUDE", type: "CATEGORY", targetId: SECOND_CATEGORY_ID },
         { purpose: "EXCLUDE", type: "TABLE", targetId: SECOND_TABLE_ID },
       ],
+    }));
+  });
+
+  it("shows unavailable included product and category targets until they are explicitly removed", async () => {
+    const configured = {
+      ...basePromotion,
+      targets: [
+        { purpose: "INCLUDE", type: "PRODUCT", targetId: SECOND_PRODUCT_ID },
+        { purpose: "INCLUDE", type: "CATEGORY", targetId: SECOND_CATEGORY_ID },
+        { purpose: "EXCLUDE", type: "TABLE", targetId: SECOND_TABLE_ID },
+      ],
+    };
+    fetchMock.mockImplementation((input, init) => {
+      const url = String(input);
+      if (url.startsWith("/api/promotions/list")) return json(page([configured]));
+      if (url === `/api/promotions/${PROMOTION_ID}` && init?.method === "PUT") return json({ ...configured, targets: [], version: 5 });
+      return defaultFetch(input, init);
+    });
+    render(<PromotionWorkspace />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Happy Hour" }));
+
+    fireEvent.click(await screen.findByRole("button", { name: `Remove unavailable included product target ${SECOND_PRODUCT_ID}` }));
+    fireEvent.click(screen.getByRole("button", { name: `Remove unavailable included category target ${SECOND_CATEGORY_ID}` }));
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(`/api/promotions/${PROMOTION_ID}`, expect.objectContaining({ method: "PUT" })));
+    const call = fetchMock.mock.calls.find(([url, init]) => url === `/api/promotions/${PROMOTION_ID}` && init?.method === "PUT");
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual(expect.objectContaining({
+      targets: [{ purpose: "EXCLUDE", type: "TABLE", targetId: SECOND_TABLE_ID }],
     }));
   });
 

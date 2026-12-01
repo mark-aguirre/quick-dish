@@ -83,10 +83,9 @@ function recurringScheduleLabel(promotion: Promotion): string {
     group.days.push(schedule.dayOfWeek);
     groups.set(key, group);
   }
-  return [...groups.values()].map(({ startsAt, endsAt, days }) => {
-    const allDay = /^00:00(?::00)?$/.test(startsAt) && /^23:59(?::59)?$/.test(endsAt);
-    return `${dayGroupLabel(days)}, ${allDay ? "All day" : `${localTimeLabel(startsAt)}–${localTimeLabel(endsAt)}`}`;
-  }).join("; ");
+  return [...groups.values()].map(({ startsAt, endsAt, days }) =>
+    `${dayGroupLabel(days)}, ${localTimeLabel(startsAt)}–${localTimeLabel(endsAt)}`
+  ).join("; ");
 }
 
 function scheduleLabel(promotion: Promotion): string {
