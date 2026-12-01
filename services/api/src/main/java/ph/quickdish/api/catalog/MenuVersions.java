@@ -40,10 +40,19 @@ class MenuVersions {
      * returns the committed version. A catalog mutation holds the same row exclusively ({@link #lock}), so while this
      * transaction runs no catalog change can commit, and every catalog read it makes sees one committed menu. Several
      * shared holders do not wait for each other.
+     *
+     * <p>A read-only transaction cannot take the row at all: PostgreSQL refuses both the seeding insert and
+     * {@code select for share} there. Such a caller is the advisory cart quote, which writes nothing and only
+     * previews a price; it is given the committed version without the lock, and 0 for a restaurant whose menu was
+     * never changed. The order itself is still priced by checkout under the real lock, so nothing a quote reads can
+     * decide what a diner is charged.
      */
     long lockShared(TenantId tenant) {
         Objects.requireNonNull(tenant, "tenant");
         requireTransaction();
+        if (TransactionSynchronizationManager.isCurrentTransactionReadOnly()) {
+            return current(tenant);
+        }
         jdbc.sql("insert into restaurant_menu_versions (restaurant_id, version) values (:restaurantId, 0) "
                 + "on conflict (restaurant_id) do nothing")
                 .param("restaurantId", tenant.value())
