@@ -126,6 +126,55 @@ class PromotionPersistenceIT {
     }
 
     @Test
+    void targetCannotBeReparentedFromOrIntoPublishedRevision() {
+        UUID promotionId = promotionWithPublishedAndDraftRevisions("Target Reparenting");
+        UUID publishedTargetId = UUID.randomUUID();
+        UUID draftTargetId = UUID.randomUUID();
+        productTarget(publishedTargetId, promotionId, 1);
+        tableTarget(draftTargetId, promotionId, 2);
+        publishRevision(promotionId, 1);
+
+        assertThatThrownBy(() -> reparent("promotion_targets", publishedTargetId, 2))
+                .isInstanceOf(DataAccessException.class);
+        assertThatThrownBy(() -> reparent("promotion_targets", draftTargetId, 1))
+                .isInstanceOf(DataAccessException.class);
+    }
+
+    @Test
+    void scheduleCannotBeReparentedFromOrIntoPublishedRevision() {
+        UUID promotionId = promotionWithPublishedAndDraftRevisions("Schedule Reparenting");
+        UUID publishedScheduleId = UUID.randomUUID();
+        UUID draftScheduleId = UUID.randomUUID();
+        schedule(publishedScheduleId, promotionId, 1, 1);
+        schedule(draftScheduleId, promotionId, 2, 2);
+        publishRevision(promotionId, 1);
+
+        assertThatThrownBy(() -> reparent("promotion_schedules", publishedScheduleId, 2))
+                .isInstanceOf(DataAccessException.class);
+        assertThatThrownBy(() -> reparent("promotion_schedules", draftScheduleId, 1))
+                .isInstanceOf(DataAccessException.class);
+    }
+
+    @Test
+    void codeCannotBeReparentedFromOrIntoPublishedRevision() {
+        UUID sourcePromotionId = promotionWithPublishedAndDraftRevisions("Code Reparenting From Published");
+        UUID publishedCodeId = UUID.randomUUID();
+        codeWithId(publishedCodeId, sourcePromotionId, 1, "PUBLISHED", false);
+        publishRevision(sourcePromotionId, 1);
+
+        assertThatThrownBy(() -> reparent("promotion_codes", publishedCodeId, 2))
+                .isInstanceOf(DataAccessException.class);
+
+        UUID destinationPromotionId = promotionWithPublishedAndDraftRevisions("Code Reparenting Into Published");
+        UUID draftCodeId = UUID.randomUUID();
+        codeWithId(draftCodeId, destinationPromotionId, 2, "DRAFT", false);
+        publishRevision(destinationPromotionId, 1);
+
+        assertThatThrownBy(() -> reparent("promotion_codes", draftCodeId, 1))
+                .isInstanceOf(DataAccessException.class);
+    }
+
+    @Test
     void archiveKeepsHistoricalRevision() {
         UUID promotionId = promotion(restaurantId, "December Deal", "PUBLISHED");
         revision(restaurantId, promotionId, 1, "PERCENTAGE", 1_500, null, true);
@@ -165,6 +214,47 @@ class PromotionPersistenceIT {
         assertThatThrownBy(() -> revision(
                 restaurantId, promotionId, 1, "FIXED_AMOUNT", null, -1L, false))
                 .isInstanceOf(DataAccessException.class);
+    }
+
+    private UUID promotionWithPublishedAndDraftRevisions(String name) {
+        UUID promotionId = promotion(restaurantId, name, "PUBLISHED");
+        revision(restaurantId, promotionId, 1, "PERCENTAGE", 1_000, null, false);
+        revision(restaurantId, promotionId, 2, "PERCENTAGE", 1_000, null, false);
+        return promotionId;
+    }
+
+    private void publishRevision(UUID promotionId, int revisionNumber) {
+        jdbc.update("""
+                update promotion_revisions
+                   set published_at = now()
+                 where restaurant_id = ? and promotion_id = ? and revision_number = ?
+                """, restaurantId, promotionId, revisionNumber);
+    }
+
+    private void productTarget(UUID id, UUID promotionId, int revisionNumber) {
+        jdbc.update("""
+                insert into promotion_targets
+                  (id, restaurant_id, promotion_id, revision_number, purpose, product_id)
+                values (?, ?, ?, ?, 'INCLUDE', ?)
+                """, id, restaurantId, promotionId, revisionNumber, productId);
+    }
+
+    private void tableTarget(UUID id, UUID promotionId, int revisionNumber) {
+        jdbc.update("""
+                insert into promotion_targets
+                  (id, restaurant_id, promotion_id, revision_number, purpose, table_id)
+                values (?, ?, ?, ?, 'INCLUDE', ?)
+                """, id, restaurantId, promotionId, revisionNumber, tableId);
+    }
+
+    private void reparent(String table, UUID id, int revisionNumber) {
+        String sql = switch (table) {
+            case "promotion_targets" -> "update promotion_targets set revision_number = ? where id = ?";
+            case "promotion_schedules" -> "update promotion_schedules set revision_number = ? where id = ?";
+            case "promotion_codes" -> "update promotion_codes set revision_number = ? where id = ?";
+            default -> throw new IllegalArgumentException("Unsupported promotion child table: " + table);
+        };
+        jdbc.update(sql, revisionNumber, id);
     }
 
     private UUID restaurant(String slug, String name) {
@@ -220,19 +310,36 @@ class PromotionPersistenceIT {
     }
 
     private void code(UUID tenant, UUID promotion, int revision, String normalizedCode, boolean active) {
+        code(UUID.randomUUID(), tenant, promotion, revision, normalizedCode, active);
+    }
+
+    private void codeWithId(UUID id, UUID promotion, int revision, String normalizedCode, boolean active) {
+        code(id, restaurantId, promotion, revision, normalizedCode, active);
+    }
+
+    private void code(UUID id, UUID tenant, UUID promotion, int revision, String normalizedCode, boolean active) {
         jdbc.update("""
                 insert into promotion_codes
                   (id, restaurant_id, promotion_id, revision_number, normalized_code, active)
                 values (?, ?, ?, ?, ?, ?)
-                """, UUID.randomUUID(), tenant, promotion, revision, normalizedCode, active);
+                """, id, tenant, promotion, revision, normalizedCode, active);
     }
 
     private void schedule(UUID tenant, UUID promotion, int revision, int dayOfWeek,
+            String startsAt, String endsAt) {
+        schedule(UUID.randomUUID(), tenant, promotion, revision, dayOfWeek, startsAt, endsAt);
+    }
+
+    private void schedule(UUID id, UUID promotion, int revision, int dayOfWeek) {
+        schedule(id, restaurantId, promotion, revision, dayOfWeek, "14:00", "17:00");
+    }
+
+    private void schedule(UUID id, UUID tenant, UUID promotion, int revision, int dayOfWeek,
             String startsAt, String endsAt) {
         jdbc.update("""
                 insert into promotion_schedules
                   (id, restaurant_id, promotion_id, revision_number, day_of_week, local_start_time, local_end_time)
                 values (?, ?, ?, ?, ?, cast(? as time), cast(? as time))
-                """, UUID.randomUUID(), tenant, promotion, revision, dayOfWeek, startsAt, endsAt);
+                """, id, tenant, promotion, revision, dayOfWeek, startsAt, endsAt);
     }
 }

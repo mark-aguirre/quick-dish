@@ -187,17 +187,23 @@ create trigger promotion_revisions_immutable
 
 create function reject_published_promotion_child_mutation() returns trigger
 language plpgsql as $$
-declare
-    owner_restaurant_id uuid := coalesce(new.restaurant_id, old.restaurant_id);
-    owner_promotion_id uuid := coalesce(new.promotion_id, old.promotion_id);
-    owner_revision_number integer := coalesce(new.revision_number, old.revision_number);
 begin
-    if exists (
+    if tg_op in ('UPDATE', 'DELETE') and exists (
         select 1
           from promotion_revisions r
-         where r.restaurant_id = owner_restaurant_id
-           and r.promotion_id = owner_promotion_id
-           and r.revision_number = owner_revision_number
+         where r.restaurant_id = old.restaurant_id
+           and r.promotion_id = old.promotion_id
+           and r.revision_number = old.revision_number
+           and r.published_at is not null
+    ) then
+        raise exception 'Published promotion revision definitions are immutable';
+    end if;
+    if tg_op in ('INSERT', 'UPDATE') and exists (
+        select 1
+          from promotion_revisions r
+         where r.restaurant_id = new.restaurant_id
+           and r.promotion_id = new.promotion_id
+           and r.revision_number = new.revision_number
            and r.published_at is not null
     ) then
         raise exception 'Published promotion revision definitions are immutable';
@@ -215,10 +221,6 @@ create trigger promotion_schedules_immutable
 
 create function protect_published_promotion_code() returns trigger
 language plpgsql as $$
-declare
-    owner_restaurant_id uuid := coalesce(new.restaurant_id, old.restaurant_id);
-    owner_promotion_id uuid := coalesce(new.promotion_id, old.promotion_id);
-    owner_revision_number integer := coalesce(new.revision_number, old.revision_number);
 begin
     if tg_op = 'UPDATE'
        and old.id = new.id
@@ -229,12 +231,22 @@ begin
        and old.created_at = new.created_at then
         return new;
     end if;
-    if exists (
+    if tg_op in ('UPDATE', 'DELETE') and exists (
         select 1
           from promotion_revisions r
-         where r.restaurant_id = owner_restaurant_id
-           and r.promotion_id = owner_promotion_id
-           and r.revision_number = owner_revision_number
+         where r.restaurant_id = old.restaurant_id
+           and r.promotion_id = old.promotion_id
+           and r.revision_number = old.revision_number
+           and r.published_at is not null
+    ) then
+        raise exception 'Published promotion revision definitions are immutable';
+    end if;
+    if tg_op in ('INSERT', 'UPDATE') and exists (
+        select 1
+          from promotion_revisions r
+         where r.restaurant_id = new.restaurant_id
+           and r.promotion_id = new.promotion_id
+           and r.revision_number = new.revision_number
            and r.published_at is not null
     ) then
         raise exception 'Published promotion revision definitions are immutable';
