@@ -1,0 +1,390 @@
+package ph.quickdish.api.promotion;
+
+import java.math.BigDecimal;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.Clock;
+import java.time.DayOfWeek;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import ph.quickdish.api.common.tenant.TenantId;
+import ph.quickdish.api.diningtable.TableResolution;
+import ph.quickdish.api.ordering.OrderPricingService;
+import ph.quickdish.api.ordering.PricedOrder;
+import ph.quickdish.api.ordering.PricedOrder.PricedLine;
+import ph.quickdish.api.promotion.PromotionDefinition.ActivationMode;
+import ph.quickdish.api.promotion.PromotionDefinition.Compliance;
+import ph.quickdish.api.promotion.PromotionDefinition.FixedAmountReward;
+import ph.quickdish.api.promotion.PromotionDefinition.PercentageReward;
+import ph.quickdish.api.promotion.PromotionDefinition.PermitRequirement;
+import ph.quickdish.api.promotion.PromotionDefinition.PromotionScope;
+import ph.quickdish.api.promotion.PromotionDefinition.PromotionType;
+import ph.quickdish.api.promotion.PromotionDefinition.PromotionWindow;
+import ph.quickdish.api.promotion.PromotionDefinition.RecurringWindow;
+import ph.quickdish.api.promotion.PromotionDefinition.Reward;
+import ph.quickdish.api.promotion.PromotionDefinition.StackingPolicy;
+import ph.quickdish.api.promotion.PromotionDefinition.Target;
+import ph.quickdish.api.promotion.PromotionDefinition.TargetPurpose;
+import ph.quickdish.api.promotion.PromotionDefinition.TargetType;
+import ph.quickdish.api.promotion.PromotionDefinition.UsageLimits;
+import ph.quickdish.api.promotion.PromotionEvaluation.CodeOutcome;
+import ph.quickdish.api.promotion.PromotionEvaluation.ComponentAdjustment;
+import ph.quickdish.api.promotion.PromotionQuoteRequests.QuoteRequest;
+import ph.quickdish.api.promotion.PromotionQuoteViews.QuoteCodeView;
+import ph.quickdish.api.promotion.PromotionQuoteViews.QuoteLineView;
+import ph.quickdish.api.promotion.PromotionQuoteViews.QuotePromotionView;
+import ph.quickdish.api.promotion.PromotionQuoteViews.QuoteRewardLineView;
+import ph.quickdish.api.promotion.PromotionQuoteViews.QuoteView;
+
+/**
+ * The live promotions of one restaurant, read for a scene: the deals a diner may be shown with the menu, and the
+ * advisory price of a cart.
+ *
+ * <p>The tenant always comes from a resolved scene token, never from request data, and only the currently published
+ * revision of a {@code PUBLISHED} campaign is ever read. A draft, paused, archived, scheduled or ended campaign is
+ * invisible here, and so is every usage counter, budget, permit record and internal identifier.
+ */
+@Service
+public class PromotionQueryService {
+
+    private static final String PESO_SIGN = "\u20B1";
+
+    private final JdbcClient jdbc;
+    private final OrderPricingService pricing;
+    private final PromotionEngine engine;
+    private final Clock clock;
+
+    PromotionQueryService(JdbcClient jdbc, OrderPricingService pricing, PromotionEngine engine, Clock clock) {
+        this.jdbc = jdbc;
+        this.pricing = pricing;
+        this.engine = engine;
+        this.clock = clock;
+    }
+
+    /**
+     * The deals of one table's restaurant that a diner may see with the menu right now, and the badge text of each
+     * menu product they cover.
+     *
+     * <p>Only automatically applied campaigns are published. A promo-code campaign stays unlisted: its code may have
+     * been handed to chosen diners, and QuickDish must not hand it to everyone who scans a QR code.
+     *
+     * <p>A campaign is listed when its overall window contains the current instant, its table targets allow this
+     * table, and either it has no recurring windows or it has one on the current Manila day. {@code activeNow} says
+     * whether it is inside its window at this instant, so a happy hour can be announced before it starts.
+     *
+     * @param menuItems the product and category ids of the published menu, in menu order
+     */
+    @Transactional(readOnly = true)
+    public PublicDeals publicDeals(TenantId tenant, UUID tableId, List<MenuItem> menuItems) {
+        Instant now = clock.instant();
+        ZonedDateTime local = now.atZone(PromotionDefinition.MANILA);
+        List<PromotionDefinition> listed = definitions(tenant, now).stream()
+                .filter(definition -> definition.activationMode() == ActivationMode.AUTOMATIC)
+                .filter(definition -> PromotionEngine.coversTable(definition, tableId))
+                .filter(definition -> availableOn(definition, local.getDayOfWeek()))
+                .toList();
+
+        List<PublicPromotion> promotions = new ArrayList<>();
+        Map<UUID, LinkedHashSet<String>> badges = new LinkedHashMap<>();
+        StringBuilder state = new StringBuilder();
+        for (PromotionDefinition definition : listed) {
+            String offer = offer(definition);
+            boolean activeNow = PromotionEngine.activeAt(definition, now);
+            promotions.add(new PublicPromotion(definition.name(), definition.type(), offer, appliesTo(definition),
+                    definition.minimumSpendCentavos(), maximumDiscountCentavos(definition), activeNow,
+                    definition.window().endsAtExclusive(), windowsOn(definition, local.getDayOfWeek())));
+            state.append(definition.promotionId()).append(':').append(definition.revisionNumber()).append(':')
+                    .append(activeNow).append('\n');
+            for (MenuItem item : menuItems) {
+                if (PromotionEngine.coversProduct(definition, item.productId(), item.categoryId())) {
+                    badges.computeIfAbsent(item.productId(), ignored -> new LinkedHashSet<>()).add(offer);
+                }
+            }
+        }
+        Map<UUID, List<String>> badgesByProduct = new LinkedHashMap<>();
+        badges.forEach((productId, labels) -> badgesByProduct.put(productId, List.copyOf(labels)));
+        return new PublicDeals(promotions, badgesByProduct, state.toString());
+    }
+
+    /**
+     * What the named cart would cost at this table right now, priced from the catalog and evaluated against the
+     * restaurant's live promotions.
+     *
+     * <p>A quote is advisory: it creates no order, no reservation, no usage count and no analytics event, and it
+     * reserves nothing for the diner. Checkout re-prices and re-evaluates from scratch.
+     */
+    @Transactional(readOnly = true)
+    public QuoteView quote(TableResolution table, QuoteRequest request) {
+        Instant now = clock.instant();
+        PricedOrder priced = pricing.price(table, request.toItems());
+        PromotionContext context = new PromotionContext(table.tenantId(), now, PromotionContext.Channel.DINE_IN_QR,
+                table.tableId(), priced.lines(), request.checkedPromoCode());
+        List<PromotionDefinition> candidates = definitions(table.tenantId(), now);
+        PromotionEvaluation evaluation = engine.evaluate(context, candidates);
+        return view(context, priced, evaluation, candidates);
+    }
+
+    /** Every live definition of the restaurant whose overall window contains {@code now}. */
+    private List<PromotionDefinition> definitions(TenantId tenant, Instant now) {
+        UUID restaurantId = tenant.value();
+        Map<RevisionKey, List<Target>> targets = targets(restaurantId);
+        Map<RevisionKey, List<RecurringWindow>> schedules = schedules(restaurantId);
+        return jdbc.sql("""
+                select r.promotion_id, r.revision_number, r.name, r.promotion_type, r.activation_mode,
+                       r.stacking_policy, r.priority, r.starts_at, r.ends_at, r.minimum_spend_centavos,
+                       r.maximum_discount_centavos, r.percentage_basis_points, r.fixed_discount_centavos,
+                       r.include_add_ons, r.maximum_redemptions, r.maximum_budget_centavos,
+                       r.permit_requirement, r.permit_agency, r.permit_number, r.permit_valid_from,
+                       r.permit_valid_until, c.normalized_code
+                  from promotions p
+                  join promotion_revisions r
+                    on r.restaurant_id = p.restaurant_id and r.promotion_id = p.id
+                   and r.revision_number = p.published_revision_number
+                  left join promotion_codes c
+                    on c.restaurant_id = r.restaurant_id and c.promotion_id = r.promotion_id
+                   and c.revision_number = r.revision_number and c.active
+                 where p.restaurant_id = :tenant and p.lifecycle = 'PUBLISHED'
+                   and r.starts_at <= :now and r.ends_at > :now
+                 order by r.priority, r.promotion_id
+                """)
+                .param("tenant", restaurantId)
+                .param("now", OffsetDateTime.ofInstant(now, ZoneOffset.UTC))
+                .query((row, number) -> definition(tenant, row, targets, schedules))
+                .list().stream()
+                .filter(Objects::nonNull)
+                .toList();
+    }
+
+    private PromotionDefinition definition(TenantId tenant, ResultSet row,
+            Map<RevisionKey, List<Target>> targets, Map<RevisionKey, List<RecurringWindow>> schedules)
+            throws SQLException {
+        UUID promotionId = row.getObject("promotion_id", UUID.class);
+        int revisionNumber = row.getInt("revision_number");
+        ActivationMode activation = ActivationMode.valueOf(row.getString("activation_mode"));
+        String code = row.getString("normalized_code");
+        if (activation == ActivationMode.PROMO_CODE && code == null) {
+            // A published code campaign whose code row is no longer active cannot be entered; it is simply not live.
+            return null;
+        }
+        RevisionKey key = new RevisionKey(promotionId, revisionNumber);
+        return new PromotionDefinition(tenant, promotionId, revisionNumber, row.getString("name"),
+                PromotionType.valueOf(row.getString("promotion_type")), activation, code,
+                StackingPolicy.valueOf(row.getString("stacking_policy")), row.getInt("priority"),
+                new PromotionWindow(row.getTimestamp("starts_at").toInstant(),
+                        row.getTimestamp("ends_at").toInstant(), schedules.getOrDefault(key, List.of())),
+                new PromotionScope(targets.getOrDefault(key, List.of()), row.getBoolean("include_add_ons")),
+                row.getLong("minimum_spend_centavos"), reward(row),
+                new UsageLimits(nullableLong(row, "maximum_redemptions"),
+                        nullableLong(row, "maximum_budget_centavos")),
+                new Compliance(PermitRequirement.valueOf(row.getString("permit_requirement")),
+                        row.getString("permit_agency"), row.getString("permit_number"),
+                        row.getObject("permit_valid_from", LocalDate.class),
+                        row.getObject("permit_valid_until", LocalDate.class)));
+    }
+
+    private static Reward reward(ResultSet row) throws SQLException {
+        PromotionType type = PromotionType.valueOf(row.getString("promotion_type"));
+        return switch (type) {
+            case PERCENTAGE -> new PercentageReward(row.getInt("percentage_basis_points"),
+                    nullableLong(row, "maximum_discount_centavos"));
+            case FIXED_AMOUNT -> new FixedAmountReward(row.getLong("fixed_discount_centavos"));
+        };
+    }
+
+    private Map<RevisionKey, List<Target>> targets(UUID restaurantId) {
+        Map<RevisionKey, List<Target>> targets = new LinkedHashMap<>();
+        jdbc.sql("""
+                select t.promotion_id, t.revision_number, t.purpose, t.product_id, t.category_id, t.table_id
+                  from promotion_targets t
+                  join promotions p
+                    on p.restaurant_id = t.restaurant_id and p.id = t.promotion_id
+                   and p.published_revision_number = t.revision_number
+                 where t.restaurant_id = :tenant and p.lifecycle = 'PUBLISHED'
+                 order by t.created_at, t.id
+                """)
+                .param("tenant", restaurantId)
+                .query((row, number) -> {
+                    UUID product = row.getObject("product_id", UUID.class);
+                    UUID category = row.getObject("category_id", UUID.class);
+                    UUID table = row.getObject("table_id", UUID.class);
+                    TargetType type = product != null ? TargetType.PRODUCT
+                            : category != null ? TargetType.CATEGORY : TargetType.TABLE;
+                    UUID targetId = product != null ? product : category != null ? category : table;
+                    return Map.entry(
+                            new RevisionKey(row.getObject("promotion_id", UUID.class), row.getInt("revision_number")),
+                            new Target(TargetPurpose.valueOf(row.getString("purpose")), type, targetId));
+                })
+                .list()
+                .forEach(entry -> targets.computeIfAbsent(entry.getKey(), ignored -> new ArrayList<>())
+                        .add(entry.getValue()));
+        return targets;
+    }
+
+    private Map<RevisionKey, List<RecurringWindow>> schedules(UUID restaurantId) {
+        Map<RevisionKey, List<RecurringWindow>> schedules = new LinkedHashMap<>();
+        jdbc.sql("""
+                select s.promotion_id, s.revision_number, s.day_of_week, s.local_start_time, s.local_end_time
+                  from promotion_schedules s
+                  join promotions p
+                    on p.restaurant_id = s.restaurant_id and p.id = s.promotion_id
+                   and p.published_revision_number = s.revision_number
+                 where s.restaurant_id = :tenant and p.lifecycle = 'PUBLISHED'
+                 order by s.day_of_week, s.local_start_time, s.local_end_time
+                """)
+                .param("tenant", restaurantId)
+                .query((row, number) -> Map.entry(
+                        new RevisionKey(row.getObject("promotion_id", UUID.class), row.getInt("revision_number")),
+                        new RecurringWindow(DayOfWeek.of(row.getInt("day_of_week")),
+                                row.getObject("local_start_time", LocalTime.class),
+                                row.getObject("local_end_time", LocalTime.class))))
+                .list()
+                .forEach(entry -> schedules.computeIfAbsent(entry.getKey(), ignored -> new ArrayList<>())
+                        .add(entry.getValue()));
+        return schedules;
+    }
+
+    private static QuoteView view(PromotionContext context, PricedOrder priced, PromotionEvaluation evaluation,
+            List<PromotionDefinition> candidates) {
+        Map<Integer, Long> discountByLine = new LinkedHashMap<>();
+        for (ComponentAdjustment adjustment : evaluation.componentAdjustments()) {
+            discountByLine.merge(adjustment.linePosition(), adjustment.discountCentavos(), Long::sum);
+        }
+        List<QuoteLineView> lines = new ArrayList<>();
+        for (int position = 0; position < priced.lines().size(); position++) {
+            PricedLine line = priced.lines().get(position);
+            long discount = discountByLine.getOrDefault(position, 0L);
+            lines.add(new QuoteLineView(position, line.lineTotalCentavos(), discount,
+                    line.lineTotalCentavos() - discount));
+        }
+        Map<UUID, String> offers = new LinkedHashMap<>();
+        candidates.forEach(definition -> offers.put(definition.promotionId(), offer(definition)));
+        List<QuotePromotionView> promotions = evaluation.appliedPromotions().stream()
+                .map(applied -> new QuotePromotionView(applied.name(), applied.type(), applied.activationMode(),
+                        offers.get(applied.promotionId()), applied.discountCentavos()))
+                .toList();
+        List<QuoteRewardLineView> rewards = evaluation.rewardLines().stream()
+                .map(reward -> new QuoteRewardLineView(reward.productId(), reward.quantity(),
+                        reward.unitPriceCentavos()))
+                .toList();
+        String appliedCode = evaluation.codeOutcome() == CodeOutcome.APPLIED ? context.normalizedCode() : null;
+        return new QuoteView(evaluation.grossCentavos(), evaluation.merchantDiscountCentavos(),
+                evaluation.postPromotionSubtotalCentavos(), PromotionQuoteViews.CURRENCY, lines, promotions, rewards,
+                new QuoteCodeView(evaluation.codeOutcome(), appliedCode));
+    }
+
+    private static boolean availableOn(PromotionDefinition definition, DayOfWeek day) {
+        List<RecurringWindow> recurring = definition.window().recurringWindows();
+        return recurring.isEmpty() || recurring.stream().anyMatch(window -> window.dayOfWeek() == day);
+    }
+
+    private static List<PublicPromotionWindow> windowsOn(PromotionDefinition definition, DayOfWeek day) {
+        return definition.window().recurringWindows().stream()
+                .filter(window -> window.dayOfWeek() == day)
+                .sorted(Comparator.comparing(RecurringWindow::startsAtInclusive)
+                        .thenComparing(RecurringWindow::endsAtExclusive))
+                .map(window -> new PublicPromotionWindow(window.startsAtInclusive(), window.endsAtExclusive()))
+                .toList();
+    }
+
+    private static PublicPromotionScope appliesTo(PromotionDefinition definition) {
+        boolean selected = definition.scope().targets().stream()
+                .anyMatch(target -> target.purpose() == TargetPurpose.INCLUDE
+                        && (target.type() == TargetType.PRODUCT || target.type() == TargetType.CATEGORY));
+        return selected ? PublicPromotionScope.SELECTED_ITEMS : PublicPromotionScope.ENTIRE_ORDER;
+    }
+
+    private static Long maximumDiscountCentavos(PromotionDefinition definition) {
+        return definition.reward() instanceof PercentageReward percentage
+                ? percentage.maximumDiscountCentavos() : null;
+    }
+
+    /** The short customer-facing offer text of a reward, such as {@code 20% off} or {@code P100 off}. */
+    private static String offer(PromotionDefinition definition) {
+        return switch (definition.reward()) {
+            case PercentageReward percentage -> BigDecimal.valueOf(percentage.basisPoints(), 2)
+                    .stripTrailingZeros().toPlainString() + "% off";
+            case FixedAmountReward fixed -> pesos(fixed.discountCentavos()) + " off";
+        };
+    }
+
+    private static String pesos(long centavos) {
+        long wholePesos = centavos / 100;
+        long remainder = centavos % 100;
+        return PESO_SIGN + (remainder == 0 ? String.format(Locale.ROOT, "%,d", wholePesos)
+                : String.format(Locale.ROOT, "%,d.%02d", wholePesos, remainder));
+    }
+
+    private static Long nullableLong(ResultSet row, String column) throws SQLException {
+        long value = row.getLong(column);
+        return row.wasNull() ? null : value;
+    }
+
+    /** One product of the published menu, with the category it is shown in. */
+    public record MenuItem(UUID productId, UUID categoryId) {
+    }
+
+    /**
+     * The deals of one scene: what to show, which products carry which badge text, and an opaque digest of the
+     * promotion state behind both, so a cached menu is invalidated when a schedule or a revision changes.
+     */
+    public record PublicDeals(
+            List<PublicPromotion> promotions,
+            Map<UUID, List<String>> badgesByProduct,
+            String stateDigest) {
+
+        public PublicDeals {
+            promotions = List.copyOf(promotions);
+            badgesByProduct = Map.copyOf(badgesByProduct);
+        }
+
+        public List<String> badges(UUID productId) {
+            return badgesByProduct.getOrDefault(productId, List.of());
+        }
+    }
+
+    /** One deal as a diner sees it. It carries no identifier, usage figure, budget or permit record. */
+    public record PublicPromotion(
+            String name,
+            PromotionType type,
+            String offer,
+            PublicPromotionScope appliesTo,
+            long minimumSpendCentavos,
+            Long maximumDiscountCentavos,
+            boolean activeNow,
+            Instant endsAt,
+            List<PublicPromotionWindow> windowsToday) {
+
+        public PublicPromotion {
+            windowsToday = List.copyOf(windowsToday);
+        }
+    }
+
+    /** One of today's local Manila windows of a deal; the start is inclusive and the end exclusive. */
+    public record PublicPromotionWindow(LocalTime startsAt, LocalTime endsAt) {
+    }
+
+    /** Whether a deal reduces the whole order or only the menu items it names. */
+    public enum PublicPromotionScope {
+        ENTIRE_ORDER,
+        SELECTED_ITEMS
+    }
+
+    private record RevisionKey(UUID promotionId, int revisionNumber) {
+    }
+}

@@ -1,0 +1,67 @@
+package ph.quickdish.api.promotion;
+
+import java.util.List;
+import java.util.UUID;
+import ph.quickdish.api.promotion.PromotionDefinition.ActivationMode;
+import ph.quickdish.api.promotion.PromotionDefinition.PromotionType;
+import ph.quickdish.api.promotion.PromotionEvaluation.CodeOutcome;
+
+/**
+ * Customer-safe projections of one advisory quote. Amounts are whole PHP centavos and reconcile exactly:
+ * every line's net is its gross minus its merchant discount, and the line discounts sum to the order's
+ * merchant discount. Nothing here identifies a promotion, a revision, a budget or a usage counter.
+ */
+public final class PromotionQuoteViews {
+
+    public static final String CURRENCY = "PHP";
+
+    private PromotionQuoteViews() {
+    }
+
+    /** What the cart would cost right now. Advisory only: no order, reservation, usage or analytics event exists. */
+    public record QuoteView(
+            long grossCentavos,
+            long merchantDiscountCentavos,
+            long postPromotionSubtotalCentavos,
+            String currency,
+            List<QuoteLineView> lines,
+            List<QuotePromotionView> promotions,
+            List<QuoteRewardLineView> rewardLines,
+            QuoteCodeView promoCode) {
+
+        public QuoteView {
+            lines = List.copyOf(lines);
+            promotions = List.copyOf(promotions);
+            rewardLines = List.copyOf(rewardLines);
+        }
+    }
+
+    /** One quoted cart line, addressed by its position in the request. */
+    public record QuoteLineView(
+            int position,
+            long grossCentavos,
+            long merchantDiscountCentavos,
+            long netCentavos) {
+    }
+
+    /** One promotion the server would apply, named as the diner sees it. */
+    public record QuotePromotionView(
+            String name,
+            PromotionType type,
+            ActivationMode activation,
+            String offer,
+            long discountCentavos) {
+    }
+
+    /** A reward item a promotion would add. Reserved for the item-reward promotions of a later task. */
+    public record QuoteRewardLineView(UUID productId, int quantity, long unitPriceCentavos) {
+    }
+
+    /**
+     * What happened to the entered code. {@code UNAVAILABLE} is one generic outcome for an unknown, foreign,
+     * expired, paused, exhausted or ineligible code, so a diner cannot probe another restaurant's codes.
+     * {@code code} echoes the normalised code only when it was applied.
+     */
+    public record QuoteCodeView(CodeOutcome outcome, String code) {
+    }
+}

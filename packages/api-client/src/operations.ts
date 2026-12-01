@@ -44,6 +44,7 @@ export const ALLOWED_OPERATIONS = {
   "/api/staff/v1/tables/{tableId}/qr.svg": { get: true },
   "/api/public/v1/tables/{scene}/menu": { get: true },
   "/api/public/v1/tables/{scene}/product-images/{imageId}": { get: true },
+  "/api/public/v1/tables/{scene}/quote": { post: true },
   "/api/public/v1/tables/{scene}/checkout": { post: true },
   "/api/public/v1/orders/{publicId}": { get: true },
   "/api/public/v1/orders/{publicId}/payment": { post: true },

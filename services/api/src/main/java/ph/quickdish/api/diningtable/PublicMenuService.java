@@ -15,6 +15,7 @@ import ph.quickdish.api.catalog.PublishedMenu;
 import ph.quickdish.api.catalog.PublishedMenu.PublishedCategory;
 import ph.quickdish.api.catalog.PublishedMenu.PublishedModifierGroup;
 import ph.quickdish.api.catalog.PublishedMenu.PublishedProduct;
+import ph.quickdish.api.promotion.PromotionQueryService;
 
 /**
  * The customer's view of the catalog for one resolved table. Both use cases take the {@link TableResolution} that
@@ -30,10 +31,12 @@ public class PublicMenuService {
 
     private final CatalogService catalog;
     private final ProductImageService images;
+    private final PromotionQueryService promotions;
 
-    PublicMenuService(CatalogService catalog, ProductImageService images) {
+    PublicMenuService(CatalogService catalog, ProductImageService images, PromotionQueryService promotions) {
         this.catalog = catalog;
         this.images = images;
+        this.promotions = promotions;
     }
 
     /** A menu together with the HTTP validator for it. */
@@ -41,23 +44,32 @@ public class PublicMenuService {
     }
 
     /**
-     * The available menu of the resolved table's restaurant at its current {@code menuVersion}.
+     * The available menu of the resolved table's restaurant at its current {@code menuVersion}, together with the
+     * deals the restaurant is publishing to this table today.
      *
-     * <p>The ETag is the menu version followed by a short digest of the restaurant name, slug and table label. The
-     * version moves only when the catalog changes (reads never touch it), and the digest makes sure a renamed
-     * table or restaurant is not answered with {@code 304} from a cache that still holds the old name.
+     * <p>The ETag is the menu version followed by a short digest of the restaurant name, slug and table label, the
+     * merchandising flags of the listed products, and the live promotion state. The version moves only when the
+     * catalog changes (reads never touch it), and the digest makes sure a renamed table or restaurant, and a
+     * promotion that started, ended or was republished, are not answered with {@code 304} from a stale cache.
+     * Promotions deliberately stay out of {@code menuVersion}: a cart is stale only when the catalog changed.
      *
      * @param scene the scene token text of this very request, used only to build same-scene image URLs
      */
     PublicMenu menu(TableResolution table, String scene) {
         PublishedMenu published = catalog.getPublishedMenu(table.tenantId());
+        List<PromotionQueryService.MenuItem> items = published.categories().stream()
+                .flatMap(category -> category.products().stream()
+                        .map(product -> new PromotionQueryService.MenuItem(product.id(), category.id())))
+                .toList();
+        PromotionQueryService.PublicDeals deals = promotions.publicDeals(table.tenantId(), table.tableId(), items);
         PublicMenuView view = new PublicMenuView(
                 new PublicMenuView.Restaurant(table.restaurantName(), table.restaurantSlug()),
                 new PublicMenuView.Table(table.tableLabel()),
                 new PublicMenuView.Chair(table.chairLabel()),
                 published.menuVersion(),
-                published.categories().stream().map(category -> category(category, scene)).toList());
-        return new PublicMenu(view, etag(published.menuVersion(), table, view));
+                deals.promotions(),
+                published.categories().stream().map(category -> category(category, scene, deals)).toList());
+        return new PublicMenu(view, etag(published.menuVersion(), table, view, deals.stateDigest()));
     }
 
     /**
@@ -67,15 +79,17 @@ public class PublicMenuService {
         return images.openPublic(table.tenantId(), imageId);
     }
 
-    private static PublicMenuView.Category category(PublishedCategory category, String scene) {
+    private static PublicMenuView.Category category(PublishedCategory category, String scene,
+            PromotionQueryService.PublicDeals deals) {
         return new PublicMenuView.Category(category.id(), category.name(),
-                category.products().stream().map(product -> product(product, scene)).toList());
+                category.products().stream().map(product -> product(product, scene, deals)).toList());
     }
 
-    private static PublicMenuView.Product product(PublishedProduct product, String scene) {
+    private static PublicMenuView.Product product(PublishedProduct product, String scene,
+            PromotionQueryService.PublicDeals deals) {
         return new PublicMenuView.Product(product.id(), product.name(), product.description(),
                 product.priceCentavos(), product.currency(), imageUrl(scene, product.imageId()),
-                product.mostOrderedRank(), product.chefRecommended(),
+                product.mostOrderedRank(), product.chefRecommended(), deals.badges(product.id()),
                 product.modifierGroups().stream().map(PublicMenuService::group).toList());
     }
 
@@ -93,9 +107,9 @@ public class PublicMenuService {
         return imageId == null ? null : PATH_PREFIX + scene + "/product-images/" + imageId;
     }
 
-    private static String etag(long menuVersion, TableResolution table, PublicMenuView view) {
+    private static String etag(long menuVersion, TableResolution table, PublicMenuView view, String promotionState) {
         StringBuilder identity = new StringBuilder(String.join("\0", table.restaurantName(), table.restaurantSlug(),
-                table.tableLabel(), table.chairLabel()));
+                table.tableLabel(), table.chairLabel(), promotionState));
         for (PublicMenuView.Category category : view.categories()) {
             for (PublicMenuView.Product product : category.products()) {
                 if (product.mostOrderedRank() != null || product.chefRecommended()) {

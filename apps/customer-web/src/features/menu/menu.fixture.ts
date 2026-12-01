@@ -16,6 +16,7 @@ export const menu: PublicMenu = {
   table: { label: "Table 12" },
   chair: { label: "Chair 03" },
   menuVersion: 7,
+  promotions: [],
   categories: [
     {
       id: id(100),
@@ -30,6 +31,7 @@ export const menu: PublicMenu = {
           imageUrl: `/api/public/v1/tables/${SCENE}/product-images/${id(900)}`,
           mostOrderedRank: null,
           chefRecommended: false,
+          promotionBadges: [],
           modifierGroups: [
             {
               id: id(200),
@@ -53,6 +55,7 @@ export const menu: PublicMenu = {
           imageUrl: null,
           mostOrderedRank: null,
           chefRecommended: false,
+          promotionBadges: [],
           modifierGroups: [],
         },
         {
@@ -64,6 +67,7 @@ export const menu: PublicMenu = {
           imageUrl: null,
           mostOrderedRank: null,
           chefRecommended: false,
+          promotionBadges: [],
           modifierGroups: [
             {
               id: id(210),
@@ -85,7 +89,7 @@ export const menu: PublicMenu = {
       id: id(101),
       name: "Drinks",
       products: [
-        { id: TEA_ID, name: "Iced tea", description: "House blend.", priceCentavos: 6000, currency: "PHP", imageUrl: null, mostOrderedRank: null, chefRecommended: false, modifierGroups: [] },
+        { id: TEA_ID, name: "Iced tea", description: "House blend.", priceCentavos: 6000, currency: "PHP", imageUrl: null, mostOrderedRank: null, chefRecommended: false, promotionBadges: [], modifierGroups: [] },
         {
           id: SOUP_ID,
           name: "Mystery soup",
@@ -95,6 +99,7 @@ export const menu: PublicMenu = {
           imageUrl: null,
           mostOrderedRank: null,
           chefRecommended: false,
+          promotionBadges: [],
           modifierGroups: [
             {
               id: id(220),

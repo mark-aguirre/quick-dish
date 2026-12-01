@@ -3,6 +3,7 @@ package ph.quickdish.api.promotion;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.math.RoundingMode;
+import java.time.Instant;
 import java.time.LocalTime;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
@@ -38,6 +39,28 @@ public final class PromotionEngine {
     private static final Comparator<PromotionDefinition> APPLICATION_ORDER = Comparator
             .comparingInt(PromotionDefinition::priority)
             .thenComparing(PromotionDefinition::promotionId);
+
+    /**
+     * Whether {@code now} falls inside the definition's overall window and, when it has recurring windows, inside
+     * one of them. Public so published-deal projections answer the same question as pricing.
+     */
+    public static boolean activeAt(PromotionDefinition definition, Instant now) {
+        if (now.isBefore(definition.window().startsAtInclusive())
+                || !now.isBefore(definition.window().endsAtExclusive())) {
+            return false;
+        }
+        return recurringWindowEligible(definition, now);
+    }
+
+    /** Whether the definition's table targets allow the given table. */
+    public static boolean coversTable(PromotionDefinition definition, UUID tableId) {
+        return tableEligible(tableId, definition.scope());
+    }
+
+    /** Whether the definition's product and category targets cover one menu product. */
+    public static boolean coversProduct(PromotionDefinition definition, UUID productId, UUID categoryId) {
+        return itemTargetsMatch(definition.scope(), productId, categoryId);
+    }
 
     public PromotionEvaluation evaluate(PromotionContext context, List<PromotionDefinition> candidates) {
         Objects.requireNonNull(context, "context");
@@ -268,22 +291,18 @@ public final class PromotionEngine {
                 || context.grossCentavos() < definition.minimumSpendCentavos()) {
             return false;
         }
-        if (context.now().isBefore(definition.window().startsAtInclusive())
-                || !context.now().isBefore(definition.window().endsAtExclusive())) {
-            return false;
-        }
-        if (!recurringWindowEligible(context, definition)) {
+        if (!activeAt(definition, context.now())) {
             return false;
         }
         return tableEligible(context.tableId(), definition.scope());
     }
 
-    private static boolean recurringWindowEligible(PromotionContext context, PromotionDefinition definition) {
+    private static boolean recurringWindowEligible(PromotionDefinition definition, Instant now) {
         List<RecurringWindow> recurring = definition.window().recurringWindows();
         if (recurring.isEmpty()) {
             return true;
         }
-        ZonedDateTime local = context.now().atZone(PromotionDefinition.MANILA);
+        ZonedDateTime local = now.atZone(PromotionDefinition.MANILA);
         LocalTime time = local.toLocalTime();
         return recurring.stream().anyMatch(window -> window.dayOfWeek() == local.getDayOfWeek()
                 && !time.isBefore(window.startsAtInclusive()) && time.isBefore(window.endsAtExclusive()));
@@ -306,23 +325,28 @@ public final class PromotionEngine {
         if (component.type == ComponentType.MODIFIER && !scope.includeAddOns()) {
             return false;
         }
+        return itemTargetsMatch(scope, component.productId, component.categoryId);
+    }
+
+    private static boolean itemTargetsMatch(PromotionScope scope, UUID productId, UUID categoryId) {
         List<Target> itemTargets = scope.targets().stream()
                 .filter(target -> target.type() == TargetType.PRODUCT || target.type() == TargetType.CATEGORY)
                 .toList();
         boolean excluded = itemTargets.stream().anyMatch(target -> target.purpose() == TargetPurpose.EXCLUDE
-                && targetMatches(component, target));
+                && targetMatches(target, productId, categoryId));
         if (excluded) {
             return false;
         }
         List<Target> included = itemTargets.stream()
                 .filter(target -> target.purpose() == TargetPurpose.INCLUDE).toList();
-        return included.isEmpty() || included.stream().anyMatch(target -> targetMatches(component, target));
+        return included.isEmpty()
+                || included.stream().anyMatch(target -> targetMatches(target, productId, categoryId));
     }
 
-    private static boolean targetMatches(ComponentState component, Target target) {
+    private static boolean targetMatches(Target target, UUID productId, UUID categoryId) {
         return switch (target.type()) {
-            case PRODUCT -> target.targetId().equals(component.productId);
-            case CATEGORY -> target.targetId().equals(component.categoryId);
+            case PRODUCT -> target.targetId().equals(productId);
+            case CATEGORY -> target.targetId().equals(categoryId);
             case TABLE -> false;
         };
     }

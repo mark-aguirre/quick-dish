@@ -698,6 +698,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/public/v1/tables/{scene}/quote": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The opaque scene token from the table's QR code (`/t/{scene}`), 32 URL-safe Base64 characters. */
+                scene: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Price a cart with the restaurant's live merchant promotions
+         * @description No authentication. The scene token alone selects the restaurant and table, and the body can carry no price,
+         *     discount, total, status, restaurant, table or promotion identity: the server prices every line from the
+         *     catalog and evaluates the restaurant's own live promotions, exactly as checkout does.
+         *     A quote is advisory. It creates no order, payment, reservation, usage count or analytics event, and it holds
+         *     no promotion for the diner; checkout prices and evaluates again, so a deal that ends in between is simply not
+         *     applied there. Automatic promotions need no code. At most one `promoCode` is accepted and is normalised with
+         *     trim plus locale-independent uppercase. An unknown, foreign, expired, paused, exhausted or ineligible code
+         *     gets the one generic `UNAVAILABLE` outcome, and a code that would discount no more than the automatic deals
+         *     gets `BETTER_AUTOMATIC_DEAL`; an entered code can never raise what the diner pays.
+         *     Item and option rules are the ordering rules: 1 to 50 lines, quantity 1 to 99, a note of at most 500
+         *     characters, and each option at most once per line (`400`). An item or option the menu no longer offers, or
+         *     that belongs to another restaurant, is one indistinguishable `409`. Scene failures behave exactly like the
+         *     menu routes: one identical `404`, and `429` after repeated failures from one client address. The answer
+         *     depends on the current time and is never cached.
+         */
+        post: operations["quoteCart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/public/v1/orders/{publicId}": {
         parameters: {
             query?: never;
@@ -1414,6 +1450,75 @@ export interface components {
             totalElements: number;
             totalPages: number;
         };
+        /**
+         * @description What happened to the entered code. UNAVAILABLE is one generic outcome for an unknown, foreign, expired,
+         *     paused, exhausted or ineligible code. BETTER_AUTOMATIC_DEAL means the automatic deals already discount at
+         *     least as much, so the code was not used and the diner pays no more.
+         * @enum {string}
+         */
+        PromotionCodeOutcome: "NOT_ENTERED" | "APPLIED" | "UNAVAILABLE" | "BETTER_AUTOMATIC_DEAL";
+        PromotionQuoteItemRequest: {
+            /** Format: uuid */
+            productId: string;
+            quantity: number;
+            note?: string | null;
+            modifierOptionIds?: string[];
+        };
+        /**
+         * @description A cart to price. Shaped exactly like the checkout items so a client sends the same cart to both routes. It
+         *     carries no price, discount, total, restaurant, table or promotion identity, and no client request id,
+         *     because a quote creates nothing.
+         */
+        PromotionQuoteRequest: {
+            items: components["schemas"]["PromotionQuoteItemRequest"][];
+            /** @description At most one entered code. Normalised server side with trim plus locale-independent uppercase. */
+            promoCode?: string | null;
+        };
+        /**
+         * @description What the cart would cost at this table right now. Amounts are whole PHP centavos and reconcile exactly:
+         *     `postPromotionSubtotalCentavos = grossCentavos - merchantDiscountCentavos`, every line's net is its gross
+         *     minus its merchant discount, and the line discounts sum to `merchantDiscountCentavos`. Statutory Senior
+         *     Citizen and PWD benefits are not part of a quote; they are calculated at checkout from these net amounts.
+         */
+        PromotionQuote: {
+            grossCentavos: components["schemas"]["OrderCentavos"];
+            merchantDiscountCentavos: components["schemas"]["OrderCentavos"];
+            postPromotionSubtotalCentavos: components["schemas"]["OrderCentavos"];
+            /** @constant */
+            currency: "PHP";
+            lines: components["schemas"]["PromotionQuoteLine"][];
+            /** @description The promotions the server would apply, in application order. */
+            promotions: components["schemas"]["PromotionQuotePromotion"][];
+            /** @description Items a promotion would add to the order. Always empty until item rewards ship. */
+            rewardLines: components["schemas"]["PromotionQuoteRewardLine"][];
+            promoCode: components["schemas"]["PromotionQuoteCode"];
+        };
+        PromotionQuoteLine: {
+            /** @description Index of the line in the request, so a client can match it without an identifier. */
+            position: number;
+            grossCentavos: components["schemas"]["OrderCentavos"];
+            merchantDiscountCentavos: components["schemas"]["OrderCentavos"];
+            netCentavos: components["schemas"]["OrderCentavos"];
+        };
+        PromotionQuotePromotion: {
+            name: string;
+            type: components["schemas"]["PromotionType"];
+            activation: components["schemas"]["PromotionActivation"];
+            /** @description Short offer text of the reward, such as `20% off`. */
+            offer: string;
+            discountCentavos: components["schemas"]["OrderCentavos"];
+        };
+        PromotionQuoteRewardLine: {
+            /** Format: uuid */
+            productId: string;
+            quantity: number;
+            unitPriceCentavos: components["schemas"]["OrderCentavos"];
+        };
+        PromotionQuoteCode: {
+            outcome: components["schemas"]["PromotionCodeOutcome"];
+            /** @description The normalised code, echoed only when it was applied. Null in every other outcome. */
+            code: string | null;
+        };
         ProvisionRestaurantRequest: {
             /**
              * @description Restaurant login identifier. Trimmed and lowercased; must then be 3-63 ASCII lowercase
@@ -1797,11 +1902,54 @@ export interface components {
             chair: components["schemas"]["PublicChair"];
             /**
              * Format: int64
-             * @description Rises by one with every catalog change of the restaurant; never changes on reads.
+             * @description Rises by one with every catalog change of the restaurant; never changes on reads. Promotions stay
+             *     outside it, so a cart is stale only when the catalog changed.
              */
             menuVersion: number;
+            /**
+             * @description The restaurant's deals a diner may be shown today at this table, in application order. Only automatic
+             *     deals are published: a promo-code campaign stays unlisted so its code is never handed to everyone who
+             *     scans a QR code. A draft, scheduled, paused, ended or archived campaign is absent, and so is every usage
+             *     counter, budget and permit record.
+             */
+            promotions: components["schemas"]["PublicPromotion"][];
             categories: components["schemas"]["PublicCategory"][];
         };
+        /** @description One published deal as a diner sees it. It carries no identifier, usage figure, budget or permit. */
+        PublicPromotion: {
+            /** @description The campaign name the restaurant published. */
+            name: string;
+            type: components["schemas"]["PromotionType"];
+            /** @description Short offer text of the reward, such as `20% off` or `P100 off` with the peso sign. */
+            offer: string;
+            appliesTo: components["schemas"]["PublicPromotionScope"];
+            minimumSpendCentavos: components["schemas"]["Centavos"];
+            /** @description Cap of a percentage deal. Null when the deal has no cap or is a fixed amount. */
+            maximumDiscountCentavos: components["schemas"]["Centavos"] | null;
+            /**
+             * @description True when the deal is inside its window at this instant, so an upcoming happy hour reads as announced
+             *     rather than live.
+             */
+            activeNow: boolean;
+            /**
+             * Format: date-time
+             * @description End of the overall window, exclusive.
+             */
+            endsAt: string;
+            /** @description Today's local Asia/Manila windows, start inclusive and end exclusive. Empty means all day. */
+            windowsToday: components["schemas"]["PublicPromotionWindow"][];
+        };
+        PublicPromotionWindow: {
+            /** Format: time */
+            startsAt: string;
+            /** Format: time */
+            endsAt: string;
+        };
+        /**
+         * @description Whether the deal reduces the whole order or only the menu items it names.
+         * @enum {string}
+         */
+        PublicPromotionScope: "ENTIRE_ORDER" | "SELECTED_ITEMS";
         PublicRestaurant: {
             name: string;
             slug: string;
@@ -1837,6 +1985,11 @@ export interface components {
             mostOrderedRank: number | null;
             /** @description True when staff selected the product for the current Asia/Manila day. */
             chefRecommended: boolean;
+            /**
+             * @description Offer texts of the published deals that cover this product today, in the same order as `promotions`.
+             *     Merchandising text only: the server still prices every cart and order itself.
+             */
+            promotionBadges: string[];
             modifierGroups: components["schemas"]["PublicModifierGroup"][];
         };
         PublicModifierGroup: {
@@ -2569,6 +2722,19 @@ export interface components {
          *     already with the kitchen; read its status instead). Nothing was created or changed.
          */
         CheckoutConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /**
+         * @description An item or option in the quoted cart is no longer available: unknown, switched off, deleted, or another
+         *     restaurant's. All of these look exactly alike, so a cart cannot probe another menu. Refresh the menu and
+         *     quote again. Nothing was created or changed.
+         */
+        QuoteConflict: {
             headers: {
                 [name: string]: unknown;
             };
@@ -3756,6 +3922,38 @@ export interface operations {
             422: components["responses"]["CheckoutUnprocessable"];
             429: components["responses"]["SceneTooManyRequests"];
             503: components["responses"]["CheckoutUnavailable"];
+        };
+    };
+    quoteCart: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The opaque scene token from the table's QR code (`/t/{scene}`), 32 URL-safe Base64 characters. */
+                scene: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PromotionQuoteRequest"];
+            };
+        };
+        responses: {
+            /** @description What the cart would cost at this table right now. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromotionQuote"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["SceneNotFound"];
+            409: components["responses"]["QuoteConflict"];
+            429: components["responses"]["SceneTooManyRequests"];
         };
     };
     getPublicOrderStatus: {

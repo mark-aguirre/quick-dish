@@ -1383,6 +1383,55 @@ paths:
           $ref: '#/components/responses/SceneTooManyRequests'
         '503':
           $ref: '#/components/responses/CheckoutUnavailable'
+  /api/public/v1/tables/{scene}/quote:
+    parameters:
+      - name: scene
+        in: path
+        required: true
+        description: The opaque scene token from the table's QR code (`/t/{scene}`), 32 URL-safe Base64 characters.
+        schema:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{32}$'
+    post:
+      tags: [Promotions]
+      operationId: quoteCart
+      summary: Price a cart with the restaurant's live merchant promotions
+      description: |
+        No authentication. The scene token alone selects the restaurant and table, and the body can carry no price,
+        discount, total, status, restaurant, table or promotion identity: the server prices every line from the
+        catalog and evaluates the restaurant's own live promotions, exactly as checkout does.
+        A quote is advisory. It creates no order, payment, reservation, usage count or analytics event, and it holds
+        no promotion for the diner; checkout prices and evaluates again, so a deal that ends in between is simply not
+        applied there. Automatic promotions need no code. At most one `promoCode` is accepted and is normalised with
+        trim plus locale-independent uppercase. An unknown, foreign, expired, paused, exhausted or ineligible code
+        gets the one generic `UNAVAILABLE` outcome, and a code that would discount no more than the automatic deals
+        gets `BETTER_AUTOMATIC_DEAL`; an entered code can never raise what the diner pays.
+        Item and option rules are the ordering rules: 1 to 50 lines, quantity 1 to 99, a note of at most 500
+        characters, and each option at most once per line (`400`). An item or option the menu no longer offers, or
+        that belongs to another restaurant, is one indistinguishable `409`. Scene failures behave exactly like the
+        menu routes: one identical `404`, and `429` after repeated failures from one client address. The answer
+        depends on the current time and is never cached.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PromotionQuoteRequest' }
+      responses:
+        '200':
+          description: What the cart would cost at this table right now.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PromotionQuote' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/SceneNotFound' }
+        '409': { $ref: '#/components/responses/QuoteConflict' }
+        '429': { $ref: '#/components/responses/SceneTooManyRequests' }
   /api/public/v1/orders/{publicId}:
     parameters:
       - name: publicId
@@ -2407,6 +2456,15 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
+    QuoteConflict:
+      description: |
+        An item or option in the quoted cart is no longer available: unknown, switched off, deleted, or another
+        restaurant's. All of these look exactly alike, so a cart cannot probe another menu. Refresh the menu and
+        quote again. Nothing was created or changed.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
     CheckoutUnprocessable:
       description: |
         Payment cannot be started for this order: the restaurant has no usable PayMongo credentials, PayMongo refused the
@@ -2679,6 +2737,116 @@ components:
         size: { type: integer, minimum: 1, maximum: 100 }
         totalElements: { type: integer, format: int64, minimum: 0 }
         totalPages: { type: integer, minimum: 0 }
+    PromotionCodeOutcome:
+      type: string
+      enum: [NOT_ENTERED, APPLIED, UNAVAILABLE, BETTER_AUTOMATIC_DEAL]
+      description: |
+        What happened to the entered code. UNAVAILABLE is one generic outcome for an unknown, foreign, expired,
+        paused, exhausted or ineligible code. BETTER_AUTOMATIC_DEAL means the automatic deals already discount at
+        least as much, so the code was not used and the diner pays no more.
+    PromotionQuoteItemRequest:
+      type: object
+      additionalProperties: false
+      required: [productId, quantity]
+      properties:
+        productId: { type: string, format: uuid }
+        quantity: { type: integer, minimum: 1, maximum: 99 }
+        note: { type: [string, 'null'], maxLength: 500 }
+        modifierOptionIds:
+          type: array
+          maxItems: 100
+          items: { type: string, format: uuid }
+    PromotionQuoteRequest:
+      type: object
+      additionalProperties: false
+      description: |
+        A cart to price. Shaped exactly like the checkout items so a client sends the same cart to both routes. It
+        carries no price, discount, total, restaurant, table or promotion identity, and no client request id,
+        because a quote creates nothing.
+      required: [items]
+      properties:
+        items:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items: { $ref: '#/components/schemas/PromotionQuoteItemRequest' }
+        promoCode:
+          type: [string, 'null']
+          minLength: 1
+          maxLength: 64
+          description: At most one entered code. Normalised server side with trim plus locale-independent uppercase.
+    PromotionQuote:
+      type: object
+      description: |
+        What the cart would cost at this table right now. Amounts are whole PHP centavos and reconcile exactly:
+        `postPromotionSubtotalCentavos = grossCentavos - merchantDiscountCentavos`, every line's net is its gross
+        minus its merchant discount, and the line discounts sum to `merchantDiscountCentavos`. Statutory Senior
+        Citizen and PWD benefits are not part of a quote; they are calculated at checkout from these net amounts.
+      required: [grossCentavos, merchantDiscountCentavos, postPromotionSubtotalCentavos, currency, lines,
+        promotions, rewardLines, promoCode]
+      properties:
+        grossCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        merchantDiscountCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        postPromotionSubtotalCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        currency: { type: string, const: PHP }
+        lines:
+          type: array
+          items: { $ref: '#/components/schemas/PromotionQuoteLine' }
+        promotions:
+          type: array
+          description: The promotions the server would apply, in application order.
+          items: { $ref: '#/components/schemas/PromotionQuotePromotion' }
+        rewardLines:
+          type: array
+          description: Items a promotion would add to the order. Always empty until item rewards ship.
+          items: { $ref: '#/components/schemas/PromotionQuoteRewardLine' }
+        promoCode:
+          $ref: '#/components/schemas/PromotionQuoteCode'
+    PromotionQuoteLine:
+      type: object
+      required: [position, grossCentavos, merchantDiscountCentavos, netCentavos]
+      properties:
+        position:
+          type: integer
+          minimum: 0
+          description: Index of the line in the request, so a client can match it without an identifier.
+        grossCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        merchantDiscountCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        netCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+    PromotionQuotePromotion:
+      type: object
+      required: [name, type, activation, offer, discountCentavos]
+      properties:
+        name: { type: string }
+        type: { $ref: '#/components/schemas/PromotionType' }
+        activation: { $ref: '#/components/schemas/PromotionActivation' }
+        offer:
+          type: string
+          description: Short offer text of the reward, such as `20% off`.
+        discountCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+    PromotionQuoteRewardLine:
+      type: object
+      required: [productId, quantity, unitPriceCentavos]
+      properties:
+        productId: { type: string, format: uuid }
+        quantity: { type: integer, minimum: 1 }
+        unitPriceCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+    PromotionQuoteCode:
+      type: object
+      required: [outcome, code]
+      properties:
+        outcome: { $ref: '#/components/schemas/PromotionCodeOutcome' }
+        code:
+          type: [string, 'null']
+          description: The normalised code, echoed only when it was applied. Null in every other outcome.
     ProvisionRestaurantRequest:
       type: object
       additionalProperties: false
@@ -3430,7 +3598,7 @@ components:
     PublicMenu:
       type: object
       description: The orderable menu behind a scene token. It carries no restaurant or table identifier.
-      required: [restaurant, table, chair, menuVersion, categories]
+      required: [restaurant, table, chair, menuVersion, promotions, categories]
       properties:
         restaurant:
           $ref: '#/components/schemas/PublicRestaurant'
@@ -3442,11 +3610,67 @@ components:
           type: integer
           format: int64
           minimum: 0
-          description: Rises by one with every catalog change of the restaurant; never changes on reads.
+          description: |
+            Rises by one with every catalog change of the restaurant; never changes on reads. Promotions stay
+            outside it, so a cart is stale only when the catalog changed.
+        promotions:
+          type: array
+          description: |
+            The restaurant's deals a diner may be shown today at this table, in application order. Only automatic
+            deals are published: a promo-code campaign stays unlisted so its code is never handed to everyone who
+            scans a QR code. A draft, scheduled, paused, ended or archived campaign is absent, and so is every usage
+            counter, budget and permit record.
+          items:
+            $ref: '#/components/schemas/PublicPromotion'
         categories:
           type: array
           items:
             $ref: '#/components/schemas/PublicCategory'
+    PublicPromotion:
+      type: object
+      description: One published deal as a diner sees it. It carries no identifier, usage figure, budget or permit.
+      required: [name, type, offer, appliesTo, minimumSpendCentavos, maximumDiscountCentavos, activeNow, endsAt,
+        windowsToday]
+      properties:
+        name:
+          type: string
+          description: The campaign name the restaurant published.
+        type:
+          $ref: '#/components/schemas/PromotionType'
+        offer:
+          type: string
+          description: Short offer text of the reward, such as `20% off` or `P100 off` with the peso sign.
+        appliesTo:
+          $ref: '#/components/schemas/PublicPromotionScope'
+        minimumSpendCentavos:
+          $ref: '#/components/schemas/Centavos'
+        maximumDiscountCentavos:
+          oneOf: [{ $ref: '#/components/schemas/Centavos' }, { type: 'null' }]
+          description: Cap of a percentage deal. Null when the deal has no cap or is a fixed amount.
+        activeNow:
+          type: boolean
+          description: |
+            True when the deal is inside its window at this instant, so an upcoming happy hour reads as announced
+            rather than live.
+        endsAt:
+          type: string
+          format: date-time
+          description: End of the overall window, exclusive.
+        windowsToday:
+          type: array
+          description: Today's local Asia/Manila windows, start inclusive and end exclusive. Empty means all day.
+          items:
+            $ref: '#/components/schemas/PublicPromotionWindow'
+    PublicPromotionWindow:
+      type: object
+      required: [startsAt, endsAt]
+      properties:
+        startsAt: { type: string, format: time }
+        endsAt: { type: string, format: time }
+    PublicPromotionScope:
+      type: string
+      enum: [ENTIRE_ORDER, SELECTED_ITEMS]
+      description: Whether the deal reduces the whole order or only the menu items it names.
     PublicRestaurant:
       type: object
       required: [name, slug]
@@ -3492,7 +3716,8 @@ components:
             $ref: '#/components/schemas/PublicProduct'
     PublicProduct:
       type: object
-      required: [id, name, priceCentavos, currency, mostOrderedRank, chefRecommended, modifierGroups]
+      required: [id, name, priceCentavos, currency, mostOrderedRank, chefRecommended, promotionBadges,
+        modifierGroups]
       properties:
         id:
           type: string
@@ -3524,6 +3749,13 @@ components:
         chefRecommended:
           type: boolean
           description: True when staff selected the product for the current Asia/Manila day.
+        promotionBadges:
+          type: array
+          description: |
+            Offer texts of the published deals that cover this product today, in the same order as `promotions`.
+            Merchandising text only: the server still prices every cart and order itself.
+          items:
+            type: string
         modifierGroups:
           type: array
           items:

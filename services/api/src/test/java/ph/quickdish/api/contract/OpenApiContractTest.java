@@ -257,7 +257,8 @@ class OpenApiContractTest {
                         "chairCount", "enabledChairCount", "chairs")
                 .noneMatch(property -> property.toLowerCase().matches(".*(hash|cipher|nonce|secret|restaurant).*"));
         assertThat(map(at(schemas, "PublicMenu", "properties")).keySet())
-                .containsExactlyInAnyOrder("restaurant", "table", "chair", "menuVersion", "categories");
+                .containsExactlyInAnyOrder("restaurant", "table", "chair", "menuVersion", "promotions",
+                        "categories");
         assertThat(map(at(schemas, "PublicRestaurant", "properties")).keySet())
                 .containsExactlyInAnyOrder("name", "slug");
         assertThat(map(at(schemas, "PublicTable", "properties")).keySet()).containsExactly("label");
