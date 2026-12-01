@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AccessibleDialog } from "../shared/AccessibleDialog";
 import { PromotionBuilder } from "./PromotionBuilder";
 import { PromotionDashboard } from "./PromotionDashboard";
@@ -10,7 +10,12 @@ import type { Promotion, PromotionStatus } from "./promotion-schemas";
 import type { z } from "zod";
 
 class PromotionRequestError extends Error {
-  constructor(readonly status: number, message: string) { super(message); }
+  constructor(readonly status: number, readonly code: string | undefined, message: string) { super(message); }
+}
+
+function problemCode(type: string | undefined): string | undefined {
+  const prefix = "urn:quickdish:problem:";
+  return type?.startsWith(prefix) ? type.slice(prefix.length) : undefined;
 }
 
 async function promotionRequest<T>(path: string, schema: z.ZodType<T>, init: RequestInit = {}): Promise<T> {
@@ -21,17 +26,18 @@ async function promotionRequest<T>(path: string, schema: z.ZodType<T>, init: Req
   });
   if (!response.ok) {
     let message = "The promotion could not be saved. Review the details and try again.";
+    let code: string | undefined;
     try {
       const parsed = promotionProblemSchema.safeParse(await response.json());
       if (parsed.success) {
-        const first = parsed.data.errors ? Object.values(parsed.data.errors)[0] : undefined;
-        message = Array.isArray(first) ? first[0] ?? message : first ?? parsed.data.title ?? message;
+        code = problemCode(parsed.data.type);
+        message = parsed.data.errors?.[0]?.message ?? parsed.data.title ?? message;
       }
     } catch { /* A generic message is safer than relaying an invalid upstream body. */ }
-    throw new PromotionRequestError(response.status, message);
+    throw new PromotionRequestError(response.status, code, message);
   }
   const parsed = schema.safeParse(await response.json());
-  if (!parsed.success) throw new PromotionRequestError(502, "The restaurant service returned an invalid promotion response.");
+  if (!parsed.success) throw new PromotionRequestError(502, undefined, "The restaurant service returned an invalid promotion response.");
   return parsed.data;
 }
 
@@ -48,27 +54,41 @@ export function PromotionWorkspace() {
   const [busyId, setBusyId] = useState<string>();
   const [notice, setNotice] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
+  const listGeneration = useRef(0);
 
-  const load = useCallback(async (pageNumber = 0, append = false) => {
+  const load = useCallback(async (requestedFilter: PromotionStatus, generation: number, pageNumber = 0, append = false) => {
     if (append) setLoadingMore(true);
-    else setState("loading");
+    else {
+      setState("loading");
+      setLoadingMore(false);
+    }
     try {
-      const page = await promotionRequest(`/api/promotions/list?status=${filter}&page=${pageNumber}&size=50`, promotionPageSchema);
+      const page = await promotionRequest(`/api/promotions/list?status=${requestedFilter}&page=${pageNumber}&size=50`, promotionPageSchema);
+      if (listGeneration.current !== generation) return;
       setItems((current) => append ? [...current, ...page.items] : page.items);
       setNextPage(page.page + 1);
       setHasMore(page.page + 1 < page.totalPages);
       setState("ready");
     } catch {
-      setState("error");
+      if (listGeneration.current === generation) setState("error");
     } finally {
-      if (append) setLoadingMore(false);
+      if (append && listGeneration.current === generation) setLoadingMore(false);
     }
-  }, [filter]);
+  }, []);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => { void load(); }, 0);
-    return () => window.clearTimeout(timer);
-  }, [load, reloadKey]);
+    const generation = ++listGeneration.current;
+    const timer = window.setTimeout(() => { void load(filter, generation); }, 0);
+    return () => {
+      window.clearTimeout(timer);
+      if (listGeneration.current === generation) listGeneration.current += 1;
+    };
+  }, [filter, load, reloadKey]);
+
+  async function reloadCurrentFilter() {
+    const generation = ++listGeneration.current;
+    await load(filter, generation);
+  }
 
   async function lifecycle(promotion: Promotion, action: "publish" | "pause" | "resume" | "archive") {
     setBusyId(promotion.id);
@@ -79,11 +99,13 @@ export function PromotionWorkspace() {
         body: JSON.stringify({ expectedVersion: promotion.version }),
       });
       setNotice(action === "publish" ? "Promotion published." : action === "pause" ? "Promotion paused." : action === "resume" ? "Promotion resumed." : "Promotion archived.");
-      await load();
+      await reloadCurrentFilter();
     } catch (problem) {
-      if (problem instanceof PromotionRequestError && problem.status === 409) {
+      if (problem instanceof PromotionRequestError && problem.code === "promotion-stale") {
         setNotice("This promotion changed since you opened it. The latest version has been refreshed.");
-        await load();
+        await reloadCurrentFilter();
+      } else if (problem instanceof PromotionRequestError) {
+        setNotice(problem.message);
       } else {
         setNotice("The promotion could not be updated. Try again.");
       }
@@ -100,10 +122,10 @@ export function PromotionWorkspace() {
       setBuilderError("");
       setEditing(undefined);
       setNotice(current ? "Promotion changes saved." : "Promotion draft saved.");
-      await load();
+      await reloadCurrentFilter();
       return undefined;
     } catch (problem) {
-      if (current && problem instanceof PromotionRequestError && problem.status === 409) {
+      if (current && problem instanceof PromotionRequestError && problem.code === "promotion-stale") {
         try {
           const latest = await promotionRequest(`/api/promotions/${current.id}`, promotionSchema);
           setBuilderError("This promotion changed since you opened it. The latest version has been loaded, and your unsaved changes were not saved.");
@@ -130,12 +152,20 @@ export function PromotionWorkspace() {
       busyId={busyId}
       hasMore={hasMore}
       loadingMore={loadingMore}
-      onFilter={(next) => { setFilter(next); setNotice(""); }}
+      onFilter={(next) => {
+        listGeneration.current += 1;
+        setFilter(next);
+        setNotice("");
+        setHasMore(false);
+        setNextPage(0);
+        setLoadingMore(false);
+        setState("loading");
+      }}
       onCreate={() => { setBuilderError(""); setEditing(null); }}
       onEdit={(promotion) => { setBuilderError(""); setEditing(promotion); }}
       onAction={(promotion, action) => { void lifecycle(promotion, action); }}
       onArchive={setArchiveTarget}
-      onLoadMore={() => { void load(nextPage, true); }}
+      onLoadMore={() => { void load(filter, listGeneration.current, nextPage, true); }}
       onRetry={() => setReloadKey((value) => value + 1)}
     />
     {archiveTarget ? <AccessibleDialog labelledBy="qp-archive-title" onClose={() => setArchiveTarget(undefined)} className="qp-archive-dialog">

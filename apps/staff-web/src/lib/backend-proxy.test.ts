@@ -242,6 +242,34 @@ describe("forwarding", () => {
     expect(JSON.stringify(await failed.json())).not.toContain("hunter2");
   });
 
+  it("maps safe promotion details to structured reasons without relaying arbitrary backend text", async () => {
+    const promotionId = "11111111-1111-4111-8111-111111111111";
+    fetchMock.mockResolvedValueOnce(backendProblem(409, "Conflict", { detail: "The promotion changed. Refresh and try again." }));
+    const stale = await proxyModule.backendProxy(post({ expectedVersion: 3 }), "publishPromotion", { pathParams: { promotionId } });
+    expect(await stale.json()).toMatchObject({
+      type: "urn:quickdish:problem:promotion-stale",
+      errors: [{ field: "promotion", message: "The promotion changed. Refresh and try again." }],
+    });
+
+    fetchMock.mockResolvedValueOnce(backendProblem(409, "Conflict", { detail: "Another active promotion already uses this code." }));
+    const codeConflict = await proxyModule.backendProxy(post({ expectedVersion: 3 }), "resumePromotion", { pathParams: { promotionId } });
+    expect(await codeConflict.json()).toMatchObject({
+      type: "urn:quickdish:problem:promotion-code-conflict",
+      errors: [{ field: "code", message: "Another active promotion already uses this code." }],
+    });
+
+    fetchMock.mockResolvedValueOnce(backendProblem(400, "Bad Request", { detail: "Compliance validUntil must not precede validFrom." }));
+    const validation = await proxyModule.backendProxy(post({ expectedVersion: 3 }), "updatePromotion", { pathParams: { promotionId } });
+    expect(await validation.json()).toMatchObject({
+      type: "urn:quickdish:problem:promotion-invalid",
+      errors: [{ field: "promotion", message: "Compliance validUntil must not precede validFrom." }],
+    });
+
+    fetchMock.mockResolvedValueOnce(backendProblem(409, "Conflict", { detail: "database tenant secret" }));
+    const unknown = await proxyModule.backendProxy(post({ expectedVersion: 3 }), "publishPromotion", { pathParams: { promotionId } });
+    expect(JSON.stringify(await unknown.json())).not.toContain("database tenant secret");
+  });
+
   it("answers 502 when the backend cannot be reached", async () => {
     fetchMock.mockRejectedValueOnce(new TypeError("connect ECONNREFUSED 10.0.0.5:8080"));
     const response = await proxyModule.backendProxy(get(), "listCategories");

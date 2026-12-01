@@ -144,6 +144,51 @@ describe("PromotionWorkspace dashboard", () => {
     expect(screen.queryByText("Discount claims")).not.toBeInTheDocument();
   });
 
+  it("ignores an older filter response that finishes after the selected filter", async () => {
+    let resolveActive!: (response: Response) => void;
+    let resolveScheduled!: (response: Response) => void;
+    const scheduled = { ...basePromotion, id: "55555555-5555-4555-8555-555555555555", name: "Scheduled lunch", status: "SCHEDULED" };
+    fetchMock.mockImplementation((input, init) => {
+      const url = String(input);
+      if (url.includes("status=ACTIVE")) return new Promise((resolve) => { resolveActive = resolve; });
+      if (url.includes("status=SCHEDULED")) return new Promise((resolve) => { resolveScheduled = resolve; });
+      return defaultFetch(input, init);
+    });
+    render(<PromotionWorkspace />);
+    await waitFor(() => expect(resolveActive).toBeDefined());
+
+    fireEvent.click(screen.getByRole("button", { name: "Scheduled" }));
+    await waitFor(() => expect(resolveScheduled).toBeDefined());
+    resolveScheduled(await json(page([scheduled])));
+    expect(await screen.findByText("Scheduled lunch")).toBeInTheDocument();
+
+    resolveActive(await json(page([basePromotion])));
+    await waitFor(() => expect(screen.queryByText("Happy Hour")).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "Scheduled" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("ignores a previous filter's late load-more response", async () => {
+    let resolveLoadMore!: (response: Response) => void;
+    const oldLater = { ...basePromotion, id: "55555555-5555-4555-8555-555555555555", name: "Old active page" };
+    const scheduled = { ...basePromotion, id: "66666666-6666-4666-8666-666666666666", name: "Scheduled dinner", status: "SCHEDULED" };
+    fetchMock.mockImplementation((input, init) => {
+      const url = String(input);
+      if (url.includes("status=ACTIVE") && url.includes("page=0")) return json(page([basePromotion], 0, 2, 2));
+      if (url.includes("status=ACTIVE") && url.includes("page=1")) return new Promise((resolve) => { resolveLoadMore = resolve; });
+      if (url.includes("status=SCHEDULED")) return json(page([scheduled]));
+      return defaultFetch(input, init);
+    });
+    render(<PromotionWorkspace />);
+    fireEvent.click(await screen.findByRole("button", { name: "Load more promotions" }));
+    await waitFor(() => expect(resolveLoadMore).toBeDefined());
+    fireEvent.click(screen.getByRole("button", { name: "Scheduled" }));
+    expect(await screen.findByText("Scheduled dinner")).toBeInTheDocument();
+
+    resolveLoadMore(await json(page([oldLater], 1, 2, 2)));
+    await waitFor(() => expect(screen.queryByText("Old active page")).not.toBeInTheDocument());
+    expect(screen.queryByText("Happy Hour")).not.toBeInTheDocument();
+  });
+
   it("offers create, edit, publish, and pause actions for the relevant lifecycle", async () => {
     const draft = { ...basePromotion, id: "55555555-5555-4555-8555-555555555555", name: "Weekend deal", lifecycle: "DRAFT", status: "DRAFT", publishedRevision: null, version: 1 };
     fetchMock.mockImplementation((input, init) => String(input).startsWith("/api/promotions/list")
@@ -151,13 +196,48 @@ describe("PromotionWorkspace dashboard", () => {
       : defaultFetch(input, init));
     render(<PromotionWorkspace />);
 
-    expect(await screen.findByRole("button", { name: "Create promotion" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Edit Happy Hour" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Create promotion" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Edit Happy Hour" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Pause Happy Hour" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Publish Weekend deal" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Edit Happy Hour" }));
     expect(await screen.findByRole("heading", { name: "Edit Happy Hour" })).toBeInTheDocument();
     expect(screen.getByLabelText("Promotion name")).toHaveValue("Happy Hour");
+  });
+
+  it("summarizes one-time, weekday, weekend, and multiple-window schedules in Manila time", async () => {
+    const weekday = {
+      ...basePromotion,
+      id: "55555555-5555-4555-8555-555555555555",
+      name: "Weekday happy hour",
+      schedules: ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY"].map((dayOfWeek) => ({ dayOfWeek, startsAt: "14:00:00", endsAt: "17:00:00" })),
+    };
+    const weekend = {
+      ...basePromotion,
+      id: "66666666-6666-4666-8666-666666666666",
+      name: "Weekend deal",
+      schedules: ["SATURDAY", "SUNDAY"].map((dayOfWeek) => ({ dayOfWeek, startsAt: "00:00:00", endsAt: "23:59:59" })),
+    };
+    const multiple = {
+      ...basePromotion,
+      id: "77777777-7777-4777-8777-777777777777",
+      name: "Split windows",
+      schedules: [
+        { dayOfWeek: "MONDAY", startsAt: "14:00:00", endsAt: "17:00:00" },
+        { dayOfWeek: "TUESDAY", startsAt: "11:00:00", endsAt: "13:00:00" },
+      ],
+    };
+    fetchMock.mockImplementation((input, init) => String(input).startsWith("/api/promotions/list")
+      ? json(page([basePromotion, weekday, weekend, multiple]))
+      : defaultFetch(input, init));
+    render(<PromotionWorkspace />);
+
+    await screen.findByText("Happy Hour");
+    const schedules = [...document.querySelectorAll<HTMLElement>('[data-label="Schedule"]')];
+    expect(schedules[0]).toHaveTextContent("Dec 1, 2026, 12:00 AM – Dec 31, 2026, 11:59 PM");
+    expect(schedules[1]).toHaveTextContent("Mon–Fri, 2:00 PM–5:00 PM");
+    expect(schedules[2]).toHaveTextContent("Weekend, All day");
+    expect(schedules[3]).toHaveTextContent("Mon, 2:00 PM–5:00 PM; Tue, 11:00 AM–1:00 PM");
   });
 
   it("publishes the latest saved revision of a live campaign", async () => {
@@ -214,12 +294,43 @@ describe("PromotionWorkspace dashboard", () => {
     expect(screen.queryByRole("button", { name: "Archive Past campaign" })).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["Publish", { ...basePromotion, lifecycle: "DRAFT", status: "DRAFT", publishedRevision: null }, "publish"],
+    ["Resume", { ...basePromotion, lifecycle: "PAUSED", status: "PAUSED" }, "resume"],
+  ] as const)("shows an actionable promo-code conflict for %s without claiming the version is stale", async (_label, promotion, action) => {
+    let listCalls = 0;
+    fetchMock.mockImplementation((input, init) => {
+      const url = String(input);
+      if (url.startsWith("/api/promotions/list")) { listCalls += 1; return json(page([promotion])); }
+      if (url === `/api/promotions/${PROMOTION_ID}/${action}` && init?.method === "POST") {
+        return json({
+          type: "urn:quickdish:problem:promotion-code-conflict",
+          title: "Promotion could not be activated.",
+          status: 409,
+          errors: [{ field: "code", message: "Another active promotion already uses this code." }],
+        }, 409);
+      }
+      return defaultFetch(input, init);
+    });
+    render(<PromotionWorkspace />);
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(`^${action}`, "i") }));
+
+    expect(await screen.findByRole("status")).toHaveTextContent("Another active promotion already uses this code");
+    expect(screen.getByRole("status")).not.toHaveTextContent("changed since you opened it");
+    expect(listCalls).toBe(1);
+  });
+
   it("refreshes the list and explains when a stale version rejects an action", async () => {
     let listCalls = 0;
     fetchMock.mockImplementation((input, init) => {
       const url = String(input);
       if (url.startsWith("/api/promotions/list")) { listCalls += 1; return json(page([basePromotion])); }
-      if (url === `/api/promotions/${PROMOTION_ID}/pause` && init?.method === "POST") return json({ title: "Promotion changed" }, 409);
+      if (url === `/api/promotions/${PROMOTION_ID}/pause` && init?.method === "POST") return json({
+        type: "urn:quickdish:problem:promotion-stale",
+        title: "Promotion changed.",
+        status: 409,
+        errors: [{ field: "promotion", message: "The promotion changed. Refresh and try again." }],
+      }, 409);
       return defaultFetch(input, init);
     });
     render(<PromotionWorkspace />);
@@ -233,7 +344,12 @@ describe("PromotionWorkspace dashboard", () => {
     fetchMock.mockImplementation((input, init) => {
       const url = String(input);
       if (url.startsWith("/api/promotions/list")) return json(page([basePromotion]));
-      if (url === `/api/promotions/${PROMOTION_ID}` && init?.method === "PUT") return json({ title: "Promotion changed" }, 409);
+      if (url === `/api/promotions/${PROMOTION_ID}` && init?.method === "PUT") return json({
+        type: "urn:quickdish:problem:promotion-stale",
+        title: "Promotion changed.",
+        status: 409,
+        errors: [{ field: "promotion", message: "The promotion changed. Refresh and try again." }],
+      }, 409);
       if (url === `/api/promotions/${PROMOTION_ID}` && (!init?.method || init.method === "GET")) return json(latest);
       return defaultFetch(input, init);
     });
@@ -341,15 +457,15 @@ describe("PromotionBuilder", () => {
     expect(screen.getByRole("checkbox", { name: "Include Table 108" })).toBeInTheDocument();
   });
 
-  it("round-trips Manila instants and preserves different recurring windows", async () => {
+  it("round-trips Manila instants and preserves seconds in different recurring windows", async () => {
     const scheduled = {
       ...basePromotion,
-      startsAt: "2026-11-30T16:00:00Z",
-      endsAt: "2026-12-31T15:59:00Z",
+      startsAt: "2026-11-30T16:00:45Z",
+      endsAt: "2026-12-31T15:59:30Z",
       schedules: [
-        { dayOfWeek: "MONDAY", startsAt: "14:00:00", endsAt: "17:00:00" },
-        { dayOfWeek: "MONDAY", startsAt: "22:00:00", endsAt: "23:59:00" },
-        { dayOfWeek: "TUESDAY", startsAt: "00:00:00", endsAt: "02:00:00" },
+        { dayOfWeek: "MONDAY", startsAt: "14:00:30", endsAt: "17:00:45" },
+        { dayOfWeek: "MONDAY", startsAt: "22:00:15", endsAt: "23:59:30" },
+        { dayOfWeek: "TUESDAY", startsAt: "00:00:20", endsAt: "02:00:40" },
       ],
     };
     fetchMock.mockImplementation((input, init) => {
@@ -361,18 +477,22 @@ describe("PromotionBuilder", () => {
     render(<PromotionWorkspace />);
     fireEvent.click(await screen.findByRole("button", { name: "Edit Happy Hour" }));
 
-    expect(screen.getByLabelText("Starts")).toHaveValue("2026-12-01T00:00");
-    expect(screen.getByLabelText("Ends")).toHaveValue("2026-12-31T23:59");
+    expect(screen.getByLabelText("Starts")).toHaveValue("2026-12-01T00:00:45.000");
+    expect(screen.getByLabelText("Ends")).toHaveValue("2026-12-31T23:59:30.000");
+    expect(screen.getByLabelText("Starts")).toHaveAttribute("step", "1");
     expect(screen.getByLabelText("Schedule 1 day")).toHaveValue("MONDAY");
-    expect(screen.getByLabelText("Schedule 2 start")).toHaveValue("22:00");
+    expect(screen.getByLabelText("Schedule 1 start")).toHaveValue("14:00:30");
+    expect(screen.getByLabelText("Schedule 2 start")).toHaveValue("22:00:15");
     expect(screen.getByLabelText("Schedule 3 day")).toHaveValue("TUESDAY");
+    expect(screen.getByLabelText("Schedule 3 end")).toHaveValue("02:00:40");
+    expect(screen.getByLabelText("Schedule 1 start")).toHaveAttribute("step", "1");
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(`/api/promotions/${PROMOTION_ID}`, expect.objectContaining({ method: "PUT" })));
     const call = fetchMock.mock.calls.find(([url, init]) => url === `/api/promotions/${PROMOTION_ID}` && init?.method === "PUT");
     expect(JSON.parse(String(call?.[1]?.body))).toEqual(expect.objectContaining({
-      startsAt: "2026-12-01T00:00:00+08:00",
-      endsAt: "2026-12-31T23:59:00+08:00",
+      startsAt: "2026-12-01T00:00:45+08:00",
+      endsAt: "2026-12-31T23:59:30+08:00",
       schedules: scheduled.schedules,
       expectedVersion: 4,
     }));
@@ -424,7 +544,12 @@ describe("PromotionBuilder", () => {
   it("shows server validation messages and the compliance reminder with official guidance", async () => {
     fetchMock.mockImplementation((input, init) => {
       if (String(input) === "/api/promotions/create" && init?.method === "POST") {
-        return json({ title: "Promotion could not be saved.", errors: { code: "That promo code is already in use." } }, 409);
+        return json({
+          type: "urn:quickdish:problem:promotion-code-conflict",
+          title: "Promotion could not be activated.",
+          status: 409,
+          errors: [{ field: "code", message: "That promo code is already in use." }],
+        }, 409);
       }
       return defaultFetch(input, init);
     });

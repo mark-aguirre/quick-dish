@@ -97,10 +97,16 @@ function manilaLocalDateTime(value: string): string {
     day: "2-digit",
     hour: "2-digit",
     minute: "2-digit",
+    second: "2-digit",
     hourCycle: "h23",
   }).formatToParts(date);
   const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((candidate) => candidate.type === type)?.value ?? "";
-  return `${part("year")}-${part("month")}-${part("day")}T${part("hour")}:${part("minute")}`;
+  return `${part("year")}-${part("month")}-${part("day")}T${part("hour")}:${part("minute")}:${part("second")}`;
+}
+
+function localTimeInput(value: string): string {
+  const match = /^(\d{2}:\d{2})(?::(\d{2}))?/.exec(value);
+  return match ? `${match[1]}${match[2] === undefined ? "" : `:${match[2]}`}` : "";
 }
 
 function targetIds(targets: PromotionTarget[], purpose: PromotionTarget["purpose"], type: PromotionTarget["type"]): string[] {
@@ -127,8 +133,8 @@ export function initialPromotionDraft(promotion?: Promotion): PromotionDraft {
     recurring: promotion.schedules.length > 0,
     recurringSchedules: promotion.schedules.map((schedule) => ({
       dayOfWeek: schedule.dayOfWeek as Day,
-      startsAt: schedule.startsAt.slice(0, 5),
-      endsAt: schedule.endsAt.slice(0, 5),
+      startsAt: localTimeInput(schedule.startsAt),
+      endsAt: localTimeInput(schedule.endsAt),
     })),
     stacking: promotion.stacking,
     priority: String(promotion.priority),
@@ -153,8 +159,13 @@ function decimalToHundredths(value: string, label: string, allowBlank = false): 
 }
 
 function manilaDateTime(value: string, label: string): string {
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) throw new DraftValidationError(`${label} is required.`);
-  return `${value}:00+08:00`;
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?$/.test(value)) throw new DraftValidationError(`${label} is required.`);
+  return `${value.length === 16 ? `${value}:00` : value}+08:00`;
+}
+
+function localTime(value: string, label: string): string {
+  if (!/^\d{2}:\d{2}(?::\d{2})?$/.test(value)) throw new DraftValidationError(`${label} is required.`);
+  return value.length === 5 ? `${value}:00` : value;
 }
 
 function nullable(value: string): string | null {
@@ -185,7 +196,11 @@ export function buildPromotionPayload(draft: PromotionDraft, promotion?: Promoti
     schedules.push(...draft.recurringSchedules.map((schedule, index) => {
       if (!schedule.startsAt || !schedule.endsAt) throw new DraftValidationError(`Recurring window ${index + 1} needs start and end times.`);
       if (schedule.endsAt <= schedule.startsAt) throw new DraftValidationError(`Recurring hours cannot cross midnight in window ${index + 1}. Split the hours into two schedules.`);
-      return { dayOfWeek: schedule.dayOfWeek, startsAt: `${schedule.startsAt}:00`, endsAt: `${schedule.endsAt}:00` };
+      return {
+        dayOfWeek: schedule.dayOfWeek,
+        startsAt: localTime(schedule.startsAt, `Recurring window ${index + 1} start`),
+        endsAt: localTime(schedule.endsAt, `Recurring window ${index + 1} end`),
+      };
     }));
   }
 

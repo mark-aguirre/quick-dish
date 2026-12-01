@@ -34,9 +34,64 @@ function offerLabel(promotion: Promotion): string {
     : `₱${((promotion.reward.fixedDiscountCentavos ?? 0) / 100).toLocaleString("en-PH", { minimumFractionDigits: 2 })} off`;
 }
 
-function scheduleLabel(promotion: Promotion): string {
-  const format = new Intl.DateTimeFormat("en-PH", { timeZone: "Asia/Manila", month: "short", day: "numeric", year: "numeric" });
+const DAY_ORDER = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"] as const;
+const DAY_LABELS: Record<(typeof DAY_ORDER)[number], string> = {
+  MONDAY: "Mon",
+  TUESDAY: "Tue",
+  WEDNESDAY: "Wed",
+  THURSDAY: "Thu",
+  FRIDAY: "Fri",
+  SATURDAY: "Sat",
+  SUNDAY: "Sun",
+};
+
+function overallScheduleLabel(promotion: Promotion): string {
+  const format = new Intl.DateTimeFormat("en-PH", {
+    timeZone: "Asia/Manila",
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
   return `${format.format(new Date(promotion.startsAt))} – ${format.format(new Date(promotion.endsAt))}`;
+}
+
+function localTimeLabel(value: string): string {
+  const [hour = 0, minute = 0, second = 0] = value.split(":").map(Number);
+  return new Intl.DateTimeFormat("en-PH", {
+    timeZone: "UTC",
+    hour: "numeric",
+    minute: "2-digit",
+    ...(second === 0 ? {} : { second: "2-digit" as const }),
+  }).format(new Date(Date.UTC(2026, 0, 1, hour, minute, second)));
+}
+
+function dayGroupLabel(days: string[]): string {
+  const ordered = DAY_ORDER.filter((day) => days.includes(day));
+  if (ordered.length === 7) return "Daily";
+  if (ordered.join(",") === DAY_ORDER.slice(0, 5).join(",")) return "Mon–Fri";
+  if (ordered.join(",") === DAY_ORDER.slice(5).join(",")) return "Weekend";
+  return ordered.map((day) => DAY_LABELS[day]).join(", ");
+}
+
+function recurringScheduleLabel(promotion: Promotion): string {
+  const groups = new Map<string, { startsAt: string; endsAt: string; days: string[] }>();
+  for (const schedule of promotion.schedules) {
+    const key = `${schedule.startsAt}|${schedule.endsAt}`;
+    const group = groups.get(key) ?? { startsAt: schedule.startsAt, endsAt: schedule.endsAt, days: [] };
+    group.days.push(schedule.dayOfWeek);
+    groups.set(key, group);
+  }
+  return [...groups.values()].map(({ startsAt, endsAt, days }) => {
+    const allDay = /^00:00(?::00)?$/.test(startsAt) && /^23:59(?::59)?$/.test(endsAt);
+    return `${dayGroupLabel(days)}, ${allDay ? "All day" : `${localTimeLabel(startsAt)}–${localTimeLabel(endsAt)}`}`;
+  }).join("; ");
+}
+
+function scheduleLabel(promotion: Promotion): string {
+  const overall = overallScheduleLabel(promotion);
+  return promotion.schedules.length === 0 ? overall : `${overall} · ${recurringScheduleLabel(promotion)}`;
 }
 
 export function PromotionDashboard({ filter, items, state, busyId, hasMore, loadingMore, onFilter, onCreate, onEdit, onAction, onArchive, onLoadMore, onRetry }: Props) {

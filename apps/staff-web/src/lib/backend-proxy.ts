@@ -86,6 +86,17 @@ export const STAFF_OPERATIONS = {
 
 export type StaffOperation = keyof typeof STAFF_OPERATIONS;
 
+const PROMOTION_OPERATIONS: ReadonlySet<StaffOperation> = new Set([
+  "listPromotions",
+  "createPromotion",
+  "getPromotion",
+  "updatePromotion",
+  "publishPromotion",
+  "pausePromotion",
+  "resumePromotion",
+  "archivePromotion",
+]);
+
 export interface ProxyParams {
   /** Values for the `{placeholders}` of the operation's path. The generated client encodes them as single segments. */
   pathParams?: Record<string, string>;
@@ -233,7 +244,46 @@ function relay(upstream: Extract<Upstream, { kind: "answered" }>, spec: Operatio
   return new NextResponse(hasBody ? result.response.body : null, { status: result.status, headers });
 }
 
-function failure(error: ApiHttpError): NextResponse {
+const PROMOTION_SAFE_DETAILS = new Set([
+  "page must be 0 or more and size between 1 and 100.",
+  "Archived promotions cannot be edited.",
+  "Archived promotions cannot be published.",
+  "The promotion has no draft changes to publish.",
+  "Only a published promotion can be paused.",
+  "Only a paused promotion can be resumed.",
+  "The promotion is already archived.",
+  "name must be 1-120 characters without control characters.",
+  "endsAt must be after startsAt.",
+  "A percentage promotion requires percentageBasisPoints from 1 to 10000 only.",
+  "A fixed promotion requires fixedDiscountCentavos only.",
+  "Only percentage and fixed amount promotions can be published.",
+  "Promo-code activation requires one code; automatic promotions cannot have a code.",
+  "Recurring schedules must start before they end on the same day.",
+  "maximumRedemptions must be positive.",
+  "Compliance validUntil must not precede validFrom.",
+  "Promotion targets must not contain duplicates.",
+  "Promotion schedules must not contain duplicates.",
+  "code must be 1-64 characters without control characters.",
+  "The promotion changed. Refresh and try again.",
+  "Another active promotion already uses this code.",
+]);
+
+function promotionFailure(error: ApiHttpError, operation: StaffOperation): NextResponse | undefined {
+  if (!PROMOTION_OPERATIONS.has(operation) || (error.status !== 400 && error.status !== 409)) return undefined;
+  const detail = error.problem?.detail;
+  if (!detail || !PROMOTION_SAFE_DETAILS.has(detail)) return undefined;
+  const stale = detail === "The promotion changed. Refresh and try again.";
+  const codeConflict = detail === "Another active promotion already uses this code.";
+  const code = stale ? "promotion-stale" : codeConflict ? "promotion-code-conflict" : error.status === 400 ? "promotion-invalid" : "promotion-conflict";
+  const title = stale ? "Promotion changed." : codeConflict ? "Promotion code unavailable." : error.status === 400 ? "Promotion details are invalid." : "Promotion action unavailable.";
+  return problemResponse(error.status, code, title, error.requestId, {
+    errors: [{ field: codeConflict ? "code" : "promotion", message: detail }],
+  });
+}
+
+function failure(error: ApiHttpError, operation: StaffOperation): NextResponse {
+  const promotionResponse = promotionFailure(error, operation);
+  if (promotionResponse) return promotionResponse;
   const { status, requestId, problem } = error;
   if (status < 400 || status >= 500) return unavailable(requestId);
   const code = problem && PROBLEM_TYPE.test(problem.type) ? problem.type.slice("urn:quickdish:problem:".length) : "request-refused";
@@ -319,7 +369,7 @@ export async function backendProxy(request: Request, allowedOperation: StaffOper
       response = relay(upstream, spec);
       break;
     case "failed":
-      response = failure(upstream.error);
+      response = failure(upstream.error, allowedOperation);
       break;
     case "invalid-request":
       response = problemResponse(400, "invalid-request", CLIENT_ERROR_TITLE, requestId);

@@ -72,8 +72,10 @@ export const promotionPageSchema = z.object({
 });
 
 export const promotionProblemSchema = z.object({
+  type: z.string().optional(),
   title: z.string().optional(),
-  errors: z.record(z.string(), z.union([z.string(), z.array(z.string())])).optional(),
+  status: z.number().int().optional(),
+  errors: z.array(z.object({ field: z.string(), message: z.string() })).optional(),
 });
 
 export type Promotion = z.infer<typeof promotionSchema>;
