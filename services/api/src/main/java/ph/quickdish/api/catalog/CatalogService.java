@@ -308,6 +308,19 @@ public class CatalogService {
 
     // -------------------------------------------------------------------------------------- lookups
 
+    /** Requires every promotion product/category target to belong to the signed-in restaurant. */
+    @Transactional(readOnly = true)
+    public void requirePromotionTargets(Collection<UUID> productIds, Collection<UUID> categoryIds) {
+        TenantId tenant = TenantContext.requireTenantId();
+        boolean productsOwned = productIds.stream()
+                .allMatch(id -> products.findByIdAndRestaurantIdAndDeletedAtIsNull(id, tenant.value()).isPresent());
+        boolean categoriesOwned = categoryIds.stream()
+                .allMatch(id -> categories.findByIdAndRestaurantIdAndDeletedAtIsNull(id, tenant.value()).isPresent());
+        if (!productsOwned || !categoriesOwned) {
+            throw CatalogRules.notFound("Promotion target");
+        }
+    }
+
     private Category findCategory(TenantId tenant, UUID id) {
         return categories.findByIdAndRestaurantIdAndDeletedAtIsNull(id, tenant.value())
                 .orElseThrow(() -> CatalogRules.notFound("Category"));

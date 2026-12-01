@@ -429,6 +429,74 @@ class OpenApiContractTest {
     }
 
     @Test
+    void documentsAdminOnlyPromotionLifecycleOperations() {
+        Map<String, String> operations = Map.ofEntries(
+                Map.entry("get /api/staff/v1/promotions", "listPromotions"),
+                Map.entry("post /api/staff/v1/promotions", "createPromotion"),
+                Map.entry("get /api/staff/v1/promotions/{promotionId}", "getPromotion"),
+                Map.entry("put /api/staff/v1/promotions/{promotionId}", "updatePromotion"),
+                Map.entry("post /api/staff/v1/promotions/{promotionId}/publish", "publishPromotion"),
+                Map.entry("post /api/staff/v1/promotions/{promotionId}/pause", "pausePromotion"),
+                Map.entry("post /api/staff/v1/promotions/{promotionId}/resume", "resumePromotion"),
+                Map.entry("post /api/staff/v1/promotions/{promotionId}/archive", "archivePromotion"));
+
+        operations.forEach((route, operationId) -> {
+            String[] parts = route.split(" ");
+            Object operation = at(document, "paths", parts[1], parts[0]);
+            assertThat(operation).as(route).isNotNull();
+            assertThat(at(operation, "operationId")).as(route).isEqualTo(operationId);
+            assertThat(at(operation, "security")).as(route).isEqualTo(List.of(Map.of("StaffBearer", List.of())));
+            assertThat(String.valueOf(at(operation, "description"))).as(route).contains("ADMIN");
+            assertThat(map(at(operation, "responses")).keySet()).as(route).contains("401", "403");
+        });
+        assertThat(map(at(document, "paths", "/api/staff/v1/promotions", "get", "responses")).keySet())
+                .contains("200", "400");
+        assertThat(map(at(document, "paths", "/api/staff/v1/promotions", "post", "responses")).keySet())
+                .contains("201", "400", "404", "409");
+        assertThat(map(at(document, "paths", "/api/staff/v1/promotions/{promotionId}", "put", "responses"))
+                .keySet()).contains("200", "400", "404", "409");
+        for (String action : List.of("publish", "pause", "resume", "archive")) {
+            assertThat(map(at(document, "paths", "/api/staff/v1/promotions/{promotionId}/" + action,
+                    "post", "responses")).keySet()).contains("200", "400", "404", "409");
+        }
+    }
+
+    @Test
+    void promotionSchemasAreStrictAndUseCentavosBasisPointsAndDerivedStatus() {
+        Map<String, Object> schemas = map(at(document, "components", "schemas"));
+        for (String name : List.of("CreatePromotionRequest", "UpdatePromotionRequest", "PromotionVersionRequest",
+                "PromotionRewardRequest", "PromotionTargetRequest", "PromotionScheduleRequest",
+                "PromotionUsageLimitsRequest", "PromotionComplianceRequest")) {
+            assertThat(at(schemas, name, "additionalProperties")).as(name).isEqualTo(false);
+        }
+        assertThat(at(schemas, "CreatePromotionRequest", "required")).asList().contains(
+                "name", "type", "activation", "stacking", "priority", "startsAt", "endsAt",
+                "minimumSpendCentavos", "reward", "includeAddOns", "targets", "schedules", "usageLimits",
+                "compliance");
+        assertThat(at(schemas, "UpdatePromotionRequest", "required")).asList().contains("expectedVersion");
+        assertThat(at(schemas, "PromotionVersionRequest", "required")).isEqualTo(List.of("expectedVersion"));
+        assertThat(at(schemas, "PromotionRewardRequest", "properties", "percentageBasisPoints", "minimum"))
+                .isEqualTo(1);
+        assertThat(at(schemas, "PromotionRewardRequest", "properties", "percentageBasisPoints", "maximum"))
+                .isEqualTo(10000);
+        for (String property : List.of("fixedDiscountCentavos", "maximumDiscountCentavos")) {
+            assertThat(String.valueOf(at(schemas, "PromotionRewardRequest", "properties", property)))
+                    .contains("Centavos").contains("null");
+        }
+        assertThat(String.valueOf(at(schemas, "CreatePromotionRequest", "properties", "code", "type")))
+                .contains("string").contains("null");
+        assertThat(at(schemas, "PromotionStatus", "enum"))
+                .isEqualTo(List.of("DRAFT", "SCHEDULED", "ACTIVE", "PAUSED", "ENDED", "LIMIT_REACHED"));
+        assertThat(at(schemas, "Promotion", "required")).asList().contains(
+                "id", "name", "lifecycle", "status", "type", "activation", "stacking", "priority",
+                "startsAt", "endsAt", "minimumSpendCentavos", "reward", "includeAddOns", "targets",
+                "schedules", "usageLimits", "usage", "compliance", "currentRevision", "version",
+                "createdAt", "updatedAt");
+        assertThat(map(at(schemas, "Promotion", "properties")).keySet())
+                .doesNotContain("restaurantId", "tenantId", "normalizedCode");
+    }
+
+    @Test
     void everyLocalReferenceResolves() throws IOException {
         List<String> unresolved = new ArrayList<>();
         for (String line : Files.readAllLines(CONTRACT)) {

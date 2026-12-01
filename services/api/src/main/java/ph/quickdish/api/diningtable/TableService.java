@@ -2,6 +2,7 @@ package ph.quickdish.api.diningtable;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -140,6 +141,16 @@ public class TableService {
         find(tenant, id);
         DiningChair chair = firstChair(tenant, id);
         return scenes.open(chair.sealedToken(), tenant, chair.getId());
+    }
+
+    /** Requires every promotion table target to belong to the signed-in restaurant. */
+    @Transactional(readOnly = true)
+    public void requirePromotionTargets(Collection<UUID> tableIds) {
+        TenantId tenant = TenantContext.requireTenantId();
+        if (tableIds.stream().anyMatch(id -> tables.findByIdAndRestaurantId(id, tenant.value()).isEmpty())) {
+            throw new ApiProblemException(org.springframework.http.HttpStatus.NOT_FOUND,
+                    "Promotion target not found.");
+        }
     }
 
     private DiningChair firstChair(TenantId tenant, UUID tableId) {

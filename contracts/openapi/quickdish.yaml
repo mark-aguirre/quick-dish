@@ -1794,6 +1794,198 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/StaffOrderNotFound'
+  /api/staff/v1/promotions:
+    get:
+      tags: [Promotions]
+      operationId: listPromotions
+      summary: List merchant promotions
+      description: Requires the `ADMIN` role. Lists only the signed-in restaurant's promotions in derived status/start/name order.
+      security: [{ StaffBearer: [] }]
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/PromotionStatus' }
+        - name: type
+          in: query
+          schema: { $ref: '#/components/schemas/PromotionType' }
+        - name: activation
+          in: query
+          schema: { $ref: '#/components/schemas/PromotionActivation' }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: One page of promotion summaries.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PromotionPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Promotions]
+      operationId: createPromotion
+      summary: Create a promotion draft
+      description: Requires the `ADMIN` role. Target identifiers must belong to the signed-in restaurant.
+      security: [{ StaffBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreatePromotionRequest' }
+      responses:
+        '201':
+          description: The draft was created.
+          headers:
+            Location:
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Promotion' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/staff/v1/promotions/{promotionId}:
+    parameters:
+      - name: promotionId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Promotions]
+      operationId: getPromotion
+      summary: Read one promotion
+      description: Requires the `ADMIN` role. A foreign and an unknown promotion return the same `404`.
+      security: [{ StaffBearer: [] }]
+      responses:
+        '200':
+          description: The current editable revision and lifecycle projection.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Promotion' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [Promotions]
+      operationId: updatePromotion
+      summary: Replace a promotion draft
+      description: Requires the `ADMIN` role. Editing a published promotion creates a new draft revision; `expectedVersion` prevents lost updates.
+      security: [{ StaffBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdatePromotionRequest' }
+      responses:
+        '200':
+          description: The updated promotion.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Promotion' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/staff/v1/promotions/{promotionId}/publish:
+    parameters:
+      - name: promotionId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [Promotions]
+      operationId: publishPromotion
+      summary: Publish the current draft revision
+      description: Requires the `ADMIN` role. Publishes the current revision immutably and atomically switches its active code.
+      security: [{ StaffBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PromotionVersionRequest' }
+      responses:
+        '200': { description: Published promotion., content: { application/json: { schema: { $ref: '#/components/schemas/Promotion' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/staff/v1/promotions/{promotionId}/pause:
+    parameters:
+      - name: promotionId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [Promotions]
+      operationId: pausePromotion
+      summary: Pause a published promotion
+      description: Requires the `ADMIN` role. Pausing disables the active code without changing the published revision.
+      security: [{ StaffBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PromotionVersionRequest' }
+      responses:
+        '200': { description: Paused promotion., content: { application/json: { schema: { $ref: '#/components/schemas/Promotion' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/staff/v1/promotions/{promotionId}/resume:
+    parameters:
+      - name: promotionId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [Promotions]
+      operationId: resumePromotion
+      summary: Resume a paused promotion
+      description: Requires the `ADMIN` role. Resuming atomically reactivates the published revision's code.
+      security: [{ StaffBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PromotionVersionRequest' }
+      responses:
+        '200': { description: Resumed promotion., content: { application/json: { schema: { $ref: '#/components/schemas/Promotion' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/staff/v1/promotions/{promotionId}/archive:
+    parameters:
+      - name: promotionId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [Promotions]
+      operationId: archivePromotion
+      summary: Archive a promotion
+      description: Requires the `ADMIN` role. Archiving preserves immutable revisions and disables active codes.
+      security: [{ StaffBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PromotionVersionRequest' }
+      responses:
+        '200': { description: Archived promotion., content: { application/json: { schema: { $ref: '#/components/schemas/Promotion' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /api/staff/v1/discount-claims:
     get:
       tags: [Staff Discounts]
@@ -2254,6 +2446,239 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
   schemas:
+    PromotionType:
+      type: string
+      enum: [PERCENTAGE, FIXED_AMOUNT]
+    PromotionActivation:
+      type: string
+      enum: [AUTOMATIC, PROMO_CODE]
+    PromotionStacking:
+      type: string
+      enum: [EXCLUSIVE, COMPATIBLE]
+    PromotionLifecycle:
+      type: string
+      enum: [DRAFT, PUBLISHED, PAUSED, ARCHIVED]
+    PromotionStatus:
+      type: string
+      enum: [DRAFT, SCHEDULED, ACTIVE, PAUSED, ENDED, LIMIT_REACHED]
+    PromotionTargetPurpose:
+      type: string
+      enum: [INCLUDE, EXCLUDE]
+    PromotionTargetType:
+      type: string
+      enum: [PRODUCT, CATEGORY, TABLE]
+    PromotionPermitRequirement:
+      type: string
+      enum: [YES, NO, NOT_SURE]
+    PromotionRewardRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        percentageBasisPoints:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 10000
+        fixedDiscountCentavos:
+          oneOf:
+            - $ref: '#/components/schemas/Centavos'
+            - type: 'null'
+        maximumDiscountCentavos:
+          oneOf:
+            - $ref: '#/components/schemas/Centavos'
+            - type: 'null'
+    PromotionTargetRequest:
+      type: object
+      additionalProperties: false
+      required: [purpose, type, targetId]
+      properties:
+        purpose: { $ref: '#/components/schemas/PromotionTargetPurpose' }
+        type: { $ref: '#/components/schemas/PromotionTargetType' }
+        targetId: { type: string, format: uuid }
+    PromotionScheduleRequest:
+      type: object
+      additionalProperties: false
+      required: [dayOfWeek, startsAt, endsAt]
+      properties:
+        dayOfWeek:
+          type: string
+          enum: [MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY, SATURDAY, SUNDAY]
+        startsAt: { type: string, format: time }
+        endsAt: { type: string, format: time }
+    PromotionUsageLimitsRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        maximumRedemptions:
+          type: [integer, 'null']
+          format: int64
+          minimum: 1
+        maximumBudgetCentavos:
+          oneOf:
+            - $ref: '#/components/schemas/Centavos'
+            - type: 'null'
+    PromotionComplianceRequest:
+      type: object
+      additionalProperties: false
+      required: [permitRequirement]
+      properties:
+        permitRequirement: { $ref: '#/components/schemas/PromotionPermitRequirement' }
+        agency: { type: [string, 'null'], maxLength: 80 }
+        permitNumber: { type: [string, 'null'], maxLength: 120 }
+        validFrom: { type: [string, 'null'], format: date }
+        validUntil: { type: [string, 'null'], format: date }
+    CreatePromotionRequest:
+      type: object
+      additionalProperties: false
+      required: [name, type, activation, stacking, priority, startsAt, endsAt, minimumSpendCentavos,
+        reward, includeAddOns, targets, schedules, usageLimits, compliance]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        type: { $ref: '#/components/schemas/PromotionType' }
+        activation: { $ref: '#/components/schemas/PromotionActivation' }
+        code: { type: [string, 'null'], minLength: 1, maxLength: 64 }
+        stacking: { $ref: '#/components/schemas/PromotionStacking' }
+        priority: { type: integer, minimum: 0, maximum: 1000000 }
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time }
+        minimumSpendCentavos: { $ref: '#/components/schemas/Centavos' }
+        reward: { $ref: '#/components/schemas/PromotionRewardRequest' }
+        includeAddOns: { type: boolean }
+        targets:
+          type: array
+          maxItems: 500
+          items: { $ref: '#/components/schemas/PromotionTargetRequest' }
+        schedules:
+          type: array
+          maxItems: 100
+          items: { $ref: '#/components/schemas/PromotionScheduleRequest' }
+        usageLimits: { $ref: '#/components/schemas/PromotionUsageLimitsRequest' }
+        compliance: { $ref: '#/components/schemas/PromotionComplianceRequest' }
+    UpdatePromotionRequest:
+      type: object
+      additionalProperties: false
+      required: [name, type, activation, stacking, priority, startsAt, endsAt, minimumSpendCentavos,
+        reward, includeAddOns, targets, schedules, usageLimits, compliance, expectedVersion]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        type: { $ref: '#/components/schemas/PromotionType' }
+        activation: { $ref: '#/components/schemas/PromotionActivation' }
+        code: { type: [string, 'null'], minLength: 1, maxLength: 64 }
+        stacking: { $ref: '#/components/schemas/PromotionStacking' }
+        priority: { type: integer, minimum: 0, maximum: 1000000 }
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time }
+        minimumSpendCentavos: { $ref: '#/components/schemas/Centavos' }
+        reward: { $ref: '#/components/schemas/PromotionRewardRequest' }
+        includeAddOns: { type: boolean }
+        targets:
+          type: array
+          maxItems: 500
+          items: { $ref: '#/components/schemas/PromotionTargetRequest' }
+        schedules:
+          type: array
+          maxItems: 100
+          items: { $ref: '#/components/schemas/PromotionScheduleRequest' }
+        usageLimits: { $ref: '#/components/schemas/PromotionUsageLimitsRequest' }
+        compliance: { $ref: '#/components/schemas/PromotionComplianceRequest' }
+        expectedVersion: { type: integer, format: int64, minimum: 0 }
+    PromotionVersionRequest:
+      type: object
+      additionalProperties: false
+      required: [expectedVersion]
+      properties:
+        expectedVersion: { type: integer, format: int64, minimum: 0 }
+    PromotionReward:
+      type: object
+      required: [percentageBasisPoints, fixedDiscountCentavos, maximumDiscountCentavos]
+      properties:
+        percentageBasisPoints: { type: [integer, 'null'], minimum: 1, maximum: 10000 }
+        fixedDiscountCentavos:
+          oneOf: [{ $ref: '#/components/schemas/Centavos' }, { type: 'null' }]
+        maximumDiscountCentavos:
+          oneOf: [{ $ref: '#/components/schemas/Centavos' }, { type: 'null' }]
+    PromotionTarget:
+      type: object
+      required: [purpose, type, targetId]
+      properties:
+        purpose: { $ref: '#/components/schemas/PromotionTargetPurpose' }
+        type: { $ref: '#/components/schemas/PromotionTargetType' }
+        targetId: { type: string, format: uuid }
+    PromotionSchedule:
+      type: object
+      required: [dayOfWeek, startsAt, endsAt]
+      properties:
+        dayOfWeek:
+          type: string
+          enum: [MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY, SATURDAY, SUNDAY]
+        startsAt: { type: string, format: time }
+        endsAt: { type: string, format: time }
+    PromotionUsageLimits:
+      type: object
+      required: [maximumRedemptions, maximumBudgetCentavos]
+      properties:
+        maximumRedemptions: { type: [integer, 'null'], format: int64, minimum: 1 }
+        maximumBudgetCentavos:
+          oneOf: [{ $ref: '#/components/schemas/Centavos' }, { type: 'null' }]
+    PromotionUsage:
+      type: object
+      required: [redemptions, discountCentavos]
+      properties:
+        redemptions: { type: integer, format: int64, minimum: 0 }
+        discountCentavos: { $ref: '#/components/schemas/Centavos' }
+    PromotionCompliance:
+      type: object
+      required: [permitRequirement, agency, permitNumber, validFrom, validUntil]
+      properties:
+        permitRequirement: { $ref: '#/components/schemas/PromotionPermitRequirement' }
+        agency: { type: [string, 'null'] }
+        permitNumber: { type: [string, 'null'] }
+        validFrom: { type: [string, 'null'], format: date }
+        validUntil: { type: [string, 'null'], format: date }
+    Promotion:
+      type: object
+      required: [id, name, lifecycle, status, type, activation, stacking, priority, startsAt, endsAt,
+        minimumSpendCentavos, reward, includeAddOns, targets, schedules, usageLimits, usage, compliance,
+        currentRevision, version, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        lifecycle: { $ref: '#/components/schemas/PromotionLifecycle' }
+        status: { $ref: '#/components/schemas/PromotionStatus' }
+        type: { $ref: '#/components/schemas/PromotionType' }
+        activation: { $ref: '#/components/schemas/PromotionActivation' }
+        code: { type: [string, 'null'] }
+        stacking: { $ref: '#/components/schemas/PromotionStacking' }
+        priority: { type: integer }
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time }
+        minimumSpendCentavos: { $ref: '#/components/schemas/Centavos' }
+        reward: { $ref: '#/components/schemas/PromotionReward' }
+        includeAddOns: { type: boolean }
+        targets:
+          type: array
+          items: { $ref: '#/components/schemas/PromotionTarget' }
+        schedules:
+          type: array
+          items: { $ref: '#/components/schemas/PromotionSchedule' }
+        usageLimits: { $ref: '#/components/schemas/PromotionUsageLimits' }
+        usage: { $ref: '#/components/schemas/PromotionUsage' }
+        compliance: { $ref: '#/components/schemas/PromotionCompliance' }
+        currentRevision: { type: integer, minimum: 1 }
+        publishedRevision: { type: [integer, 'null'], minimum: 1 }
+        version: { type: integer, format: int64, minimum: 0 }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    PromotionPage:
+      type: object
+      required: [items, page, size, totalElements, totalPages]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Promotion' }
+        page: { type: integer, minimum: 0 }
+        size: { type: integer, minimum: 1, maximum: 100 }
+        totalElements: { type: integer, format: int64, minimum: 0 }
+        totalPages: { type: integer, minimum: 0 }
     ProvisionRestaurantRequest:
       type: object
       additionalProperties: false

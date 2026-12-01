@@ -990,6 +990,144 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/staff/v1/promotions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List merchant promotions
+         * @description Requires the `ADMIN` role. Lists only the signed-in restaurant's promotions in derived status/start/name order.
+         */
+        get: operations["listPromotions"];
+        put?: never;
+        /**
+         * Create a promotion draft
+         * @description Requires the `ADMIN` role. Target identifiers must belong to the signed-in restaurant.
+         */
+        post: operations["createPromotion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/promotions/{promotionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                promotionId: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Read one promotion
+         * @description Requires the `ADMIN` role. A foreign and an unknown promotion return the same `404`.
+         */
+        get: operations["getPromotion"];
+        /**
+         * Replace a promotion draft
+         * @description Requires the `ADMIN` role. Editing a published promotion creates a new draft revision; `expectedVersion` prevents lost updates.
+         */
+        put: operations["updatePromotion"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/promotions/{promotionId}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                promotionId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Publish the current draft revision
+         * @description Requires the `ADMIN` role. Publishes the current revision immutably and atomically switches its active code.
+         */
+        post: operations["publishPromotion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/promotions/{promotionId}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                promotionId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pause a published promotion
+         * @description Requires the `ADMIN` role. Pausing disables the active code without changing the published revision.
+         */
+        post: operations["pausePromotion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/promotions/{promotionId}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                promotionId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume a paused promotion
+         * @description Requires the `ADMIN` role. Resuming atomically reactivates the published revision's code.
+         */
+        post: operations["resumePromotion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/promotions/{promotionId}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                promotionId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Archive a promotion
+         * @description Requires the `ADMIN` role. Archiving preserves immutable revisions and disables active codes.
+         */
+        post: operations["archivePromotion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/staff/v1/discount-claims": {
         parameters: {
             query?: never;
@@ -1105,6 +1243,177 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @enum {string} */
+        PromotionType: "PERCENTAGE" | "FIXED_AMOUNT";
+        /** @enum {string} */
+        PromotionActivation: "AUTOMATIC" | "PROMO_CODE";
+        /** @enum {string} */
+        PromotionStacking: "EXCLUSIVE" | "COMPATIBLE";
+        /** @enum {string} */
+        PromotionLifecycle: "DRAFT" | "PUBLISHED" | "PAUSED" | "ARCHIVED";
+        /** @enum {string} */
+        PromotionStatus: "DRAFT" | "SCHEDULED" | "ACTIVE" | "PAUSED" | "ENDED" | "LIMIT_REACHED";
+        /** @enum {string} */
+        PromotionTargetPurpose: "INCLUDE" | "EXCLUDE";
+        /** @enum {string} */
+        PromotionTargetType: "PRODUCT" | "CATEGORY" | "TABLE";
+        /** @enum {string} */
+        PromotionPermitRequirement: "YES" | "NO" | "NOT_SURE";
+        PromotionRewardRequest: {
+            percentageBasisPoints?: number | null;
+            fixedDiscountCentavos?: components["schemas"]["Centavos"] | null;
+            maximumDiscountCentavos?: components["schemas"]["Centavos"] | null;
+        };
+        PromotionTargetRequest: {
+            purpose: components["schemas"]["PromotionTargetPurpose"];
+            type: components["schemas"]["PromotionTargetType"];
+            /** Format: uuid */
+            targetId: string;
+        };
+        PromotionScheduleRequest: {
+            /** @enum {string} */
+            dayOfWeek: "MONDAY" | "TUESDAY" | "WEDNESDAY" | "THURSDAY" | "FRIDAY" | "SATURDAY" | "SUNDAY";
+            /** Format: time */
+            startsAt: string;
+            /** Format: time */
+            endsAt: string;
+        };
+        PromotionUsageLimitsRequest: {
+            /** Format: int64 */
+            maximumRedemptions?: number | null;
+            maximumBudgetCentavos?: components["schemas"]["Centavos"] | null;
+        };
+        PromotionComplianceRequest: {
+            permitRequirement: components["schemas"]["PromotionPermitRequirement"];
+            agency?: string | null;
+            permitNumber?: string | null;
+            /** Format: date */
+            validFrom?: string | null;
+            /** Format: date */
+            validUntil?: string | null;
+        };
+        CreatePromotionRequest: {
+            name: string;
+            type: components["schemas"]["PromotionType"];
+            activation: components["schemas"]["PromotionActivation"];
+            code?: string | null;
+            stacking: components["schemas"]["PromotionStacking"];
+            priority: number;
+            /** Format: date-time */
+            startsAt: string;
+            /** Format: date-time */
+            endsAt: string;
+            minimumSpendCentavos: components["schemas"]["Centavos"];
+            reward: components["schemas"]["PromotionRewardRequest"];
+            includeAddOns: boolean;
+            targets: components["schemas"]["PromotionTargetRequest"][];
+            schedules: components["schemas"]["PromotionScheduleRequest"][];
+            usageLimits: components["schemas"]["PromotionUsageLimitsRequest"];
+            compliance: components["schemas"]["PromotionComplianceRequest"];
+        };
+        UpdatePromotionRequest: {
+            name: string;
+            type: components["schemas"]["PromotionType"];
+            activation: components["schemas"]["PromotionActivation"];
+            code?: string | null;
+            stacking: components["schemas"]["PromotionStacking"];
+            priority: number;
+            /** Format: date-time */
+            startsAt: string;
+            /** Format: date-time */
+            endsAt: string;
+            minimumSpendCentavos: components["schemas"]["Centavos"];
+            reward: components["schemas"]["PromotionRewardRequest"];
+            includeAddOns: boolean;
+            targets: components["schemas"]["PromotionTargetRequest"][];
+            schedules: components["schemas"]["PromotionScheduleRequest"][];
+            usageLimits: components["schemas"]["PromotionUsageLimitsRequest"];
+            compliance: components["schemas"]["PromotionComplianceRequest"];
+            /** Format: int64 */
+            expectedVersion: number;
+        };
+        PromotionVersionRequest: {
+            /** Format: int64 */
+            expectedVersion: number;
+        };
+        PromotionReward: {
+            percentageBasisPoints: number | null;
+            fixedDiscountCentavos: components["schemas"]["Centavos"] | null;
+            maximumDiscountCentavos: components["schemas"]["Centavos"] | null;
+        };
+        PromotionTarget: {
+            purpose: components["schemas"]["PromotionTargetPurpose"];
+            type: components["schemas"]["PromotionTargetType"];
+            /** Format: uuid */
+            targetId: string;
+        };
+        PromotionSchedule: {
+            /** @enum {string} */
+            dayOfWeek: "MONDAY" | "TUESDAY" | "WEDNESDAY" | "THURSDAY" | "FRIDAY" | "SATURDAY" | "SUNDAY";
+            /** Format: time */
+            startsAt: string;
+            /** Format: time */
+            endsAt: string;
+        };
+        PromotionUsageLimits: {
+            /** Format: int64 */
+            maximumRedemptions: number | null;
+            maximumBudgetCentavos: components["schemas"]["Centavos"] | null;
+        };
+        PromotionUsage: {
+            /** Format: int64 */
+            redemptions: number;
+            discountCentavos: components["schemas"]["Centavos"];
+        };
+        PromotionCompliance: {
+            permitRequirement: components["schemas"]["PromotionPermitRequirement"];
+            agency: string | null;
+            permitNumber: string | null;
+            /** Format: date */
+            validFrom: string | null;
+            /** Format: date */
+            validUntil: string | null;
+        };
+        Promotion: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            lifecycle: components["schemas"]["PromotionLifecycle"];
+            status: components["schemas"]["PromotionStatus"];
+            type: components["schemas"]["PromotionType"];
+            activation: components["schemas"]["PromotionActivation"];
+            code?: string | null;
+            stacking: components["schemas"]["PromotionStacking"];
+            priority: number;
+            /** Format: date-time */
+            startsAt: string;
+            /** Format: date-time */
+            endsAt: string;
+            minimumSpendCentavos: components["schemas"]["Centavos"];
+            reward: components["schemas"]["PromotionReward"];
+            includeAddOns: boolean;
+            targets: components["schemas"]["PromotionTarget"][];
+            schedules: components["schemas"]["PromotionSchedule"][];
+            usageLimits: components["schemas"]["PromotionUsageLimits"];
+            usage: components["schemas"]["PromotionUsage"];
+            compliance: components["schemas"]["PromotionCompliance"];
+            currentRevision: number;
+            publishedRevision?: number | null;
+            /** Format: int64 */
+            version: number;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        PromotionPage: {
+            items: components["schemas"]["Promotion"][];
+            page: number;
+            size: number;
+            /** Format: int64 */
+            totalElements: number;
+            totalPages: number;
+        };
         ProvisionRestaurantRequest: {
             /**
              * @description Restaurant login identifier. Trimmed and lowercased; must then be 3-63 ASCII lowercase
@@ -3705,6 +4014,247 @@ export interface operations {
             401: components["responses"]["StaffUnauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["StaffOrderNotFound"];
+        };
+    };
+    listPromotions: {
+        parameters: {
+            query?: {
+                status?: components["schemas"]["PromotionStatus"];
+                type?: components["schemas"]["PromotionType"];
+                activation?: components["schemas"]["PromotionActivation"];
+                /** @description Zero-based page number. */
+                page?: components["parameters"]["Page"];
+                /** @description Items per page. */
+                size?: components["parameters"]["PageSize"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of promotion summaries. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromotionPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createPromotion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePromotionRequest"];
+            };
+        };
+        responses: {
+            /** @description The draft was created. */
+            201: {
+                headers: {
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Promotion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    getPromotion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                promotionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The current editable revision and lifecycle projection. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Promotion"];
+                };
+            };
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updatePromotion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                promotionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdatePromotionRequest"];
+            };
+        };
+        responses: {
+            /** @description The updated promotion. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Promotion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    publishPromotion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                promotionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PromotionVersionRequest"];
+            };
+        };
+        responses: {
+            /** @description Published promotion. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Promotion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    pausePromotion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                promotionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PromotionVersionRequest"];
+            };
+        };
+        responses: {
+            /** @description Paused promotion. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Promotion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    resumePromotion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                promotionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PromotionVersionRequest"];
+            };
+        };
+        responses: {
+            /** @description Resumed promotion. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Promotion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    archivePromotion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                promotionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PromotionVersionRequest"];
+            };
+        };
+        responses: {
+            /** @description Archived promotion. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Promotion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     listDiscountClaims: {

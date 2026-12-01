@@ -86,6 +86,8 @@ class SecurityConfiguration {
                         // before it stores anything, and answers every unverifiable request with one 401.
                         .requestMatchers(HttpMethod.POST, "/api/webhooks/paymongo/test",
                                 "/api/webhooks/paymongo/live").permitAll()
+                        // Promotion lifecycle management is restricted to restaurant administrators.
+                        .requestMatchers("/api/staff/v1/promotions/**").hasRole("ADMIN")
                         // Table and QR management is for restaurant administrators; the controller and service repeat the check.
                         .requestMatchers("/api/staff/v1/tables/**").hasRole("ADMIN")
                         // Staff catalog management is for restaurant administrators; the controllers and services repeat the check.
