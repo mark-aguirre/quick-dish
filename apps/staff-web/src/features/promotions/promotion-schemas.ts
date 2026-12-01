@@ -93,6 +93,48 @@ export const promotionPageSchema = z.object({
   totalPages: z.number().int().min(0),
 });
 
+const centavos = z.number().int().min(0);
+const count = z.number().int().min(0);
+
+export const promotionAnalyticsSchema = z.object({
+  promotionId: uuid,
+  name: z.string(),
+  from: z.string().nullable(),
+  to: z.string().nullable(),
+  totals: z.object({
+    paidOrders: count,
+    catalogGrossCentavos: centavos,
+    promotionDiscountCentavos: centavos,
+    merchantDiscountCentavos: centavos,
+    salesAfterMerchantPromotionCentavos: centavos,
+    statutoryDiscountCentavos: centavos,
+    paidSalesCentavos: centavos,
+    averagePaidOrderCentavos: centavos,
+  }),
+  revisions: z.array(
+    z.object({
+      revision: z.number().int().min(1),
+      name: z.string(),
+      publishedAt: z.string().nullable(),
+      paidOrders: count,
+      promotionDiscountCentavos: centavos,
+      paidSalesCentavos: centavos,
+    }),
+  ),
+  products: z.array(
+    z.object({ productId: uuid, name: z.string(), quantity: count, promotionDiscountCentavos: centavos }),
+  ),
+  tables: z.array(
+    z.object({
+      tableId: uuid,
+      label: z.string(),
+      paidOrders: count,
+      promotionDiscountCentavos: centavos,
+      paidSalesCentavos: centavos,
+    }),
+  ),
+});
+
 export const promotionProblemSchema = z.object({
   type: z.string().optional(),
   title: z.string().optional(),
@@ -111,3 +153,4 @@ export type PromotionTarget = z.infer<typeof targetSchema>;
 export type PromotionBundleGroup = NonNullable<z.infer<typeof rewardSchema>["bundleGroups"]>[number];
 export type PromotionBundleTarget = PromotionBundleGroup["targets"][number];
 export type PromotionSchedule = z.infer<typeof scheduleSchema>;
+export type PromotionAnalytics = z.infer<typeof promotionAnalyticsSchema>;

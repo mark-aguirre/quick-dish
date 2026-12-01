@@ -82,6 +82,7 @@ export const STAFF_OPERATIONS = {
   pausePromotion: operation({ method: "post", path: "/api/staff/v1/promotions/{promotionId}/pause", roles: ADMIN, body: "json", response: "json" }),
   resumePromotion: operation({ method: "post", path: "/api/staff/v1/promotions/{promotionId}/resume", roles: ADMIN, body: "json", response: "json" }),
   archivePromotion: operation({ method: "post", path: "/api/staff/v1/promotions/{promotionId}/archive", roles: ADMIN, body: "json", response: "json" }),
+  getPromotionAnalytics: operation({ method: "get", path: "/api/staff/v1/promotions/{promotionId}/analytics", roles: ADMIN, body: "none", response: "json" }),
 } as const;
 
 export type StaffOperation = keyof typeof STAFF_OPERATIONS;
@@ -95,6 +96,7 @@ const PROMOTION_OPERATIONS: ReadonlySet<StaffOperation> = new Set([
   "pausePromotion",
   "resumePromotion",
   "archivePromotion",
+  "getPromotionAnalytics",
 ]);
 
 export interface ProxyParams {
@@ -269,6 +271,7 @@ const PROMOTION_SAFE_DETAILS = new Set([
   "code must be 1-64 characters without control characters.",
   "The promotion changed. Refresh and try again.",
   "Another active promotion already uses this code.",
+  "from must not be after to.",
 ]);
 
 function promotionFailure(error: ApiHttpError, operation: StaffOperation): NextResponse | undefined {

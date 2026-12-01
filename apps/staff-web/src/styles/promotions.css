@@ -186,3 +186,27 @@
 .qp-choice-group label small,
 .qp-form-grid label small { color: var(--qd-muted); font-weight: 600; }
 .qp-hint { margin: 0; color: var(--qd-muted); }
+
+/* Results: the selected days, the defined metrics, and the item/table breakdowns of one campaign. */
+.qp-analytics { display: grid; gap: var(--qd-space-4); width: 100%; min-width: 0; }
+.qp-analytics__range { display: flex; flex-wrap: wrap; align-items: end; gap: var(--qd-space-3); padding: var(--qd-space-4); border: 1px solid var(--qd-line); border-radius: var(--qd-radius-card); background: var(--qd-surface); }
+.qp-analytics__range label { display: grid; gap: var(--qd-space-1); font-weight: 700; }
+.qp-analytics__range input { min-height: var(--qd-target-min); box-sizing: border-box; padding: var(--qd-space-2) var(--qd-space-3); border: 1px solid var(--qd-border-control); border-radius: var(--qd-radius-control); background: var(--qd-surface); color: var(--qd-ink); font: inherit; }
+.qp-analytics__range input:focus-visible { outline: 3px solid var(--qd-focus); outline-offset: 2px; }
+.qp-analytics__range .qp-alert { flex: 1 0 100%; }
+.qp-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: var(--qd-space-3); margin: 0; }
+.qp-metrics > div { padding: var(--qd-space-3); border: 1px solid var(--qd-line); border-radius: var(--qd-radius-card); background: var(--qd-surface); }
+.qp-metrics dt { color: var(--qd-muted); font-size: 0.8125rem; font-weight: 800; }
+.qp-metrics dd { display: grid; gap: var(--qd-space-1); margin: var(--qd-space-1) 0 0; }
+.qp-metrics dd strong { color: var(--qd-green); font-size: 1.35rem; font-variant-numeric: tabular-nums; }
+.qp-metrics dd small { color: var(--qd-muted); font-weight: 500; }
+.qp-breakdown { display: grid; gap: var(--qd-space-2); padding: var(--qd-space-4); border: 1px solid var(--qd-line); border-radius: var(--qd-radius-card); background: var(--qd-surface); overflow-x: auto; }
+.qp-breakdown h3 { margin: 0; color: var(--qd-green); font-size: 1.1rem; }
+.qp-breakdown table { width: 100%; border-collapse: collapse; }
+.qp-breakdown caption { padding-bottom: var(--qd-space-2); color: var(--qd-muted); text-align: left; }
+.qp-breakdown th,
+.qp-breakdown td { padding: var(--qd-space-2); border-bottom: 1px solid var(--qd-line); text-align: left; vertical-align: top; }
+.qp-breakdown thead th { color: var(--qd-muted); font-size: 0.8125rem; }
+.qp-breakdown tbody tr:last-child th,
+.qp-breakdown tbody tr:last-child td { border-bottom: 0; }
+.qp-breakdown .qp-amount { text-align: right; font-variant-numeric: tabular-nums; }

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AccessibleDialog } from "../shared/AccessibleDialog";
+import { PromotionAnalytics } from "./PromotionAnalytics";
 import { PromotionBuilder } from "./PromotionBuilder";
 import { PromotionDashboard } from "./PromotionDashboard";
 import type { PromotionUpsertPayload } from "./promotion-form";
@@ -51,6 +52,7 @@ export function PromotionWorkspace() {
   const [editing, setEditing] = useState<Promotion | null | undefined>();
   const [builderError, setBuilderError] = useState("");
   const [archiveTarget, setArchiveTarget] = useState<Promotion>();
+  const [resultsTarget, setResultsTarget] = useState<Promotion>();
   const [busyId, setBusyId] = useState<string>();
   const [notice, setNotice] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
@@ -143,6 +145,10 @@ export function PromotionWorkspace() {
     }
   }
 
+  if (resultsTarget) {
+    return <PromotionAnalytics key={resultsTarget.id} promotion={resultsTarget} onClose={() => setResultsTarget(undefined)} />;
+  }
+
   if (editing !== undefined) {
     return <PromotionBuilder key={editing ? `${editing.id}:${editing.version}` : "new"} promotion={editing ?? undefined} initialError={builderError} onCancel={() => { setBuilderError(""); setEditing(undefined); }} onSave={save} />;
   }
@@ -170,6 +176,7 @@ export function PromotionWorkspace() {
       onEdit={(promotion) => { setBuilderError(""); setEditing(promotion); }}
       onAction={(promotion, action) => { void lifecycle(promotion, action); }}
       onArchive={setArchiveTarget}
+      onViewResults={setResultsTarget}
       onLoadMore={() => { void load(filter, listGeneration.current, nextPage, true); }}
       onRetry={() => setReloadKey((value) => value + 1)}
     />

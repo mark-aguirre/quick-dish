@@ -20,6 +20,7 @@ type Props = {
   onEdit: (promotion: Promotion) => void;
   onAction: (promotion: Promotion, action: "publish" | "pause" | "resume") => void;
   onArchive: (promotion: Promotion) => void;
+  onViewResults: (promotion: Promotion) => void;
   onLoadMore: () => void;
   onRetry: () => void;
 };
@@ -124,7 +125,7 @@ function draftNote(promotion: Promotion): string {
     : `Unpublished edits. Diners keep published revision ${promotion.publishedRevision} until you publish changes.`;
 }
 
-export function PromotionDashboard({ filter, items, state, busyId, hasMore, loadingMore, onFilter, onCreate, onEdit, onAction, onArchive, onLoadMore, onRetry }: Props) {
+export function PromotionDashboard({ filter, items, state, busyId, hasMore, loadingMore, onFilter, onCreate, onEdit, onAction, onArchive, onViewResults, onLoadMore, onRetry }: Props) {
   return <section className="qp-dashboard" aria-labelledby="qp-title">
     <header className="qp-header"><div><h1 id="qp-title" className="qd-title-accent">Promotions</h1><p>Plan restaurant offers without changing statutory discount rules.</p></div><button type="button" className="qp-button qp-button--primary" onClick={onCreate}>Create promotion</button></header>
     <div className="qp-filters" role="group" aria-label="Filter promotions">{FILTERS.map(({ value, label }) => <button type="button" key={value} aria-pressed={filter === value} onClick={() => onFilter(value)}>{label}</button>)}</div>
@@ -151,6 +152,8 @@ export function PromotionDashboard({ filter, items, state, busyId, hasMore, load
             <span className="qp-usage" data-label="Used">{usedLabel(promotion)}<small>{costLabel(promotion)}</small>{promotion.usage.reservedRedemptions > 0 ? <small>{promotion.usage.reservedRedemptions.toLocaleString("en-PH")} on hold while guests pay</small> : null}</span>
             <span data-label="Status"><strong className={`qp-status qp-status--${promotion.status.toLowerCase()}`}>{statusLabel(promotion.status)}</strong></span>
             <div className="qp-promotion__actions">
+              {/* Results exist only once diners could order under a published revision, so a draft has nothing to show. */}
+              {promotion.publishedRevision != null ? <button type="button" disabled={busy} aria-label={`Results for ${promotion.name}`} onClick={() => onViewResults(promotion)}>Results</button> : null}
               {archived ? <span className="qp-read-only">Archived</span> : <>
                 <button type="button" disabled={busy} aria-label={`Edit ${promotion.name}`} onClick={() => onEdit(promotion)}>Edit</button>
                 {promotion.lifecycle === "DRAFT" ? <button type="button" disabled={busy || limitReached} aria-label={`Publish ${promotion.name}`} onClick={() => onAction(promotion, "publish")}>Publish</button> : null}

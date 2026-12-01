@@ -32,6 +32,9 @@ async function handle(request: Request, context: RouteContext, method: string): 
   } else if (path.length === 2 && UUID.test(path[0]!) && method === "POST") {
     operation = ACTIONS[path[1]!];
     pathParams = { promotionId: path[0]! };
+  } else if (path.length === 2 && UUID.test(path[0]!) && path[1] === "analytics" && method === "GET") {
+    operation = "getPromotionAnalytics";
+    pathParams = { promotionId: path[0]! };
   }
 
   return operation ? (pathParams ? backendProxy(request, operation, { pathParams }) : backendProxy(request, operation)) : notFound(request);

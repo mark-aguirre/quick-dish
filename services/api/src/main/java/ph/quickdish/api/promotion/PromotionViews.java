@@ -125,4 +125,90 @@ public final class PromotionViews {
             LocalDate validFrom,
             LocalDate validUntil) {
     }
+
+    /**
+     * What one campaign is attributable to over a window of local restaurant days.
+     *
+     * @param from the first included local day, or null when the window is open at the start
+     * @param to the last included local day, or null when the window is open at the end
+     */
+    public record PromotionAnalyticsView(
+            UUID promotionId,
+            String name,
+            LocalDate from,
+            LocalDate to,
+            PromotionAnalyticsTotalsView totals,
+            List<PromotionAnalyticsRevisionView> revisions,
+            List<PromotionAnalyticsProductView> products,
+            List<PromotionAnalyticsTableView> tables) {
+
+        public PromotionAnalyticsView {
+            revisions = List.copyOf(revisions);
+            products = List.copyOf(products);
+            tables = List.copyOf(tables);
+        }
+    }
+
+    /**
+     * The totals of the paid orders that carried the campaign. They are attributable sales, not a causal claim:
+     * nothing here says the campaign created the order.
+     *
+     * @param paidOrders orders whose redemption settled, which is a paid order or one released with nothing to pay
+     * @param catalogGrossCentavos what those orders were worth at catalog prices, before any discount
+     * @param promotionDiscountCentavos what this campaign alone took off them
+     * @param merchantDiscountCentavos what every merchant promotion on those orders took off them together
+     * @param salesAfterMerchantPromotionCentavos the catalog gross less every merchant promotion, which is the
+     *        amount the statutory rules then worked from
+     * @param statutoryDiscountCentavos the Senior Citizen/PWD VAT exemption and discount of those orders, kept
+     *        apart from the merchant layer because it is a legal entitlement and not a campaign cost
+     * @param paidSalesCentavos what the diners actually paid
+     * @param averagePaidOrderCentavos the paid sales divided by the paid orders, rounded half up
+     */
+    public record PromotionAnalyticsTotalsView(
+            long paidOrders,
+            long catalogGrossCentavos,
+            long promotionDiscountCentavos,
+            long merchantDiscountCentavos,
+            long salesAfterMerchantPromotionCentavos,
+            long statutoryDiscountCentavos,
+            long paidSalesCentavos,
+            long averagePaidOrderCentavos) {
+    }
+
+    /**
+     * One published revision the attributed orders were sold under, named as it was published then.
+     *
+     * @param publishedAt when the revision went live, or null for a revision that was never published
+     */
+    public record PromotionAnalyticsRevisionView(
+            int revision,
+            String name,
+            Instant publishedAt,
+            long paidOrders,
+            long promotionDiscountCentavos,
+            long paidSalesCentavos) {
+    }
+
+    /**
+     * One product of the attributed orders.
+     *
+     * @param quantity units sold in those orders, including units a reward added
+     * @param promotionDiscountCentavos what this campaign took off this product's lines, which is zero for a
+     *        product it did not discount
+     */
+    public record PromotionAnalyticsProductView(
+            UUID productId,
+            String name,
+            long quantity,
+            long promotionDiscountCentavos) {
+    }
+
+    /** One dining table of the attributed orders, labelled as the newest of those orders stored it. */
+    public record PromotionAnalyticsTableView(
+            UUID tableId,
+            String label,
+            long paidOrders,
+            long promotionDiscountCentavos,
+            long paidSalesCentavos) {
+    }
 }

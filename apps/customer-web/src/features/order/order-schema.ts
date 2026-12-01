@@ -29,7 +29,6 @@ export const publicOrderSchema: z.ZodType<PublicOrder> = z.object({
         netLineTotalCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
         promotionLabel: z.string().max(120).nullable().optional(),
         bundleLabel: z.string().max(120).nullable().optional(),
-        bundleLabel: z.string().max(120).nullable().optional(),
         modifiers: z
           .array(z.object({ group: z.string().max(500), name: z.string().max(500), priceDeltaCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) }))
           .max(200),

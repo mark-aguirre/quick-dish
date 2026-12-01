@@ -4,6 +4,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import java.net.URI;
+import java.time.LocalDate;
 import java.util.UUID;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
@@ -21,6 +22,7 @@ import ph.quickdish.api.promotion.PromotionDefinition.PromotionType;
 import ph.quickdish.api.promotion.PromotionRequests.CreatePromotionRequest;
 import ph.quickdish.api.promotion.PromotionRequests.PromotionVersionRequest;
 import ph.quickdish.api.promotion.PromotionRequests.UpdatePromotionRequest;
+import ph.quickdish.api.promotion.PromotionViews.PromotionAnalyticsView;
 import ph.quickdish.api.promotion.PromotionViews.PromotionPage;
 import ph.quickdish.api.promotion.PromotionViews.PromotionStatus;
 import ph.quickdish.api.promotion.PromotionViews.PromotionView;
@@ -34,9 +36,11 @@ class StaffPromotionController {
     private static final String PROMOTIONS = "/api/staff/v1/promotions/";
 
     private final PromotionService promotions;
+    private final PromotionAnalyticsService analytics;
 
-    StaffPromotionController(PromotionService promotions) {
+    StaffPromotionController(PromotionService promotions, PromotionAnalyticsService analytics) {
         this.promotions = promotions;
+        this.analytics = analytics;
     }
 
     @GetMapping
@@ -89,6 +93,14 @@ class StaffPromotionController {
     ResponseEntity<PromotionView> archive(@PathVariable UUID promotionId,
             @Valid @RequestBody PromotionVersionRequest request) {
         return noStore(promotions.archive(promotionId, request.expectedVersion()));
+    }
+
+    @GetMapping("/{promotionId}/analytics")
+    ResponseEntity<PromotionAnalyticsView> analytics(@PathVariable UUID promotionId,
+            @RequestParam(required = false) LocalDate from,
+            @RequestParam(required = false) LocalDate to) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(analytics.analytics(promotionId, from, to));
     }
 
     private static ResponseEntity<PromotionView> noStore(PromotionView view) {

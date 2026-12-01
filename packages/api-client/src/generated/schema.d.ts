@@ -1164,6 +1164,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/staff/v1/promotions/{promotionId}/analytics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                promotionId: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Read one promotion's attributable sales
+         * @description Requires the `ADMIN` role. Reports the paid orders that carried the campaign and what those orders
+         *     reconciled to. An order counts once its redemption settled, which means it was paid or was released with
+         *     nothing to pay; a checkout still holding capacity, an unpaid checkout and an expired hold are excluded.
+         *     The figures are attributable, not causal: they describe the orders that carried the campaign and never
+         *     claim it produced the sale. A foreign and an unknown promotion return the same `404`. Responses are never
+         *     cached.
+         */
+        get: operations["getPromotionAnalytics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/staff/v1/discount-claims": {
         parameters: {
             query?: never;
@@ -1537,6 +1564,80 @@ export interface components {
             /** Format: int64 */
             totalElements: number;
             totalPages: number;
+        };
+        /**
+         * @description What one campaign is attributable to over a window of local restaurant days (Asia/Manila). from and to
+         *     are the days that were asked for and are null when that end of the window was left open.
+         */
+        PromotionAnalytics: {
+            /** Format: uuid */
+            promotionId: string;
+            name: string;
+            /** Format: date */
+            from: string | null;
+            /** Format: date */
+            to: string | null;
+            totals: components["schemas"]["PromotionAnalyticsTotals"];
+            /** @description The published revisions those orders were sold under, oldest first. */
+            revisions: components["schemas"]["PromotionAnalyticsRevision"][];
+            /** @description The most sold products of those orders, highest quantity first. */
+            products: components["schemas"]["PromotionAnalyticsProduct"][];
+            /** @description The dining tables of those orders, most paid orders first. */
+            tables: components["schemas"]["PromotionAnalyticsTable"][];
+        };
+        /**
+         * @description The totals of the paid orders that carried the campaign. They reconcile exactly as
+         *     `paidSalesCentavos = catalogGrossCentavos - merchantDiscountCentavos - statutoryDiscountCentavos`, and
+         *     `promotionDiscountCentavos` is this campaign's own share of `merchantDiscountCentavos`.
+         */
+        PromotionAnalyticsTotals: {
+            /** Format: int64 */
+            paidOrders: number;
+            catalogGrossCentavos: components["schemas"]["OrderCentavos"];
+            promotionDiscountCentavos: components["schemas"]["OrderCentavos"];
+            merchantDiscountCentavos: components["schemas"]["OrderCentavos"];
+            salesAfterMerchantPromotionCentavos: components["schemas"]["OrderCentavos"];
+            /**
+             * @description The Senior Citizen/PWD VAT exemption and discount of those orders. It is reported apart from the
+             *     merchant layer because it is a legal entitlement, not a cost of the campaign.
+             */
+            statutoryDiscountCentavos: components["schemas"]["OrderCentavos"];
+            paidSalesCentavos: components["schemas"]["OrderCentavos"];
+            /** @description The paid sales divided by the paid orders, rounded half up to a whole centavo. Zero when there are no paid orders. */
+            averagePaidOrderCentavos: components["schemas"]["OrderCentavos"];
+        };
+        PromotionAnalyticsRevision: {
+            revision: number;
+            /** @description The campaign name as this revision published it. */
+            name: string;
+            /** Format: date-time */
+            publishedAt: string | null;
+            /** Format: int64 */
+            paidOrders: number;
+            promotionDiscountCentavos: components["schemas"]["OrderCentavos"];
+            paidSalesCentavos: components["schemas"]["OrderCentavos"];
+        };
+        PromotionAnalyticsProduct: {
+            /** Format: uuid */
+            productId: string;
+            name: string;
+            /**
+             * Format: int64
+             * @description Units sold in those orders, including units a reward added.
+             */
+            quantity: number;
+            /** @description What this campaign took off this product's lines. Zero for a product it did not discount. */
+            promotionDiscountCentavos: components["schemas"]["OrderCentavos"];
+        };
+        PromotionAnalyticsTable: {
+            /** Format: uuid */
+            tableId: string;
+            /** @description The table label as the newest of those orders stored it. */
+            label: string;
+            /** Format: int64 */
+            paidOrders: number;
+            promotionDiscountCentavos: components["schemas"]["OrderCentavos"];
+            paidSalesCentavos: components["schemas"]["OrderCentavos"];
         };
         /**
          * @description What happened to the entered code. UNAVAILABLE is one generic outcome for an unknown, foreign, expired,
@@ -4695,6 +4796,37 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    getPromotionAnalytics: {
+        parameters: {
+            query?: {
+                /** @description Only rows on or after this date (inclusive, ISO `YYYY-MM-DD`, in the restaurant's local time, Asia/Manila). */
+                from?: components["parameters"]["From"];
+                /** @description Only rows on or before this date (inclusive, ISO `YYYY-MM-DD`, in the restaurant's local time, Asia/Manila). Must not be before `from`. */
+                to?: components["parameters"]["To"];
+            };
+            header?: never;
+            path: {
+                promotionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The campaign's attributable sales for the selected days. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromotionAnalytics"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     listDiscountClaims: {
