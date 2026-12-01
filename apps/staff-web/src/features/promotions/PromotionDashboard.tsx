@@ -28,6 +28,22 @@ function statusLabel(status: PromotionStatus): string {
   return status === "LIMIT_REACHED" ? "Limit reached" : status[0] + status.slice(1).toLowerCase();
 }
 
+function pesoLabel(centavos: number): string {
+  return `₱${(centavos / 100).toLocaleString("en-PH", { minimumFractionDigits: 2 })}`;
+}
+
+function usedLabel(promotion: Promotion): string {
+  const paid = promotion.usage.redemptions.toLocaleString("en-PH");
+  const limit = promotion.usageLimits.maximumRedemptions;
+  return limit == null ? paid : `${paid} of ${limit.toLocaleString("en-PH")}`;
+}
+
+function costLabel(promotion: Promotion): string {
+  const spent = pesoLabel(promotion.usage.discountCentavos);
+  const budget = promotion.usageLimits.maximumBudgetCentavos;
+  return budget == null ? `${spent} given` : `${spent} of ${pesoLabel(budget)}`;
+}
+
 function offerLabel(promotion: Promotion): string {
   return promotion.type === "PERCENTAGE"
     ? `${(promotion.reward.percentageBasisPoints ?? 0) / 100}% off`
@@ -117,20 +133,23 @@ export function PromotionDashboard({ filter, items, state, busyId, hasMore, load
           const hasDraftChanges = (promotion.lifecycle === "PUBLISHED" || promotion.lifecycle === "PAUSED")
             && promotion.currentRevision !== promotion.publishedRevision;
           const draftMark = hasDraftChanges ? <span className="qp-unpublished">Unpublished</span> : null;
+          // A campaign whose limit is used up cannot reach a diner, so it is not offered for publishing or resuming.
+          const limitReached = promotion.status === "LIMIT_REACHED";
           return <li key={promotion.id}>
             <div className="qp-promotion__name"><strong>{promotion.name}</strong>{draftMark}<small>{promotion.activation === "PROMO_CODE" ? `Code ${promotion.code}` : "Automatic"}</small>{hasDraftChanges ? <small className="qp-unpublished-note">{draftNote(promotion)}</small> : null}</div>
             <span data-label="Offer">{offerLabel(promotion)}{draftMark}</span>
             <span data-label="Schedule">{scheduleLabel(promotion)}{draftMark}</span>
-            <span data-label="Used">{promotion.usage.redemptions.toLocaleString("en-PH")}</span>
+            <span className="qp-usage" data-label="Used">{usedLabel(promotion)}<small>{costLabel(promotion)}</small>{promotion.usage.reservedRedemptions > 0 ? <small>{promotion.usage.reservedRedemptions.toLocaleString("en-PH")} on hold while guests pay</small> : null}</span>
             <span data-label="Status"><strong className={`qp-status qp-status--${promotion.status.toLowerCase()}`}>{statusLabel(promotion.status)}</strong></span>
             <div className="qp-promotion__actions">
               {archived ? <span className="qp-read-only">Archived</span> : <>
                 <button type="button" disabled={busy} aria-label={`Edit ${promotion.name}`} onClick={() => onEdit(promotion)}>Edit</button>
-                {promotion.lifecycle === "DRAFT" ? <button type="button" disabled={busy} aria-label={`Publish ${promotion.name}`} onClick={() => onAction(promotion, "publish")}>Publish</button> : null}
-                {hasDraftChanges ? <button type="button" disabled={busy} aria-label={`Publish changes to ${promotion.name}`} onClick={() => onAction(promotion, "publish")}>Publish changes</button> : null}
+                {promotion.lifecycle === "DRAFT" ? <button type="button" disabled={busy || limitReached} aria-label={`Publish ${promotion.name}`} onClick={() => onAction(promotion, "publish")}>Publish</button> : null}
+                {hasDraftChanges ? <button type="button" disabled={busy || limitReached} aria-label={`Publish changes to ${promotion.name}`} onClick={() => onAction(promotion, "publish")}>Publish changes</button> : null}
                 {promotion.lifecycle === "PUBLISHED" ? <button type="button" disabled={busy} aria-label={`Pause ${promotion.name}`} onClick={() => onAction(promotion, "pause")}>Pause</button> : null}
-                {promotion.lifecycle === "PAUSED" ? <button type="button" disabled={busy} aria-label={`Resume ${promotion.name}`} onClick={() => onAction(promotion, "resume")}>Resume</button> : null}
+                {promotion.lifecycle === "PAUSED" ? <button type="button" disabled={busy || limitReached} aria-label={`Resume ${promotion.name}`} onClick={() => onAction(promotion, "resume")}>Resume</button> : null}
                 <button type="button" disabled={busy} className="qp-action--danger" aria-label={`Archive ${promotion.name}`} onClick={() => onArchive(promotion)}>Archive</button>
+                {limitReached ? <small className="qp-limit-note">Raise the limit to run this promotion again.</small> : null}
               </>}
             </div>
           </li>;

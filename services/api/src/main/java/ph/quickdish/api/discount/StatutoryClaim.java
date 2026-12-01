@@ -171,6 +171,16 @@ class StatutoryClaim implements TenantScoped {
         rejectionReason = reason;
     }
 
+    /**
+     * The order the claim belongs to will not be paid, so there is nothing left to verify. No member of staff
+     * decided this, so the claim records no decider and no rejection reason.
+     */
+    void cancel(Instant now) {
+        requirePending();
+        status = StatutoryClaimStatus.CANCELLED;
+        decidedAt = now;
+    }
+
     private void requirePending() {
         if (status != StatutoryClaimStatus.PENDING) {
             throw new IllegalStateException("Claim is already " + status);

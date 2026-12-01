@@ -7,6 +7,7 @@ import { adminRequest } from "../shared/admin-api";
 import { CombinationSection } from "./CombinationSection";
 import { ComplianceSection } from "./ComplianceSection";
 import { ConditionsSection } from "./ConditionsSection";
+import { LimitsSection } from "./LimitsSection";
 import { OfferSection } from "./OfferSection";
 import { ReviewSection } from "./ReviewSection";
 import { ScheduleSection } from "./ScheduleSection";
@@ -93,6 +94,7 @@ export function PromotionBuilder({ promotion, initialError, onCancel, onSave }: 
       <ConditionsSection draft={draft} update={update} />
       <TargetingSection draft={draft} update={update} categories={categories} products={products} tables={tables} state={targetState} />
       <ScheduleSection draft={draft} update={update} />
+      <LimitsSection draft={draft} update={update} />
       <CombinationSection draft={draft} update={update} />
       <ComplianceSection draft={draft} update={update} />
       <ReviewSection draft={draft} />

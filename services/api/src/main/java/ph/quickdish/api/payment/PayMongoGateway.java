@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -39,6 +40,11 @@ import tools.jackson.databind.json.JsonMapper;
  * {@code send_email_receipt=false}. The methods offered are exactly the ones the restaurant enabled. Every call for one
  * order sends the same {@code Idempotency-Key} ({@code quickdish:checkout:{orderId}}), so a retry after a timeout
  * returns the session the first call created.
+ *
+ * <p>An unpaid session is closed through {@code POST /v2/checkout_sessions/{id}/expire} with the same credential and
+ * its own idempotency key. Only a successful answer whose session status is neither payable nor paid is reported as
+ * {@link HostedCheckoutExpiry#EXPIRED}; every other answer leaves the session treated as live, so nothing the order
+ * holds is given up on a guess.
  *
  * <p>Failures are classified for the caller: timeouts, network errors, 408, 409, 429, 5xx and unreadable success
  * bodies are {@link Kind#RETRYABLE} (a session may or may not exist; repeating is safe because of the idempotency key);
@@ -92,6 +98,73 @@ final class PayMongoGateway implements PaymentGateway {
         LOG.info("Hosted checkout created orderNumber={} providerSessionId={} methods={}", command.orderNumber(),
                 session.providerSessionId(), credential.enabledMethods());
         return session;
+    }
+
+    @Override
+    public HostedCheckoutExpiry expireHostedCheckout(ExpireHostedCheckoutCommand command) {
+        PaymentGatewayCredential credential = credentials
+                .findForCheckout(command.tenantId().value(), command.environment())
+                .orElseThrow(() -> expiryFailure(Kind.REJECTED, "NO_CREDENTIALS",
+                        "The restaurant has no payment credentials for this environment", command));
+        Answer answer = sendExpire(command, credential);
+        HostedCheckoutExpiry expiry = interpretExpiry(answer, command);
+        LOG.info("Hosted checkout expiry requested providerSessionId={} outcome={}", command.providerSessionId(),
+                expiry);
+        return expiry;
+    }
+
+    private Answer sendExpire(ExpireHostedCheckoutCommand command, PaymentGatewayCredential credential) {
+        String authorization = "Basic " + Base64.getEncoder()
+                .encodeToString((credential.secretKey() + ":").getBytes(StandardCharsets.UTF_8));
+        try {
+            return client.post()
+                    .uri(CHECKOUT_SESSIONS_PATH + "/{sessionId}/expire", command.providerSessionId())
+                    .header(HttpHeaders.AUTHORIZATION, authorization)
+                    .header(IDEMPOTENCY_HEADER, "quickdish:expire:" + command.orderId())
+                    .accept(MediaType.APPLICATION_JSON)
+                    .exchange((request, response) ->
+                            new Answer(response.getStatusCode().value(), readCapped(response.getBody())));
+        } catch (RestClientException e) {
+            boolean timeout = causedByTimeout(e);
+            throw expiryFailure(Kind.RETRYABLE, timeout ? "TIMEOUT" : "IO_ERROR",
+                    timeout ? "PayMongo did not answer in time" : "PayMongo could not be reached", command);
+        }
+    }
+
+    /**
+     * A successful answer carries the session as it now stands. Its status decides the outcome: a session PayMongo
+     * still reports as payable, or already paid, is never treated as expired, and a status this code does not
+     * recognise is read as the expiry it asked for. Anything other than success is ambiguous, so the caller is told
+     * the session may still be live and gives nothing up; retryable statuses are raised as retryable.
+     */
+    private HostedCheckoutExpiry interpretExpiry(Answer answer, ExpireHostedCheckoutCommand command) {
+        int status = answer.status();
+        if (status >= 200 && status < 300) {
+            return parseExpiry(answer.body(), command);
+        }
+        String code = "HTTP_" + status;
+        if (status >= 500 || RETRYABLE_STATUSES.contains(status)) {
+            throw expiryFailure(Kind.RETRYABLE, code,
+                    "PayMongo is temporarily unavailable (status %d)".formatted(status), command);
+        }
+        LOG.warn("Hosted checkout expiry was refused providerSessionId={} code={}", command.providerSessionId(),
+                code);
+        return HostedCheckoutExpiry.ONGOING;
+    }
+
+    private HostedCheckoutExpiry parseExpiry(byte[] body, ExpireHostedCheckoutCommand command) {
+        String sessionStatus;
+        try {
+            JsonNode statusNode = JSON.readTree(body).path("data").path("attributes").path("status");
+            sessionStatus = statusNode.isString() ? statusNode.asString().toLowerCase(Locale.ROOT) : "";
+        } catch (tools.jackson.core.JacksonException e) {
+            throw expiryFailure(Kind.RETRYABLE, "INVALID_RESPONSE", "PayMongo's answer could not be read", command);
+        }
+        return switch (sessionStatus) {
+            case "paid", "succeeded" -> HostedCheckoutExpiry.PAID;
+            case "active", "unpaid", "processing" -> HostedCheckoutExpiry.ONGOING;
+            default -> HostedCheckoutExpiry.EXPIRED;
+        };
     }
 
     private Answer send(CreateHostedCheckoutCommand command, PaymentGatewayCredential credential) {
@@ -207,6 +280,13 @@ final class PayMongoGateway implements PaymentGateway {
     private static PaymentGatewayException failure(Kind kind, String code, String message,
             CreateHostedCheckoutCommand command) {
         LOG.warn("Hosted checkout failed orderNumber={} kind={} code={}", command.orderNumber(), kind, code);
+        return new PaymentGatewayException(kind, code, message);
+    }
+
+    private static PaymentGatewayException expiryFailure(Kind kind, String code, String message,
+            ExpireHostedCheckoutCommand command) {
+        LOG.warn("Hosted checkout expiry failed providerSessionId={} kind={} code={}",
+                command.providerSessionId(), kind, code);
         return new PaymentGatewayException(kind, code, message);
     }
 

@@ -54,7 +54,12 @@ export const promotionSchema = z.object({
   targets: z.array(targetSchema),
   schedules: z.array(scheduleSchema),
   usageLimits: usageLimitsSchema,
-  usage: z.object({ redemptions: z.number().int().min(0), discountCentavos: z.number().int().min(0) }),
+  usage: z.object({
+    redemptions: z.number().int().min(0),
+    discountCentavos: z.number().int().min(0),
+    reservedRedemptions: z.number().int().min(0),
+    reservedDiscountCentavos: z.number().int().min(0),
+  }),
   compliance: complianceSchema,
   currentRevision: z.number().int().min(1),
   publishedRevision: z.number().int().min(1).nullable().optional(),

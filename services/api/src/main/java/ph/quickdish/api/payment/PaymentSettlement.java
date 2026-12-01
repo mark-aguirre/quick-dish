@@ -1,10 +1,12 @@
 package ph.quickdish.api.payment;
 
 import java.time.Clock;
+import java.time.Instant;
 import org.springframework.stereotype.Component;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.ordering.OrderPaymentRelease;
 import ph.quickdish.api.payment.WebhookInboxStore.InboxEvent;
+import ph.quickdish.api.promotion.PromotionReservationService;
 import ph.quickdish.api.tenant.PaymentEnvironment;
 
 /**
@@ -20,6 +22,9 @@ import ph.quickdish.api.tenant.PaymentEnvironment;
  * still {@code PENDING} is released; an event about a payment that is already {@code PAID} is a harmless repeat. A
  * payment in any other state is never released: money was reported for a payment that was closed, which an operator has
  * to look at. No branch here returns {@code PAID} or {@code NEW} for a mismatch.
+ *
+ * <p>Releasing the order also turns the capacity its merchant promotions were holding into redemptions, in the same
+ * transaction, so a paid order and its redemption can never disagree and a repeated event cannot count one twice.
  *
  * <p>A returned {@link Outcome} is final (the worker stores it); an exception means "try again" (the worker rolls
  * back, counts the attempt and schedules a retry).
@@ -44,13 +49,15 @@ class PaymentSettlement {
 
     private final PaymentRepository payments;
     private final OrderPaymentRelease orders;
+    private final PromotionReservationService reservations;
     private final PaymentProperties properties;
     private final Clock clock;
 
-    PaymentSettlement(PaymentRepository payments, OrderPaymentRelease orders, PaymentProperties properties,
-            Clock clock) {
+    PaymentSettlement(PaymentRepository payments, OrderPaymentRelease orders,
+            PromotionReservationService reservations, PaymentProperties properties, Clock clock) {
         this.payments = payments;
         this.orders = orders;
+        this.reservations = reservations;
         this.properties = properties;
         this.clock = clock;
     }
@@ -95,7 +102,11 @@ class PaymentSettlement {
                 payment.getAmountCentavos());
         return switch (result) {
             case RELEASED -> {
-                payment.markPaid(event.providerPaymentId(), event.paymentMethod(), clock.instant());
+                Instant paidAt = clock.instant();
+                payment.markPaid(event.providerPaymentId(), event.paymentMethod(), paidAt);
+                // The order is paid, so the capacity its promotions were holding is now really used. This runs in
+                // the same transaction as the release, and a repeated event never reaches it.
+                reservations.redeem(tenant, payment.getOrderId(), paidAt);
                 yield Outcome.processed("RELEASED");
             }
             case ORDER_NOT_FOUND -> Outcome.failed("ORDER_NOT_FOUND");

@@ -18,6 +18,7 @@ import ph.quickdish.api.promotion.PromotionDefinition.PromotionType;
 import ph.quickdish.api.promotion.PromotionEvaluation.AppliedPromotion;
 import ph.quickdish.api.promotion.PromotionEvaluation.CodeOutcome;
 import ph.quickdish.api.promotion.PromotionEvaluation.ComponentAdjustment;
+import ph.quickdish.api.promotion.PromotionReservationService.ReservedPromotion;
 
 /**
  * The checkout side of merchant promotions: what the restaurant's live campaigns do to one trusted priced order,
@@ -28,21 +29,25 @@ import ph.quickdish.api.promotion.PromotionEvaluation.ComponentAdjustment;
  * replay of the same request returns the stored order and never evaluates again. Nothing here reads a campaign
  * after the order exists, so a later edit, pause, schedule change or archive cannot move a placed order's amounts.
  *
- * <p>V1 reserves no capacity here. Redemption counts and budgets arrive with their own task; until then an
- * exhausted campaign still applies at checkout.
+ * <p>Storing the applications also takes the redemption count and budget they need
+ * ({@link PromotionReservationService}), in the same transaction, so a campaign can never be sold past its
+ * configured limit. A checkout that cannot get that capacity is refused before any payment provider is called.
  */
 @Service
 public class PromotionApplicationService {
 
     private final PromotionQueryService promotions;
     private final PromotionEngine engine;
+    private final PromotionReservationService reservations;
     private final OrderPromotionApplicationRepository applications;
     private final OrderPromotionAdjustmentRepository adjustments;
 
     PromotionApplicationService(PromotionQueryService promotions, PromotionEngine engine,
-            OrderPromotionApplicationRepository applications, OrderPromotionAdjustmentRepository adjustments) {
+            PromotionReservationService reservations, OrderPromotionApplicationRepository applications,
+            OrderPromotionAdjustmentRepository adjustments) {
         this.promotions = promotions;
         this.engine = engine;
+        this.reservations = reservations;
         this.applications = applications;
         this.adjustments = adjustments;
     }
@@ -88,12 +93,18 @@ public class PromotionApplicationService {
             return;
         }
         Map<UUID, UUID> applicationIds = new LinkedHashMap<>();
+        List<ReservedPromotion> reserved = new ArrayList<>(applied.promotions().size());
         int position = 0;
         for (AppliedPromotion promotion : applied.promotions()) {
-            OrderPromotionApplication application = applications.save(new OrderPromotionApplication(tenant,
+            // Flushed, because the capacity holds below are written straight to the database and point at these
+            // rows. The reconciliation of applications and adjustments is checked at commit, not here.
+            OrderPromotionApplication application = applications.saveAndFlush(new OrderPromotionApplication(tenant,
                     orderId, position++, promotion, applied.appliedCode(), now));
             applicationIds.put(promotion.promotionId(), application.getId());
+            reserved.add(new ReservedPromotion(promotion.promotionId(), promotion.revisionNumber(),
+                    application.getId(), promotion.discountCentavos()));
         }
+        reservations.reserve(tenant, orderId, reserved, now);
         for (ComponentAdjustment adjustment : applied.adjustments()) {
             UUID applicationId = applicationIds.get(adjustment.promotionId());
             if (applicationId == null) {

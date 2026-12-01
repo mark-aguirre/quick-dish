@@ -7,7 +7,7 @@ import org.springframework.data.repository.Repository;
 /** Tenant-scoped access to the immutable promotion applications of an order. */
 interface OrderPromotionApplicationRepository extends Repository<OrderPromotionApplication, UUID> {
 
-    OrderPromotionApplication save(OrderPromotionApplication application);
+    OrderPromotionApplication saveAndFlush(OrderPromotionApplication application);
 
     List<OrderPromotionApplication> findByRestaurantIdAndOrderIdOrderByPositionAsc(UUID restaurantId, UUID orderId);
 }

@@ -2679,10 +2679,16 @@ components:
           oneOf: [{ $ref: '#/components/schemas/Centavos' }, { type: 'null' }]
     PromotionUsage:
       type: object
-      required: [redemptions, discountCentavos]
+      required: [redemptions, discountCentavos, reservedRedemptions, reservedDiscountCentavos]
+      description: |
+        What the campaign has taken up. redemptions and discountCentavos are paid orders only. The reserved values
+        are the redemption count and budget that checkouts in flight are holding for up to 30 minutes; they are not
+        sales and are released again when such a checkout is confirmed unpaid.
       properties:
         redemptions: { type: integer, format: int64, minimum: 0 }
         discountCentavos: { $ref: '#/components/schemas/Centavos' }
+        reservedRedemptions: { type: integer, format: int64, minimum: 0 }
+        reservedDiscountCentavos: { $ref: '#/components/schemas/Centavos' }
     PromotionCompliance:
       type: object
       required: [permitRequirement, agency, permitNumber, validFrom, validUntil]

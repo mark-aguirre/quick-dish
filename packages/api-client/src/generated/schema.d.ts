@@ -1396,10 +1396,18 @@ export interface components {
             maximumRedemptions: number | null;
             maximumBudgetCentavos: components["schemas"]["Centavos"] | null;
         };
+        /**
+         * @description What the campaign has taken up. redemptions and discountCentavos are paid orders only. The reserved values
+         *     are the redemption count and budget that checkouts in flight are holding for up to 30 minutes; they are not
+         *     sales and are released again when such a checkout is confirmed unpaid.
+         */
         PromotionUsage: {
             /** Format: int64 */
             redemptions: number;
             discountCentavos: components["schemas"]["Centavos"];
+            /** Format: int64 */
+            reservedRedemptions: number;
+            reservedDiscountCentavos: components["schemas"]["Centavos"];
         };
         PromotionCompliance: {
             permitRequirement: components["schemas"]["PromotionPermitRequirement"];

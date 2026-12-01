@@ -78,7 +78,15 @@ public final class PromotionViews {
     public record PromotionUsageLimitsView(Long maximumRedemptions, Long maximumBudgetCentavos) {
     }
 
-    public record PromotionUsageView(long redemptions, long discountCentavos) {
+    /**
+     * What a campaign has taken up. Paid redemptions and the discount they really cost are kept apart from the
+     * capacity checkouts in flight are holding, so a merchant never reads a hold as a sale.
+     */
+    public record PromotionUsageView(
+            long redemptions,
+            long discountCentavos,
+            long reservedRedemptions,
+            long reservedDiscountCentavos) {
     }
 
     public record PromotionComplianceView(

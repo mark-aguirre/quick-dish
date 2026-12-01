@@ -21,4 +21,16 @@ public interface PaymentGateway {
      *         repeating the same request cannot succeed (no credentials, provider 4xx, unsafe response)
      */
     HostedCheckoutSession createHostedCheckout(CreateHostedCheckoutCommand command);
+
+    /**
+     * Closes an unpaid hosted checkout session at the provider, so it can never be paid afterwards. Safe to repeat
+     * for one session.
+     *
+     * @return what the provider says became of the session; only {@link HostedCheckoutExpiry#EXPIRED} means nobody
+     *         can pay it any more
+     * @throws PaymentGatewayException {@link PaymentGatewayException.Kind#RETRYABLE} when the provider may answer
+     *         later, {@link PaymentGatewayException.Kind#REJECTED} when repeating cannot succeed. The caller must
+     *         treat both as "unknown" and keep whatever the session is still holding.
+     */
+    HostedCheckoutExpiry expireHostedCheckout(ExpireHostedCheckoutCommand command);
 }

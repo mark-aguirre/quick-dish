@@ -111,6 +111,28 @@ public class StatutoryDiscountService {
         return snapshot;
     }
 
+    /**
+     * Closes the claim of an order that will never be paid. A claim waiting for verification becomes
+     * {@code CANCELLED}; a claim a member of staff already decided keeps that decision. No calculation is written,
+     * because an unpaid order's stored calculations are history, not an amount anyone owes.
+     *
+     * @return true when this call cancelled a pending claim
+     */
+    @Transactional
+    public boolean cancelPendingClaim(TenantId tenant, UUID orderId, Instant now) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(orderId, "orderId");
+        Objects.requireNonNull(now, "now");
+        return claims.findByRestaurantIdAndOrderId(tenant.value(), orderId)
+                .filter(claim -> claim.getStatus() == StatutoryClaimStatus.PENDING)
+                .map(claim -> {
+                    claim.cancel(now);
+                    claims.saveAndFlush(claim);
+                    return true;
+                })
+                .orElse(false);
+    }
+
     @Transactional(readOnly = true)
     public Optional<ClaimView> findForOrder(TenantId tenant, UUID orderId) {
         Objects.requireNonNull(tenant, "tenant");

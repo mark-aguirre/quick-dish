@@ -151,6 +151,19 @@ class Order implements TenantScoped {
     }
 
     /**
+     * The order will not be paid: its checkout was closed unpaid, so it leaves {@link OrderStatus#AWAITING_PAYMENT}
+     * for {@link OrderStatus#PAYMENT_FAILED} and can never reach the kitchen. Only an order that is still awaiting
+     * payment can fail, so this cannot undo a release.
+     */
+    void failPayment(Instant now) {
+        if (status != OrderStatus.AWAITING_PAYMENT) {
+            throw new IllegalStateException("Order is %s, expected AWAITING_PAYMENT".formatted(status));
+        }
+        this.status = OrderStatus.PAYMENT_FAILED;
+        this.updatedAt = now;
+    }
+
+    /**
      * The kitchen moves the order one step: only to the {@linkplain OrderStatus#kitchenSuccessor() next state of its
      * workflow}. An order that is not paid has no successor, so it can never be moved here.
      */

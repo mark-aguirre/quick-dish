@@ -141,8 +141,12 @@ public class PromotionQueryService {
     }
 
     /**
-     * Every live definition of the restaurant whose overall window contains {@code now}. Visible to the promotion
-     * module only; it must be called inside a transaction the caller already owns.
+     * Every live definition of the restaurant whose overall window contains {@code now} and whose configured
+     * redemption count and budget still have room for one more order. A campaign that has run out is invisible
+     * here, so the menu, a quote and checkout all agree about it, and an entered code for it gets the same single
+     * generic unavailable outcome as an unknown one.
+     *
+     * <p>Visible to the promotion module only; it must be called inside a transaction the caller already owns.
      */
     List<PromotionDefinition> liveDefinitions(TenantId tenant, Instant now) {
         UUID restaurantId = tenant.value();
@@ -162,8 +166,15 @@ public class PromotionQueryService {
                   left join promotion_codes c
                     on c.restaurant_id = r.restaurant_id and c.promotion_id = r.promotion_id
                    and c.revision_number = r.revision_number and c.active
+                  left join promotion_usage_counters u
+                    on u.restaurant_id = p.restaurant_id and u.promotion_id = p.id
                  where p.restaurant_id = :tenant and p.lifecycle = 'PUBLISHED'
                    and r.starts_at <= :now and r.ends_at > :now
+                   and (r.maximum_redemptions is null
+                        or coalesce(u.reserved_redemptions + u.redeemed_redemptions, 0) < r.maximum_redemptions)
+                   and (r.maximum_budget_centavos is null
+                        or coalesce(u.reserved_discount_centavos + u.redeemed_discount_centavos, 0)
+                           < r.maximum_budget_centavos)
                  order by r.priority, r.promotion_id
                 """)
                 .param("tenant", restaurantId)

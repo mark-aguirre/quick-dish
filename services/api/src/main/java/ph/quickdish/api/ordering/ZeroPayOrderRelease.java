@@ -1,5 +1,6 @@
 package ph.quickdish.api.ordering;
 
+import java.time.Clock;
 import java.util.Objects;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -10,6 +11,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.common.web.ApiProblemException;
+import ph.quickdish.api.promotion.PromotionReservationService;
 
 /**
  * Releases an order a merchant promotion left nothing to pay for. There is no payment provider in this path at all:
@@ -30,10 +32,15 @@ public class ZeroPayOrderRelease {
 
     private final JdbcClient jdbc;
     private final OrderPaymentRelease release;
+    private final PromotionReservationService reservations;
+    private final Clock clock;
 
-    ZeroPayOrderRelease(JdbcClient jdbc, OrderPaymentRelease release) {
+    ZeroPayOrderRelease(JdbcClient jdbc, OrderPaymentRelease release, PromotionReservationService reservations,
+            Clock clock) {
         this.jdbc = jdbc;
         this.release = release;
+        this.reservations = reservations;
+        this.clock = clock;
     }
 
     /**
@@ -61,6 +68,9 @@ public class ZeroPayOrderRelease {
         if (result != OrderPaymentRelease.Result.RELEASED) {
             throw new IllegalStateException("A frozen zero-pay order could not be released: " + result);
         }
+        // The order is in the kitchen's hands, so the capacity its promotions were holding is really used. It is
+        // redeemed in this same transaction, which is also what makes a repeat of this request harmless.
+        reservations.redeem(tenant, orderId, clock.instant());
         LOG.info("Zero-pay order confirmed without a payment orderNumber={}", order.orderNumber());
     }
 

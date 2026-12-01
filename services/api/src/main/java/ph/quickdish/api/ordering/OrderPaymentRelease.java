@@ -91,4 +91,30 @@ public class OrderPaymentRelease {
                 order.getTableLabel(), order.getVersion(), now));
         return Result.RELEASED;
     }
+
+    /**
+     * The other way out of {@code AWAITING_PAYMENT}: the order's checkout was closed unpaid, so it becomes
+     * {@code PAYMENT_FAILED} and gets its next timeline entry. Nothing is published, because the order never
+     * reached the kitchen. An order in any other state is left exactly as it is, so this is safe to repeat.
+     *
+     * @return true when this call failed the order
+     * @throws org.springframework.transaction.IllegalTransactionStateException when no transaction is active
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean failPayment(TenantId tenant, UUID orderId) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(orderId, "orderId");
+        Order order = orders.lockByIdAndRestaurantId(orderId, tenant.value()).orElse(null);
+        if (order == null || order.getStatus() != OrderStatus.AWAITING_PAYMENT) {
+            return false;
+        }
+        Instant now = clock.instant();
+        int next = timeline.findFirstByRestaurantIdAndOrderIdOrderBySequenceDesc(tenant.value(), orderId)
+                .map(last -> last.getSequence() + 1).orElse(1);
+        order.failPayment(now);
+        orders.saveAndFlush(order);
+        timeline.save(new OrderStatusEvent(tenant, orderId, next, OrderStatus.PAYMENT_FAILED, now));
+        LOG.info("Order closed unpaid orderNumber={}", order.getOrderNumber());
+        return true;
+    }
 }

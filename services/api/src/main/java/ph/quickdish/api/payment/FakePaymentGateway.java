@@ -48,6 +48,12 @@ final class FakePaymentGateway implements PaymentGateway {
         return new HostedCheckoutSession(id, checkoutBaseUrl + "/" + id, null, PROVIDER);
     }
 
+    /** Nothing it hands out can be paid, so a session it is asked to close is always closed. */
+    @Override
+    public HostedCheckoutExpiry expireHostedCheckout(ExpireHostedCheckoutCommand command) {
+        return HostedCheckoutExpiry.EXPIRED;
+    }
+
     private static String fingerprint(String value) {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));

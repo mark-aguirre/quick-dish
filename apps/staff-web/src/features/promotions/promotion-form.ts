@@ -30,6 +30,9 @@ export interface PromotionDraft {
   recurringSchedules: RecurringScheduleDraft[];
   stacking: PromotionStacking;
   priority: string;
+  limited: boolean;
+  maximumRedemptions: string;
+  maximumBudget: string;
   permitRequirement: PermitRequirement;
   agency: string;
   permitNumber: string;
@@ -81,6 +84,9 @@ const EMPTY_DRAFT: PromotionDraft = {
   recurringSchedules: [],
   stacking: "EXCLUSIVE",
   priority: "10",
+  limited: false,
+  maximumRedemptions: "",
+  maximumBudget: "",
   permitRequirement: "NOT_SURE",
   agency: "",
   permitNumber: "",
@@ -145,6 +151,9 @@ export function initialPromotionDraft(promotion?: Promotion): PromotionDraft {
     })),
     stacking: promotion.stacking,
     priority: String(promotion.priority),
+    limited: promotion.usageLimits.maximumRedemptions != null || promotion.usageLimits.maximumBudgetCentavos != null,
+    maximumRedemptions: promotion.usageLimits.maximumRedemptions == null ? "" : String(promotion.usageLimits.maximumRedemptions),
+    maximumBudget: peso(promotion.usageLimits.maximumBudgetCentavos),
     permitRequirement: promotion.compliance.permitRequirement,
     agency: promotion.compliance.agency ?? "",
     permitNumber: promotion.compliance.permitNumber ?? "",
@@ -186,6 +195,24 @@ function nullable(value: string): string | null {
   return trimmed === "" ? null : trimmed;
 }
 
+/**
+ * An unlimited promotion carries no limits at all. A limited one needs at least one of the two: how many orders may
+ * redeem it, and how much discount it may give away in total.
+ */
+function buildUsageLimits(draft: PromotionDraft): PromotionUpsertPayload["usageLimits"] {
+  if (!draft.limited) return { maximumRedemptions: null, maximumBudgetCentavos: null };
+  const count = draft.maximumRedemptions.trim();
+  let maximumRedemptions: number | null = null;
+  if (count !== "") {
+    maximumRedemptions = Number(count);
+    if (!Number.isInteger(maximumRedemptions) || maximumRedemptions < 1) throw new DraftValidationError("Maximum redemptions must be a whole number of 1 or more.");
+  }
+  const maximumBudgetCentavos = moneyToCentavos(draft.maximumBudget, "Maximum promotion cost", true);
+  if (maximumRedemptions === null && maximumBudgetCentavos === null) throw new DraftValidationError("Set a maximum number of redemptions, a maximum promotion cost, or choose Unlimited.");
+  if (maximumBudgetCentavos !== null && maximumBudgetCentavos < 1) throw new DraftValidationError("Maximum promotion cost must be at least ₱0.01.");
+  return { maximumRedemptions, maximumBudgetCentavos };
+}
+
 export function buildPromotionPayload(draft: PromotionDraft, promotion?: Promotion): PromotionUpsertPayload {
   const name = draft.name.trim();
   if (!name) throw new DraftValidationError("Promotion name is required.");
@@ -220,6 +247,8 @@ export function buildPromotionPayload(draft: PromotionDraft, promotion?: Promoti
   const priority = Number(draft.priority);
   if (!Number.isInteger(priority) || priority < 0 || priority > 1_000_000) throw new DraftValidationError("Priority must be a whole number from 0 to 1,000,000.");
 
+  const usageLimits = buildUsageLimits(draft);
+
   const targets: PromotionTarget[] = [
     ...draft.includedProductIds.map((targetId) => ({ purpose: "INCLUDE" as const, type: "PRODUCT" as const, targetId })),
     ...draft.includedCategoryIds.map((targetId) => ({ purpose: "INCLUDE" as const, type: "CATEGORY" as const, targetId })),
@@ -246,7 +275,7 @@ export function buildPromotionPayload(draft: PromotionDraft, promotion?: Promoti
     includeAddOns: draft.includeAddOns,
     targets,
     schedules,
-    usageLimits: promotion?.usageLimits ?? { maximumRedemptions: null, maximumBudgetCentavos: null },
+    usageLimits,
     compliance: {
       permitRequirement: draft.permitRequirement,
       agency: nullable(draft.agency),

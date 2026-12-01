@@ -23,6 +23,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ph.quickdish.api.catalog.CatalogService;
+import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.common.web.ApiProblemException;
 import ph.quickdish.api.diningtable.TableService;
 import ph.quickdish.api.identity.CurrentStaff;
@@ -40,6 +41,7 @@ import ph.quickdish.api.promotion.PromotionRequests.PromotionScheduleRequest;
 import ph.quickdish.api.promotion.PromotionRequests.PromotionTargetRequest;
 import ph.quickdish.api.promotion.PromotionRequests.PromotionUsageLimitsRequest;
 import ph.quickdish.api.promotion.PromotionRequests.UpdatePromotionRequest;
+import ph.quickdish.api.promotion.PromotionReservationService.PromotionUsage;
 import ph.quickdish.api.promotion.PromotionViews.PromotionComplianceView;
 import ph.quickdish.api.promotion.PromotionViews.PromotionPage;
 import ph.quickdish.api.promotion.PromotionViews.PromotionRewardView;
@@ -62,12 +64,15 @@ public class PromotionService {
     private final JdbcClient jdbc;
     private final CatalogService catalog;
     private final TableService tables;
+    private final PromotionReservationService reservations;
     private final Clock clock;
 
-    PromotionService(JdbcClient jdbc, CatalogService catalog, TableService tables, Clock clock) {
+    PromotionService(JdbcClient jdbc, CatalogService catalog, TableService tables,
+            PromotionReservationService reservations, Clock clock) {
         this.jdbc = jdbc;
         this.catalog = catalog;
         this.tables = tables;
+        this.reservations = reservations;
         this.clock = clock;
     }
 
@@ -180,6 +185,7 @@ public class PromotionService {
         if (isPublished(tenant, promotionId, state.currentRevision())) {
             throw conflict("The promotion has no draft changes to publish.");
         }
+        requireRemainingLimit(tenant, promotionId, state.currentRevision());
         Instant now = clock.instant();
         try {
             jdbc.sql("""
@@ -222,6 +228,7 @@ public class PromotionService {
         if (!state.lifecycle().equals("PAUSED") || state.publishedRevision() == null) {
             throw conflict("Only a paused promotion can be resumed.");
         }
+        requireRemainingLimit(tenant, promotionId, state.publishedRevision());
         Instant now = clock.instant();
         try {
             activateCode(tenant, promotionId, state.publishedRevision(), now);
@@ -474,6 +481,7 @@ public class PromotionService {
                        r.maximum_redemptions, r.maximum_budget_centavos, r.permit_requirement,
                        r.permit_agency, r.permit_number, r.permit_valid_from, r.permit_valid_until,
                        live.starts_at as live_starts_at, live.ends_at as live_ends_at,
+                       live.maximum_redemptions as live_maximum_redemptions,
                        live.maximum_budget_centavos as live_maximum_budget_centavos
                   from promotions p
                   join promotion_revisions r
@@ -502,13 +510,16 @@ public class PromotionService {
                 .param("revision", row.currentRevision())
                 .query(String.class)
                 .optional().orElse(null);
-        return new PromotionView(row.id(), row.name(), row.lifecycle(), status(row, liveSchedules), row.type(),
-                row.activation(), code, row.stacking(), row.priority(), row.startsAt(), row.endsAt(),
+        PromotionUsage usage = reservations.usage(new TenantId(tenant), promotionId);
+        return new PromotionView(row.id(), row.name(), row.lifecycle(), status(row, liveSchedules, usage),
+                row.type(), row.activation(), code, row.stacking(), row.priority(), row.startsAt(), row.endsAt(),
                 row.minimumSpendCentavos(), new PromotionRewardView(row.percentageBasisPoints(),
                         row.fixedDiscountCentavos(), row.maximumDiscountCentavos()),
                 row.includeAddOns(), targets, schedules,
                 new PromotionUsageLimitsView(row.maximumRedemptions(), row.maximumBudgetCentavos()),
-                new PromotionUsageView(0, 0), new PromotionComplianceView(row.permitRequirement(),
+                new PromotionUsageView(usage.redeemedRedemptions(), usage.redeemedDiscountCentavos(),
+                        usage.reservedRedemptions(), usage.reservedDiscountCentavos()),
+                new PromotionComplianceView(row.permitRequirement(),
                         row.permitAgency(), row.permitNumber(), row.permitValidFrom(), row.permitValidUntil()),
                 row.currentRevision(), row.publishedRevision(), row.version(), row.createdAt(), row.updatedAt());
     }
@@ -530,6 +541,7 @@ public class PromotionService {
                 nullableInteger(row, "published_revision_number"), row.getLong("version"),
                 row.getTimestamp("created_at").toInstant(), row.getTimestamp("updated_at").toInstant(),
                 nullableInstant(row, "live_starts_at"), nullableInstant(row, "live_ends_at"),
+                nullableLong(row, "live_maximum_redemptions"),
                 nullableLong(row, "live_maximum_budget_centavos"));
     }
 
@@ -570,7 +582,7 @@ public class PromotionService {
                 .list();
     }
 
-    private PromotionStatus status(PromotionRow row, List<PromotionScheduleView> schedules) {
+    private PromotionStatus status(PromotionRow row, List<PromotionScheduleView> schedules, PromotionUsage usage) {
         if (row.lifecycle().equals("DRAFT") || row.publishedRevision() == null) {
             return PromotionStatus.DRAFT;
         }
@@ -580,7 +592,9 @@ public class PromotionService {
         if (row.lifecycle().equals("PAUSED")) {
             return PromotionStatus.PAUSED;
         }
-        if (Long.valueOf(0).equals(row.liveMaximumBudgetCentavos())) {
+        // A campaign whose published limit has no room left is over for diners, whatever its dates say: it is
+        // already invisible on the menu and in a quote.
+        if (usage.exhausted(row.liveMaximumRedemptions(), row.liveMaximumBudgetCentavos())) {
             return PromotionStatus.LIMIT_REACHED;
         }
         Instant now = clock.instant();
@@ -621,6 +635,33 @@ public class PromotionService {
                         row.getInt("current_revision_number"), nullableInteger(row, "published_revision_number"),
                         row.getLong("version")))
                 .optional().orElseThrow(PromotionService::notFound);
+    }
+
+    /**
+     * Refuses to put a revision in front of diners when the limit it carries is already used up. Publishing or
+     * resuming it would advertise a campaign no checkout could apply, so the merchant is told to raise the limit
+     * first.
+     */
+    private void requireRemainingLimit(UUID tenant, UUID promotionId, int revision) {
+        Limits limits = jdbc.sql("""
+                select maximum_redemptions, maximum_budget_centavos
+                  from promotion_revisions
+                 where restaurant_id = :tenant and promotion_id = :id and revision_number = :revision
+                """)
+                .param("tenant", tenant)
+                .param("id", promotionId)
+                .param("revision", revision)
+                .query((row, number) -> new Limits(nullableLong(row, "maximum_redemptions"),
+                        nullableLong(row, "maximum_budget_centavos")))
+                .optional()
+                .orElseThrow(PromotionService::notFound);
+        if (limits.maximumRedemptions() == null && limits.maximumBudgetCentavos() == null) {
+            return;
+        }
+        PromotionUsage usage = reservations.usage(new TenantId(tenant), promotionId);
+        if (usage.exhausted(limits.maximumRedemptions(), limits.maximumBudgetCentavos())) {
+            throw conflict("This promotion has already reached its usage limit. Raise the limit, then try again.");
+        }
     }
 
     private boolean isPublished(UUID tenant, UUID promotionId, int revision) {
@@ -775,6 +816,10 @@ public class PromotionService {
     private record MutationState(String lifecycle, int currentRevision, Integer publishedRevision, long version) {
     }
 
+    /** The usage limits one revision carries; both null means unlimited. */
+    private record Limits(Long maximumRedemptions, Long maximumBudgetCentavos) {
+    }
+
     private record PromotionRow(
             UUID id,
             String name,
@@ -804,6 +849,7 @@ public class PromotionService {
             Instant updatedAt,
             Instant liveStartsAt,
             Instant liveEndsAt,
+            Long liveMaximumRedemptions,
             Long liveMaximumBudgetCentavos) {
     }
 }

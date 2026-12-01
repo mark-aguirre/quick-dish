@@ -26,6 +26,7 @@ import ph.quickdish.api.ordering.OrderPaymentRelease;
 import ph.quickdish.api.payment.WebhookTestSupport.ReleaseRecorder;
 import ph.quickdish.api.payment.WebhookTestSupport.Response;
 import ph.quickdish.api.payment.WebhookTestSupport.SeededOrder;
+import ph.quickdish.api.promotion.PromotionReservationService;
 import ph.quickdish.api.tenant.PaymentCredentialService;
 import ph.quickdish.api.tenant.PaymentEnvironment;
 import ph.quickdish.api.tenant.StorePaymentCredentialsCommand;
@@ -68,6 +69,8 @@ abstract class AbstractActiveEnvironmentWebhookIT {
     private PaymentRepository payments;
     @Autowired
     private OrderPaymentRelease orderRelease;
+    @Autowired
+    private PromotionReservationService reservations;
     @Autowired
     private WebhookInboxStore inboxStore;
     @Autowired
@@ -254,7 +257,8 @@ abstract class AbstractActiveEnvironmentWebhookIT {
     private PaymentWebhookWorker workerForDeploymentIn(PaymentEnvironment environment) {
         PaymentProperties switched = new PaymentProperties(environment, properties.paymongo(),
                 properties.reservation(), properties.fake());
-        return new PaymentWebhookWorker(inboxStore, new PaymentSettlement(payments, orderRelease, switched, clock),
+        return new PaymentWebhookWorker(inboxStore,
+                new PaymentSettlement(payments, orderRelease, reservations, switched, clock),
                 transactions, webhookProperties, clock);
     }
 

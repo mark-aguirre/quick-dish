@@ -155,6 +155,20 @@ class Payment implements TenantScoped {
         this.updatedAt = now;
     }
 
+    /**
+     * The checkout was closed unpaid: the provider confirmed its session can no longer be paid, or there never was
+     * one. Only a payment that is still being prepared or waiting for the customer can expire, so an already paid
+     * or closed payment is never touched. Any note from the reconciliation job is kept as the trail of the wait.
+     */
+    void markExpired(Instant now) {
+        if (status != PaymentStatus.CREATING && status != PaymentStatus.PENDING) {
+            throw new IllegalStateException("Payment is %s, expected CREATING or PENDING".formatted(status));
+        }
+        this.status = PaymentStatus.EXPIRED;
+        this.leaseExpiresAt = null;
+        this.updatedAt = now;
+    }
+
     /** Ends a failed attempt: the reservation is released at once so a retry need not wait for the lease. */
     void releaseAfterFailure(String failureCode, Instant now) {
         requireStatus(PaymentStatus.CREATING);

@@ -4,7 +4,7 @@ type Props = { draft: PromotionDraft; update: (patch: Partial<PromotionDraft>) =
 
 export function ComplianceSection({ draft, update }: Props) {
   return <section className="qp-builder__section" aria-labelledby="qp-compliance-heading">
-    <header><span aria-hidden="true">6</span><div><h3 id="qp-compliance-heading">Compliance</h3><p>Record the permit information supplied by the restaurant.</p></div></header>
+    <header><span aria-hidden="true">7</span><div><h3 id="qp-compliance-heading">Compliance</h3><p>Record the permit information supplied by the restaurant.</p></div></header>
     <div className="qp-compliance-note">
       <strong>Compliance reminder</strong>
       <p>Depending on the structure and scope of this promotion, regulatory requirements may apply. Verify applicable DTI/DOH requirements before publishing.</p>

@@ -4,7 +4,7 @@ type Props = { draft: PromotionDraft; update: (patch: Partial<PromotionDraft>) =
 
 export function CombinationSection({ draft, update }: Props) {
   return <section className="qp-builder__section" aria-labelledby="qp-combination-heading">
-    <header><span aria-hidden="true">5</span><div><h3 id="qp-combination-heading">Combination</h3><p>Control whether another compatible merchant promotion can apply.</p></div></header>
+    <header><span aria-hidden="true">6</span><div><h3 id="qp-combination-heading">Combination</h3><p>Control whether another compatible merchant promotion can apply.</p></div></header>
     <div className="qp-form-grid">
       <fieldset className="qp-choice-group qp-span"><legend>Stacking</legend>
         <label><input type="radio" name="stacking" checked={draft.stacking === "EXCLUSIVE"} onChange={() => update({ stacking: "EXCLUSIVE" })} />Do not combine</label>
