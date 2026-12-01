@@ -112,7 +112,7 @@ describe("session cart persistence", () => {
     const storage = window.sessionStorage;
     storage.clear();
     saveCart(storage, SCENE, 7, [item({ selectedModifiers: [large] })]);
-    expect(loadCart(storage, SCENE, 7)).toEqual([item({ selectedModifiers: [large] })]);
+    expect(loadCart(storage, SCENE, 7)).toEqual({ items: [item({ selectedModifiers: [large] })], bundles: [] });
   });
 
   it("discards stale carts of other menu versions for the same scene only", () => {
@@ -121,7 +121,7 @@ describe("session cart persistence", () => {
     const otherScene = "B".repeat(32);
     saveCart(storage, SCENE, 7, [item()]);
     saveCart(storage, otherScene, 7, [item()]);
-    expect(loadCart(storage, SCENE, 8)).toEqual([]);
+    expect(loadCart(storage, SCENE, 8)).toEqual({ items: [], bundles: [] });
     expect(storage.getItem(cartStorageKey(SCENE, 7))).toBeNull();
     expect(storage.getItem(cartStorageKey(otherScene, 7))).not.toBeNull();
   });
@@ -130,10 +130,10 @@ describe("session cart persistence", () => {
     const storage = window.sessionStorage;
     storage.clear();
     storage.setItem(cartStorageKey(SCENE, 7), JSON.stringify([{ productId: SISIG, quantity: 1000 }]));
-    expect(loadCart(storage, SCENE, 7)).toEqual([]);
+    expect(loadCart(storage, SCENE, 7)).toEqual({ items: [], bundles: [] });
     expect(storage.getItem(cartStorageKey(SCENE, 7))).toBeNull();
     storage.setItem(cartStorageKey(SCENE, 7), "{not json");
-    expect(loadCart(storage, SCENE, 7)).toEqual([]);
+    expect(loadCart(storage, SCENE, 7)).toEqual({ items: [], bundles: [] });
   });
 
   it("removes the stored cart when it becomes empty", () => {

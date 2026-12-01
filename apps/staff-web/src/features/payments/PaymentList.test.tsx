@@ -97,9 +97,9 @@ const detail = {
   createdAt: "2026-11-27T04:40:00Z",
   updatedAt: "2026-11-27T04:42:00Z",
   items: [
-    { name: "Chicken Adobo", quantity: 2, unitPriceCentavos: 25000, note: null, lineTotalCentavos: 50000, modifiers: [] },
-    { name: "Pancit Canton", quantity: 1, unitPriceCentavos: 22000, note: null, lineTotalCentavos: 22000, modifiers: [] },
-    { name: "Garlic Rice", quantity: 1, unitPriceCentavos: 6000, note: null, lineTotalCentavos: 6000, modifiers: [] },
+    { name: "Chicken Adobo", quantity: 2, unitPriceCentavos: 25000, note: null, lineTotalCentavos: 50000, merchantDiscountCentavos: 0, netLineTotalCentavos: 50000, modifiers: [] },
+    { name: "Pancit Canton", quantity: 1, unitPriceCentavos: 22000, note: null, lineTotalCentavos: 22000, merchantDiscountCentavos: 0, netLineTotalCentavos: 22000, modifiers: [] },
+    { name: "Garlic Rice", quantity: 1, unitPriceCentavos: 6000, note: null, lineTotalCentavos: 6000, merchantDiscountCentavos: 0, netLineTotalCentavos: 6000, modifiers: [] },
   ],
   timeline: [{ status: "NEW" as const, at: "2026-11-27T04:42:00Z" }],
 };

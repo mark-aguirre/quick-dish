@@ -44,7 +44,22 @@ export function checkoutStart(overrides: Partial<{ state: "READY_FOR_PAYMENT" | 
     checkoutUrl: Object.hasOwn(overrides, "checkoutUrl") ? overrides.checkoutUrl ?? null : CHECKOUT_URL,
     amountCentavos: amount,
     currency: "PHP",
-    calculation: { grossCentavos: LOCAL_TOTAL, eligibleGrossCentavos: 0, eligibleBaseCentavos: 0, vatExemptCentavos: 0, discountCentavos: 0, nonEligibleCentavos: LOCAL_TOTAL, payableCentavos: amount },
+    calculation: calculationFixture(amount),
+  };
+}
+
+/** The combined calculation as the contract defines it: the merchant layer first, then the statutory one. */
+function calculationFixture(amount: number) {
+  return {
+    grossCentavos: LOCAL_TOTAL,
+    merchantDiscountCentavos: 0,
+    postPromotionGrossCentavos: LOCAL_TOTAL,
+    eligibleGrossCentavos: 0,
+    eligibleBaseCentavos: 0,
+    vatExemptCentavos: 0,
+    discountCentavos: 0,
+    nonEligibleCentavos: LOCAL_TOTAL,
+    payableCentavos: amount,
   };
 }
 
@@ -66,15 +81,33 @@ export function publicOrder(status: string, overrides: Record<string, unknown> =
         unitPriceCentavos: 16500,
         note: "No onions",
         lineTotalCentavos: 37000,
+        merchantDiscountCentavos: 0,
+        netLineTotalCentavos: 37000,
+        promotionLabel: null,
+        bundleLabel: null,
         modifiers: [{ group: "Size", name: "Large", priceDeltaCentavos: 2000 }],
       },
-      { name: "Garlic rice", quantity: 1, unitPriceCentavos: 3000, note: null, lineTotalCentavos: 3000, modifiers: [] },
+      {
+        name: "Garlic rice",
+        quantity: 1,
+        unitPriceCentavos: 3000,
+        note: null,
+        lineTotalCentavos: 3000,
+        merchantDiscountCentavos: 0,
+        netLineTotalCentavos: 3000,
+        promotionLabel: null,
+        bundleLabel: null,
+        modifiers: [],
+      },
     ],
     timeline: [{ status: "AWAITING_PAYMENT", at: "2026-11-24T04:15:00Z" }],
+    promotions: [],
     statutoryClaim: null,
     calculation: {
-      version: "QUICKDISH_CALCULATION_1.0",
+      version: "QUICKDISH_CALCULATION_2.0",
       grossCentavos: LOCAL_TOTAL,
+      merchantDiscountCentavos: 0,
+      postPromotionGrossCentavos: LOCAL_TOTAL,
       eligibleBaseCentavos: 0,
       vatExemptCentavos: 0,
       statutoryDiscountCentavos: 0,
@@ -94,7 +127,27 @@ export function bffStarted(overrides: Partial<{ state: "READY_FOR_PAYMENT" | "AW
     checkoutUrl: Object.hasOwn(overrides, "checkoutUrl") ? overrides.checkoutUrl ?? null : CHECKOUT_URL,
     amountCentavos: amount,
     currency: "PHP",
-    calculation: { grossCentavos: LOCAL_TOTAL, eligibleGrossCentavos: 0, eligibleBaseCentavos: 0, vatExemptCentavos: 0, discountCentavos: 0, nonEligibleCentavos: LOCAL_TOTAL, payableCentavos: amount },
+    calculation: calculationFixture(amount),
+  });
+}
+
+/** What the same-origin quote route answers while the diner is on the checkout page. */
+export function bffQuote(
+  overrides: Partial<{ merchantDiscountCentavos: number; promotions: { name: string; type: string; activation: string; offer: string; discountCentavos: number }[]; promoCode: { outcome: string; code: string | null } }> = {},
+): Response {
+  const discount = overrides.merchantDiscountCentavos ?? 0;
+  return Response.json({
+    grossCentavos: LOCAL_TOTAL,
+    merchantDiscountCentavos: discount,
+    postPromotionSubtotalCentavos: LOCAL_TOTAL - discount,
+    currency: "PHP",
+    lines: [
+      { position: 0, grossCentavos: 37000, merchantDiscountCentavos: discount, netCentavos: 37000 - discount },
+      { position: 1, grossCentavos: 3000, merchantDiscountCentavos: 0, netCentavos: 3000 },
+    ],
+    promotions: overrides.promotions ?? [],
+    rewardLines: [],
+    promoCode: overrides.promoCode ?? { outcome: "NOT_ENTERED", code: null },
   });
 }
 

@@ -5,9 +5,10 @@ import { CartProvider } from "../cart/CartProvider";
 import { cartStorageKey, loadCart, saveCart } from "../cart/cart-storage";
 import { CheckoutSummary } from "./CheckoutSummary";
 import { orderRecordKey, parseOrderRecord } from "./checkout-storage";
-import { CHECKOUT_URL, LOCAL_TOTAL, MENU_VERSION, ORDER_ID, SCENE, bffProblem, bffStarted, cartItems } from "./checkout.fixture";
+import { CHECKOUT_URL, LOCAL_TOTAL, MENU_VERSION, ORDER_ID, SCENE, bffProblem, bffQuote, bffStarted, cartItems } from "./checkout.fixture";
 
 const POLICY = { fakeCheckoutBase: null };
+const QUOTE_PATH = `/api/quote/${SCENE}`;
 const loadOrderRecord = (storage: Storage, id: string) => parseOrderRecord(storage.getItem(orderRecordKey(id)));
 
 function renderCheckout(items = cartItems(), { strict = false } = {}) {
@@ -22,13 +23,23 @@ function renderCheckout(items = cartItems(), { strict = false } = {}) {
   return { navigate, ...view };
 }
 
+/**
+ * Answers the page's two same-origin calls. The advisory quote is answered on its own, so the queued responses
+ * and every assertion below still belong to the checkout call alone.
+ */
 function stubFetch(...responses: Array<Response | Error | Promise<Response>>) {
   const queue = [...responses];
   const fetchMock = vi.fn().mockImplementation(() => {
     const next = queue.length > 1 ? queue.shift() : queue[0];
     return next instanceof Error ? Promise.reject(next) : Promise.resolve(next instanceof Response ? next.clone() : next);
   });
-  vi.stubGlobal("fetch", fetchMock);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+      if (String(url) === QUOTE_PATH) return Promise.resolve(bffQuote().clone());
+      return fetchMock(url, init);
+    }),
+  );
   return fetchMock;
 }
 
@@ -70,7 +81,7 @@ describe("CheckoutSummary", () => {
       checkoutUrl: null,
       amountCentavos: 35714,
       currency: "PHP",
-      calculation: { grossCentavos: 40000, eligibleGrossCentavos: 40000, eligibleBaseCentavos: 35714, vatExemptCentavos: 4286, discountCentavos: 7143, nonEligibleCentavos: 0, payableCentavos: 28571 },
+      calculation: { grossCentavos: 40000, merchantDiscountCentavos: 0, postPromotionGrossCentavos: 40000, eligibleGrossCentavos: 40000, eligibleBaseCentavos: 35714, vatExemptCentavos: 4286, discountCentavos: 7143, nonEligibleCentavos: 0, payableCentavos: 28571 },
     });
     const fetchMock = stubFetch(pending);
     const view = renderCheckout();
@@ -123,7 +134,7 @@ describe("CheckoutSummary", () => {
     const { navigate } = renderCheckout();
     await tap(payButton());
     await waitFor(() => expect(navigate).toHaveBeenCalled());
-    expect(loadCart(window.sessionStorage, SCENE, MENU_VERSION)).toEqual(cartItems());
+    expect(loadCart(window.sessionStorage, SCENE, MENU_VERSION)).toEqual({ items: cartItems(), bundles: [] });
     expect(window.sessionStorage.getItem(cartStorageKey(SCENE, MENU_VERSION))).not.toBeNull();
   });
 
@@ -147,7 +158,7 @@ describe("CheckoutSummary", () => {
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(button).toHaveAttribute("aria-busy", "true");
     expect(button).toHaveTextContent(/starting payment/i);
-    expect(screen.getByRole("status")).toHaveTextContent(/starting payment/i);
+    expect(screen.getAllByRole("status").some((region) => /starting payment/i.test(region.textContent ?? ""))).toBe(true);
     await act(async () => resolve(bffStarted()));
     await waitFor(() => expect(navigate).toHaveBeenCalledOnce());
     expect(fetchMock).toHaveBeenCalledOnce();
@@ -223,7 +234,7 @@ describe("CheckoutSummary", () => {
       const { navigate } = renderCheckout();
       await tap(payButton());
       await screen.findByRole("button", { name: /continue to payment/i });
-      expect(loadCart(window.sessionStorage, SCENE, MENU_VERSION)).toEqual(cartItems());
+      expect(loadCart(window.sessionStorage, SCENE, MENU_VERSION)).toEqual({ items: cartItems(), bundles: [] });
       expect(screen.getByText("Pork sisig")).toBeInTheDocument();
       expect(navigate).not.toHaveBeenCalled();
     });
@@ -250,7 +261,7 @@ describe("CheckoutSummary", () => {
       await tap(payButton());
       expect(await screen.findByRole("alert")).toHaveTextContent(message);
       expect(navigate).not.toHaveBeenCalled();
-      expect(loadCart(window.sessionStorage, SCENE, MENU_VERSION)).toEqual(cartItems());
+      expect(loadCart(window.sessionStorage, SCENE, MENU_VERSION)).toEqual({ items: cartItems(), bundles: [] });
       expect(payButton()).toBeEnabled();
       expect(payButton()).not.toHaveAttribute("aria-busy", "true");
     });
@@ -290,7 +301,7 @@ describe("CheckoutSummary", () => {
       expect(await screen.findByRole("alert")).toHaveTextContent(/couldn.t open the payment page/i);
       expect(navigate).not.toHaveBeenCalled();
       expect(screen.queryByRole("link", { name: /continue to payment/i })).toBeNull();
-      expect(loadCart(window.sessionStorage, SCENE, MENU_VERSION)).toEqual(cartItems());
+      expect(loadCart(window.sessionStorage, SCENE, MENU_VERSION)).toEqual({ items: cartItems(), bundles: [] });
     });
 
     it("does not redirect to an unsafe URL even after a changed-total confirmation", async () => {

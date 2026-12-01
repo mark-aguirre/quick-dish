@@ -33,6 +33,8 @@ const detail = {
     unitPriceCentavos: 9000,
     note: "No onions",
     lineTotalCentavos: 22000,
+    merchantDiscountCentavos: 0,
+    netLineTotalCentavos: 22000,
     modifiers: [{ group: "Rice", name: "Garlic rice", priceDeltaCentavos: 2000 }],
   }],
   timeline: [

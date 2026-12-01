@@ -131,7 +131,7 @@ describe("payment pending: the page never decides from the redirect", () => {
     await flush();
     expect(screen.getByRole("heading", { name: "Payment pending" })).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent(/successful|payment received|payment confirmed|thank you|\bpaid\b/i);
-    expect(loadCart(window.sessionStorage, SCENE, MENU_VERSION)).toEqual(cartItems());
+    expect(loadCart(window.sessionStorage, SCENE, MENU_VERSION)).toEqual({ items: cartItems(), bundles: [] });
   });
 
   it("explains on the return page that only a confirmation counts", async () => {
@@ -146,7 +146,7 @@ describe("payment pending: the page never decides from the redirect", () => {
     stubApi({ order: ok("AWAITING_PAYMENT") });
     renderOrder();
     await flush(30_000);
-    expect(loadCart(window.sessionStorage, SCENE, MENU_VERSION)).toEqual(cartItems());
+    expect(loadCart(window.sessionStorage, SCENE, MENU_VERSION)).toEqual({ items: cartItems(), bundles: [] });
   });
 
   it("updates to Order received only when the status API says so, and then clears the cart", async () => {
@@ -191,7 +191,7 @@ describe("Resume payment", () => {
     expect((JSON.parse(String(init.body)) as { clientRequestId: string }).clientRequestId).toBe(request.clientRequestId);
     expect(navigate).toHaveBeenCalledOnce();
     expect(navigate).toHaveBeenCalledWith(CHECKOUT_URL);
-    expect(loadCart(window.sessionStorage, SCENE, MENU_VERSION)).toEqual(cartItems());
+    expect(loadCart(window.sessionStorage, SCENE, MENU_VERSION)).toEqual({ items: cartItems(), bundles: [] });
   });
 
   it("sends one request for repeated taps", async () => {
@@ -271,7 +271,7 @@ describe("status copy and cart rules", () => {
     stubApi({ order: ok("NEW") });
     renderOrder();
     await flush();
-    expect(loadCart(window.sessionStorage, SCENE, MENU_VERSION)).toEqual(changed);
+    expect(loadCart(window.sessionStorage, SCENE, MENU_VERSION)).toEqual({ items: changed, bundles: [] });
   });
 
   it("PAYMENT_FAILED: names the next step, keeps the cart and frees the request id for a new order", async () => {
@@ -283,7 +283,7 @@ describe("status copy and cart rules", () => {
     expect(screen.getByText(/nothing was sent to the kitchen/i)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /back to your order/i })).toHaveAttribute("href", `/t/${SCENE}/checkout`);
     expect(screen.queryByRole("button", { name: /resume payment/i })).toBeNull();
-    expect(loadCart(window.sessionStorage, SCENE, MENU_VERSION)).toEqual(cartItems());
+    expect(loadCart(window.sessionStorage, SCENE, MENU_VERSION)).toEqual({ items: cartItems(), bundles: [] });
     expect(window.sessionStorage.getItem(`quickdish.checkout.${SCENE}`)).toBeNull();
     expect(request.clientRequestId).toMatch(/^[0-9a-f-]{36}$/);
     expect(document.body).not.toHaveTextContent(/PAYMENT_FAILED/);
@@ -313,8 +313,10 @@ describe("status copy and cart rules", () => {
 
 describe("statutory discount status", () => {
   const calculation = {
-    version: "QUICKDISH_CALCULATION_1.0",
+    version: "QUICKDISH_CALCULATION_2.0",
     grossCentavos: 56000,
+    merchantDiscountCentavos: 0,
+    postPromotionGrossCentavos: 56000,
     eligibleBaseCentavos: 50000,
     vatExemptCentavos: 6000,
     statutoryDiscountCentavos: 10000,

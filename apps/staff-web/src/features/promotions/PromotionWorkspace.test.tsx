@@ -28,7 +28,7 @@ const basePromotion = {
   targets: [],
   schedules: [],
   usageLimits: { maximumRedemptions: null, maximumBudgetCentavos: null },
-  usage: { redemptions: 38, discountCentavos: 745000 },
+  usage: { redemptions: 38, discountCentavos: 745000, reservedRedemptions: 0, reservedDiscountCentavos: 0 },
   compliance: { permitRequirement: "NOT_SURE", agency: null, permitNumber: null, validFrom: null, validUntil: null },
   currentRevision: 1,
   publishedRevision: 1,
@@ -203,6 +203,45 @@ describe("PromotionWorkspace dashboard", () => {
     fireEvent.click(screen.getByRole("button", { name: "Edit Happy Hour" }));
     expect(await screen.findByRole("heading", { name: "Edit Happy Hour" })).toBeInTheDocument();
     expect(screen.getByLabelText("Promotion name")).toHaveValue("Happy Hour");
+  });
+
+  it("marks an edited campaign's row as unpublished and names the revision diners still get", async () => {
+    const edited = { ...basePromotion, name: "Happy Hour", currentRevision: 2, publishedRevision: 1, version: 5 };
+    const pausedEdit = {
+      ...basePromotion,
+      id: "99999999-9999-4999-8999-999999999999",
+      name: "Paused deal",
+      lifecycle: "PAUSED",
+      status: "PAUSED",
+      currentRevision: 3,
+      publishedRevision: 2,
+    };
+    const archived = {
+      ...basePromotion,
+      id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      name: "Archived deal",
+      lifecycle: "ARCHIVED",
+      status: "ENDED",
+      currentRevision: 4,
+      publishedRevision: 3,
+    };
+    fetchMock.mockImplementation((input, init) => String(input).startsWith("/api/promotions/list")
+      ? json(page([edited, pausedEdit, archived]))
+      : defaultFetch(input, init));
+
+    render(<PromotionWorkspace />);
+
+    const live = (await screen.findByText("Happy Hour")).closest(".qp-promotion__name") as HTMLElement;
+    expect(within(live).getByText("Unpublished")).toBeInTheDocument();
+    expect(live).toHaveTextContent(/Diners keep published revision 1 until you publish changes\./);
+    expect(screen.getByRole("button", { name: "Publish changes to Happy Hour" })).toBeInTheDocument();
+
+    const paused = screen.getByText("Paused deal").closest(".qp-promotion__name") as HTMLElement;
+    expect(paused).toHaveTextContent(/Revision 2 is the published version, paused for diners\./);
+
+    const ended = screen.getByText("Archived deal").closest(".qp-promotion__name") as HTMLElement;
+    expect(within(ended).queryByText("Unpublished")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Publish changes to Archived deal" })).not.toBeInTheDocument();
   });
 
   it("summarizes one-time, weekday, weekend, and multiple-window schedules in Manila time", async () => {
@@ -392,11 +431,11 @@ describe("PromotionBuilder", () => {
   it("presents the required progressive sequence with labelled controls and no deferred targeting", async () => {
     await openBuilder();
     expect(screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent)).toEqual([
-      "Offer", "Conditions", "Menu & tables", "Schedule", "Combination", "Compliance", "Review",
+      "Offer", "Conditions", "Menu & tables", "Schedule", "Limits", "Combination", "Compliance", "Review",
     ]);
     expect(screen.getByLabelText("Promotion name")).toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: "Percentage discount" })).toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: "Fixed amount discount" })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: /^Percentage discount/ })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: /^Fixed amount discount/ })).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "Automatic" })).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "Promo code" })).toBeInTheDocument();
     expect(screen.queryByText(/branch/i)).not.toBeInTheDocument();
@@ -435,7 +474,7 @@ describe("PromotionBuilder", () => {
       startsAt: "2026-12-01T00:00:00+08:00",
       endsAt: "2026-12-31T23:59:00+08:00",
       minimumSpendCentavos: 50050,
-      reward: { percentageBasisPoints: 2050, fixedDiscountCentavos: null, maximumDiscountCentavos: 30025 },
+      reward: { percentageBasisPoints: 2050, fixedDiscountCentavos: null, maximumDiscountCentavos: 30025, buyQuantity: null, qualifierScope: null, rewardQuantity: null, rewardProductId: null, rewardDiscountBasisPoints: null, bundlePriceCentavos: null, bundleGroups: null },
       includeAddOns: false,
       targets: [
         { purpose: "EXCLUDE", type: "PRODUCT", targetId: PRODUCT_ID },
@@ -621,7 +660,7 @@ describe("PromotionBuilder", () => {
   ] as const)("rejects %s above the API centavo limit", async (fieldLabel, messageLabel) => {
     await openBuilder();
     await fillRequiredPromotion();
-    if (fieldLabel === "Fixed discount (PHP)") fireEvent.click(screen.getByRole("radio", { name: "Fixed amount discount" }));
+    if (fieldLabel === "Fixed discount (PHP)") fireEvent.click(screen.getByRole("radio", { name: /^Fixed amount discount/ }));
     fireEvent.change(screen.getByLabelText(fieldLabel), { target: { value: "1000000.01" } });
     fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
 

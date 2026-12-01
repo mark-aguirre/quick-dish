@@ -88,7 +88,7 @@ describe("settlePaidOrder and releaseFailedOrder", () => {
     const changed = cartItems().map((line, i) => (i === 0 ? { ...line, quantity: 5 } : line));
     saveCart(storage, SCENE, MENU_VERSION, changed);
     settlePaidOrder(storage, record);
-    expect(loadCart(storage, SCENE, MENU_VERSION)).toEqual(changed);
+    expect(loadCart(storage, SCENE, MENU_VERSION)).toEqual({ items: changed, bundles: [] });
   });
 
   it("keeps the cart but drops the request id of a failed order, so the next try is a new order", () => {
@@ -97,7 +97,7 @@ describe("settlePaidOrder and releaseFailedOrder", () => {
     expect(before).not.toBeNull();
     releaseFailedOrder(storage, record);
     expect(storage.getItem(`quickdish.checkout.${SCENE}`)).toBeNull();
-    expect(loadCart(storage, SCENE, MENU_VERSION)).toEqual(cartItems());
+    expect(loadCart(storage, SCENE, MENU_VERSION)).toEqual({ items: cartItems(), bundles: [] });
   });
 
   it("does not drop a newer request id that belongs to a different cart", () => {
