@@ -6,6 +6,9 @@ const PROMOTION_ID = "11111111-1111-4111-8111-111111111111";
 const PRODUCT_ID = "22222222-2222-4222-8222-222222222222";
 const CATEGORY_ID = "33333333-3333-4333-8333-333333333333";
 const TABLE_ID = "44444444-4444-4444-8444-444444444444";
+const SECOND_PRODUCT_ID = "66666666-6666-4666-8666-666666666666";
+const SECOND_CATEGORY_ID = "77777777-7777-4777-8777-777777777777";
+const SECOND_TABLE_ID = "88888888-8888-4888-8888-888888888888";
 
 const basePromotion = {
   id: PROMOTION_ID,
@@ -34,7 +37,13 @@ const basePromotion = {
   updatedAt: "2026-11-30T08:00:00Z",
 } as const;
 
-const page = (items: object[] = []) => ({ items, page: 0, size: 50, totalElements: items.length, totalPages: items.length ? 1 : 0 });
+const page = (items: object[] = [], currentPage = 0, totalPages = items.length ? 1 : 0, totalElements = items.length) => ({
+  items,
+  page: currentPage,
+  size: 50,
+  totalElements,
+  totalPages,
+});
 const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), {
   status,
   headers: { "content-type": status >= 400 ? "application/problem+json" : "application/json" },
@@ -151,6 +160,60 @@ describe("PromotionWorkspace dashboard", () => {
     expect(screen.getByLabelText("Promotion name")).toHaveValue("Happy Hour");
   });
 
+  it("publishes the latest saved revision of a live campaign", async () => {
+    const edited = { ...basePromotion, currentRevision: 2, publishedRevision: 1, version: 5 };
+    let listCalls = 0;
+    fetchMock.mockImplementation((input, init) => {
+      const url = String(input);
+      if (url.startsWith("/api/promotions/list")) {
+        listCalls += 1;
+        return json(page([listCalls === 1 ? basePromotion : edited]));
+      }
+      if (url === `/api/promotions/${PROMOTION_ID}` && init?.method === "PUT") return json(edited);
+      if (url === `/api/promotions/${PROMOTION_ID}/publish` && init?.method === "POST") return json({ ...edited, publishedRevision: 2, version: 6 });
+      return defaultFetch(input, init);
+    });
+    render(<PromotionWorkspace />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Happy Hour" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Save changes" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Publish changes to Happy Hour" }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
+      `/api/promotions/${PROMOTION_ID}/publish`,
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ expectedVersion: 5 }) }),
+    ));
+  });
+
+  it("loads later campaign pages without replacing earlier results", async () => {
+    const later = { ...basePromotion, id: "55555555-5555-4555-8555-555555555555", name: "Later campaign" };
+    fetchMock.mockImplementation((input, init) => {
+      const url = String(input);
+      if (url.includes("page=0")) return json(page([basePromotion], 0, 2, 2));
+      if (url.includes("page=1")) return json(page([later], 1, 2, 2));
+      return defaultFetch(input, init);
+    });
+    render(<PromotionWorkspace />);
+
+    expect(await screen.findByText("Happy Hour")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Load more promotions" }));
+    expect(await screen.findByText("Later campaign")).toBeInTheDocument();
+    expect(screen.getByText("Happy Hour")).toBeInTheDocument();
+  });
+
+  it("keeps archived campaign history read-only", async () => {
+    const archived = { ...basePromotion, lifecycle: "ARCHIVED", status: "ENDED", name: "Past campaign" };
+    fetchMock.mockImplementation((input, init) => String(input).startsWith("/api/promotions/list")
+      ? json(page([archived]))
+      : defaultFetch(input, init));
+    render(<PromotionWorkspace />);
+
+    expect(await screen.findByText("Past campaign")).toBeInTheDocument();
+    expect(screen.getByText("Archived")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit Past campaign" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Archive Past campaign" })).not.toBeInTheDocument();
+  });
+
   it("refreshes the list and explains when a stale version rejects an action", async () => {
     let listCalls = 0;
     fetchMock.mockImplementation((input, init) => {
@@ -163,6 +226,25 @@ describe("PromotionWorkspace dashboard", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Pause Happy Hour" }));
     expect(await screen.findByRole("status")).toHaveTextContent("changed since you opened it");
     await waitFor(() => expect(listCalls).toBe(2));
+  });
+
+  it("reloads the current campaign after a stale edit save", async () => {
+    const latest = { ...basePromotion, name: "Happy Hour updated elsewhere", version: 5 };
+    fetchMock.mockImplementation((input, init) => {
+      const url = String(input);
+      if (url.startsWith("/api/promotions/list")) return json(page([basePromotion]));
+      if (url === `/api/promotions/${PROMOTION_ID}` && init?.method === "PUT") return json({ title: "Promotion changed" }, 409);
+      if (url === `/api/promotions/${PROMOTION_ID}` && (!init?.method || init.method === "GET")) return json(latest);
+      return defaultFetch(input, init);
+    });
+    render(<PromotionWorkspace />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Happy Hour" }));
+    fireEvent.change(screen.getByLabelText("Promotion name"), { target: { value: "Unsaved local name" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("latest version has been loaded");
+    expect(screen.getByRole("alert")).toHaveTextContent("unsaved changes were not saved");
+    await waitFor(() => expect(screen.getByLabelText("Promotion name")).toHaveValue("Happy Hour updated elsewhere"));
   });
 
   it("requires explicit confirmation before archiving", async () => {
@@ -211,9 +293,8 @@ describe("PromotionBuilder", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "Exclude Burgers category" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Include Table 8" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Use recurring hours" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "Monday" }));
-    fireEvent.change(screen.getByLabelText("Recurring start"), { target: { value: "14:00" } });
-    fireEvent.change(screen.getByLabelText("Recurring end"), { target: { value: "17:00" } });
+    fireEvent.change(screen.getByLabelText("Schedule 1 start"), { target: { value: "14:00" } });
+    fireEvent.change(screen.getByLabelText("Schedule 1 end"), { target: { value: "17:00" } });
     fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/promotions/create", expect.objectContaining({ method: "POST" })));
@@ -242,13 +323,87 @@ describe("PromotionBuilder", () => {
     });
   });
 
+  it("loads every target page so later choices remain reachable", async () => {
+    const secondProduct = { ...productPage.items[0], id: SECOND_PRODUCT_ID, categoryId: SECOND_CATEGORY_ID, name: "Second-page noodles" };
+    const secondCategory = { ...categoryPage.items[0], id: SECOND_CATEGORY_ID, name: "Noodles" };
+    const secondTable = { ...tablePage.items[0], id: SECOND_TABLE_ID, label: "Table 108" };
+    fetchMock.mockImplementation((input, init) => {
+      const url = String(input);
+      if (url.startsWith("/api/catalog/categories")) return json(url.includes("page=1") ? page([secondCategory], 1, 2, 2) : page(categoryPage.items, 0, 2, 2));
+      if (url.startsWith("/api/catalog/products")) return json(url.includes("page=1") ? page([secondProduct], 1, 2, 2) : page(productPage.items, 0, 2, 2));
+      if (url.startsWith("/api/tables/list")) return json(url.includes("page=1") ? page([secondTable], 1, 2, 2) : page(tablePage.items, 0, 2, 2));
+      return defaultFetch(input, init);
+    });
+
+    await openBuilder();
+    expect(await screen.findByRole("checkbox", { name: "Exclude Second-page noodles" })).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Exclude Noodles category" })).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Include Table 108" })).toBeInTheDocument();
+  });
+
+  it("round-trips Manila instants and preserves different recurring windows", async () => {
+    const scheduled = {
+      ...basePromotion,
+      startsAt: "2026-11-30T16:00:00Z",
+      endsAt: "2026-12-31T15:59:00Z",
+      schedules: [
+        { dayOfWeek: "MONDAY", startsAt: "14:00:00", endsAt: "17:00:00" },
+        { dayOfWeek: "MONDAY", startsAt: "22:00:00", endsAt: "23:59:00" },
+        { dayOfWeek: "TUESDAY", startsAt: "00:00:00", endsAt: "02:00:00" },
+      ],
+    };
+    fetchMock.mockImplementation((input, init) => {
+      const url = String(input);
+      if (url.startsWith("/api/promotions/list")) return json(page([scheduled]));
+      if (url === `/api/promotions/${PROMOTION_ID}` && init?.method === "PUT") return json({ ...scheduled, version: 5 });
+      return defaultFetch(input, init);
+    });
+    render(<PromotionWorkspace />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Happy Hour" }));
+
+    expect(screen.getByLabelText("Starts")).toHaveValue("2026-12-01T00:00");
+    expect(screen.getByLabelText("Ends")).toHaveValue("2026-12-31T23:59");
+    expect(screen.getByLabelText("Schedule 1 day")).toHaveValue("MONDAY");
+    expect(screen.getByLabelText("Schedule 2 start")).toHaveValue("22:00");
+    expect(screen.getByLabelText("Schedule 3 day")).toHaveValue("TUESDAY");
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(`/api/promotions/${PROMOTION_ID}`, expect.objectContaining({ method: "PUT" })));
+    const call = fetchMock.mock.calls.find(([url, init]) => url === `/api/promotions/${PROMOTION_ID}` && init?.method === "PUT");
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual(expect.objectContaining({
+      startsAt: "2026-12-01T00:00:00+08:00",
+      endsAt: "2026-12-31T23:59:00+08:00",
+      schedules: scheduled.schedules,
+      expectedVersion: 4,
+    }));
+  });
+
+  it("adds a second same-day recurring row to split overnight hours", async () => {
+    await openBuilder();
+    await fillRequiredPromotion();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Use recurring hours" }));
+    fireEvent.change(screen.getByLabelText("Schedule 1 start"), { target: { value: "22:00" } });
+    fireEvent.change(screen.getByLabelText("Schedule 1 end"), { target: { value: "23:59" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add recurring window" }));
+    fireEvent.change(screen.getByLabelText("Schedule 2 day"), { target: { value: "TUESDAY" } });
+    fireEvent.change(screen.getByLabelText("Schedule 2 start"), { target: { value: "00:00" } });
+    fireEvent.change(screen.getByLabelText("Schedule 2 end"), { target: { value: "02:00" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/promotions/create", expect.objectContaining({ method: "POST" })));
+    const call = fetchMock.mock.calls.find(([url, init]) => url === "/api/promotions/create" && init?.method === "POST");
+    expect(JSON.parse(String(call?.[1]?.body)).schedules).toEqual([
+      { dayOfWeek: "MONDAY", startsAt: "22:00:00", endsAt: "23:59:00" },
+      { dayOfWeek: "TUESDAY", startsAt: "00:00:00", endsAt: "02:00:00" },
+    ]);
+  });
+
   it("prevents overnight recurring windows and explains how to split them", async () => {
     await openBuilder();
     await fillRequiredPromotion();
     fireEvent.click(screen.getByRole("checkbox", { name: "Use recurring hours" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "Monday" }));
-    fireEvent.change(screen.getByLabelText("Recurring start"), { target: { value: "22:00" } });
-    fireEvent.change(screen.getByLabelText("Recurring end"), { target: { value: "02:00" } });
+    fireEvent.change(screen.getByLabelText("Schedule 1 start"), { target: { value: "22:00" } });
+    fireEvent.change(screen.getByLabelText("Schedule 1 end"), { target: { value: "02:00" } });
     fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Recurring hours cannot cross midnight");
     expect(screen.getByRole("alert")).toHaveTextContent(/split the hours into two schedules/i);

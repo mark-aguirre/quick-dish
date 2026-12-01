@@ -20,31 +20,41 @@ type Product = components["schemas"]["Product"];
 type Table = components["schemas"]["Table"];
 type Props = {
   promotion?: Promotion;
+  initialError?: string;
   onCancel: () => void;
   onSave: (payload: PromotionUpsertPayload) => Promise<string | undefined>;
 };
 
-export function PromotionBuilder({ promotion, onCancel, onSave }: Props) {
+type Page<T> = { items: T[]; totalPages: number };
+
+async function loadAllPages<T>(loadPage: (page: number) => Promise<Page<T>>): Promise<T[]> {
+  const first = await loadPage(0);
+  if (first.totalPages <= 1) return first.items;
+  const remaining = await Promise.all(Array.from({ length: first.totalPages - 1 }, (_, index) => loadPage(index + 1)));
+  return [first, ...remaining].flatMap((page) => page.items);
+}
+
+export function PromotionBuilder({ promotion, initialError, onCancel, onSave }: Props) {
   const [draft, setDraft] = useState<PromotionDraft>(() => initialPromotionDraft(promotion));
   const recoveredNotice = promotion?.lifecycle === "DRAFT";
   const [categories, setCategories] = useState<Category[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [tables, setTables] = useState<Table[]>([]);
   const [targetState, setTargetState] = useState<"loading" | "ready" | "error">("loading");
-  const [error, setError] = useState("");
+  const [error, setError] = useState(initialError ?? "");
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     let active = true;
     void Promise.all([
-      adminRequest("/api/catalog/categories?page=0&size=100", categoryPageSchema),
-      adminRequest("/api/catalog/products?page=0&size=100", productPageSchema),
-      adminRequest("/api/tables/list?page=0&size=100", tablePageSchema),
-    ]).then(([categoryPage, productPage, tablePage]) => {
+      loadAllPages((page) => adminRequest(`/api/catalog/categories?page=${page}&size=100`, categoryPageSchema)),
+      loadAllPages((page) => adminRequest(`/api/catalog/products?page=${page}&size=100`, productPageSchema)),
+      loadAllPages((page) => adminRequest(`/api/tables/list?page=${page}&size=100`, tablePageSchema)),
+    ]).then(([loadedCategories, loadedProducts, loadedTables]) => {
       if (!active) return;
-      setCategories(categoryPage.items);
-      setProducts(productPage.items);
-      setTables(tablePage.items);
+      setCategories(loadedCategories);
+      setProducts(loadedProducts);
+      setTables(loadedTables);
       setTargetState("ready");
     }).catch(() => { if (active) setTargetState("error"); });
     return () => { active = false; };

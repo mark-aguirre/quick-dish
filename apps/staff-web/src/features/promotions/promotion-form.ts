@@ -3,6 +3,12 @@ import type { PermitRequirement, Promotion, PromotionActivation, PromotionSchedu
 export const DAYS = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"] as const;
 export type Day = (typeof DAYS)[number];
 
+export interface RecurringScheduleDraft {
+  dayOfWeek: Day;
+  startsAt: string;
+  endsAt: string;
+}
+
 export interface PromotionDraft {
   name: string;
   type: PromotionType;
@@ -19,9 +25,7 @@ export interface PromotionDraft {
   startsAt: string;
   endsAt: string;
   recurring: boolean;
-  days: Day[];
-  recurringStart: string;
-  recurringEnd: string;
+  recurringSchedules: RecurringScheduleDraft[];
   stacking: PromotionStacking;
   priority: string;
   permitRequirement: PermitRequirement;
@@ -52,6 +56,7 @@ export interface PromotionUpsertPayload {
 
 export class DraftValidationError extends Error {}
 
+const DEFAULT_SCHEDULE: RecurringScheduleDraft = { dayOfWeek: "MONDAY", startsAt: "14:00", endsAt: "17:00" };
 const EMPTY_DRAFT: PromotionDraft = {
   name: "",
   type: "PERCENTAGE",
@@ -68,9 +73,7 @@ const EMPTY_DRAFT: PromotionDraft = {
   startsAt: "",
   endsAt: "",
   recurring: false,
-  days: [],
-  recurringStart: "14:00",
-  recurringEnd: "17:00",
+  recurringSchedules: [],
   stacking: "EXCLUSIVE",
   priority: "10",
   permitRequirement: "NOT_SURE",
@@ -84,8 +87,20 @@ function peso(centavos: number | null | undefined): string {
   return centavos == null ? "" : (centavos / 100).toFixed(2).replace(/\.00$/, "");
 }
 
-function localDateTime(value: string): string {
-  return value.slice(0, 16);
+function manilaLocalDateTime(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Manila",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date);
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((candidate) => candidate.type === type)?.value ?? "";
+  return `${part("year")}-${part("month")}-${part("day")}T${part("hour")}:${part("minute")}`;
 }
 
 function targetIds(targets: PromotionTarget[], purpose: PromotionTarget["purpose"], type: PromotionTarget["type"]): string[] {
@@ -93,7 +108,7 @@ function targetIds(targets: PromotionTarget[], purpose: PromotionTarget["purpose
 }
 
 export function initialPromotionDraft(promotion?: Promotion): PromotionDraft {
-  if (!promotion) return { ...EMPTY_DRAFT };
+  if (!promotion) return { ...EMPTY_DRAFT, recurringSchedules: [] };
   return {
     name: promotion.name,
     type: promotion.type,
@@ -107,12 +122,14 @@ export function initialPromotionDraft(promotion?: Promotion): PromotionDraft {
     excludedProductIds: targetIds(promotion.targets, "EXCLUDE", "PRODUCT"),
     excludedCategoryIds: targetIds(promotion.targets, "EXCLUDE", "CATEGORY"),
     tableIds: targetIds(promotion.targets, "INCLUDE", "TABLE"),
-    startsAt: localDateTime(promotion.startsAt),
-    endsAt: localDateTime(promotion.endsAt),
+    startsAt: manilaLocalDateTime(promotion.startsAt),
+    endsAt: manilaLocalDateTime(promotion.endsAt),
     recurring: promotion.schedules.length > 0,
-    days: promotion.schedules.map((schedule) => schedule.dayOfWeek as Day),
-    recurringStart: promotion.schedules[0]?.startsAt.slice(0, 5) ?? "14:00",
-    recurringEnd: promotion.schedules[0]?.endsAt.slice(0, 5) ?? "17:00",
+    recurringSchedules: promotion.schedules.map((schedule) => ({
+      dayOfWeek: schedule.dayOfWeek as Day,
+      startsAt: schedule.startsAt.slice(0, 5),
+      endsAt: schedule.endsAt.slice(0, 5),
+    })),
     stacking: promotion.stacking,
     priority: String(promotion.priority),
     permitRequirement: promotion.compliance.permitRequirement,
@@ -121,6 +138,10 @@ export function initialPromotionDraft(promotion?: Promotion): PromotionDraft {
     validFrom: promotion.compliance.validFrom ?? "",
     validUntil: promotion.compliance.validUntil ?? "",
   };
+}
+
+export function defaultRecurringSchedule(): RecurringScheduleDraft {
+  return { ...DEFAULT_SCHEDULE };
 }
 
 function decimalToHundredths(value: string, label: string, allowBlank = false): number | null {
@@ -160,10 +181,12 @@ export function buildPromotionPayload(draft: PromotionDraft, promotion?: Promoti
 
   const schedules: PromotionSchedule[] = [];
   if (draft.recurring) {
-    if (draft.days.length === 0) throw new DraftValidationError("Choose at least one recurring day.");
-    if (!draft.recurringStart || !draft.recurringEnd) throw new DraftValidationError("Recurring start and end times are required.");
-    if (draft.recurringEnd <= draft.recurringStart) throw new DraftValidationError("Recurring hours cannot cross midnight. Split the hours into two schedules.");
-    schedules.push(...draft.days.map((dayOfWeek) => ({ dayOfWeek, startsAt: `${draft.recurringStart}:00`, endsAt: `${draft.recurringEnd}:00` })));
+    if (draft.recurringSchedules.length === 0) throw new DraftValidationError("Add at least one recurring window.");
+    schedules.push(...draft.recurringSchedules.map((schedule, index) => {
+      if (!schedule.startsAt || !schedule.endsAt) throw new DraftValidationError(`Recurring window ${index + 1} needs start and end times.`);
+      if (schedule.endsAt <= schedule.startsAt) throw new DraftValidationError(`Recurring hours cannot cross midnight in window ${index + 1}. Split the hours into two schedules.`);
+      return { dayOfWeek: schedule.dayOfWeek, startsAt: `${schedule.startsAt}:00`, endsAt: `${schedule.endsAt}:00` };
+    }));
   }
 
   const priority = Number(draft.priority);
