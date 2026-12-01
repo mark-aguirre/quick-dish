@@ -37,7 +37,9 @@ class OrderPricingTest {
             new TableResolution(TENANT, UUID.randomUUID(), "Table 7", "Casa Verde", "casa-verde");
 
     private final UUID sisigId = UUID.randomUUID();
+    private final UUID sisigCategoryId = UUID.randomUUID();
     private final UUID adoboId = UUID.randomUUID();
+    private final UUID adoboCategoryId = UUID.randomUUID();
     private final UUID plainId = UUID.randomUUID();
     private final UUID garlicId = UUID.randomUUID();
     private final UUID eggId = UUID.randomUUID();
@@ -54,14 +56,16 @@ class OrderPricingTest {
     void setUp() {
         catalog = mock(CatalogPricingService.class);
         pricing = new OrderPricingService(catalog);
-        sisig = new OrderableProduct(sisigId, "Sisig", 18_000L, List.of(
+        sisig = new OrderableProduct(sisigId, sisigCategoryId, "Sisig", 18_000L,
+                TaxTreatment.VATABLE, true, List.of(
                 new OrderableGroup(riceGroupId, "Rice", 1, 1, List.of(
                         new OrderableOption(plainId, "Plain", 0L),
                         new OrderableOption(garlicId, "Garlic", 2_500L))),
                 new OrderableGroup(extrasGroupId, "Extras", 0, 2, List.of(
                         new OrderableOption(eggId, "Egg", 1_500L),
                         new OrderableOption(baconId, "Bacon", 3_000L)))));
-        adobo = new OrderableProduct(adoboId, "Adobo", 15_000L, List.of());
+        adobo = new OrderableProduct(adoboId, adoboCategoryId, "Adobo", 15_000L,
+                TaxTreatment.VATABLE, true, List.of());
         stubCatalog(sisig, adobo);
     }
 
@@ -103,8 +107,11 @@ class OrderPricingTest {
 
         PricedOrder.PricedLine line = priced.lines().get(0);
         assertThat(line.productId()).isEqualTo(sisigId);
+        assertThat(line.categoryId()).isEqualTo(sisigCategoryId);
         assertThat(line.productName()).isEqualTo("Sisig");
         assertThat(line.unitPriceCentavos()).isEqualTo(18_000L);
+        assertThat(line.baseTotalCentavos()).isEqualTo(36_000L);
+        assertThat(line.modifierTotalCentavos()).isEqualTo(8_000L);
         assertThat(line.quantity()).isEqualTo(2);
         assertThat(line.note()).isEqualTo("extra spicy");
         assertThat(line.modifiers()).extracting(PricedOrder.PricedModifier::optionName)

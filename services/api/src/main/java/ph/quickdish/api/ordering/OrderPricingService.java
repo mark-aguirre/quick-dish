@@ -108,7 +108,8 @@ public class OrderPricingService {
             }
         }
         long lineTotal = Math.multiplyExact(unitTotal, (long) line.quantity());
-        return new PricedLine(product.id(), product.name(), product.priceCentavos(), product.taxTreatment(),
-                product.statutoryDiscountEligible(), line.quantity(), line.note(), modifiers, lineTotal);
+        return new PricedLine(product.id(), product.categoryId(), product.name(), product.priceCentavos(),
+                product.taxTreatment(), product.statutoryDiscountEligible(), line.quantity(), line.note(), modifiers,
+                lineTotal);
     }
 }
