@@ -1,4 +1,4 @@
-import type { PublicMenu } from "./menu-model";
+import type { PublicMenu, PublicPromotion } from "./menu-model";
 
 export const SCENE = "Ab1_-".repeat(6) + "Ab";
 
@@ -11,6 +11,19 @@ export const TEA_ID = id(4);
 export const SOUP_ID = id(5);
 
 /** A small menu covering a required single choice, an optional multi choice, a plain dish and an unorderable dish. */
+/** One published automatic deal, in the shape the public menu carries it. */
+export const deal: PublicPromotion = {
+  name: "Merienda treat",
+  type: "PERCENTAGE",
+  offer: "20% off",
+  appliesTo: "SELECTED_ITEMS",
+  minimumSpendCentavos: 50000,
+  maximumDiscountCentavos: 10000,
+  activeNow: true,
+  endsAt: "2026-12-31T16:00:00Z",
+  windowsToday: [{ startsAt: "14:00:00", endsAt: "17:00:00" }],
+};
+
 export const menu: PublicMenu = {
   restaurant: { name: "Mang Tomas Grill", slug: "mang-tomas-grill" },
   table: { label: "Table 12" },
@@ -114,4 +127,14 @@ export const menu: PublicMenu = {
       ],
     },
   ],
+};
+
+/** The same menu as a restaurant running one deal that covers the sisig. */
+export const dealMenu: PublicMenu = {
+  ...menu,
+  promotions: [deal],
+  categories: menu.categories.map((category) => ({
+    ...category,
+    products: category.products.map((product) => (product.id === SISIG_ID ? { ...product, promotionBadges: [deal.offer] } : product)),
+  })),
 };

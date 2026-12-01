@@ -11,7 +11,7 @@ import { getSessionStorage, orderRecordKey, parseOrderRecord, releaseFailedOrder
 import type { OrderRecord } from "../checkout/checkout-storage";
 import { PaymentRedirect } from "../checkout/PaymentRedirect";
 import { useCheckoutStart } from "../checkout/use-checkout-start";
-import { isPaidStatus, statutoryClaimLabel, STATUS_COPY } from "./order-model";
+import { isPaidStatus, merchantDiscountCentavos, statutoryClaimLabel, STATUS_COPY } from "./order-model";
 import type { PublicOrder } from "./order-schema";
 import { OrderTimeline } from "./OrderTimeline";
 import { useOrderStatus } from "./use-order-status";
@@ -130,12 +130,57 @@ export function OrderStatus({ orderId, variant, policy, navigate }: OrderStatusP
             </li>
           ))}
         </ul>
-        <p className="cm-cart__total">
-          <span>Total</span>
-          <Money centavos={order.totalCentavos} />
-        </p>
+        {merchantDiscountCentavos(order) > 0 ? (
+          <MerchantSavings order={order} />
+        ) : (
+          <p className="cm-cart__total">
+            <span>Total</span>
+            <Money centavos={order.totalCentavos} />
+          </p>
+        )}
       </section>
     </main>
+  );
+}
+
+/**
+ * The deals this order received, named as the restaurant published them. They are the snapshot taken at
+ * checkout, so a campaign changed afterwards does not change what is shown here. The amount due is left to
+ * the statutory card when a claim exists, because that card carries the whole calculation.
+ */
+function MerchantSavings({ order }: Readonly<{ order: PublicOrder }>) {
+  const saved = merchantDiscountCentavos(order);
+  return (
+    <dl className="cm-order__breakdown">
+      <div>
+        <dt>Menu subtotal</dt>
+        <dd>
+          <Money centavos={order.calculation?.grossCentavos ?? order.totalCentavos} />
+        </dd>
+      </div>
+      {order.promotions.map((promotion, index) => (
+        <div key={`${index}:${promotion.name}`}>
+          <dt>{promotion.name}</dt>
+          <dd>
+            -<Money centavos={promotion.discountCentavos} />
+          </dd>
+        </div>
+      ))}
+      <div>
+        <dt>Merchant savings</dt>
+        <dd>
+          -<Money centavos={saved} />
+        </dd>
+      </div>
+      {order.calculation && order.statutoryClaim === null ? (
+        <div className="cm-order__amount-due">
+          <dt>Amount due</dt>
+          <dd>
+            <Money centavos={order.calculation.payableCentavos} />
+          </dd>
+        </div>
+      ) : null}
+    </dl>
   );
 }
 
@@ -169,7 +214,10 @@ function StatutoryDiscountStatus({ order }: Readonly<{ order: PublicOrder }>) {
       <div className="cm-order__calculation" role="region" aria-label={calculationLabel}>
         <h3 className="cm-order__calc-title">{calculationLabel}</h3>
         <dl className="cm-order__breakdown">
-          <div><dt>Gross</dt><dd><Money centavos={calculation.grossCentavos} /></dd></div>
+          <div><dt>Menu subtotal</dt><dd><Money centavos={calculation.grossCentavos} /></dd></div>
+          {calculation.merchantDiscountCentavos > 0 ? (
+            <div><dt>Merchant savings</dt><dd>-<Money centavos={calculation.merchantDiscountCentavos} /></dd></div>
+          ) : null}
           <div><dt>Eligible amount</dt><dd><Money centavos={calculation.eligibleBaseCentavos} /></dd></div>
           <div><dt>VAT exemption</dt><dd>-<Money centavos={calculation.vatExemptCentavos} /></dd></div>
           <div><dt>{label} discount</dt><dd>-<Money centavos={calculation.statutoryDiscountCentavos} /></dd></div>

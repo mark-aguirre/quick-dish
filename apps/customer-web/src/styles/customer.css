@@ -442,6 +442,78 @@
   color: var(--qd-neutral-fg);
 }
 
+/* A deal reads in the restaurant's own green so it is never mistaken for the mango "choose an option" cue. */
+.cm-chip--deal {
+  background: var(--qd-success-bg);
+  color: var(--qd-success-fg);
+}
+
+/* Several chips (an option cue and one or more deals) wrap instead of widening the dish row. */
+.cm-dish__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--cm-snug);
+  max-width: 100%;
+  min-width: 0;
+}
+
+/*
+ * Today's deals: the first row of the dish list, so it scrolls away with the menu instead of taking room
+ * from every category. It announces deals only; dishes keep their single add control in their own row.
+ */
+.cm-menu__deals {
+  padding: var(--cm-row) var(--cm-gutter);
+  border-bottom: 1px solid var(--qd-line);
+}
+
+.cm-deals {
+  display: grid;
+  gap: var(--cm-snug);
+  padding: var(--cm-row) var(--cm-block);
+  border: 1px solid var(--qd-line);
+  border-radius: 12px;
+  background: var(--qd-success-bg);
+  color: var(--qd-success-fg);
+  overflow-wrap: anywhere;
+}
+
+.cm-deals__title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.cm-deals__list {
+  display: grid;
+  gap: var(--cm-snug);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cm-deals__name {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.cm-deals__name .cm-chip {
+  margin-top: 0;
+  background: var(--qd-surface);
+  color: var(--qd-success-fg);
+}
+
+.cm-deals__terms,
+.cm-deals__hint {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.cm-deals__hint {
+  font-weight: 500;
+}
+
 .cm-dish__price {
   margin-top: auto;
   padding-top: var(--cm-snug);
@@ -1277,6 +1349,103 @@
   border-color: var(--qd-mango-strong);
   background: var(--qd-warning-bg);
   color: var(--qd-warning-fg);
+}
+.cm-notice-card--success {
+  border-color: var(--qd-green);
+  background: var(--qd-success-bg);
+  color: var(--qd-success-fg);
+}
+/* What the restaurant's deals took off this cart, as the server priced it. */
+.cm-savings {
+  display: grid;
+  gap: var(--cm-snug);
+  margin: var(--cm-block) 0 0;
+  padding: var(--cm-row) var(--cm-block);
+  border: 1px solid var(--qd-green);
+  border-radius: 12px;
+  background: var(--qd-success-bg);
+  color: var(--qd-success-fg);
+  overflow-wrap: anywhere;
+}
+.cm-savings__title {
+  margin: 0;
+  font-size: 15px;
+}
+.cm-savings__rows {
+  display: grid;
+  gap: var(--cm-tight);
+  margin: 0;
+}
+.cm-savings__rows > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--cm-row);
+  align-items: baseline;
+}
+.cm-savings__rows dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+.cm-savings__offer {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.cm-savings__saved {
+  font-weight: 700;
+}
+.cm-savings__due {
+  padding-top: var(--cm-tight);
+  border-top: 1px solid currentColor;
+  font-weight: 800;
+}
+.cm-savings__hint {
+  margin: 0;
+  font-size: 12px;
+}
+/* The one promo code an order may carry: entered, then applied on purpose. */
+.cm-promo {
+  display: grid;
+  gap: var(--cm-row);
+  margin: var(--cm-block) 0 0;
+  padding: var(--cm-block);
+  border: 1px solid var(--qd-line);
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.cm-promo__title {
+  margin: 0;
+  font-size: 15px;
+}
+.cm-promo__form {
+  display: grid;
+  gap: var(--cm-row);
+  align-items: end;
+}
+/* The field already carries the 44px target and the 16px size; a code only reads as one in capitals. */
+.cm-promo__form .qd-field__input {
+  width: 100%;
+  text-transform: uppercase;
+}
+.cm-promo__applied {
+  display: grid;
+  gap: var(--cm-row);
+  align-items: center;
+}
+.cm-promo__applied p {
+  margin: 0;
+  font-weight: 700;
+}
+.cm-promo__message {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+@media (min-width: 400px) {
+  .cm-promo__form,
+  .cm-promo__applied {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
 }
 .cm-link {
   display: inline-flex;

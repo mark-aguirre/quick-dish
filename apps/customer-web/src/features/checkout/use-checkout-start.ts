@@ -13,6 +13,8 @@ export type StartPhase =
   | { kind: "idle" }
   | { kind: "starting" }
   | { kind: "awaiting-verification"; started: Extract<StartedCheckout, { state: "AWAITING_VERIFICATION" }> }
+  /** Nothing is payable, so the order is already with the restaurant and no payment page was opened. */
+  | { kind: "order-confirmed"; started: Extract<StartedCheckout, { state: "ORDER_CONFIRMED" }> }
   /** The server priced the order differently from what the diner saw; nothing happens until they confirm. */
   | { kind: "confirm-total"; started: Extract<StartedCheckout, { state: "READY_FOR_PAYMENT" }>; displayedCentavos: number }
   | { kind: "redirecting"; checkoutUrl: string }
@@ -54,6 +56,10 @@ export function useCheckoutStart({ scene, menuVersion, policy }: Options) {
           if (storage) savePendingClaimPointer(storage, { orderId: started.orderId, scene, menuVersion,
             cartFingerprint: fingerprintOfRequestItems(request.items) });
           setPhase({ kind: "awaiting-verification", started });
+          return;
+        }
+        if (started.state === "ORDER_CONFIRMED") {
+          setPhase({ kind: "order-confirmed", started });
           return;
         }
         if (!isApprovedCheckoutUrl(started.checkoutUrl, policy)) {

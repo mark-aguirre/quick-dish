@@ -1,9 +1,19 @@
 import type { OrderStatusName, PublicOrder } from "./order-schema";
 
 export type StatutoryClaimType = NonNullable<PublicOrder["statutoryClaim"]>["type"];
+export type OrderPromotion = PublicOrder["promotions"][number];
 
 export function statutoryClaimLabel(type: StatutoryClaimType): string {
   return type === "SENIOR_CITIZEN" ? "Senior Citizen" : "PWD";
+}
+
+/**
+ * What the restaurant's deals took off this order, as the stored calculation recorded it. The applied
+ * promotions are the fallback for a historical order created before calculations were stored.
+ */
+export function merchantDiscountCentavos(order: PublicOrder): number {
+  if (order.calculation) return order.calculation.merchantDiscountCentavos;
+  return order.promotions.reduce((total, promotion) => total + promotion.discountCentavos, 0);
 }
 
 export type StatusTone = "neutral" | "info" | "success" | "warning" | "danger";

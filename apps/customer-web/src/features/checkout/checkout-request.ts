@@ -24,7 +24,11 @@ const statutoryClaimSchema = z.strictObject({
 
 const uuid = z.string().regex(UUID_PATTERN);
 
-const checkoutItemSchema = z.strictObject({
+/** The contract's limit for one entered promotion code. */
+export const MAX_PROMO_CODE_LENGTH = 64;
+
+/** One requested line, shared by the checkout body and the quote body: ids, counts and a note only. */
+export const checkoutItemSchema = z.strictObject({
   productId: uuid,
   quantity: z.number().int().min(MIN_QUANTITY).max(MAX_QUANTITY),
   note: z.string().max(MAX_NOTE_LENGTH).optional(),
@@ -40,16 +44,34 @@ export const checkoutRequestSchema: z.ZodType<CheckoutRequest> = z.strictObject(
   clientRequestId: z.string().regex(CLIENT_REQUEST_ID_PATTERN),
   items: z.array(checkoutItemSchema).min(1).max(MAX_CHECKOUT_LINES),
   statutoryClaim: statutoryClaimSchema.optional(),
+  promoCode: z
+    .string()
+    .min(1)
+    .max(MAX_PROMO_CODE_LENGTH)
+    .refine((value) => !/[\u0000-\u001f\u007f]/.test(value))
+    .optional(),
 });
 
 /**
- * Builds the checkout body from the cart: product ids, quantities, notes and modifier option ids. Prices,
- * names and totals are never sent; the server prices the order.
+ * Builds the checkout body from the cart: product ids, quantities, notes, modifier option ids and at most
+ * one already normalized promotion code. Prices, names, discounts and totals are never sent; the server
+ * prices the order and decides what the code is worth.
  */
 export function buildCheckoutRequest(items: readonly CartItem[], clientRequestId: string,
-  statutoryClaim?: StatutoryClaimInput | null): CheckoutRequest {
+  statutoryClaim?: StatutoryClaimInput | null, promoCode?: string | null): CheckoutRequest {
   const claim = statutoryClaim ? statutoryClaimSchema.parse(statutoryClaim) : undefined;
-  return { clientRequestId, items: items.map(toRequestItem), ...(claim ? { statutoryClaim: claim } : {}) };
+  const code = promoCode === undefined || promoCode === null ? "" : promoCode;
+  return {
+    clientRequestId,
+    items: toRequestItems(items),
+    ...(claim ? { statutoryClaim: claim } : {}),
+    ...(code === "" ? {} : { promoCode: code }),
+  };
+}
+
+/** The requested lines of a cart, in the shape both the checkout and the quote routes accept. */
+export function toRequestItems(items: readonly CartItem[]): CheckoutRequest["items"] {
+  return items.map(toRequestItem);
 }
 
 function toRequestItem(line: CartItem): CheckoutRequest["items"][number] {
@@ -65,12 +87,16 @@ function toRequestItem(line: CartItem): CheckoutRequest["items"][number] {
 
 /**
  * A stable description of what would be ordered: the same lines in any order and the same modifiers in any
- * order give the same text. Prices and names are left out because the server decides them.
+ * order give the same text. Prices and names are left out because the server decides them. A claim and an
+ * entered code are part of it, so changing either asks for a new order instead of reusing the request id of
+ * an order the server already created with the other value.
  */
-export function checkoutFingerprint(items: readonly CartItem[], statutoryClaim?: StatutoryClaimInput | null): string {
-  const itemFingerprint = fingerprintOfRequestItems(items.map(toRequestItem));
-  if (!statutoryClaim) return itemFingerprint;
-  return JSON.stringify([itemFingerprint, statutoryClaimSchema.parse(statutoryClaim)]);
+export function checkoutFingerprint(items: readonly CartItem[], statutoryClaim?: StatutoryClaimInput | null,
+  promoCode?: string | null): string {
+  const itemFingerprint = fingerprintOfRequestItems(toRequestItems(items));
+  const code = promoCode === undefined || promoCode === null ? "" : promoCode;
+  if (!statutoryClaim && code === "") return itemFingerprint;
+  return JSON.stringify([itemFingerprint, statutoryClaim ? statutoryClaimSchema.parse(statutoryClaim) : null, code]);
 }
 
 /** The fingerprint of an already built request, so a stored order can be compared with the current cart. */

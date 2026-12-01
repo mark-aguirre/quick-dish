@@ -8,7 +8,8 @@ import { CategoryRail } from "./CategoryRail";
 import { DishRow } from "./DishRow";
 import { MenuHeader } from "./MenuHeader";
 import { ModifierSheet } from "./ModifierSheet";
-import { menuHighlights, searchProducts } from "./menu-model";
+import { TodayDeals } from "../promotions/TodayDeals";
+import { menuDeals, menuHighlights, searchProducts } from "./menu-model";
 import type { PublicCategory, PublicMenu, PublicProduct } from "./menu-model";
 import { useMenuUpdate } from "./use-menu-update";
 
@@ -25,6 +26,7 @@ const CHEF_RECOMMENDS_ID = "highlight:chef-recommends";
 /** The diner's menu: header and search, category rail, scrollable dish list, order dock and the two sheets. */
 export function MenuScreen({ scene, menu, etag }: MenuScreenProps) {
   const highlights = menuHighlights(menu);
+  const deals = menuDeals(menu);
   const sections: PublicCategory[] = [
     ...(highlights.mostOrdered.length > 0 ? [{ id: MOST_ORDERED_ID, name: "Most ordered", products: highlights.mostOrdered }] : []),
     ...(highlights.chefRecommended.length > 0 ? [{ id: CHEF_RECOMMENDS_ID, name: "Chef recommends", products: highlights.chefRecommended }] : []),
@@ -68,12 +70,20 @@ export function MenuScreen({ scene, menu, etag }: MenuScreenProps) {
           </div>
           {shown.length > 0 ? (
             <ul className="cm-menu__list" ref={listRef}>
+              {searching || deals.length === 0 ? null : (
+                <li className="cm-menu__deals">
+                  <TodayDeals deals={deals} />
+                </li>
+              )}
               {shown.map((item) => (
                 <DishRow key={item.id} product={item} scene={scene} onOpen={setProduct} />
               ))}
             </ul>
           ) : (
-            <p className="cm-empty">{emptyMessage(menu, searching, query)}</p>
+            <>
+              {deals.length > 0 && !searching ? <TodayDeals deals={deals} /> : null}
+              <p className="cm-empty">{emptyMessage(menu, searching, query)}</p>
+            </>
           )}
         </section>
       </main>

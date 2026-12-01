@@ -3,6 +3,8 @@ import type { CheckoutRequest } from "./checkout-request";
 
 const calculationSchema = z.object({
   grossCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  merchantDiscountCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  postPromotionGrossCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   eligibleGrossCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   eligibleBaseCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   vatExemptCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
@@ -19,6 +21,8 @@ const common = {
 const startedSchema = z.discriminatedUnion("state", [
   z.object({ ...common, state: z.literal("READY_FOR_PAYMENT"), checkoutUrl: z.string().min(1).max(2048) }),
   z.object({ ...common, state: z.literal("AWAITING_VERIFICATION"), checkoutUrl: z.null() }),
+  /** Deals covered the whole order: it is confirmed, there is nothing to pay and no payment page exists. */
+  z.object({ ...common, state: z.literal("ORDER_CONFIRMED"), checkoutUrl: z.null() }),
 ]);
 
 export type StartedCheckout = z.infer<typeof startedSchema>;

@@ -4,6 +4,8 @@ import type { components } from "@quickdish/api-client";
 import { z } from "zod";
 import { publicOrderSchema } from "../features/order/order-schema";
 import type { PublicOrder } from "../features/order/order-schema";
+import { promotionQuoteSchema } from "../features/promotions/promotion-schema";
+import type { PromotionQuote } from "../features/promotions/promotion-schema";
 
 export type PublicMenu = components["schemas"]["PublicMenu"];
 
@@ -150,6 +152,8 @@ export const orderIdSchema = z.string().regex(UUID);
 
 const checkoutCalculationSchema = z.object({
   grossCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  merchantDiscountCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  postPromotionGrossCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   eligibleGrossCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   eligibleBaseCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   vatExemptCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
@@ -158,7 +162,7 @@ const checkoutCalculationSchema = z.object({
   payableCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
 });
 const checkoutStartSchema = z.object({
-  state: z.enum(["READY_FOR_PAYMENT", "AWAITING_VERIFICATION"]),
+  state: z.enum(["READY_FOR_PAYMENT", "AWAITING_VERIFICATION", "ORDER_CONFIRMED"]),
   orderPublicId: z.string().regex(UUID),
   orderAccessToken: z.string().regex(ORDER_TOKEN_PATTERN),
   checkoutUrl: z.string().min(1).max(2048).nullable(),
@@ -248,6 +252,50 @@ function checkoutFailure(error: ApiHttpError): CheckoutResult {
       return { kind: "busy", retryAfterSeconds, requestId };
     default:
       return { kind: "unavailable", requestId };
+  }
+}
+
+export type QuoteRequestBody = components["schemas"]["PromotionQuoteRequest"];
+
+export type QuoteResult =
+  | { kind: "quote"; quote: PromotionQuote; requestId: string }
+  | { kind: "invalid-request"; requestId: string | undefined }
+  | { kind: "not-found"; requestId: string | undefined }
+  /** An item or option the menu no longer offers; the diner must review the cart. */
+  | { kind: "stale-cart"; requestId: string | undefined }
+  | { kind: "rate-limited"; retryAfterSeconds: number | undefined; requestId: string | undefined }
+  | { kind: "unavailable"; requestId: string | undefined };
+
+/**
+ * Prices a cart with the restaurant's live promotions, through the generated quote operation only. The body
+ * carries no price and at most one normalized code. A quote creates no order, payment or reservation, holds
+ * no deal, and never returns an order token. Backend text is never passed on; failures become a kind.
+ */
+export async function quoteCart(scene: string, body: QuoteRequestBody,
+  request: Pick<MenuRequest, "requestId" | "signal"> = {}): Promise<QuoteResult> {
+  if (!sceneSchema.safeParse(scene).success) return { kind: "not-found", requestId: undefined };
+  try {
+    const client = createApiClient({ baseUrl: apiBaseUrl(), fetchImpl: noStoreFetch });
+    const result = await client.request("post", "/api/public/v1/tables/{scene}/quote", {
+      pathParams: { scene },
+      body,
+      requestId: request.requestId,
+      signal: request.signal,
+    });
+    const parsed = promotionQuoteSchema.safeParse(result.data);
+    if (!parsed.success) return { kind: "unavailable", requestId: result.requestId };
+    return { kind: "quote", quote: parsed.data, requestId: result.requestId };
+  } catch (error) {
+    if (error instanceof ApiHttpError) {
+      if (error.status === 400) return { kind: "invalid-request", requestId: error.requestId };
+      if (error.status === 404) return { kind: "not-found", requestId: error.requestId };
+      if (error.status === 409) return { kind: "stale-cart", requestId: error.requestId };
+      if (error.status === 429) return { kind: "rate-limited", retryAfterSeconds: parseRetryAfter(error.headers.get("Retry-After")), requestId: error.requestId };
+      return { kind: "unavailable", requestId: error.requestId };
+    }
+    if (error instanceof ApiClientError) return { kind: "unavailable", requestId: error.requestId };
+    if (error instanceof Error && error.name === "AbortError") throw error;
+    return { kind: "unavailable", requestId: undefined };
   }
 }
 

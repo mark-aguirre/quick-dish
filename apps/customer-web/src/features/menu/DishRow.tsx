@@ -6,6 +6,7 @@ import { DishIcon, PlusIcon } from "../../components/icons";
 import { QuantityStepper } from "../../components/QuantityStepper";
 import { useCart } from "../cart/CartProvider";
 import { lineKey } from "../cart/cart-reducer";
+import { PromotionBadge } from "../promotions/PromotionBadge";
 import { buildCartItem, isOrderable, modifierCue, safeImageUrl } from "./menu-model";
 import type { PublicProduct } from "./menu-model";
 
@@ -28,6 +29,7 @@ export function DishRow({ product, scene, onOpen }: DishRowProps) {
   const plainLine = productLines.find((line) => lineKey(line) === lineKey(plainItem));
   const simple = product.modifierGroups.length === 0;
   const showStepper = orderable && simple && plainLine !== undefined && productLines.length === 1;
+  const chips = !orderable || cue !== null || product.promotionBadges.length > 0;
 
   return (
     <li className="cm-dish" data-unavailable={orderable ? undefined : "true"}>
@@ -38,7 +40,12 @@ export function DishRow({ product, scene, onOpen }: DishRowProps) {
           </button>
         </h3>
         {product.description ? <p className="cm-dish__description">{product.description}</p> : null}
-        {!orderable ? <span className="cm-chip cm-chip--off">Unavailable</span> : cue ? <span className="cm-chip">{cue}</span> : null}
+        {chips ? (
+          <span className="cm-dish__chips">
+            {!orderable ? <span className="cm-chip cm-chip--off">Unavailable</span> : cue ? <span className="cm-chip">{cue}</span> : null}
+            {orderable ? <PromotionBadge badges={product.promotionBadges} /> : null}
+          </span>
+        ) : null}
         <Money centavos={product.priceCentavos} className="cm-dish__price" />
       </div>
       <div className="cm-dish__photo">

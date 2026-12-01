@@ -7,6 +7,7 @@ export type { PublicMenu };
 export type PublicCategory = components["schemas"]["PublicCategory"];
 export type PublicProduct = components["schemas"]["PublicProduct"];
 export type PublicModifierGroup = components["schemas"]["PublicModifierGroup"];
+export type PublicPromotion = components["schemas"]["PublicPromotion"];
 
 /** Chosen option ids, keyed by modifier group id. */
 export type Selection = Readonly<Record<string, readonly string[]>>;
@@ -116,6 +117,14 @@ export function menuHighlights(menu: PublicMenu): MenuHighlights {
     .sort((left, right) => (left.mostOrderedRank ?? Number.MAX_SAFE_INTEGER) - (right.mostOrderedRank ?? Number.MAX_SAFE_INTEGER));
   const chefRecommended = unique(products.filter((product) => product.chefRecommended));
   return { mostOrdered, chefRecommended };
+}
+
+/**
+ * The restaurant's published deals for this table, the ones running now before the ones announced for later
+ * today. Which deals exist at all is the server's decision; this only orders what it published.
+ */
+export function menuDeals(menu: PublicMenu): PublicPromotion[] {
+  return [...menu.promotions].sort((left, right) => Number(right.activeNow) - Number(left.activeNow));
 }
 
 /** Accepts only the contract's own image path for this scene, so nothing else can be loaded as a dish photo. */

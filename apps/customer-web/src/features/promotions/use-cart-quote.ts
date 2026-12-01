@@ -1,0 +1,77 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { CartItem } from "../cart/cart-reducer";
+import { buildQuoteRequest, promotionQuoteSchema } from "./promotion-schema";
+import type { PromotionQuote } from "./promotion-schema";
+
+export type QuoteState =
+  /** Nothing to price yet. */
+  | { kind: "idle" }
+  | { kind: "loading" }
+  | { kind: "ready"; quote: PromotionQuote }
+  | { kind: "failed"; reason: "stale-cart" | "unavailable" };
+
+interface Options {
+  scene: string;
+  items: readonly CartItem[];
+  /** The code the diner applied, already normalized, or null. */
+  promoCode: string | null;
+}
+
+/**
+ * Keeps the server's price for the current cart. The browser sends ids, counts, notes, option ids and at
+ * most one code; every amount in the answer is the server's. A quote holds no deal and creates no order, so
+ * it is only what the diner is shown before paying: checkout prices and evaluates again.
+ */
+export function useCartQuote({ scene, items, promoCode }: Options) {
+  const [attempt, setAttempt] = useState(0);
+  const [answer, setAnswer] = useState<{ request: string; state: QuoteState } | null>(null);
+  const body = useMemo(() => (items.length === 0 ? null : JSON.stringify(buildQuoteRequest(items, promoCode))), [items, promoCode]);
+  // One request is identified by the cart, the code, the table and the attempt, so an answer that arrives
+  // after the diner changed any of them is simply not the current one and is never shown.
+  const request = body === null ? "" : JSON.stringify([attempt, scene, body]);
+  const state: QuoteState = body === null ? { kind: "idle" } : answer?.request === request ? answer.state : { kind: "loading" };
+
+  useEffect(() => {
+    if (body === null) return;
+    const controller = new AbortController();
+    void (async () => {
+      const next = await requestQuote(scene, body, controller.signal);
+      if (next !== null) setAnswer({ request, state: next });
+    })();
+    return () => controller.abort();
+  }, [scene, body, request]);
+
+  /** Asks again for the same cart, for the diner's Try again control. */
+  const retry = useCallback(() => setAttempt((previous) => previous + 1), []);
+
+  return { state, retry };
+}
+
+/** The quote for one request, or `null` when the request was replaced and its answer must be dropped. */
+async function requestQuote(scene: string, body: string, signal: AbortSignal): Promise<QuoteState | null> {
+  let response: Response;
+  try {
+    response = await fetch(`/api/quote/${encodeURIComponent(scene)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body,
+      cache: "no-store",
+      credentials: "same-origin",
+      signal,
+    });
+  } catch {
+    return signal.aborted ? null : { kind: "failed", reason: "unavailable" };
+  }
+  if (response.status === 200) {
+    try {
+      const parsed = promotionQuoteSchema.safeParse(await response.json());
+      if (parsed.success) return { kind: "ready", quote: parsed.data };
+    } catch {
+      /* the fixed failure below */
+    }
+    return { kind: "failed", reason: "unavailable" };
+  }
+  return { kind: "failed", reason: response.status === 409 ? "stale-cart" : "unavailable" };
+}

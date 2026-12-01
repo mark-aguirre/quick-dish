@@ -1,0 +1,83 @@
+import { z } from "zod";
+import type { components } from "@quickdish/api-client";
+import type { CartItem } from "../cart/cart-reducer";
+import { MAX_CHECKOUT_LINES, MAX_PROMO_CODE_LENGTH, checkoutItemSchema, toRequestItems } from "../checkout/checkout-request";
+
+export type PromotionQuote = components["schemas"]["PromotionQuote"];
+export type QuoteRequest = components["schemas"]["PromotionQuoteRequest"];
+export type QuotePromotion = components["schemas"]["PromotionQuotePromotion"];
+export type PromotionCodeOutcome = components["schemas"]["PromotionCodeOutcome"];
+export type PublicPromotion = components["schemas"]["PublicPromotion"];
+
+export { MAX_PROMO_CODE_LENGTH };
+
+const MAX_REWARD_LINES = 50;
+const MAX_PROMOTIONS = 50;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The one normalization a code gets in the browser: surrounding space removed and upper-cased without a
+ * locale, exactly as the server does it. Which promotion the code names, and what it is worth, stay the
+ * server's decision.
+ */
+export function normalizePromoCode(value: string): string {
+  return value.trim().toUpperCase();
+}
+
+const centavos = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+const promoCode = z
+  .string()
+  .min(1)
+  .max(MAX_PROMO_CODE_LENGTH)
+  .refine((value) => !/[\u0000-\u001f\u007f]/.test(value));
+
+/** The browser-to-BFF quote body. It is strict: a price, a total or any other field is rejected, not ignored. */
+export const quoteRequestSchema: z.ZodType<QuoteRequest> = z.strictObject({
+  items: z.array(checkoutItemSchema).min(1).max(MAX_CHECKOUT_LINES),
+  promoCode: promoCode.optional(),
+});
+
+/** The quote as the contract defines it. Unknown fields are dropped, so nothing extra is ever passed on. */
+export const promotionQuoteSchema: z.ZodType<PromotionQuote> = z.object({
+  grossCentavos: centavos,
+  merchantDiscountCentavos: centavos,
+  postPromotionSubtotalCentavos: centavos,
+  currency: z.literal("PHP"),
+  lines: z
+    .array(
+      z.object({
+        position: z.number().int().min(0).max(MAX_CHECKOUT_LINES),
+        grossCentavos: centavos,
+        merchantDiscountCentavos: centavos,
+        netCentavos: centavos,
+      }),
+    )
+    .max(MAX_CHECKOUT_LINES),
+  promotions: z
+    .array(
+      z.object({
+        name: z.string().max(500),
+        type: z.enum(["PERCENTAGE", "FIXED_AMOUNT"]),
+        activation: z.enum(["AUTOMATIC", "PROMO_CODE"]),
+        offer: z.string().max(500),
+        discountCentavos: centavos,
+      }),
+    )
+    .max(MAX_PROMOTIONS),
+  rewardLines: z
+    .array(z.object({ productId: z.string().regex(UUID_PATTERN), quantity: z.number().int().min(1).max(99), unitPriceCentavos: centavos }))
+    .max(MAX_REWARD_LINES),
+  promoCode: z.object({
+    outcome: z.enum(["NOT_ENTERED", "APPLIED", "UNAVAILABLE", "BETTER_AUTOMATIC_DEAL"]),
+    code: z.string().max(MAX_PROMO_CODE_LENGTH).nullable(),
+  }),
+});
+
+/**
+ * Builds the quote body from the cart: the same product ids, quantities, notes and option ids checkout
+ * sends, plus at most one normalized code. No price, discount or total is ever sent.
+ */
+export function buildQuoteRequest(items: readonly CartItem[], code: string | null): QuoteRequest {
+  const normalized = code === null ? "" : normalizePromoCode(code);
+  return { items: toRequestItems(items), ...(normalized === "" ? {} : { promoCode: normalized }) };
+}
