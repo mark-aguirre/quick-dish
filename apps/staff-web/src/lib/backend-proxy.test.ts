@@ -270,6 +270,22 @@ describe("forwarding", () => {
     expect(JSON.stringify(await unknown.json())).not.toContain("database tenant secret");
   });
 
+  it.each([
+    "minimumSpendCentavos must be between 0 and 100000000 centavos.",
+    "fixedDiscountCentavos must be between 0 and 100000000 centavos.",
+    "maximumDiscountCentavos must be between 0 and 100000000 centavos.",
+  ])("maps the safe promotion money bound through the BFF: %s", async (detail) => {
+    const promotionId = "11111111-1111-4111-8111-111111111111";
+    fetchMock.mockResolvedValueOnce(backendProblem(400, "Bad Request", { detail }));
+
+    const response = await proxyModule.backendProxy(post({ expectedVersion: 3 }), "updatePromotion", { pathParams: { promotionId } });
+
+    expect(await response.json()).toMatchObject({
+      type: "urn:quickdish:problem:promotion-invalid",
+      errors: [{ field: "promotion", message: detail }],
+    });
+  });
+
   it("answers 502 when the backend cannot be reached", async () => {
     fetchMock.mockRejectedValueOnce(new TypeError("connect ECONNREFUSED 10.0.0.5:8080"));
     const response = await proxyModule.backendProxy(get(), "listCategories");

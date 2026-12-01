@@ -49,13 +49,14 @@ export interface PromotionUpsertPayload {
   includeAddOns: boolean;
   targets: PromotionTarget[];
   schedules: PromotionSchedule[];
-  usageLimits: { maximumRedemptions: null; maximumBudgetCentavos: null };
+  usageLimits: { maximumRedemptions: number | null; maximumBudgetCentavos: number | null };
   compliance: { permitRequirement: PermitRequirement; agency: string | null; permitNumber: string | null; validFrom: string | null; validUntil: string | null };
   expectedVersion?: number;
 }
 
 export class DraftValidationError extends Error {}
 
+const MAX_CENTAVOS = 100_000_000;
 const DEFAULT_SCHEDULE: RecurringScheduleDraft = { dayOfWeek: "MONDAY", startsAt: "14:00", endsAt: "17:00" };
 const EMPTY_DRAFT: PromotionDraft = {
   name: "",
@@ -158,6 +159,12 @@ function decimalToHundredths(value: string, label: string, allowBlank = false): 
   return Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
 }
 
+function moneyToCentavos(value: string, label: string, allowBlank = false): number | null {
+  const centavos = decimalToHundredths(value, label, allowBlank);
+  if (centavos !== null && centavos > MAX_CENTAVOS) throw new DraftValidationError(`${label} must not exceed ₱1,000,000.`);
+  return centavos;
+}
+
 function manilaDateTime(value: string, label: string): string {
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?$/.test(value)) throw new DraftValidationError(`${label} is required.`);
   return `${value.length === 16 ? `${value}:00` : value}+08:00`;
@@ -180,10 +187,10 @@ export function buildPromotionPayload(draft: PromotionDraft, promotion?: Promoti
   const endsAt = manilaDateTime(draft.endsAt, "End date and time");
   if (draft.endsAt <= draft.startsAt) throw new DraftValidationError("End date and time must be after the start.");
 
-  const minimumSpendCentavos = decimalToHundredths(draft.minimumSpend, "Minimum spend") ?? 0;
-  const maximumDiscountCentavos = draft.type === "PERCENTAGE" ? decimalToHundredths(draft.maximumDiscount, "Maximum discount", true) : null;
+  const minimumSpendCentavos = moneyToCentavos(draft.minimumSpend, "Minimum spend") ?? 0;
+  const maximumDiscountCentavos = draft.type === "PERCENTAGE" ? moneyToCentavos(draft.maximumDiscount, "Maximum discount", true) : null;
   const percentageBasisPoints = draft.type === "PERCENTAGE" ? decimalToHundredths(draft.percentage, "Percentage") : null;
-  const fixedDiscountCentavos = draft.type === "FIXED_AMOUNT" ? decimalToHundredths(draft.fixedAmount, "Fixed discount") : null;
+  const fixedDiscountCentavos = draft.type === "FIXED_AMOUNT" ? moneyToCentavos(draft.fixedAmount, "Fixed discount") : null;
   if (percentageBasisPoints !== null && (percentageBasisPoints < 1 || percentageBasisPoints > 10000)) throw new DraftValidationError("Percentage must be between 0.01 and 100.");
   if (fixedDiscountCentavos !== null && fixedDiscountCentavos < 1) throw new DraftValidationError("Fixed discount must be at least ₱0.01.");
 
@@ -211,6 +218,10 @@ export function buildPromotionPayload(draft: PromotionDraft, promotion?: Promoti
     ...draft.excludedProductIds.map((targetId) => ({ purpose: "EXCLUDE" as const, type: "PRODUCT" as const, targetId })),
     ...draft.excludedCategoryIds.map((targetId) => ({ purpose: "EXCLUDE" as const, type: "CATEGORY" as const, targetId })),
     ...draft.tableIds.map((targetId) => ({ purpose: "INCLUDE" as const, type: "TABLE" as const, targetId })),
+    ...(promotion?.targets.filter((target) => !(
+      (target.purpose === "EXCLUDE" && (target.type === "PRODUCT" || target.type === "CATEGORY"))
+      || (target.purpose === "INCLUDE" && target.type === "TABLE")
+    )) ?? []),
   ];
 
   return {
@@ -227,7 +238,7 @@ export function buildPromotionPayload(draft: PromotionDraft, promotion?: Promoti
     includeAddOns: draft.includeAddOns,
     targets,
     schedules,
-    usageLimits: { maximumRedemptions: null, maximumBudgetCentavos: null },
+    usageLimits: promotion?.usageLimits ?? { maximumRedemptions: null, maximumBudgetCentavos: null },
     compliance: {
       permitRequirement: draft.permitRequirement,
       agency: nullable(draft.agency),

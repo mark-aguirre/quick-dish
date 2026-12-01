@@ -439,6 +439,64 @@ describe("PromotionBuilder", () => {
     });
   });
 
+  it("preserves usage limits and valid target rules outside the core builder while editing", async () => {
+    const configured = {
+      ...basePromotion,
+      usageLimits: { maximumRedemptions: 100, maximumBudgetCentavos: 1_000_000 },
+      targets: [
+        { purpose: "INCLUDE", type: "PRODUCT", targetId: SECOND_PRODUCT_ID },
+        { purpose: "INCLUDE", type: "CATEGORY", targetId: SECOND_CATEGORY_ID },
+        { purpose: "EXCLUDE", type: "TABLE", targetId: SECOND_TABLE_ID },
+      ],
+    };
+    fetchMock.mockImplementation((input, init) => {
+      const url = String(input);
+      if (url.startsWith("/api/promotions/list")) return json(page([configured]));
+      if (url === `/api/promotions/${PROMOTION_ID}` && init?.method === "PUT") return json({ ...configured, version: 5 });
+      return defaultFetch(input, init);
+    });
+    render(<PromotionWorkspace />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Happy Hour" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(`/api/promotions/${PROMOTION_ID}`, expect.objectContaining({ method: "PUT" })));
+    const call = fetchMock.mock.calls.find(([url, init]) => url === `/api/promotions/${PROMOTION_ID}` && init?.method === "PUT");
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual(expect.objectContaining({
+      usageLimits: { maximumRedemptions: 100, maximumBudgetCentavos: 1_000_000 },
+      targets: [
+        { purpose: "INCLUDE", type: "PRODUCT", targetId: SECOND_PRODUCT_ID },
+        { purpose: "INCLUDE", type: "CATEGORY", targetId: SECOND_CATEGORY_ID },
+        { purpose: "EXCLUDE", type: "TABLE", targetId: SECOND_TABLE_ID },
+      ],
+    }));
+  });
+
+  it("shows selected unavailable product and category targets until they are explicitly removed", async () => {
+    const configured = {
+      ...basePromotion,
+      targets: [
+        { purpose: "EXCLUDE", type: "PRODUCT", targetId: SECOND_PRODUCT_ID },
+        { purpose: "EXCLUDE", type: "CATEGORY", targetId: SECOND_CATEGORY_ID },
+      ],
+    };
+    fetchMock.mockImplementation((input, init) => {
+      const url = String(input);
+      if (url.startsWith("/api/promotions/list")) return json(page([configured]));
+      if (url === `/api/promotions/${PROMOTION_ID}` && init?.method === "PUT") return json({ ...configured, targets: [], version: 5 });
+      return defaultFetch(input, init);
+    });
+    render(<PromotionWorkspace />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Happy Hour" }));
+
+    fireEvent.click(await screen.findByRole("button", { name: `Remove unavailable product target ${SECOND_PRODUCT_ID}` }));
+    fireEvent.click(screen.getByRole("button", { name: `Remove unavailable category target ${SECOND_CATEGORY_ID}` }));
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(`/api/promotions/${PROMOTION_ID}`, expect.objectContaining({ method: "PUT" })));
+    const call = fetchMock.mock.calls.find(([url, init]) => url === `/api/promotions/${PROMOTION_ID}` && init?.method === "PUT");
+    expect(JSON.parse(String(call?.[1]?.body)).targets).toEqual([]);
+  });
+
   it("loads every target page so later choices remain reachable", async () => {
     const secondProduct = { ...productPage.items[0], id: SECOND_PRODUCT_ID, categoryId: SECOND_CATEGORY_ID, name: "Second-page noodles" };
     const secondCategory = { ...categoryPage.items[0], id: SECOND_CATEGORY_ID, name: "Noodles" };
@@ -516,6 +574,21 @@ describe("PromotionBuilder", () => {
       { dayOfWeek: "MONDAY", startsAt: "22:00:00", endsAt: "23:59:00" },
       { dayOfWeek: "TUESDAY", startsAt: "00:00:00", endsAt: "02:00:00" },
     ]);
+  });
+
+  it.each([
+    ["Minimum spend (PHP)", "Minimum spend"],
+    ["Maximum discount (PHP)", "Maximum discount"],
+    ["Fixed discount (PHP)", "Fixed discount"],
+  ] as const)("rejects %s above the API centavo limit", async (fieldLabel, messageLabel) => {
+    await openBuilder();
+    await fillRequiredPromotion();
+    if (fieldLabel === "Fixed discount (PHP)") fireEvent.click(screen.getByRole("radio", { name: "Fixed amount discount" }));
+    fireEvent.change(screen.getByLabelText(fieldLabel), { target: { value: "1000000.01" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(`${messageLabel} must not exceed ₱1,000,000.`);
+    expect(fetchMock).not.toHaveBeenCalledWith("/api/promotions/create", expect.anything());
   });
 
   it("prevents overnight recurring windows and explains how to split them", async () => {
