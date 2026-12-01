@@ -151,10 +151,19 @@ test("scan, modifiers, same-tab payment, kitchen workflow, and customer status",
   const orderNumber = orderLabel?.replace(/^Order /, "");
   const ticket = staff.getByRole("article", { name: `Order #${orderNumber}` });
   await expect(ticket).toBeVisible();
-  for (const action of [/Start preparing/, /Mark ready/, /Mark served/]) {
-    await ticket.getByRole("button", { name: action }).click();
-  }
+  await ticket.getByRole("button", { name: /Start order/ }).click();
+  await expect(ticket.getByRole("button", { name: /Complete order/ })).toBeVisible();
+  const completionResponse = staff.waitForResponse((response) => {
+    if (!response.url().includes("/api/kitchen/orders/") || !response.url().endsWith("/transitions")) return false;
+    try {
+      return (response.request().postDataJSON() as { targetStatus?: string }).targetStatus === "COMPLETED";
+    } catch {
+      return false;
+    }
+  });
+  await ticket.getByRole("button", { name: /Complete order/ }).click();
   await expect(ticket).toHaveCount(0);
+  expect((await completionResponse).ok()).toBe(true);
   await page.reload();
   await expect(page.getByText(/completed/i).first()).toBeVisible();
   await staff.close();

@@ -586,9 +586,13 @@
 }
 
 .qk-completion-notices {
+  position: fixed;
+  right: max(var(--qd-space-4), env(safe-area-inset-right));
+  bottom: max(var(--qd-space-4), env(safe-area-inset-bottom));
+  z-index: 20;
   display: grid;
   gap: var(--qd-space-2);
-  margin-top: var(--qd-space-2);
+  width: min(28rem, calc(100vw - var(--qd-space-4) - var(--qd-space-4)));
 }
 
 .qk-completion-notice {
@@ -598,9 +602,10 @@
   gap: var(--qd-space-3);
   min-height: var(--qd-target-min);
   padding: var(--qd-space-2) var(--qd-space-3);
-  border: 1px solid var(--color-border);
+  border: 0;
   border-radius: var(--qd-radius-control);
   background: var(--color-success-soft);
+  box-shadow: 0 8px 24px rgb(23 35 30 / 0.2);
   color: var(--color-text-primary);
   font-weight: 700;
 }

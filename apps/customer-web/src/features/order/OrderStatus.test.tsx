@@ -117,7 +117,7 @@ describe("loading and first-load failures", () => {
     expect(screen.getByRole("heading", { name: "Being prepared" })).toBeInTheDocument();
     expect(screen.getByText(/couldn.t refresh/i)).toBeInTheDocument();
     await flush(5000);
-    expect(screen.getByRole("heading", { name: "Ready" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Being prepared" })).toBeInTheDocument();
     expect(screen.queryByText(/couldn.t refresh/i)).toBeNull();
   });
 });
@@ -249,10 +249,10 @@ describe("Resume payment", () => {
 describe("status copy and cart rules", () => {
   it.each([
     ["NEW", "Order received", /kitchen/i],
-    ["ACCEPTED", "Order accepted", /kitchen/i],
+    ["ACCEPTED", "Being prepared", /prepar/i],
     ["PREPARING", "Being prepared", /prepar/i],
-    ["READY", "Ready", /ready/i],
-    ["COMPLETED", "Order completed", /enjoy/i],
+    ["READY", "Being prepared", /prepar/i],
+    ["COMPLETED", "Order completed", /kitchen has completed.*enjoy/i],
   ])("%s: shows %s and clears the cart that was paid for", async (status, heading, body) => {
     placeOrderHere();
     stubApi({ order: ok(status) });
@@ -398,13 +398,12 @@ describe("statutory discount status", () => {
 });
 
 describe("timeline", () => {
-  it("marks finished steps, the current step and the steps to come", async () => {
+  it("marks the simplified finished, current, and upcoming steps", async () => {
     stubApi({
       order: ok("PREPARING", {
         timeline: [
           { status: "AWAITING_PAYMENT", at: "2026-11-24T04:15:00Z" },
           { status: "NEW", at: "2026-11-24T04:16:00Z" },
-          { status: "ACCEPTED", at: "2026-11-24T04:17:00Z" },
           { status: "PREPARING", at: "2026-11-24T04:18:00Z" },
         ],
       }),
@@ -416,13 +415,31 @@ describe("timeline", () => {
     expect(steps.map((step) => step.textContent)).toEqual([
       expect.stringMatching(/payment.*done/i),
       expect.stringMatching(/sent to the kitchen.*done.*12:16/i),
-      expect.stringMatching(/accepted.*done.*12:17/i),
       expect.stringMatching(/being prepared.*current.*12:18/i),
-      expect.stringMatching(/ready.*to come/i),
       expect.stringMatching(/completed.*to come/i),
     ]);
-    expect(steps[3]).toHaveAttribute("aria-current", "step");
+    expect(steps[2]).toHaveAttribute("aria-current", "step");
     expect(steps.filter((step) => step.hasAttribute("aria-current"))).toHaveLength(1);
+  });
+
+  it.each(["ACCEPTED", "READY"])("maps legacy %s orders to the Being prepared step", async (status) => {
+    stubApi({
+      order: ok(status, {
+        timeline: [
+          { status: "AWAITING_PAYMENT", at: "2026-11-24T04:15:00Z" },
+          { status: "NEW", at: "2026-11-24T04:16:00Z" },
+          { status, at: "2026-11-24T04:17:00Z" },
+        ],
+      }),
+    });
+    renderOrder();
+    await flush();
+
+    const steps = within(screen.getByRole("list", { name: /order progress/i })).getAllByRole("listitem");
+    expect(steps).toHaveLength(4);
+    expect(steps[2]).toHaveTextContent(/being prepared.*current.*12:17/i);
+    expect(steps[2]).toHaveAttribute("aria-current", "step");
+    expect(steps.map((step) => step.textContent).join(" ")).not.toMatch(/order accepted|ready/i);
   });
 
   it("marks the payment step as failed and nothing after it", async () => {

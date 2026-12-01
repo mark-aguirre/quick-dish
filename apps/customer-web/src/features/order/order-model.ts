@@ -28,6 +28,12 @@ export interface StatusCopy {
   tone: StatusTone;
 }
 
+const PREPARING_COPY: StatusCopy = {
+  headline: "Being prepared",
+  body: "Your food is being prepared. This page updates when the kitchen completes your order.",
+  tone: "info",
+};
+
 export const STATUS_COPY: Readonly<Record<OrderStatusName, StatusCopy>> = {
   AWAITING_PAYMENT: {
     headline: "Payment pending",
@@ -41,43 +47,33 @@ export const STATUS_COPY: Readonly<Record<OrderStatusName, StatusCopy>> = {
   },
   NEW: {
     headline: "Order received",
-    body: "Payment confirmed. Your order is with the kitchen and waiting to be accepted.",
+    body: "Payment confirmed. Your order is with the kitchen and waiting to be started.",
     tone: "success",
   },
-  ACCEPTED: {
-    headline: "Order accepted",
-    body: "The kitchen has your order and will start preparing it soon.",
-    tone: "success",
-  },
-  PREPARING: {
-    headline: "Being prepared",
-    body: "Your food is being prepared. This page updates when it is ready.",
-    tone: "info",
-  },
-  READY: {
-    headline: "Ready",
-    body: "Your order is ready. If it hasn’t reached your table yet, ask your server.",
-    tone: "success",
-  },
+  ACCEPTED: PREPARING_COPY,
+  PREPARING: PREPARING_COPY,
+  READY: PREPARING_COPY,
   COMPLETED: {
     headline: "Order completed",
-    body: "Enjoy your meal.",
+    body: "The kitchen has completed your order. Enjoy your meal.",
     tone: "success",
   },
 };
+
+export function orderProgressStatus(status: OrderStatusName): OrderStatusName {
+  return status === "ACCEPTED" || status === "READY" ? "PREPARING" : status;
+}
 
 export interface TimelineStep {
   status: OrderStatusName;
   label: string;
 }
 
-/** The path of a paid order, in order. A failed payment stops at the first step. */
+/** The visible path of a paid order. Historical active states are normalized to Being prepared. */
 export const TIMELINE_STEPS: readonly TimelineStep[] = [
   { status: "AWAITING_PAYMENT", label: "Payment" },
   { status: "NEW", label: "Sent to the kitchen" },
-  { status: "ACCEPTED", label: "Order accepted" },
   { status: "PREPARING", label: "Being prepared" },
-  { status: "READY", label: "Ready" },
   { status: "COMPLETED", label: "Completed" },
 ];
 

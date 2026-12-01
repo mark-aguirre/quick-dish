@@ -1,4 +1,4 @@
-import { TIMELINE_STEPS } from "./order-model";
+import { orderProgressStatus, TIMELINE_STEPS } from "./order-model";
 import type { OrderStatusName, PublicOrder } from "./order-schema";
 
 interface OrderTimelineProps {
@@ -15,6 +15,14 @@ function formatTime(iso: string): string | undefined {
   return Number.isNaN(date.getTime()) ? undefined : MANILA_TIME.format(date);
 }
 
+function latestTimelineEntry(status: OrderStatusName, timeline: PublicOrder["timeline"]) {
+  for (let index = timeline.length - 1; index >= 0; index--) {
+    const entry = timeline[index];
+    if (entry && orderProgressStatus(entry.status) === status) return entry;
+  }
+  return undefined;
+}
+
 const STATE_TEXT: Record<StepState, string> = {
   done: ", done",
   current: ", current step",
@@ -28,12 +36,13 @@ const STATE_TEXT: Record<StepState, string> = {
  */
 export function OrderTimeline({ status, timeline }: OrderTimelineProps) {
   const failed = status === "PAYMENT_FAILED";
-  const currentIndex = failed ? 0 : TIMELINE_STEPS.findIndex((step) => step.status === status);
+  const progressStatus = orderProgressStatus(status);
+  const currentIndex = failed ? 0 : TIMELINE_STEPS.findIndex((step) => step.status === progressStatus);
   return (
     <ol className="cm-timeline" aria-label="Order progress">
       {TIMELINE_STEPS.map((step, index) => {
         const state: StepState = index < currentIndex ? "done" : index === currentIndex ? (failed ? "failed" : "current") : "upcoming";
-        const entry = index === 0 ? undefined : timeline.find((candidate) => candidate.status === step.status);
+        const entry = index === 0 ? undefined : latestTimelineEntry(step.status, timeline);
         const time = entry && state !== "upcoming" ? formatTime(entry.at) : undefined;
         return (
           <li key={step.status} className={`cm-timeline__step cm-timeline__step--${state}`} aria-current={state === "current" || state === "failed" ? "step" : undefined}>
