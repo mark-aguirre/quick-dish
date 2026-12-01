@@ -94,7 +94,7 @@ public class PromotionQueryService {
     public PublicDeals publicDeals(TenantId tenant, UUID tableId, List<MenuItem> menuItems) {
         Instant now = clock.instant();
         ZonedDateTime local = now.atZone(PromotionDefinition.MANILA);
-        List<PromotionDefinition> listed = definitions(tenant, now).stream()
+        List<PromotionDefinition> listed = liveDefinitions(tenant, now).stream()
                 .filter(definition -> definition.activationMode() == ActivationMode.AUTOMATIC)
                 .filter(definition -> PromotionEngine.coversTable(definition, tableId))
                 .filter(definition -> availableOn(definition, local.getDayOfWeek()))
@@ -135,13 +135,16 @@ public class PromotionQueryService {
         PricedOrder priced = pricing.price(table, request.toItems());
         PromotionContext context = new PromotionContext(table.tenantId(), now, PromotionContext.Channel.DINE_IN_QR,
                 table.tableId(), priced.lines(), request.checkedPromoCode());
-        List<PromotionDefinition> candidates = definitions(table.tenantId(), now);
+        List<PromotionDefinition> candidates = liveDefinitions(table.tenantId(), now);
         PromotionEvaluation evaluation = engine.evaluate(context, candidates);
         return view(context, priced, evaluation, candidates);
     }
 
-    /** Every live definition of the restaurant whose overall window contains {@code now}. */
-    private List<PromotionDefinition> definitions(TenantId tenant, Instant now) {
+    /**
+     * Every live definition of the restaurant whose overall window contains {@code now}. Visible to the promotion
+     * module only; it must be called inside a transaction the caller already owns.
+     */
+    List<PromotionDefinition> liveDefinitions(TenantId tenant, Instant now) {
         UUID restaurantId = tenant.value();
         Map<RevisionKey, List<Target>> targets = targets(restaurantId);
         Map<RevisionKey, List<RecurringWindow>> schedules = schedules(restaurantId);

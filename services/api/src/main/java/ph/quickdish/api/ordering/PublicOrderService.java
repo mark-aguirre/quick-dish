@@ -12,7 +12,9 @@ import org.springframework.transaction.annotation.Transactional;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.ordering.PublicOrderView.Item;
 import ph.quickdish.api.ordering.PublicOrderView.Modifier;
+import ph.quickdish.api.ordering.PublicOrderView.Promotion;
 import ph.quickdish.api.ordering.PublicOrderView.TimelineEntry;
+import ph.quickdish.api.promotion.PromotionApplicationService;
 
 /**
  * Lets the holder of an order token read their order. The pair (public id, token) is the only way in: the order is
@@ -29,14 +31,17 @@ public class PublicOrderService {
     private final OrderItemRepository items;
     private final OrderItemModifierRepository modifiers;
     private final OrderStatusEventRepository events;
+    private final PromotionApplicationService promotions;
 
     PublicOrderService(JdbcClient jdbc, OrderRepository orders, OrderItemRepository items,
-            OrderItemModifierRepository modifiers, OrderStatusEventRepository events) {
+            OrderItemModifierRepository modifiers, OrderStatusEventRepository events,
+            PromotionApplicationService promotions) {
         this.jdbc = jdbc;
         this.orders = orders;
         this.items = items;
         this.modifiers = modifiers;
         this.events = events;
+        this.promotions = promotions;
     }
 
     /**
@@ -80,24 +85,31 @@ public class PublicOrderService {
                     .findByRestaurantIdAndOrderIdOrderByPositionAsc(holder.restaurantId(), holder.orderId())
                     .stream()
                     .map(item -> new Item(item.getProductName(), item.getQuantity(), item.getUnitPriceCentavos(),
-                            item.getNote(), item.getLineTotalCentavos(),
+                            item.getNote(), item.getLineTotalCentavos(), item.getMerchantDiscountCentavos(),
+                            item.getNetLineTotalCentavos(),
                             List.copyOf(chosen.getOrDefault(item.getId(), List.of()))))
                     .toList();
             List<TimelineEntry> timeline = events
                     .findByRestaurantIdAndOrderIdOrderBySequenceAsc(holder.restaurantId(), holder.orderId())
                     .stream().map(event -> new TimelineEntry(event.getStatus(), event.getOccurredAt())).toList();
+            List<Promotion> applied = promotions
+                    .findForOrder(new TenantId(holder.restaurantId()), holder.orderId()).stream()
+                    .map(promotion -> new Promotion(promotion.name(), promotion.type().name(),
+                            promotion.activationMode().name(), promotion.discountCentavos()))
+                    .toList();
             PricingView pricing = pricing(holder);
             return new PublicOrderView(order.getPublicId(), order.getOrderNumber(), order.getStatus(),
                     order.getTotalCentavos(), CURRENCY, new PublicOrderView.Restaurant(order.getRestaurantName()),
                     new PublicOrderView.Table(order.getTableLabel()),
                     order.getChairLabel() == null ? null : new PublicOrderView.Chair(order.getChairLabel()),
-                    order.getCreatedAt(), lines, timeline, pricing.claim(), pricing.calculation());
+                    order.getCreatedAt(), lines, timeline, applied, pricing.claim(), pricing.calculation());
         });
     }
 
     private PricingView pricing(Holder holder) {
         return jdbc.sql("""
-                select cs.calculation_version, cs.gross_centavos, cs.eligible_base_centavos,
+                select cs.calculation_version, cs.gross_centavos, cs.merchant_discount_centavos,
+                       cs.post_promotion_gross_centavos, cs.eligible_base_centavos,
                        cs.vat_exempt_centavos, cs.discount_centavos, cs.payable_centavos, cs.provisional,
                        sc.claim_type, sc.status as claim_status, sc.id_reference_masked, sc.rejection_reason
                   from orders o
@@ -119,7 +131,8 @@ public class PublicOrderService {
                             : new PublicOrderView.StatutoryClaim(claimType, row.getString("claim_status"),
                                     row.getString("id_reference_masked"), row.getString("rejection_reason"));
                     PublicOrderView.Calculation calculation = new PublicOrderView.Calculation(version,
-                            row.getLong("gross_centavos"), row.getLong("eligible_base_centavos"),
+                            row.getLong("gross_centavos"), row.getLong("merchant_discount_centavos"),
+                            row.getLong("post_promotion_gross_centavos"), row.getLong("eligible_base_centavos"),
                             row.getLong("vat_exempt_centavos"), row.getLong("discount_centavos"),
                             row.getLong("payable_centavos"), row.getBoolean("provisional"));
                     return new PricingView(claim, calculation);

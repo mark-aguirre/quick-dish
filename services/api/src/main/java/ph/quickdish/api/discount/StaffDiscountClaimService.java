@@ -89,6 +89,8 @@ public class StaffDiscountClaimService {
         SnapshotContext snapshot = snapshotContext(tenant, claim.snapshotId());
         CalculationView calculation = new CalculationView(snapshot.calculationVersion(), snapshot.policyVersion(),
                 claim.provisional(), claim.calculation().grossCentavos(),
+                claim.calculation().merchantDiscountCentavos(),
+                claim.calculation().postPromotionGrossCentavos(),
                 claim.calculation().eligibleGrossCentavos(), claim.calculation().eligibleBaseCentavos(),
                 claim.calculation().vatExemptCentavos(), claim.calculation().discountCentavos(),
                 claim.calculation().nonEligibleCentavos(), claim.calculation().payableCentavos());

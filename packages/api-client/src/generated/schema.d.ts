@@ -2025,6 +2025,8 @@ export interface components {
             policyVersion: string;
             provisional: boolean;
             grossCentavos: components["schemas"]["OrderCentavos"];
+            merchantDiscountCentavos: components["schemas"]["OrderCentavos"];
+            postPromotionGrossCentavos: components["schemas"]["OrderCentavos"];
             eligibleGrossCentavos: components["schemas"]["OrderCentavos"];
             eligibleBaseCentavos: components["schemas"]["OrderCentavos"];
             vatExemptCentavos: components["schemas"]["OrderCentavos"];
@@ -2097,6 +2099,14 @@ export interface components {
             items: components["schemas"]["CheckoutItemRequest"][];
             /** @description Optional Senior Citizen or PWD claim. Calculated amounts are never accepted from the client. */
             statutoryClaim?: components["schemas"]["StatutoryClaimRequest"] | null;
+            /**
+             * @description The one promotion code the diner entered, or null. It is trimmed and upper-cased by the server, and it
+             *     names no amount: which promotion it is and what it is worth are decided from the published campaign.
+             *     An unknown, foreign, expired, paused or ineligible code is not an error and never raises what the diner
+             *     pays; the order simply receives the best automatic result instead. Sending a different code with an
+             *     already used `clientRequestId` is a different request and answers 409.
+             */
+            promoCode?: string | null;
         };
         /** @enum {string} */
         StatutoryClaimType: "SENIOR_CITIZEN" | "PWD";
@@ -2157,10 +2167,22 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /** @enum {string} */
-        CheckoutState: "READY_FOR_PAYMENT" | "AWAITING_VERIFICATION";
+        /**
+         * @description READY_FOR_PAYMENT: a hosted checkout is waiting. AWAITING_VERIFICATION: a statutory claim must be decided
+         *     first. ORDER_CONFIRMED: merchant promotions left nothing to pay, so no payment exists and the order is
+         *     already with the kitchen.
+         * @enum {string}
+         */
+        CheckoutState: "READY_FOR_PAYMENT" | "AWAITING_VERIFICATION" | "ORDER_CONFIRMED";
+        /**
+         * @description The stored calculation in the order its two layers run. Merchant promotions reduce the catalog gross first;
+         *     the statutory rules then work from `postPromotionGrossCentavos`, so
+         *     `payableCentavos = grossCentavos - merchantDiscountCentavos - vatExemptCentavos - discountCentavos`.
+         */
         CheckoutCalculation: {
             grossCentavos: components["schemas"]["OrderCentavos"];
+            merchantDiscountCentavos: components["schemas"]["OrderCentavos"];
+            postPromotionGrossCentavos: components["schemas"]["OrderCentavos"];
             eligibleGrossCentavos: components["schemas"]["OrderCentavos"];
             eligibleBaseCentavos: components["schemas"]["OrderCentavos"];
             vatExemptCentavos: components["schemas"]["OrderCentavos"];
@@ -2170,8 +2192,8 @@ export interface components {
         };
         /**
          * @description Discriminated checkout result for the customer BFF. READY_FOR_PAYMENT carries an approved hosted-checkout URL.
-         *     AWAITING_VERIFICATION carries a null URL and no payment exists yet. The BFF keeps the access token in an
-         *     HttpOnly cookie and never exposes it in browser JSON.
+         *     AWAITING_VERIFICATION and ORDER_CONFIRMED carry a null URL and no payment exists for either. The BFF keeps
+         *     the access token in an HttpOnly cookie and never exposes it in browser JSON.
          */
         CheckoutStart: {
             state: components["schemas"]["CheckoutState"];
@@ -2179,7 +2201,7 @@ export interface components {
             orderPublicId: string;
             /** @description The order's 256-bit access token. Never log it or put it in a URL. */
             orderAccessToken: string;
-            /** @description Null while a statutory claim awaits verification. */
+            /** @description Null while a statutory claim awaits verification, and null for a confirmed zero-pay order. */
             checkoutUrl: string | null;
             amountCentavos: components["schemas"]["OrderCentavos"];
             /** @constant */
@@ -2222,6 +2244,12 @@ export interface components {
             items: components["schemas"]["PublicOrderItem"][];
             /** @description Every status the order has entered, oldest first. */
             timeline: components["schemas"]["PublicOrderTimelineEntry"][];
+            /**
+             * @description The merchant promotions the order received, in the order they were applied. Empty when none did. They
+             *     are the snapshot taken at checkout, so a campaign edited, paused or archived afterwards does not change
+             *     them, and they carry no campaign identifier.
+             */
+            promotions: components["schemas"]["PublicOrderPromotion"][];
             /** @description Safe masked claim status, or null for a regular order. */
             statutoryClaim: components["schemas"]["PublicStatutoryClaim"] | null;
             /** @description Stored versioned calculation, or null only for a historical order created before snapshots. */
@@ -2233,9 +2261,22 @@ export interface components {
             maskedIdReference: string;
             rejectionReason: string | null;
         };
+        /** @description One merchant promotion as the order received it, named as the restaurant published it. */
+        PublicOrderPromotion: {
+            name: string;
+            type: components["schemas"]["PromotionType"];
+            activation: components["schemas"]["PromotionActivation"];
+            discountCentavos: components["schemas"]["OrderCentavos"];
+        };
+        /**
+         * @description The stored calculation of the order. `payableCentavos = grossCentavos - merchantDiscountCentavos -
+         *     vatExemptCentavos - statutoryDiscountCentavos`.
+         */
         PublicOrderCalculation: {
             version: string;
             grossCentavos: components["schemas"]["OrderCentavos"];
+            merchantDiscountCentavos: components["schemas"]["OrderCentavos"];
+            postPromotionGrossCentavos: components["schemas"]["OrderCentavos"];
             eligibleBaseCentavos: components["schemas"]["OrderCentavos"];
             vatExemptCentavos: components["schemas"]["OrderCentavos"];
             statutoryDiscountCentavos: components["schemas"]["OrderCentavos"];
@@ -2254,6 +2295,10 @@ export interface components {
             note: string | null;
             /** @description quantity x (unitPriceCentavos + the price deltas of the chosen modifiers). */
             lineTotalCentavos: components["schemas"]["OrderCentavos"];
+            /** @description What the restaurant's promotions took off this line. Zero when none did. */
+            merchantDiscountCentavos: components["schemas"]["OrderCentavos"];
+            /** @description lineTotalCentavos minus merchantDiscountCentavos; the amount the statutory rules worked from. */
+            netLineTotalCentavos: components["schemas"]["OrderCentavos"];
             modifiers: components["schemas"]["PublicOrderModifier"][];
         };
         PublicOrderModifier: {
@@ -2717,9 +2762,9 @@ export interface components {
             };
         };
         /**
-         * @description The `clientRequestId` was already used for a different request (different table or items), an item or option
-         *     is no longer available (refresh the menu), or the order is no longer waiting for payment (it is paid, failed or
-         *     already with the kitchen; read its status instead). Nothing was created or changed.
+         * @description The `clientRequestId` was already used for a different request (different table, items or promotion code), an
+         *     item or option is no longer available (refresh the menu), or the order is no longer waiting for payment (it is
+         *     paid, failed or already with the kitchen; read its status instead). Nothing was created or changed.
          */
         CheckoutConflict: {
             headers: {
@@ -2744,7 +2789,7 @@ export interface components {
         };
         /**
          * @description Payment cannot be started for this order: the restaurant has no usable PayMongo credentials, PayMongo refused the
-         *     request, the order has nothing to pay, or PayMongo's answer was unsafe. The text is fixed and safe; it never
+         *     request, or PayMongo's answer was unsafe. The text is fixed and safe; it never
          *     carries anything from PayMongo. The order exists and stays payable, so a repeat of the request tries again after
          *     the restaurant fixes its setup.
          */

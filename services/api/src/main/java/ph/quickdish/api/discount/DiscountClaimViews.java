@@ -52,11 +52,17 @@ public final class DiscountClaimViews {
         }
     }
 
+    /**
+     * The stored calculation of the order under review, in the order its two layers ran: the catalog gross, the
+     * merchant promotions that reduced it, and the statutory result of what remained.
+     */
     public record CalculationView(
             String calculationVersion,
             String policyVersion,
             boolean provisional,
             long grossCentavos,
+            long merchantDiscountCentavos,
+            long postPromotionGrossCentavos,
             long eligibleGrossCentavos,
             long eligibleBaseCentavos,
             long vatExemptCentavos,

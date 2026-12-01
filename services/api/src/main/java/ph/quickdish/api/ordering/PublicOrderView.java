@@ -21,6 +21,7 @@ public record PublicOrderView(
         Instant createdAt,
         List<Item> items,
         List<TimelineEntry> timeline,
+        List<Promotion> promotions,
         StatutoryClaim statutoryClaim,
         Calculation calculation) {
 
@@ -33,8 +34,15 @@ public record PublicOrderView(
     public record Chair(String label) {
     }
 
+    /**
+     * One line as sold.
+     *
+     * @param lineTotalCentavos the catalog amount of the line
+     * @param merchantDiscountCentavos what the restaurant's promotions took off it
+     * @param netLineTotalCentavos what remained, which is what the statutory rules worked from
+     */
     public record Item(String name, int quantity, long unitPriceCentavos, String note, long lineTotalCentavos,
-            List<Modifier> modifiers) {
+            long merchantDiscountCentavos, long netLineTotalCentavos, List<Modifier> modifiers) {
     }
 
     public record Modifier(String group, String name, long priceDeltaCentavos) {
@@ -43,12 +51,20 @@ public record PublicOrderView(
     public record TimelineEntry(OrderStatus status, Instant at) {
     }
 
+    /** One merchant promotion the order received, named as the restaurant published it. */
+    public record Promotion(String name, String type, String activation, long discountCentavos) {
+    }
+
     /** Safe claim metadata; customer name and full identification reference are intentionally absent. */
     public record StatutoryClaim(String type, String status, String maskedIdReference, String rejectionReason) {
     }
 
-    /** Stored calculation snapshot; never recomputed from current catalog or policy data. */
-    public record Calculation(String version, long grossCentavos, long eligibleBaseCentavos,
-            long vatExemptCentavos, long statutoryDiscountCentavos, long payableCentavos, boolean provisional) {
+    /**
+     * Stored calculation snapshot; never recomputed from current catalog or policy data. It reads in the order the
+     * layers ran: {@code payable = gross - merchantDiscount - vatExempt - statutoryDiscount}.
+     */
+    public record Calculation(String version, long grossCentavos, long merchantDiscountCentavos,
+            long postPromotionGrossCentavos, long eligibleBaseCentavos, long vatExemptCentavos,
+            long statutoryDiscountCentavos, long payableCentavos, boolean provisional) {
     }
 }

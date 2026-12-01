@@ -295,7 +295,7 @@ class OpenApiContractTest {
                 "ACCEPTED", "PREPARING", "READY", "COMPLETED"));
         assertThat(map(at(schemas, "PublicOrder", "properties")).keySet()).containsExactlyInAnyOrder("id",
                 "orderNumber", "status", "totalCentavos", "currency", "restaurant", "table", "chair", "createdAt", "items",
-                "timeline", "statutoryClaim", "calculation");
+                "timeline", "promotions", "statutoryClaim", "calculation");
         assertThat(map(at(schemas, "PublicStatutoryClaim", "properties")).keySet())
                 .containsExactlyInAnyOrder("type", "status", "maskedIdReference", "rejectionReason")
                 .doesNotContain("customerName", "idReference");
@@ -303,7 +303,8 @@ class OpenApiContractTest {
                 .contains("version", "vatExemptCentavos", "statutoryDiscountCentavos", "payableCentavos", "provisional");
         assertThat(map(at(schemas, "PublicOrderRestaurant", "properties")).keySet()).containsExactly("name");
         assertThat(map(at(schemas, "PublicOrderItem", "properties")).keySet()).containsExactlyInAnyOrder("name",
-                "quantity", "unitPriceCentavos", "note", "lineTotalCentavos", "modifiers");
+                "quantity", "unitPriceCentavos", "note", "lineTotalCentavos", "merchantDiscountCentavos",
+                "netLineTotalCentavos", "modifiers");
         assertThat(map(at(schemas, "PublicOrderModifier", "properties")).keySet())
                 .containsExactlyInAnyOrder("group", "name", "priceDeltaCentavos");
         assertThat(map(at(schemas, "PublicOrderTimelineEntry", "properties")).keySet())
@@ -333,7 +334,7 @@ class OpenApiContractTest {
         assertThat(at(schemas, "CheckoutRequest", "properties", "clientRequestId", "$ref"))
                 .isEqualTo("#/components/schemas/ClientRequestId");
         assertThat(map(at(schemas, "CheckoutRequest", "properties")).keySet())
-                .containsExactlyInAnyOrder("clientRequestId", "items", "statutoryClaim");
+                .containsExactlyInAnyOrder("clientRequestId", "items", "statutoryClaim", "promoCode");
         assertThat(at(schemas, "StatutoryClaimRequest", "additionalProperties")).isEqualTo(false);
         assertThat(at(schemas, "StatutoryClaimType", "enum"))
                 .isEqualTo(List.of("SENIOR_CITIZEN", "PWD"));
@@ -386,7 +387,7 @@ class OpenApiContractTest {
         assertThat(String.valueOf(at(schemas, "CheckoutStart", "properties", "orderAccessToken", "pattern")))
                 .isEqualTo("^[A-Za-z0-9_-]{43}$");
         assertThat(at(schemas, "CheckoutState", "enum"))
-                .isEqualTo(List.of("READY_FOR_PAYMENT", "AWAITING_VERIFICATION"));
+                .isEqualTo(List.of("READY_FOR_PAYMENT", "AWAITING_VERIFICATION", "ORDER_CONFIRMED"));
         assertThat(map(at(schemas, "CheckoutStart", "properties")).keySet())
                 .noneMatch(property -> property.toLowerCase().matches(".*(secret|credential|webhook|session|provider).*"));
     }

@@ -2449,9 +2449,9 @@ components:
             $ref: '#/components/schemas/Problem'
     CheckoutConflict:
       description: |
-        The `clientRequestId` was already used for a different request (different table or items), an item or option
-        is no longer available (refresh the menu), or the order is no longer waiting for payment (it is paid, failed or
-        already with the kitchen; read its status instead). Nothing was created or changed.
+        The `clientRequestId` was already used for a different request (different table, items or promotion code), an
+        item or option is no longer available (refresh the menu), or the order is no longer waiting for payment (it is
+        paid, failed or already with the kitchen; read its status instead). Nothing was created or changed.
       content:
         application/problem+json:
           schema:
@@ -2468,7 +2468,7 @@ components:
     CheckoutUnprocessable:
       description: |
         Payment cannot be started for this order: the restaurant has no usable PayMongo credentials, PayMongo refused the
-        request, the order has nothing to pay, or PayMongo's answer was unsafe. The text is fixed and safe; it never
+        request, or PayMongo's answer was unsafe. The text is fixed and safe; it never
         carries anything from PayMongo. The order exists and stays payable, so a repeat of the request tries again after
         the restaurant fixes its setup.
       content:
@@ -3812,12 +3812,14 @@ components:
     DiscountCalculation:
       type: object
       additionalProperties: false
-      required: [calculationVersion, policyVersion, provisional, grossCentavos, eligibleGrossCentavos, eligibleBaseCentavos, vatExemptCentavos, discountCentavos, nonEligibleCentavos, payableCentavos]
+      required: [calculationVersion, policyVersion, provisional, grossCentavos, merchantDiscountCentavos, postPromotionGrossCentavos, eligibleGrossCentavos, eligibleBaseCentavos, vatExemptCentavos, discountCentavos, nonEligibleCentavos, payableCentavos]
       properties:
         calculationVersion: { type: string }
         policyVersion: { type: string }
         provisional: { type: boolean }
         grossCentavos: { $ref: '#/components/schemas/OrderCentavos' }
+        merchantDiscountCentavos: { $ref: '#/components/schemas/OrderCentavos' }
+        postPromotionGrossCentavos: { $ref: '#/components/schemas/OrderCentavos' }
         eligibleGrossCentavos: { $ref: '#/components/schemas/OrderCentavos' }
         eligibleBaseCentavos: { $ref: '#/components/schemas/OrderCentavos' }
         vatExemptCentavos: { $ref: '#/components/schemas/OrderCentavos' }
@@ -3912,6 +3914,15 @@ components:
             - $ref: '#/components/schemas/StatutoryClaimRequest'
             - type: 'null'
           description: Optional Senior Citizen or PWD claim. Calculated amounts are never accepted from the client.
+        promoCode:
+          type: [string, 'null']
+          maxLength: 64
+          description: |
+            The one promotion code the diner entered, or null. It is trimmed and upper-cased by the server, and it
+            names no amount: which promotion it is and what it is worth are decided from the published campaign.
+            An unknown, foreign, expired, paused or ineligible code is not an error and never raises what the diner
+            pays; the order simply receives the best automatic result instead. Sending a different code with an
+            already used `clientRequestId` is a different request and answers 409.
     StatutoryClaimType:
       type: string
       enum: [SENIOR_CITIZEN, PWD]
@@ -4030,13 +4041,25 @@ components:
                                     type: string
     CheckoutState:
       type: string
-      enum: [READY_FOR_PAYMENT, AWAITING_VERIFICATION]
+      enum: [READY_FOR_PAYMENT, AWAITING_VERIFICATION, ORDER_CONFIRMED]
+      description: |
+        READY_FOR_PAYMENT: a hosted checkout is waiting. AWAITING_VERIFICATION: a statutory claim must be decided
+        first. ORDER_CONFIRMED: merchant promotions left nothing to pay, so no payment exists and the order is
+        already with the kitchen.
     CheckoutCalculation:
       type: object
       additionalProperties: false
-      required: [grossCentavos, eligibleGrossCentavos, eligibleBaseCentavos, vatExemptCentavos, discountCentavos, nonEligibleCentavos, payableCentavos]
+      description: |
+        The stored calculation in the order its two layers run. Merchant promotions reduce the catalog gross first;
+        the statutory rules then work from `postPromotionGrossCentavos`, so
+        `payableCentavos = grossCentavos - merchantDiscountCentavos - vatExemptCentavos - discountCentavos`.
+      required: [grossCentavos, merchantDiscountCentavos, postPromotionGrossCentavos, eligibleGrossCentavos, eligibleBaseCentavos, vatExemptCentavos, discountCentavos, nonEligibleCentavos, payableCentavos]
       properties:
         grossCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        merchantDiscountCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        postPromotionGrossCentavos:
           $ref: '#/components/schemas/OrderCentavos'
         eligibleGrossCentavos:
           $ref: '#/components/schemas/OrderCentavos'
@@ -4055,8 +4078,8 @@ components:
       additionalProperties: false
       description: |
         Discriminated checkout result for the customer BFF. READY_FOR_PAYMENT carries an approved hosted-checkout URL.
-        AWAITING_VERIFICATION carries a null URL and no payment exists yet. The BFF keeps the access token in an
-        HttpOnly cookie and never exposes it in browser JSON.
+        AWAITING_VERIFICATION and ORDER_CONFIRMED carry a null URL and no payment exists for either. The BFF keeps
+        the access token in an HttpOnly cookie and never exposes it in browser JSON.
       required: [state, orderPublicId, orderAccessToken, checkoutUrl, amountCentavos, currency, calculation]
       properties:
         state:
@@ -4074,7 +4097,7 @@ components:
               format: uri
               pattern: '^https://checkout\.paymongo\.com/'
             - type: 'null'
-          description: Null while a statutory claim awaits verification.
+          description: Null while a statutory claim awaits verification, and null for a confirmed zero-pay order.
         amountCentavos:
           $ref: '#/components/schemas/OrderCentavos'
         currency:
@@ -4096,7 +4119,7 @@ components:
     PublicOrder:
       type: object
       description: An order as its holder sees it. It carries no restaurant, table, product or option identifier.
-      required: [id, orderNumber, status, totalCentavos, currency, restaurant, table, chair, createdAt, items, timeline, statutoryClaim, calculation]
+      required: [id, orderNumber, status, totalCentavos, currency, restaurant, table, chair, createdAt, items, timeline, promotions, statutoryClaim, calculation]
       properties:
         id:
           type: string
@@ -4135,6 +4158,14 @@ components:
           description: Every status the order has entered, oldest first.
           items:
             $ref: '#/components/schemas/PublicOrderTimelineEntry'
+        promotions:
+          type: array
+          description: |
+            The merchant promotions the order received, in the order they were applied. Empty when none did. They
+            are the snapshot taken at checkout, so a campaign edited, paused or archived afterwards does not change
+            them, and they carry no campaign identifier.
+          items:
+            $ref: '#/components/schemas/PublicOrderPromotion'
         statutoryClaim:
           oneOf:
             - $ref: '#/components/schemas/PublicStatutoryClaim'
@@ -4154,13 +4185,28 @@ components:
         status: { $ref: '#/components/schemas/StatutoryClaimStatus' }
         maskedIdReference: { type: string }
         rejectionReason: { type: [string, 'null'] }
+    PublicOrderPromotion:
+      type: object
+      additionalProperties: false
+      description: One merchant promotion as the order received it, named as the restaurant published it.
+      required: [name, type, activation, discountCentavos]
+      properties:
+        name: { type: string }
+        type: { $ref: '#/components/schemas/PromotionType' }
+        activation: { $ref: '#/components/schemas/PromotionActivation' }
+        discountCentavos: { $ref: '#/components/schemas/OrderCentavos' }
     PublicOrderCalculation:
       type: object
       additionalProperties: false
-      required: [version, grossCentavos, eligibleBaseCentavos, vatExemptCentavos, statutoryDiscountCentavos, payableCentavos, provisional]
+      description: |
+        The stored calculation of the order. `payableCentavos = grossCentavos - merchantDiscountCentavos -
+        vatExemptCentavos - statutoryDiscountCentavos`.
+      required: [version, grossCentavos, merchantDiscountCentavos, postPromotionGrossCentavos, eligibleBaseCentavos, vatExemptCentavos, statutoryDiscountCentavos, payableCentavos, provisional]
       properties:
         version: { type: string }
         grossCentavos: { $ref: '#/components/schemas/OrderCentavos' }
+        merchantDiscountCentavos: { $ref: '#/components/schemas/OrderCentavos' }
+        postPromotionGrossCentavos: { $ref: '#/components/schemas/OrderCentavos' }
         eligibleBaseCentavos: { $ref: '#/components/schemas/OrderCentavos' }
         vatExemptCentavos: { $ref: '#/components/schemas/OrderCentavos' }
         statutoryDiscountCentavos: { $ref: '#/components/schemas/OrderCentavos' }
@@ -4176,7 +4222,7 @@ components:
     PublicOrderItem:
       type: object
       description: One line as sold. Names and amounts are the snapshot taken at checkout.
-      required: [name, quantity, unitPriceCentavos, note, lineTotalCentavos, modifiers]
+      required: [name, quantity, unitPriceCentavos, note, lineTotalCentavos, merchantDiscountCentavos, netLineTotalCentavos, modifiers]
       properties:
         name:
           type: string
@@ -4194,6 +4240,12 @@ components:
         lineTotalCentavos:
           $ref: '#/components/schemas/OrderCentavos'
           description: quantity x (unitPriceCentavos + the price deltas of the chosen modifiers).
+        merchantDiscountCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+          description: What the restaurant's promotions took off this line. Zero when none did.
+        netLineTotalCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+          description: lineTotalCentavos minus merchantDiscountCentavos; the amount the statutory rules worked from.
         modifiers:
           type: array
           items:

@@ -16,7 +16,8 @@ import ph.quickdish.api.common.tenant.TenantScoped;
 @Table(name = "calculation_snapshots")
 public class CalculationSnapshot implements TenantScoped {
 
-    public static final String CALCULATION_VERSION = "QUICKDISH_CALCULATION_1.0";
+    /** Version 2.0 adds the merchant promotion layer that runs before the statutory rules. */
+    public static final String CALCULATION_VERSION = "QUICKDISH_CALCULATION_2.0";
 
     @Id
     private UUID id;
@@ -36,6 +37,9 @@ public class CalculationSnapshot implements TenantScoped {
     @Column(name = "policy_version", nullable = false, updatable = false)
     private String policyVersion;
 
+    @Column(name = "promotion_policy_version", updatable = false)
+    private String promotionPolicyVersion;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "claim_type", updatable = false)
     private StatutoryClaimType claimType;
@@ -49,6 +53,9 @@ public class CalculationSnapshot implements TenantScoped {
 
     @Column(name = "gross_centavos", nullable = false, updatable = false)
     private long grossCentavos;
+
+    @Column(name = "merchant_discount_centavos", nullable = false, updatable = false)
+    private long merchantDiscountCentavos;
 
     @Column(name = "eligible_gross_centavos", nullable = false, updatable = false)
     private long eligibleGrossCentavos;
@@ -76,7 +83,7 @@ public class CalculationSnapshot implements TenantScoped {
 
     static CalculationSnapshot create(TenantId tenant, UUID orderId, UUID claimId,
             StatutoryClaimType claimType, StatutoryClaimStatus claimStatus, boolean provisional,
-            StatutoryCalculation calculation, Instant now) {
+            String promotionPolicyVersion, StatutoryCalculation calculation, Instant now) {
         CalculationSnapshot snapshot = new CalculationSnapshot();
         snapshot.id = UUID.randomUUID();
         snapshot.restaurantId = tenant.value();
@@ -84,10 +91,12 @@ public class CalculationSnapshot implements TenantScoped {
         snapshot.claimId = claimId;
         snapshot.calculationVersion = CALCULATION_VERSION;
         snapshot.policyVersion = StatutoryPolicy.VERSION;
+        snapshot.promotionPolicyVersion = promotionPolicyVersion;
         snapshot.claimType = claimType;
         snapshot.claimStatus = claimStatus;
         snapshot.provisional = provisional;
         snapshot.grossCentavos = calculation.grossCentavos();
+        snapshot.merchantDiscountCentavos = calculation.merchantDiscountCentavos();
         snapshot.eligibleGrossCentavos = calculation.eligibleGrossCentavos();
         snapshot.eligibleBaseCentavos = calculation.eligibleBaseCentavos();
         snapshot.vatExemptCentavos = calculation.vatExemptCentavos();
@@ -123,6 +132,11 @@ public class CalculationSnapshot implements TenantScoped {
         return policyVersion;
     }
 
+    /** The merchant promotion policy that produced the merchant discount, or null when there was none. */
+    public String getPromotionPolicyVersion() {
+        return promotionPolicyVersion;
+    }
+
     public StatutoryClaimType getClaimType() {
         return claimType;
     }
@@ -140,7 +154,8 @@ public class CalculationSnapshot implements TenantScoped {
     }
 
     public StatutoryCalculation calculation() {
-        return new StatutoryCalculation(grossCentavos, eligibleGrossCentavos, eligibleBaseCentavos,
+        return new StatutoryCalculation(grossCentavos, merchantDiscountCentavos,
+                grossCentavos - merchantDiscountCentavos, eligibleGrossCentavos, eligibleBaseCentavos,
                 vatExemptCentavos, discountCentavos, nonEligibleCentavos, payableCentavos);
     }
 }

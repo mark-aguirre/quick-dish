@@ -15,13 +15,20 @@ import ph.quickdish.api.common.tenant.TenantId;
  * @param orderNumber readable number such as {@code 20260323-0007}
  * @param status the order's current status
  * @param totalCentavos what the customer owes
+ * @param merchantDiscountCentavos what the restaurant's promotions took off the order
  * @param lines the charged lines; {@code unitAmountCentavos x quantity} summed equals {@code totalCentavos}
  */
 public record PayableOrder(UUID orderId, TenantId tenantId, UUID publicId, String orderNumber, OrderStatus status,
-        UUID calculationSnapshotId, long totalCentavos, List<Line> lines) {
+        UUID calculationSnapshotId, long totalCentavos, long merchantDiscountCentavos, List<Line> lines) {
 
     public PayableOrder {
         lines = List.copyOf(lines);
+    }
+
+    /** An order no merchant promotion touched. */
+    public PayableOrder(UUID orderId, TenantId tenantId, UUID publicId, String orderNumber, OrderStatus status,
+            UUID calculationSnapshotId, long totalCentavos, List<Line> lines) {
+        this(orderId, tenantId, publicId, orderNumber, status, calculationSnapshotId, totalCentavos, 0, lines);
     }
 
     /**

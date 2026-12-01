@@ -11,6 +11,7 @@ import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
@@ -28,6 +29,7 @@ import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.diningtable.OrderableTableService;
 import ph.quickdish.api.diningtable.OrderableTableService.OrderableTable;
 import ph.quickdish.api.diningtable.TableResolution;
+import ph.quickdish.api.discount.MerchantAdjustment;
 import ph.quickdish.api.discount.StatutoryCalculation;
 import ph.quickdish.api.discount.StatutoryDiscountService;
 import ph.quickdish.api.discount.StatutoryDiscountService.CurrentCalculation;
@@ -35,6 +37,8 @@ import ph.quickdish.api.discount.StatutoryDiscountService.PendingClaim;
 import ph.quickdish.api.ordering.CheckoutItems.Line;
 import ph.quickdish.api.ordering.PricedOrder.PricedLine;
 import ph.quickdish.api.ordering.PricedOrder.PricedModifier;
+import ph.quickdish.api.promotion.PromotionApplicationService;
+import ph.quickdish.api.promotion.PromotionApplicationService.OrderPromotions;
 
 /**
  * Starts a customer's checkout: prices the order on the server, stores it payment-pending with immutable item
@@ -50,6 +54,10 @@ import ph.quickdish.api.ordering.PricedOrder.PricedModifier;
  *       names are what the order stores), read the catalog under the restaurant's shared menu-version lock and price
  *       the order in this transaction ({@link OrderPricingService}), take the next daily order number, and store the
  *       order, its snapshots and the first timeline entry.</li>
+ *   <li>Evaluate the restaurant's live merchant promotions once against those trusted prices, store what they took
+ *       off each line and the immutable applications behind it, and only then run the statutory Senior Citizen/PWD
+ *       calculation from the resulting net line amounts. A replay never evaluates again, so a campaign that was
+ *       edited, paused or archived in between cannot change a stored order.</li>
  * </ol>
  * Everything commits or rolls back together, so a refused or failed request leaves no order and consumes no number.
  *
@@ -64,14 +72,17 @@ import ph.quickdish.api.ordering.PricedOrder.PricedModifier;
 public class CheckoutService {
 
     private static final Logger LOG = LoggerFactory.getLogger(CheckoutService.class);
-    private static final String FINGERPRINT_VERSION_REGULAR = "quickdish-checkout-v2";
-    private static final String FINGERPRINT_VERSION_CLAIM = "quickdish-checkout-v3";
+    // Versions 2 and 3 predate merchant promotions; 4 and 5 also cover the entered code, so the same key with a
+    // different code is a different request.
+    private static final String FINGERPRINT_VERSION_REGULAR = "quickdish-checkout-v4";
+    private static final String FINGERPRINT_VERSION_CLAIM = "quickdish-checkout-v5";
 
     private final OrderRepository orders;
     private final OrderItemRepository items;
     private final OrderItemModifierRepository modifiers;
     private final OrderStatusEventRepository events;
     private final OrderPricingService pricing;
+    private final PromotionApplicationService promotions;
     private final StatutoryDiscountService discounts;
     private final OrderNumbers numbers;
     private final OrderTokenSealer sealer;
@@ -82,22 +93,24 @@ public class CheckoutService {
 
     @Autowired
     CheckoutService(OrderRepository orders, OrderItemRepository items, OrderItemModifierRepository modifiers,
-            OrderStatusEventRepository events, OrderPricingService pricing, StatutoryDiscountService discounts,
-            OrderNumbers numbers, OrderTokenSealer sealer, OrderableTableService tables, JdbcClient jdbc, Clock clock) {
-        this(orders, items, modifiers, events, pricing, discounts, numbers, sealer, tables, jdbc, clock,
+            OrderStatusEventRepository events, OrderPricingService pricing, PromotionApplicationService promotions,
+            StatutoryDiscountService discounts, OrderNumbers numbers, OrderTokenSealer sealer,
+            OrderableTableService tables, JdbcClient jdbc, Clock clock) {
+        this(orders, items, modifiers, events, pricing, promotions, discounts, numbers, sealer, tables, jdbc, clock,
                 new SecureRandom());
     }
 
     /** For tests that need a scripted source of randomness. */
     CheckoutService(OrderRepository orders, OrderItemRepository items, OrderItemModifierRepository modifiers,
-            OrderStatusEventRepository events, OrderPricingService pricing, StatutoryDiscountService discounts,
-            OrderNumbers numbers, OrderTokenSealer sealer, OrderableTableService tables, JdbcClient jdbc, Clock clock,
-            RandomGenerator random) {
+            OrderStatusEventRepository events, OrderPricingService pricing, PromotionApplicationService promotions,
+            StatutoryDiscountService discounts, OrderNumbers numbers, OrderTokenSealer sealer,
+            OrderableTableService tables, JdbcClient jdbc, Clock clock, RandomGenerator random) {
         this.orders = orders;
         this.items = items;
         this.modifiers = modifiers;
         this.events = events;
         this.pricing = pricing;
+        this.promotions = promotions;
         this.discounts = discounts;
         this.numbers = numbers;
         this.sealer = sealer;
@@ -119,7 +132,7 @@ public class CheckoutService {
         UUID key = requireClientRequestId(command.clientRequestId());
         TenantId tenant = table.tenantId();
         byte[] fingerprint = fingerprint(table.tableId(), table.chairId(), command.items(),
-                command.statutoryClaim());
+                command.statutoryClaim(), command.promoCode());
 
         lockRequestKey(tenant, key);
         Optional<Order> earlier = orders.findByRestaurantIdAndClientRequestId(tenant.value(), key);
@@ -131,6 +144,7 @@ public class CheckoutService {
                 .orElseThrow(OrderRules::tableUnavailable);
         PricedOrder priced = pricing.price(table, command.items());
         Instant now = clock.instant();
+        OrderPromotions applied = promotions.evaluate(tenant, current.tableId(), priced, command.promoCode(), now);
         LocalDate day = LocalDate.ofInstant(now, OrderNumbers.BUSINESS_ZONE);
         String orderNumber = numbers.next(tenant, day);
         UUID orderId = UUID.randomUUID();
@@ -140,24 +154,29 @@ public class CheckoutService {
                 current.chairId(), current.chairLabel(), current.restaurantName(), orderNumber, day,
                 priced.totalCentavos(), key, fingerprint, OrderTokens.hash(token),
                 sealer.seal(token, tenant, orderId), now));
-        storeSnapshots(tenant, orderId, priced, now);
+        List<UUID> itemIds = storeSnapshots(tenant, orderId, priced, applied, now);
+        promotions.record(tenant, orderId, applied, itemIds, now);
         events.save(new OrderStatusEvent(tenant, orderId, 1, OrderStatus.AWAITING_PAYMENT, now));
 
+        MerchantAdjustment merchant = MerchantAdjustment.fromGrossLines(applied.policyVersion(),
+                applied.lineDiscountCentavos());
         CurrentCalculation currentCalculation;
         if (command.statutoryClaim() == null) {
-            currentCalculation = discounts.createRegularCalculation(tenant, orderId, priced);
+            currentCalculation = discounts.createRegularCalculation(tenant, orderId, priced, merchant);
         } else {
             StartCheckoutCommand.StatutoryClaim requested = command.statutoryClaim();
             PendingClaim claim = discounts.createPending(tenant, orderId,
                     new StatutoryDiscountService.ClaimEvidence(requested.type(), requested.customerName(),
-                            requested.idType(), requested.idReference()), priced);
+                            requested.idType(), requested.idReference()), priced, merchant);
             currentCalculation = new CurrentCalculation(claim.snapshotId(), claim.status(), true,
                     claim.calculation());
         }
 
         long payable = currentCalculation.calculation().payableCentavos();
-        LOG.info("Pending order created orderNumber={} lines={} totalCentavos={} claimStatus={}", orderNumber,
-                priced.lines().size(), payable, currentCalculation.claimStatus());
+        LOG.info("Pending order created orderNumber={} lines={} merchantDiscountCentavos={} promotions={} "
+                        + "codeOutcome={} totalCentavos={} claimStatus={}", orderNumber, priced.lines().size(),
+                applied.merchantDiscountCentavos(), applied.promotions().size(), applied.codeOutcome(), payable,
+                currentCalculation.claimStatus());
         return new PendingCheckout(order.getId(), tenant, order.getPublicId(), orderNumber, order.getStatus(),
                 payable, token, false, currentCalculation.snapshotId(), currentCalculation.calculation(),
                 currentCalculation.claimStatus());
@@ -199,13 +218,22 @@ public class CheckoutService {
         });
     }
 
-    private void storeSnapshots(TenantId tenant, UUID orderId, PricedOrder priced, Instant now) {
+    /**
+     * Stores the line snapshots with the merchant discount each line received, and returns their identifiers in
+     * line position order so the promotion adjustments can point at them.
+     */
+    private List<UUID> storeSnapshots(TenantId tenant, UUID orderId, PricedOrder priced, OrderPromotions applied,
+            Instant now) {
+        List<UUID> itemIds = new ArrayList<>(priced.lines().size());
         int position = 0;
         for (PricedLine line : priced.lines()) {
-            OrderItem item = items.save(new OrderItem(tenant, orderId, position++, line.productId(),
+            OrderItem item = items.save(new OrderItem(tenant, orderId, position, line.productId(),
                     line.productName(), line.unitPriceCentavos(), line.taxTreatment(),
                     line.statutoryDiscountEligible(), line.quantity(), line.note(),
-                    line.lineTotalCentavos(), now));
+                    line.lineTotalCentavos(), OrderItemSource.CUSTOMER,
+                    applied.lineDiscountCentavos(position), now));
+            itemIds.add(item.getId());
+            position++;
             int modifierPosition = 0;
             for (PricedModifier modifier : line.modifiers()) {
                 modifiers.save(new OrderItemModifier(tenant, orderId, item.getId(), modifierPosition++,
@@ -213,6 +241,7 @@ public class CheckoutService {
                         modifier.priceDeltaCentavos(), now));
             }
         }
+        return itemIds;
     }
 
     private static UUID requireClientRequestId(UUID key) {
@@ -235,11 +264,16 @@ public class CheckoutService {
      * order the client listed them in does not matter. It deliberately contains no price: prices are the server's.
      */
     static byte[] fingerprint(UUID tableId, UUID chairId, CheckoutItems items) {
-        return fingerprint(tableId, chairId, items, null);
+        return fingerprint(tableId, chairId, items, null, null);
     }
 
     static byte[] fingerprint(UUID tableId, UUID chairId, CheckoutItems items,
             StartCheckoutCommand.StatutoryClaim claim) {
+        return fingerprint(tableId, chairId, items, claim, null);
+    }
+
+    static byte[] fingerprint(UUID tableId, UUID chairId, CheckoutItems items,
+            StartCheckoutCommand.StatutoryClaim claim, String normalizedPromoCode) {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try (DataOutputStream out = new DataOutputStream(bytes)) {
             out.writeUTF(claim == null ? FINGERPRINT_VERSION_REGULAR : FINGERPRINT_VERSION_CLAIM);
@@ -258,6 +292,7 @@ public class CheckoutService {
                     out.writeUTF(option.toString());
                 }
             }
+            out.writeUTF(normalizedPromoCode == null ? "" : normalizedPromoCode);
             if (claim != null) {
                 out.writeUTF(claim.type().name());
                 out.writeUTF(claim.customerName());

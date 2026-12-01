@@ -1,6 +1,7 @@
 package ph.quickdish.api.ordering;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.UUID;
 import ph.quickdish.api.diningtable.TableResolution;
@@ -11,15 +12,22 @@ import tools.jackson.databind.annotation.JsonDeserialize;
 public record CheckoutRequest(
         @JsonDeserialize(using = CanonicalUuidDeserializer.class) UUID clientRequestId,
         List<ItemRequest> items,
-        StatutoryClaimRequest statutoryClaim) {
+        StatutoryClaimRequest statutoryClaim,
+        String promoCode) {
 
     public static final int CUSTOMER_NAME_MAX = 120;
     public static final int ID_TYPE_MAX = 40;
     public static final int ID_REFERENCE_MAX = 100;
+    public static final int PROMO_CODE_MAX = 64;
 
     /** Compatibility constructor for regular orders and existing tests. */
     public CheckoutRequest(UUID clientRequestId, List<ItemRequest> items) {
-        this(clientRequestId, items, null);
+        this(clientRequestId, items, null, null);
+    }
+
+    /** Compatibility constructor for a claim without an entered promo code. */
+    public CheckoutRequest(UUID clientRequestId, List<ItemRequest> items, StatutoryClaimRequest statutoryClaim) {
+        this(clientRequestId, items, statutoryClaim, null);
     }
 
     /** One catalog line. */
@@ -58,7 +66,28 @@ public record CheckoutRequest(
         StartCheckoutCommand.StatutoryClaim claim = statutoryClaim == null ? null
                 : new StartCheckoutCommand.StatutoryClaim(statutoryClaim.type(), statutoryClaim.customerName(),
                         statutoryClaim.idType(), statutoryClaim.idReference());
-        return new StartCheckoutCommand(table, clientRequestId, new CheckoutItems(lines), claim);
+        return new StartCheckoutCommand(table, clientRequestId, new CheckoutItems(lines), claim,
+                normalizedPromoCode());
+    }
+
+    /**
+     * The one entered code, trimmed and upper-cased independently of any locale. An absent or blank value is no
+     * code at all; whether the code exists, belongs to this restaurant or can be used is never answered here.
+     */
+    private String normalizedPromoCode() {
+        if (promoCode == null) {
+            return null;
+        }
+        String normalized = promoCode.trim().toUpperCase(Locale.ROOT);
+        if (normalized.isEmpty()) {
+            return null;
+        }
+        int length = normalized.codePointCount(0, normalized.length());
+        if (length > PROMO_CODE_MAX || normalized.codePoints().anyMatch(Character::isISOControl)) {
+            throw OrderRules.invalid("promoCode must contain at most %d safe characters."
+                    .formatted(PROMO_CODE_MAX));
+        }
+        return normalized;
     }
 
     private static String evidence(String value, String field, int max) {

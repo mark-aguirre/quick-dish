@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -38,12 +39,20 @@ public class StatutoryDiscountService {
         this.clock = clock;
     }
 
+    /** A claim on an order no merchant promotion touched. */
     @Transactional
     public PendingClaim createPending(TenantId tenant, UUID orderId, ClaimEvidence evidence, PricedOrder priced) {
+        return createPending(tenant, orderId, evidence, priced, MerchantAdjustment.none());
+    }
+
+    @Transactional
+    public PendingClaim createPending(TenantId tenant, UUID orderId, ClaimEvidence evidence, PricedOrder priced,
+            MerchantAdjustment merchant) {
         Objects.requireNonNull(tenant, "tenant");
         Objects.requireNonNull(orderId, "orderId");
         Objects.requireNonNull(evidence, "evidence");
         Objects.requireNonNull(priced, "priced");
+        Objects.requireNonNull(merchant, "merchant");
         requireOrder(tenant, orderId);
         if (claims.existsByRestaurantIdAndOrderId(tenant.value(), orderId)) {
             throw new IllegalStateException("This order already has a statutory claim");
@@ -59,28 +68,45 @@ public class StatutoryDiscountService {
         StatutoryClaim claim = claims.saveAndFlush(StatutoryClaim.pending(tenant, claimId, orderId,
                 Objects.requireNonNull(evidence.type(), "type"), idType, ClaimEvidenceCipher.mask(idReference),
                 sealed, now));
-        StatutoryCalculation calculation = calculator.calculate(input(evidence.type(), priced));
+        StatutoryCalculation calculation = calculator.calculate(input(evidence.type(), priced, merchant))
+                .withMerchantDiscount(merchant.merchantDiscountCentavos());
         CalculationSnapshot snapshot = snapshots.saveAndFlush(CalculationSnapshot.create(tenant, orderId,
-                claim.getId(), claim.getClaimType(), claim.getStatus(), true, calculation, now));
+                claim.getId(), claim.getClaimType(), claim.getStatus(), true, merchant.policyVersion(),
+                calculation, now));
         pointOrderAt(tenant, orderId, snapshot);
         return new PendingClaim(claim.getId(), snapshot.getId(), claim.getVersion(), claim.getStatus(), calculation);
     }
 
+    /** The calculation of an order no merchant promotion touched. */
     @Transactional
     public CurrentCalculation createRegularCalculation(TenantId tenant, UUID orderId, PricedOrder priced) {
-        CalculationSnapshot snapshot = createRegularSnapshot(tenant, orderId, priced);
+        return createRegularCalculation(tenant, orderId, priced, MerchantAdjustment.none());
+    }
+
+    @Transactional
+    public CurrentCalculation createRegularCalculation(TenantId tenant, UUID orderId, PricedOrder priced,
+            MerchantAdjustment merchant) {
+        CalculationSnapshot snapshot = createRegularSnapshot(tenant, orderId, priced, merchant);
         return new CurrentCalculation(snapshot.getId(), null, false, snapshot.calculation());
     }
 
     @Transactional
     public CalculationSnapshot createRegularSnapshot(TenantId tenant, UUID orderId, PricedOrder priced) {
+        return createRegularSnapshot(tenant, orderId, priced, MerchantAdjustment.none());
+    }
+
+    @Transactional
+    public CalculationSnapshot createRegularSnapshot(TenantId tenant, UUID orderId, PricedOrder priced,
+            MerchantAdjustment merchant) {
         Objects.requireNonNull(tenant, "tenant");
         Objects.requireNonNull(orderId, "orderId");
         Objects.requireNonNull(priced, "priced");
+        Objects.requireNonNull(merchant, "merchant");
         requireOrder(tenant, orderId);
-        StatutoryCalculation calculation = calculator.calculate(input(null, priced));
+        StatutoryCalculation calculation = calculator.calculate(input(null, priced, merchant))
+                .withMerchantDiscount(merchant.merchantDiscountCentavos());
         CalculationSnapshot snapshot = snapshots.saveAndFlush(CalculationSnapshot.create(tenant, orderId,
-                null, null, null, false, calculation, clock.instant()));
+                null, null, null, false, merchant.policyVersion(), calculation, clock.instant()));
         pointOrderAt(tenant, orderId, snapshot);
         return snapshot;
     }
@@ -135,8 +161,11 @@ public class StatutoryDiscountService {
 
         StatutoryClaimType calculationType = target == StatutoryClaimStatus.VERIFIED
                 ? claim.getClaimType() : null;
+        // The stored lines are already net of the merchant promotions the order was sold with, and those
+        // applications stay exactly as they are: a decision only grants or removes the statutory benefit.
+        MerchantAdjustment merchant = storedMerchantAdjustment(tenant, claim.getOrderId());
         StatutoryCalculation calculation = calculator.calculate(storedInput(calculationType, tenant,
-                claim.getOrderId()));
+                claim.getOrderId())).withMerchantDiscount(merchant.merchantDiscountCentavos());
         Instant now = clock.instant();
         if (target == StatutoryClaimStatus.VERIFIED) {
             claim.verify(actor, now);
@@ -145,7 +174,8 @@ public class StatutoryDiscountService {
         }
         claims.saveAndFlush(claim);
         CalculationSnapshot snapshot = snapshots.saveAndFlush(CalculationSnapshot.create(tenant,
-                claim.getOrderId(), claim.getId(), claim.getClaimType(), target, false, calculation, now));
+                claim.getOrderId(), claim.getId(), claim.getClaimType(), target, false,
+                merchant.policyVersion(), calculation, now));
         pointOrderAt(tenant, claim.getOrderId(), snapshot);
         return toView(tenant, claim, snapshot);
     }
@@ -221,9 +251,10 @@ public class StatutoryDiscountService {
                 .optional();
     }
 
+    /** The order as sold, read from its immutable line snapshots: amounts already net of merchant promotions. */
     private StatutoryCalculationInput storedInput(StatutoryClaimType type, TenantId tenant, UUID orderId) {
         List<StatutoryCalculationInput.Line> lines = jdbc.sql("""
-                select line_total_centavos, tax_treatment, statutory_discount_eligible
+                select net_line_total_centavos, tax_treatment, statutory_discount_eligible
                   from order_items
                  where restaurant_id = :tenant and order_id = :orderId
                  order by position
@@ -231,7 +262,7 @@ public class StatutoryDiscountService {
                 .param("tenant", tenant.value())
                 .param("orderId", orderId)
                 .query((row, number) -> new StatutoryCalculationInput.Line(
-                        row.getLong("line_total_centavos"),
+                        row.getLong("net_line_total_centavos"),
                         TaxTreatment.valueOf(row.getString("tax_treatment")),
                         row.getBoolean("statutory_discount_eligible")))
                 .list();
@@ -241,11 +272,32 @@ public class StatutoryDiscountService {
         return new StatutoryCalculationInput(type, lines);
     }
 
-    private static StatutoryCalculationInput input(StatutoryClaimType type, PricedOrder priced) {
-        List<StatutoryCalculationInput.Line> lines = priced.lines().stream()
-                .map(line -> new StatutoryCalculationInput.Line(line.lineTotalCentavos(), line.taxTreatment(),
-                        line.statutoryDiscountEligible()))
-                .toList();
+    /** The merchant promotion layer the order already carries, so a claim decision cannot change it. */
+    private MerchantAdjustment storedMerchantAdjustment(TenantId tenant, UUID orderId) {
+        return jdbc.sql("""
+                select cs.promotion_policy_version, cs.merchant_discount_centavos
+                  from orders o
+                  join calculation_snapshots cs
+                    on cs.restaurant_id = o.restaurant_id and cs.id = o.current_calculation_snapshot_id
+                 where o.restaurant_id = :tenant and o.id = :orderId
+                """)
+                .param("tenant", tenant.value())
+                .param("orderId", orderId)
+                .query((row, number) -> MerchantAdjustment.alreadyDeducted(
+                        row.getString("promotion_policy_version"), row.getLong("merchant_discount_centavos")))
+                .optional()
+                .orElse(MerchantAdjustment.none());
+    }
+
+    private static StatutoryCalculationInput input(StatutoryClaimType type, PricedOrder priced,
+            MerchantAdjustment merchant) {
+        List<StatutoryCalculationInput.Line> lines = new ArrayList<>(priced.lines().size());
+        for (int position = 0; position < priced.lines().size(); position++) {
+            PricedOrder.PricedLine line = priced.lines().get(position);
+            long net = Math.subtractExact(line.lineTotalCentavos(), merchant.lineDiscountCentavos(position));
+            lines.add(new StatutoryCalculationInput.Line(net, line.taxTreatment(),
+                    line.statutoryDiscountEligible()));
+        }
         return new StatutoryCalculationInput(type, lines);
     }
 

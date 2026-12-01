@@ -25,6 +25,8 @@ export const publicOrderSchema: z.ZodType<PublicOrder> = z.object({
         unitPriceCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
         note: z.string().max(500).nullable(),
         lineTotalCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+        merchantDiscountCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+        netLineTotalCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
         modifiers: z
           .array(z.object({ group: z.string().max(500), name: z.string().max(500), priceDeltaCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) }))
           .max(200),
@@ -39,6 +41,16 @@ export const publicOrderSchema: z.ZodType<PublicOrder> = z.object({
       }),
     )
     .max(50),
+  promotions: z
+    .array(
+      z.object({
+        name: z.string().max(500),
+        type: z.enum(["PERCENTAGE", "FIXED_AMOUNT"]),
+        activation: z.enum(["AUTOMATIC", "PROMO_CODE"]),
+        discountCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+      }),
+    )
+    .max(50),
   statutoryClaim: z.object({
     type: z.enum(["SENIOR_CITIZEN", "PWD"]),
     status: z.enum(["PENDING", "VERIFIED", "REJECTED", "CANCELLED"]),
@@ -48,6 +60,8 @@ export const publicOrderSchema: z.ZodType<PublicOrder> = z.object({
   calculation: z.object({
     version: z.string().max(100),
     grossCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    merchantDiscountCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    postPromotionGrossCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
     eligibleBaseCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
     vatExemptCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
     statutoryDiscountCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),

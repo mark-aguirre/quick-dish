@@ -88,16 +88,24 @@ public class PayableOrderService {
         });
     }
 
+    /**
+     * The provider is sent the order's own lines only when they still add up to what the customer pays. As soon as
+     * a merchant promotion or a statutory discount makes the payable amount differ from the catalog gross, the
+     * provider gets one aggregate line for the order instead, so the amount it charges always reconciles.
+     */
     private PayableOrder payable(TenantId tenant, Order order) {
         UUID orderId = order.getId();
         UUID snapshotId = order.getCurrentCalculationSnapshotId();
-        boolean claimed = snapshotId != null && snapshot(tenant, snapshotId).claimId() != null;
-        List<PayableOrder.Line> lines = claimed
+        SnapshotState snapshot = snapshotId == null ? null : snapshot(tenant, snapshotId);
+        boolean aggregate = snapshot != null
+                && (snapshot.claimId() != null || snapshot.grossCentavos() != snapshot.payableCentavos());
+        List<PayableOrder.Line> lines = aggregate
                 ? List.of(new PayableOrder.Line("QuickDish order " + order.getOrderNumber(), null,
                         order.getTotalCentavos(), 1))
                 : detailedLines(tenant, orderId, order.getTotalCentavos());
         return new PayableOrder(orderId, tenant, order.getPublicId(), order.getOrderNumber(), order.getStatus(),
-                snapshotId, order.getTotalCentavos(), lines);
+                snapshotId, order.getTotalCentavos(),
+                snapshot == null ? 0 : snapshot.merchantDiscountCentavos(), lines);
     }
 
     private List<PayableOrder.Line> detailedLines(TenantId tenant, UUID orderId, long expectedTotal) {
@@ -127,14 +135,17 @@ public class PayableOrderService {
 
     private SnapshotState snapshot(TenantId tenant, UUID snapshotId) {
         return jdbc.sql("""
-                select claim_id, claim_status, provisional
+                select claim_id, claim_status, provisional, gross_centavos, merchant_discount_centavos,
+                       payable_centavos
                   from calculation_snapshots
                  where restaurant_id = :tenant and id = :snapshotId
                 """)
                 .param("tenant", tenant.value())
                 .param("snapshotId", snapshotId)
                 .query((row, number) -> new SnapshotState(row.getObject("claim_id", UUID.class),
-                        ClaimStatus.from(row.getString("claim_status")), row.getBoolean("provisional")))
+                        ClaimStatus.from(row.getString("claim_status")), row.getBoolean("provisional"),
+                        row.getLong("gross_centavos"), row.getLong("merchant_discount_centavos"),
+                        row.getLong("payable_centavos")))
                 .optional()
                 .orElseThrow(() -> new IllegalStateException("The order's calculation snapshot is missing"));
     }
@@ -151,6 +162,7 @@ public class PayableOrderService {
         }
     }
 
-    private record SnapshotState(UUID claimId, ClaimStatus claimStatus, boolean provisional) {
+    private record SnapshotState(UUID claimId, ClaimStatus claimStatus, boolean provisional,
+            long grossCentavos, long merchantDiscountCentavos, long payableCentavos) {
     }
 }

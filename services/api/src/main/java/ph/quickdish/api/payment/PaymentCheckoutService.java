@@ -19,6 +19,7 @@ import ph.quickdish.api.ordering.PayableOrder;
 import ph.quickdish.api.ordering.PayableOrderService;
 import ph.quickdish.api.ordering.PendingCheckout;
 import ph.quickdish.api.ordering.StartCheckoutCommand;
+import ph.quickdish.api.ordering.ZeroPayOrderRelease;
 import ph.quickdish.api.payment.CreateHostedCheckoutCommand.Line;
 import ph.quickdish.api.payment.PaymentStore.Claim;
 
@@ -28,6 +29,9 @@ import ph.quickdish.api.payment.PaymentStore.Claim;
  * <ol>
  *   <li>{@link CheckoutService#start} prices the order and stores it (its own transaction, committed before anything
  *       else happens). A repeat of the same request returns the same order and the same access token.</li>
+ *   <li>An order a promotion left nothing to pay for takes no payment path at all: it is released on its own frozen
+ *       zero-pay calculation and answers {@code ORDER_CONFIRMED}. An order that costs nothing without a promotion
+ *       is still refused, exactly as before.</li>
  *   <li>A payment is created or reused only for an order that is still {@code AWAITING_PAYMENT}. An order that is
  *       already paid, failed or in the kitchen's hands never gets another session.</li>
  *   <li>The order's payment row is reserved ({@link PaymentStore#claim}). The one caller that holds the reservation
@@ -50,16 +54,19 @@ public class PaymentCheckoutService {
 
     private final CheckoutService checkouts;
     private final PayableOrderService orders;
+    private final ZeroPayOrderRelease zeroPay;
     private final PaymentStore store;
     private final PaymentGateway gateway;
     private final PaymentProperties properties;
     private final CustomerLinks links;
     private final QuickDishMetrics metrics;
 
-    PaymentCheckoutService(CheckoutService checkouts, PayableOrderService orders, PaymentStore store,
-            PaymentGateway gateway, PaymentProperties properties, CustomerLinks links, QuickDishMetrics metrics) {
+    PaymentCheckoutService(CheckoutService checkouts, PayableOrderService orders, ZeroPayOrderRelease zeroPay,
+            PaymentStore store, PaymentGateway gateway, PaymentProperties properties, CustomerLinks links,
+            QuickDishMetrics metrics) {
         this.checkouts = checkouts;
         this.orders = orders;
+        this.zeroPay = zeroPay;
         this.store = store;
         this.gateway = gateway;
         this.properties = properties;
@@ -108,6 +115,12 @@ public class PaymentCheckoutService {
     }
 
     private CheckoutStart startPayment(PendingCheckout pending, PayableOrder order) {
+        if (order.totalCentavos() == 0 && order.merchantDiscountCentavos() > 0) {
+            // A promotion covered the whole order. PayMongo is never called for it; the order is released on its
+            // own frozen zero-pay calculation, and a repeat of this request finds it already confirmed.
+            zeroPay.confirm(pending.tenantId(), order.orderId());
+            return CheckoutStart.confirmed(order.publicId(), pending.orderToken(), pending.calculation());
+        }
         if (order.status() != OrderStatus.AWAITING_PAYMENT) {
             LOG.info("Checkout refused: order is not awaiting payment orderNumber={} status={}",
                     order.orderNumber(), order.status());

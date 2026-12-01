@@ -61,15 +61,33 @@ class OrderItem implements TenantScoped {
     @Column(name = "line_total_centavos", nullable = false, updatable = false)
     private long lineTotalCentavos;
 
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, updatable = false)
+    private OrderItemSource source;
+
+    @Column(name = "merchant_discount_centavos", nullable = false, updatable = false)
+    private long merchantDiscountCentavos;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
     protected OrderItem() {
     }
 
+    /** A line the customer chose, with no merchant promotion on it. */
     OrderItem(TenantId tenantId, UUID orderId, int position, UUID productId, String productName,
             long unitPriceCentavos, TaxTreatment taxTreatment, boolean statutoryDiscountEligible,
             int quantity, String note, long lineTotalCentavos, Instant now) {
+        this(tenantId, orderId, position, productId, productName, unitPriceCentavos, taxTreatment,
+                statutoryDiscountEligible, quantity, note, lineTotalCentavos, OrderItemSource.CUSTOMER, 0, now);
+    }
+
+    OrderItem(TenantId tenantId, UUID orderId, int position, UUID productId, String productName,
+            long unitPriceCentavos, TaxTreatment taxTreatment, boolean statutoryDiscountEligible,
+            int quantity, String note, long lineTotalCentavos, OrderItemSource source,
+            long merchantDiscountCentavos, Instant now) {
+        this.source = source;
+        this.merchantDiscountCentavos = merchantDiscountCentavos;
         this.restaurantId = tenantId.value();
         this.orderId = orderId;
         this.position = position;
@@ -123,5 +141,14 @@ class OrderItem implements TenantScoped {
 
     long getLineTotalCentavos() {
         return lineTotalCentavos;
+    }
+
+    long getMerchantDiscountCentavos() {
+        return merchantDiscountCentavos;
+    }
+
+    /** What the line is worth after the merchant promotions that reduced it; the database stores the same value. */
+    long getNetLineTotalCentavos() {
+        return lineTotalCentavos - merchantDiscountCentavos;
     }
 }
