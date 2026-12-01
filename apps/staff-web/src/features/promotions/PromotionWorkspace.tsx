@@ -55,6 +55,7 @@ export function PromotionWorkspace() {
   const [notice, setNotice] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
   const listGeneration = useRef(0);
+  const filterRef = useRef<PromotionStatus>("ACTIVE");
 
   const load = useCallback(async (requestedFilter: PromotionStatus, generation: number, pageNumber = 0, append = false) => {
     if (append) setLoadingMore(true);
@@ -77,6 +78,7 @@ export function PromotionWorkspace() {
   }, []);
 
   useEffect(() => {
+    filterRef.current = filter;
     const generation = ++listGeneration.current;
     const timer = window.setTimeout(() => { void load(filter, generation); }, 0);
     return () => {
@@ -85,9 +87,11 @@ export function PromotionWorkspace() {
     };
   }, [filter, load, reloadKey]);
 
+  // A lifecycle request can settle after the administrator picks another filter, so the
+  // reload must target the filter that is selected now rather than the one it started with.
   async function reloadCurrentFilter() {
     const generation = ++listGeneration.current;
-    await load(filter, generation);
+    await load(filterRef.current, generation);
   }
 
   async function lifecycle(promotion: Promotion, action: "publish" | "pause" | "resume" | "archive") {
@@ -154,6 +158,7 @@ export function PromotionWorkspace() {
       loadingMore={loadingMore}
       onFilter={(next) => {
         listGeneration.current += 1;
+        filterRef.current = next;
         setFilter(next);
         setNotice("");
         setHasMore(false);

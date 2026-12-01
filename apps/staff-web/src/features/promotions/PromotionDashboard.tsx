@@ -93,6 +93,12 @@ function scheduleLabel(promotion: Promotion): string {
   return promotion.schedules.length === 0 ? overall : `${overall} · ${recurringScheduleLabel(promotion)}`;
 }
 
+function draftNote(promotion: Promotion): string {
+  return promotion.lifecycle === "PAUSED"
+    ? `Unpublished edits. Revision ${promotion.publishedRevision} is the published version, paused for diners.`
+    : `Unpublished edits. Diners keep published revision ${promotion.publishedRevision} until you publish changes.`;
+}
+
 export function PromotionDashboard({ filter, items, state, busyId, hasMore, loadingMore, onFilter, onCreate, onEdit, onAction, onArchive, onLoadMore, onRetry }: Props) {
   return <section className="qp-dashboard" aria-labelledby="qp-title">
     <header className="qp-header"><div><h1 id="qp-title" className="qd-title-accent">Promotions</h1><p>Plan restaurant offers without changing statutory discount rules.</p></div><button type="button" className="qp-button qp-button--primary" onClick={onCreate}>Create promotion</button></header>
@@ -106,18 +112,22 @@ export function PromotionDashboard({ filter, items, state, busyId, hasMore, load
         <ul>{items.map((promotion) => {
           const busy = busyId === promotion.id;
           const archived = promotion.lifecycle === "ARCHIVED";
-          const hasDraftChanges = promotion.currentRevision !== promotion.publishedRevision;
+          // Name, code, offer, and schedule come from the current revision, while the status
+          // reflects the published one, so unpublished edits must not read as the live campaign.
+          const hasDraftChanges = (promotion.lifecycle === "PUBLISHED" || promotion.lifecycle === "PAUSED")
+            && promotion.currentRevision !== promotion.publishedRevision;
+          const draftMark = hasDraftChanges ? <span className="qp-unpublished">Unpublished</span> : null;
           return <li key={promotion.id}>
-            <div className="qp-promotion__name"><strong>{promotion.name}</strong><small>{promotion.activation === "PROMO_CODE" ? `Code ${promotion.code}` : "Automatic"}</small></div>
-            <span data-label="Offer">{offerLabel(promotion)}</span>
-            <span data-label="Schedule">{scheduleLabel(promotion)}</span>
+            <div className="qp-promotion__name"><strong>{promotion.name}</strong>{draftMark}<small>{promotion.activation === "PROMO_CODE" ? `Code ${promotion.code}` : "Automatic"}</small>{hasDraftChanges ? <small className="qp-unpublished-note">{draftNote(promotion)}</small> : null}</div>
+            <span data-label="Offer">{offerLabel(promotion)}{draftMark}</span>
+            <span data-label="Schedule">{scheduleLabel(promotion)}{draftMark}</span>
             <span data-label="Used">{promotion.usage.redemptions.toLocaleString("en-PH")}</span>
             <span data-label="Status"><strong className={`qp-status qp-status--${promotion.status.toLowerCase()}`}>{statusLabel(promotion.status)}</strong></span>
             <div className="qp-promotion__actions">
               {archived ? <span className="qp-read-only">Archived</span> : <>
                 <button type="button" disabled={busy} aria-label={`Edit ${promotion.name}`} onClick={() => onEdit(promotion)}>Edit</button>
                 {promotion.lifecycle === "DRAFT" ? <button type="button" disabled={busy} aria-label={`Publish ${promotion.name}`} onClick={() => onAction(promotion, "publish")}>Publish</button> : null}
-                {promotion.lifecycle !== "DRAFT" && hasDraftChanges ? <button type="button" disabled={busy} aria-label={`Publish changes to ${promotion.name}`} onClick={() => onAction(promotion, "publish")}>Publish changes</button> : null}
+                {hasDraftChanges ? <button type="button" disabled={busy} aria-label={`Publish changes to ${promotion.name}`} onClick={() => onAction(promotion, "publish")}>Publish changes</button> : null}
                 {promotion.lifecycle === "PUBLISHED" ? <button type="button" disabled={busy} aria-label={`Pause ${promotion.name}`} onClick={() => onAction(promotion, "pause")}>Pause</button> : null}
                 {promotion.lifecycle === "PAUSED" ? <button type="button" disabled={busy} aria-label={`Resume ${promotion.name}`} onClick={() => onAction(promotion, "resume")}>Resume</button> : null}
                 <button type="button" disabled={busy} className="qp-action--danger" aria-label={`Archive ${promotion.name}`} onClick={() => onArchive(promotion)}>Archive</button>

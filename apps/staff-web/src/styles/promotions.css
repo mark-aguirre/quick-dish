@@ -65,6 +65,8 @@
 .qp-promotion__name { display: grid; min-width: 0; }
 .qp-promotion__name strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .qp-promotion__name small { color: var(--qd-muted); }
+.qp-unpublished { display: inline-flex; width: fit-content; padding: 0 var(--qd-space-1); border: 1px dashed var(--qd-warning-fg); border-radius: 999px; color: var(--qd-warning-fg); font-size: 0.6875rem; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; }
+.qp-unpublished-note { color: var(--qd-muted); font-size: 0.75rem; }
 .qp-status { display: inline-flex; width: fit-content; padding: var(--qd-space-1) var(--qd-space-2); border-radius: 999px; background: var(--qd-mint); color: var(--qd-green); font-size: 0.8125rem; }
 .qp-status--scheduled,
 .qp-status--paused { background: var(--qd-warning-bg); color: var(--qd-warning-fg); }
