@@ -195,6 +195,22 @@ class PromotionEngineTest {
     }
 
     @Test
+    void largestRemainderAllocatesToLinesBeforeComponents() {
+        PricedModifier modifier = new PricedModifier(id("50000000-0000-0000-0000-000000000001"), "Add-on",
+                id("60000000-0000-0000-0000-000000000001"), "Extra", 1);
+        PromotionEvaluation result = engine.evaluate(context(NOW, null,
+                line(PRODUCT, CATEGORY, 1, 1, List.of(modifier)),
+                line(OTHER_PRODUCT, CATEGORY, 1, 1)),
+                List.of(fixed(FIRST_PROMOTION, 2, ActivationMode.AUTOMATIC, null,
+                        StackingPolicy.COMPATIBLE, 0, allItems(true), 0, always(), TENANT)));
+
+        assertThat(result.componentAdjustments()).extracting(PromotionEvaluation.ComponentAdjustment::linePosition)
+                .containsExactly(0, 1);
+        assertThat(result.componentAdjustments()).extracting(PromotionEvaluation.ComponentAdjustment::discountCentavos)
+                .containsExactly(1L, 1L);
+    }
+
+    @Test
     void emptyCandidatesReturnCatalogGrossUnchanged() {
         PromotionEvaluation result = engine.evaluate(context(NOW, null, line(PRODUCT, CATEGORY, 12_345, 1)),
                 List.of());

@@ -8,6 +8,7 @@ import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -184,6 +185,47 @@ public final class PromotionEngine {
 
     private static void allocate(UUID promotionId, long discount, List<ComponentState> components,
             List<ComponentAdjustment> adjustments) {
+        Map<Integer, List<ComponentState>> componentsByLine = new LinkedHashMap<>();
+        for (ComponentState component : components) {
+            componentsByLine.computeIfAbsent(component.linePosition, ignored -> new ArrayList<>()).add(component);
+        }
+
+        long eligibleTotal = components.stream().mapToLong(component -> component.remainingCentavos).sum();
+        BigInteger total = BigInteger.valueOf(eligibleTotal);
+        BigInteger reward = BigInteger.valueOf(discount);
+        List<LineShare> lineShares = new ArrayList<>();
+        long allocated = 0;
+        for (Map.Entry<Integer, List<ComponentState>> entry : componentsByLine.entrySet()) {
+            long lineTotal = entry.getValue().stream().mapToLong(component -> component.remainingCentavos).sum();
+            BigInteger[] division = reward.multiply(BigInteger.valueOf(lineTotal)).divideAndRemainder(total);
+            long floor = division[0].longValueExact();
+            lineShares.add(new LineShare(entry.getKey(), entry.getValue(), floor, division[1]));
+            allocated = Math.addExact(allocated, floor);
+        }
+
+        Map<Integer, Long> lineAllocations = new HashMap<>();
+        for (LineShare share : lineShares) {
+            lineAllocations.put(share.linePosition(), share.floorCentavos());
+        }
+        List<LineShare> remainderOrder = lineShares.stream().sorted(Comparator
+                .comparing(LineShare::remainder).reversed()
+                .thenComparingInt(LineShare::linePosition)).toList();
+        long remaining = discount - allocated;
+        for (int index = 0; index < remaining; index++) {
+            int linePosition = remainderOrder.get(index).linePosition();
+            lineAllocations.compute(linePosition, (ignored, amount) -> amount + 1);
+        }
+
+        for (LineShare share : lineShares) {
+            long lineDiscount = lineAllocations.get(share.linePosition());
+            if (lineDiscount > 0) {
+                allocateWithinLine(promotionId, lineDiscount, share.components(), adjustments);
+            }
+        }
+    }
+
+    private static void allocateWithinLine(UUID promotionId, long discount, List<ComponentState> components,
+            List<ComponentAdjustment> adjustments) {
         long eligibleTotal = components.stream().mapToLong(component -> component.remainingCentavos).sum();
         BigInteger total = BigInteger.valueOf(eligibleTotal);
         BigInteger reward = BigInteger.valueOf(discount);
@@ -200,7 +242,6 @@ public final class PromotionEngine {
         long remaining = discount - allocated;
         List<Share> remainderOrder = shares.stream().sorted(Comparator
                 .comparing(Share::remainder).reversed()
-                .thenComparingInt(share -> share.component().linePosition)
                 .thenComparingInt(share -> share.component().componentPosition)).toList();
         Map<ComponentState, Long> allocations = new HashMap<>();
         for (Share share : shares) {
@@ -314,6 +355,10 @@ public final class PromotionEngine {
             appliedPromotions = List.copyOf(appliedPromotions);
             adjustments = List.copyOf(adjustments);
         }
+    }
+
+    private record LineShare(int linePosition, List<ComponentState> components, long floorCentavos,
+            BigInteger remainder) {
     }
 
     private record Share(ComponentState component, long floorCentavos, BigInteger remainder) {
