@@ -28,6 +28,8 @@ export const publicOrderSchema: z.ZodType<PublicOrder> = z.object({
         merchantDiscountCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
         netLineTotalCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
         promotionLabel: z.string().max(120).nullable().optional(),
+        bundleLabel: z.string().max(120).nullable().optional(),
+        bundleLabel: z.string().max(120).nullable().optional(),
         modifiers: z
           .array(z.object({ group: z.string().max(500), name: z.string().max(500), priceDeltaCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) }))
           .max(200),
@@ -46,7 +48,7 @@ export const publicOrderSchema: z.ZodType<PublicOrder> = z.object({
     .array(
       z.object({
         name: z.string().max(500),
-        type: z.enum(["PERCENTAGE", "FIXED_AMOUNT", "BUY_X_GET_Y", "FREE_ITEM"]),
+        type: z.enum(["PERCENTAGE", "FIXED_AMOUNT", "BUY_X_GET_Y", "FREE_ITEM", "BUNDLE"]),
         activation: z.enum(["AUTOMATIC", "PROMO_CODE"]),
         discountCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
       }),

@@ -37,8 +37,11 @@ import ph.quickdish.api.discount.StatutoryDiscountService.PendingClaim;
 import ph.quickdish.api.ordering.CheckoutItems.Line;
 import ph.quickdish.api.ordering.PricedOrder.PricedLine;
 import ph.quickdish.api.ordering.PricedOrder.PricedModifier;
+import ph.quickdish.api.promotion.BundleSelection;
 import ph.quickdish.api.promotion.PromotionApplicationService;
+import ph.quickdish.api.promotion.PromotionApplicationService.OrderBundles;
 import ph.quickdish.api.promotion.PromotionApplicationService.OrderPromotions;
+import ph.quickdish.api.promotion.PromotionContext.BundleInstance;
 
 /**
  * Starts a customer's checkout: prices the order on the server, stores it payment-pending with immutable item
@@ -133,7 +136,7 @@ public class CheckoutService {
         UUID key = requireClientRequestId(command.clientRequestId());
         TenantId tenant = table.tenantId();
         byte[] fingerprint = fingerprint(table.tableId(), table.chairId(), command.items(),
-                command.statutoryClaim(), command.promoCode());
+                command.statutoryClaim(), command.promoCode(), command.bundles());
 
         lockRequestKey(tenant, key);
         Optional<Order> earlier = orders.findByRestaurantIdAndClientRequestId(tenant.value(), key);
@@ -143,9 +146,13 @@ public class CheckoutService {
 
         OrderableTable current = tables.lockForOrder(table)
                 .orElseThrow(OrderRules::tableUnavailable);
-        PricedOrder cart = pricing.price(table, command.items());
         Instant now = clock.instant();
-        OrderPromotions applied = promotions.evaluate(tenant, current.tableId(), cart, command.promoCode(), now);
+        // A bundle's items are ordinary lines of the cart, appended after the diner's own, and priced with them.
+        OrderBundles bundles = promotions.bundleCart(tenant, current.tableId(), command.items(),
+                command.bundles(), now);
+        PricedOrder cart = pricing.price(table, bundles.items());
+        OrderPromotions applied = promotions.evaluate(tenant, current.tableId(), cart, command.promoCode(),
+                bundles.instances(), now);
         // A reward item is a real line of the order: stored at catalog gross, with the campaign's own adjustment
         // on it, so the kitchen prepares it and the statutory layer works from its net amount like any other line.
         PricedOrder priced = cart.plus(applied.rewardPricedLines());
@@ -158,7 +165,7 @@ public class CheckoutService {
                 current.chairId(), current.chairLabel(), current.restaurantName(), orderNumber, day,
                 priced.totalCentavos(), key, fingerprint, OrderTokens.hash(token),
                 sealer.seal(token, tenant, orderId), now));
-        List<UUID> itemIds = storeSnapshots(tenant, orderId, priced, applied, cart.lines().size(), now);
+        List<UUID> itemIds = storeSnapshots(tenant, orderId, priced, applied, bundles, cart.lines().size(), now);
         promotions.record(tenant, orderId, applied, itemIds, now);
         events.save(new OrderStatusEvent(tenant, orderId, 1, OrderStatus.AWAITING_PAYMENT, now));
 
@@ -228,12 +235,13 @@ public class CheckoutService {
      * onwards are the reward items a promotion added, and each one keeps the campaign that gave it.
      */
     private List<UUID> storeSnapshots(TenantId tenant, UUID orderId, PricedOrder priced, OrderPromotions applied,
-            int cartLineCount, Instant now) {
+            OrderBundles bundles, int cartLineCount, Instant now) {
         List<UUID> itemIds = new ArrayList<>(priced.lines().size());
         int position = 0;
         for (PricedLine line : priced.lines()) {
             PromotionApplicationService.RewardOrderLine reward = position < cartLineCount ? null
                     : applied.rewardLines().get(position - cartLineCount);
+            BundleInstance bundle = bundles.bundleOf(position);
             OrderItem item = items.save(new OrderItem(tenant, orderId, position, line.productId(),
                     line.productName(), line.unitPriceCentavos(), line.taxTreatment(),
                     line.statutoryDiscountEligible(), line.quantity(), line.note(),
@@ -241,7 +249,10 @@ public class CheckoutService {
                     reward == null ? OrderItemSource.CUSTOMER : OrderItemSource.PROMOTION_REWARD,
                     applied.lineDiscountCentavos(position),
                     reward == null ? null : reward.promotionId(),
-                    reward == null ? null : reward.promotionName(), now));
+                    reward == null ? null : reward.promotionName(),
+                    bundle == null ? null : bundle.bundleInstanceId(),
+                    bundle == null ? null : bundle.promotionId(),
+                    bundle == null ? null : bundle.promotionName(), now));
             itemIds.add(item.getId());
             position++;
             int modifierPosition = 0;
@@ -274,23 +285,31 @@ public class CheckoutService {
      * order the client listed them in does not matter. It deliberately contains no price: prices are the server's.
      */
     static byte[] fingerprint(UUID tableId, UUID chairId, CheckoutItems items) {
-        return fingerprint(tableId, chairId, items, null, null);
+        return fingerprint(tableId, chairId, items, null, null, List.of());
     }
 
     static byte[] fingerprint(UUID tableId, UUID chairId, CheckoutItems items,
             StartCheckoutCommand.StatutoryClaim claim) {
-        return fingerprint(tableId, chairId, items, claim, null);
+        return fingerprint(tableId, chairId, items, claim, null, List.of());
     }
 
     static byte[] fingerprint(UUID tableId, UUID chairId, CheckoutItems items,
             StartCheckoutCommand.StatutoryClaim claim, String normalizedPromoCode) {
+        return fingerprint(tableId, chairId, items, claim, normalizedPromoCode, List.of());
+    }
+
+    /** @param items the lines the diner chose themselves, or null when their whole order is bundles */
+    static byte[] fingerprint(UUID tableId, UUID chairId, CheckoutItems items,
+            StartCheckoutCommand.StatutoryClaim claim, String normalizedPromoCode,
+            List<BundleSelection> bundles) {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try (DataOutputStream out = new DataOutputStream(bytes)) {
             out.writeUTF(claim == null ? FINGERPRINT_VERSION_REGULAR : FINGERPRINT_VERSION_CLAIM);
             out.writeUTF(tableId.toString());
             out.writeUTF(Objects.requireNonNull(chairId, "chairId").toString());
-            out.writeInt(items.lines().size());
-            for (Line line : items.lines()) {
+            List<Line> chosen = items == null ? List.of() : items.lines();
+            out.writeInt(chosen.size());
+            for (Line line : chosen) {
                 out.writeUTF(line.productId().toString());
                 out.writeInt(line.quantity());
                 byte[] note = line.note().getBytes(StandardCharsets.UTF_8);
@@ -303,6 +322,7 @@ public class CheckoutService {
                 }
             }
             out.writeUTF(normalizedPromoCode == null ? "" : normalizedPromoCode);
+            writeBundles(out, bundles);
             if (claim != null) {
                 out.writeUTF(claim.type().name());
                 out.writeUTF(claim.customerName());
@@ -316,6 +336,38 @@ public class CheckoutService {
             return MessageDigest.getInstance("SHA-256").digest(bytes.toByteArray());
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException("SHA-256 is unavailable", e);
+        }
+    }
+
+    /**
+     * The bundles of the request, in the order they were sent and with each group's items as chosen. Two orders
+     * that differ only in a bundle, its revision or one chosen item are different requests, so a repeat with the
+     * same key and another bundle is refused instead of returning the first order.
+     */
+    private static void writeBundles(DataOutputStream out, List<BundleSelection> bundles) throws IOException {
+        out.writeInt(bundles.size());
+        for (BundleSelection bundle : bundles) {
+            out.writeUTF(bundle.promotionId().toString());
+            out.writeInt(bundle.revisionNumber());
+            out.writeInt(bundle.groups().size());
+            for (BundleSelection.GroupSelection group : bundle.groups()) {
+                out.writeInt(group.groupPosition());
+                out.writeInt(group.items().size());
+                for (BundleSelection.ItemSelection item : group.items()) {
+                    out.writeUTF(String.valueOf(item.productId()));
+                    out.writeInt(item.quantity());
+                    byte[] note = (item.note() == null ? "" : item.note().strip())
+                            .getBytes(StandardCharsets.UTF_8);
+                    out.writeInt(note.length);
+                    out.write(note);
+                    List<UUID> options = item.modifierOptionIds().stream()
+                            .sorted(Comparator.comparing(String::valueOf)).toList();
+                    out.writeInt(options.size());
+                    for (UUID option : options) {
+                        out.writeUTF(String.valueOf(option));
+                    }
+                }
+            }
         }
     }
 }

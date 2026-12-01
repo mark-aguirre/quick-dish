@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { MAX_NOTE_LENGTH, MAX_QUANTITY, MIN_QUANTITY } from "./cart-reducer";
-import type { CartItem } from "./cart-reducer";
+import type { CartBundle, CartItem } from "./cart-reducer";
 
 const KEY_PREFIX = "quickdish.cart.";
 
@@ -24,7 +24,39 @@ const cartItemSchema = z.object({
     .max(100),
 });
 
-const cartSchema = z.array(cartItemSchema).max(200);
+const cartItemsSchema = z.array(cartItemSchema).max(200);
+
+const cartBundleSchema = z.object({
+  instanceId: z.string().min(1).max(64),
+  promotionId: z.string().min(1).max(64),
+  revision: z.number().int().min(1),
+  name: z.string().min(1).max(500),
+  priceCentavos: centavos,
+  groups: z
+    .array(
+      z.object({
+        groupPosition: z.number().int().min(0).max(99),
+        items: z.array(cartItemSchema).min(1).max(99),
+      }),
+    )
+    .min(1)
+    .max(10),
+});
+
+/**
+ * The saved cart. A cart saved before bundles existed is a bare array of items; it is read as items with no
+ * bundles rather than discarded, so a diner who reloads the page keeps what they chose.
+ */
+const savedCartSchema = z.union([
+  z.object({ items: cartItemsSchema, bundles: z.array(cartBundleSchema).max(10) }),
+  cartItemsSchema.transform((items) => ({ items, bundles: [] as CartBundle[] })),
+]);
+
+/** What one scene's storage holds: the diner's own lines and the bundles they filled. */
+export interface SavedCart {
+  items: CartItem[];
+  bundles: CartBundle[];
+}
 
 /** The sessionStorage key of one scene at one menu version. */
 export function cartStorageKey(scene: string, menuVersion: number): string {
@@ -35,7 +67,7 @@ export function cartStorageKey(scene: string, menuVersion: number): string {
  * Reads the cart saved for this scene and menu version. Carts the same scene saved under any other menu
  * version are stale and are deleted. Unreadable or invalid data is deleted and counts as an empty cart.
  */
-export function loadCart(storage: Storage, scene: string, menuVersion: number): CartItem[] {
+export function loadCart(storage: Storage, scene: string, menuVersion: number): SavedCart {
   const currentKey = cartStorageKey(scene, menuVersion);
   try {
     const scenePrefix = `${KEY_PREFIX}${scene}.`;
@@ -44,9 +76,9 @@ export function loadCart(storage: Storage, scene: string, menuVersion: number): 
       if (key !== null && key.startsWith(scenePrefix) && key !== currentKey) storage.removeItem(key);
     }
     const raw = storage.getItem(currentKey);
-    if (raw === null) return [];
-    const parsed = cartSchema.safeParse(JSON.parse(raw));
-    if (parsed.success) return parsed.data;
+    if (raw === null) return { items: [], bundles: [] };
+    const parsed = savedCartSchema.safeParse(JSON.parse(raw));
+    if (parsed.success) return { items: parsed.data.items, bundles: parsed.data.bundles };
     storage.removeItem(currentKey);
   } catch {
     try {
@@ -55,15 +87,16 @@ export function loadCart(storage: Storage, scene: string, menuVersion: number): 
       // Storage is unavailable; the cart simply lives in memory.
     }
   }
-  return [];
+  return { items: [], bundles: [] };
 }
 
 /** Saves the cart, or removes the key when the cart is empty. Storage failures are ignored. */
-export function saveCart(storage: Storage, scene: string, menuVersion: number, items: readonly CartItem[]): void {
+export function saveCart(storage: Storage, scene: string, menuVersion: number, items: readonly CartItem[],
+  bundles: readonly CartBundle[] = []): void {
   const key = cartStorageKey(scene, menuVersion);
   try {
-    if (items.length === 0) storage.removeItem(key);
-    else storage.setItem(key, JSON.stringify(items));
+    if (items.length === 0 && bundles.length === 0) storage.removeItem(key);
+    else storage.setItem(key, JSON.stringify({ items, bundles }));
   } catch {
     // Storage is full or unavailable; the cart simply lives in memory.
   }

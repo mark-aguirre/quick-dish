@@ -90,7 +90,7 @@ export function PromotionBuilder({ promotion, initialError, onCancel, onSave }: 
     {recoveredNotice ? <p className="qp-notice" role="status">Recovered your saved promotion draft.</p> : null}
     {error ? <p className="qp-alert" role="alert">{error}</p> : null}
     <form className="qp-builder__form" onSubmit={(event) => void submit(event)} noValidate>
-      <OfferSection draft={draft} update={update} products={products} state={targetState} />
+      <OfferSection draft={draft} update={update} products={products} categories={categories} state={targetState} />
       <ConditionsSection draft={draft} update={update} />
       <TargetingSection draft={draft} update={update} categories={categories} products={products} tables={tables} state={targetState} />
       <ScheduleSection draft={draft} update={update} />

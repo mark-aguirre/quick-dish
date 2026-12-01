@@ -73,7 +73,29 @@ public final class PromotionViews {
             QualifierScope qualifierScope,
             Integer rewardQuantity,
             UUID rewardProductId,
-            Integer rewardDiscountBasisPoints) {
+            Integer rewardDiscountBasisPoints,
+            Long bundlePriceCentavos,
+            List<PromotionBundleGroupView> bundleGroups) {
+
+        public PromotionRewardView {
+            bundleGroups = List.copyOf(bundleGroups);
+        }
+    }
+
+    /** One choice of a bundle, in the order the merchant arranged it. */
+    public record PromotionBundleGroupView(
+            int position,
+            String name,
+            int requiredQuantity,
+            List<PromotionBundleTargetView> targets) {
+
+        public PromotionBundleGroupView {
+            targets = List.copyOf(targets);
+        }
+    }
+
+    /** One product or category a bundle group allows. */
+    public record PromotionBundleTargetView(TargetType type, UUID targetId) {
     }
 
     public record PromotionTargetView(TargetPurpose purpose, TargetType type, UUID targetId) {

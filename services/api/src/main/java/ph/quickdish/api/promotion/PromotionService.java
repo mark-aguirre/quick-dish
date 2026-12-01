@@ -36,6 +36,8 @@ import ph.quickdish.api.promotion.PromotionDefinition.TargetPurpose;
 import ph.quickdish.api.promotion.PromotionDefinition.TargetType;
 import ph.quickdish.api.promotion.PromotionRequests.CreatePromotionRequest;
 import ph.quickdish.api.promotion.PromotionRequests.DraftRequest;
+import ph.quickdish.api.promotion.PromotionRequests.PromotionBundleGroupRequest;
+import ph.quickdish.api.promotion.PromotionRequests.PromotionBundleTargetRequest;
 import ph.quickdish.api.promotion.PromotionRequests.PromotionComplianceRequest;
 import ph.quickdish.api.promotion.PromotionRequests.PromotionRewardRequest;
 import ph.quickdish.api.promotion.PromotionRequests.PromotionScheduleRequest;
@@ -43,6 +45,8 @@ import ph.quickdish.api.promotion.PromotionRequests.PromotionTargetRequest;
 import ph.quickdish.api.promotion.PromotionRequests.PromotionUsageLimitsRequest;
 import ph.quickdish.api.promotion.PromotionRequests.UpdatePromotionRequest;
 import ph.quickdish.api.promotion.PromotionReservationService.PromotionUsage;
+import ph.quickdish.api.promotion.PromotionViews.PromotionBundleGroupView;
+import ph.quickdish.api.promotion.PromotionViews.PromotionBundleTargetView;
 import ph.quickdish.api.promotion.PromotionViews.PromotionComplianceView;
 import ph.quickdish.api.promotion.PromotionViews.PromotionPage;
 import ph.quickdish.api.promotion.PromotionViews.PromotionRewardView;
@@ -265,6 +269,11 @@ public class PromotionService {
         requireCentavos("minimumSpendCentavos", request.minimumSpendCentavos());
         PromotionRewardRequest reward = request.reward();
         validateReward(request.type(), reward);
+        if (request.type() == PromotionType.BUNDLE && request.minimumSpendCentavos() != 0) {
+            // A bundle's own price is its condition. A minimum spend would quietly charge the normal price for a
+            // bundle a diner picked, so it is refused rather than honoured.
+            throw invalid("A bundle cannot have a minimum spend. Its price is what the guest pays for it.");
+        }
         if (reward.fixedDiscountCentavos() != null) {
             requireCentavos("fixedDiscountCentavos", reward.fixedDiscountCentavos());
         }
@@ -323,6 +332,7 @@ public class PromotionService {
                     throw invalid("A percentage promotion requires percentageBasisPoints from 1 to 10000 only.");
                 }
                 requireNoItemReward(reward);
+                requireNoBundle(reward);
             }
             case FIXED_AMOUNT -> {
                 if (reward.fixedDiscountCentavos() == null || reward.percentageBasisPoints() != null
@@ -330,9 +340,16 @@ public class PromotionService {
                     throw invalid("A fixed promotion requires fixedDiscountCentavos only.");
                 }
                 requireNoItemReward(reward);
+                requireNoBundle(reward);
+            }
+            case BUNDLE -> {
+                requireNoAmountReward(reward);
+                requireNoItemReward(reward);
+                validateBundle(reward);
             }
             case BUY_X_GET_Y -> {
                 requireNoAmountReward(reward);
+                requireNoBundle(reward);
                 if (reward.buyQuantity() == null || reward.buyQuantity() < 1 || reward.buyQuantity() > 99
                         || reward.rewardQuantity() == null || reward.rewardQuantity() < 1
                         || reward.rewardQuantity() > 99 || reward.qualifierScope() == null
@@ -348,6 +365,7 @@ public class PromotionService {
             }
             case FREE_ITEM -> {
                 requireNoAmountReward(reward);
+                requireNoBundle(reward);
                 if (reward.rewardProductId() == null || reward.rewardQuantity() == null
                         || reward.rewardQuantity() < 1 || reward.rewardQuantity() > 99
                         || reward.buyQuantity() != null || reward.qualifierScope() != null
@@ -372,15 +390,100 @@ public class PromotionService {
         }
     }
 
+    private static void requireNoBundle(PromotionRewardRequest reward) {
+        if (reward.bundlePriceCentavos() != null || !reward.groups().isEmpty()) {
+            throw invalid("Only a bundle promotion carries a bundle price and bundle choices.");
+        }
+    }
+
+    /**
+     * A bundle names one price and the choices a diner fills. Each group needs a name, how many units of it the
+     * bundle includes, and at least one product or category the diner may choose from.
+     */
+    private static void validateBundle(PromotionRewardRequest reward) {
+        if (reward.rewardProductId() != null || reward.buyQuantity() != null || reward.rewardQuantity() != null
+                || reward.qualifierScope() != null || reward.rewardDiscountBasisPoints() != null) {
+            throw invalid("A bundle promotion must not carry item reward fields.");
+        }
+        if (reward.bundlePriceCentavos() == null) {
+            throw invalid("A bundle promotion requires bundlePriceCentavos.");
+        }
+        requireCentavos("bundlePriceCentavos", reward.bundlePriceCentavos());
+        List<PromotionBundleGroupRequest> groups = reward.groups();
+        if (groups.isEmpty() || groups.size() > PromotionDefinition.MAX_BUNDLE_GROUPS) {
+            throw invalid("A bundle needs 1 to %d choices.".formatted(PromotionDefinition.MAX_BUNDLE_GROUPS));
+        }
+        for (PromotionBundleGroupRequest group : groups) {
+            String name = group.name() == null ? "" : group.name().strip();
+            if (name.isEmpty() || name.length() > 80 || hasControl(name)) {
+                throw invalid("Every bundle choice needs a name of 1-80 characters without control characters.");
+            }
+            if (group.requiredQuantity() == null || group.requiredQuantity() < 1
+                    || group.requiredQuantity() > PromotionDefinition.MAX_LINE_QUANTITY) {
+                throw invalid("“%s” must include a whole number of 1 to 99 items.".formatted(name));
+            }
+            if (group.targets() == null || group.targets().isEmpty()) {
+                throw invalid("“%s” needs at least one item or category guests can choose from.".formatted(name));
+            }
+            Set<String> seen = new HashSet<>();
+            for (PromotionBundleTargetRequest target : group.targets()) {
+                if (target.type() == TargetType.TABLE) {
+                    throw invalid("A bundle choice offers items and categories only.");
+                }
+                if (!seen.add(target.type() + ":" + target.targetId())) {
+                    throw invalid("“%s” must not list the same item or category twice.".formatted(name));
+                }
+            }
+        }
+    }
+
     private void validateTargets(Draft draft) {
-        List<UUID> productIds = targetIds(draft, TargetType.PRODUCT);
-        List<UUID> categoryIds = targetIds(draft, TargetType.CATEGORY);
+        List<UUID> productIds = new java.util.ArrayList<>(targetIds(draft, TargetType.PRODUCT));
+        List<UUID> categoryIds = new java.util.ArrayList<>(targetIds(draft, TargetType.CATEGORY));
+        for (PromotionBundleGroupRequest group : draft.reward().groups()) {
+            productIds.addAll(bundleTargetIds(group, TargetType.PRODUCT));
+            categoryIds.addAll(bundleTargetIds(group, TargetType.CATEGORY));
+        }
         List<UUID> tableIds = targetIds(draft, TargetType.TABLE);
-        catalog.requirePromotionTargets(productIds, categoryIds);
+        catalog.requirePromotionTargets(productIds.stream().distinct().toList(),
+                categoryIds.stream().distinct().toList());
         tables.requirePromotionTargets(tableIds);
         if (draft.reward().rewardProductId() != null) {
             catalog.requirePromotionRewardProduct(draft.reward().rewardProductId());
         }
+        validateBundlePrice(draft);
+    }
+
+    /**
+     * A bundle must be a deal. Its price is compared with the least the same items could ever cost at normal
+     * prices: the cheapest allowed product of every group, times the units the group includes. A price at or
+     * above that total would charge some guests more for the bundle than for the items themselves, and a group
+     * that can no longer be filled makes the bundle impossible to sell at all.
+     */
+    private void validateBundlePrice(Draft draft) {
+        List<PromotionBundleGroupRequest> groups = draft.reward().groups();
+        if (groups.isEmpty()) {
+            return;
+        }
+        long minimumNormalTotal = 0;
+        for (PromotionBundleGroupRequest group : groups) {
+            List<Long> prices = catalog.promotionBundleGroupPrices(bundleTargetIds(group, TargetType.PRODUCT),
+                    bundleTargetIds(group, TargetType.CATEGORY));
+            long cheapest = prices.stream().mapToLong(Long::longValue).min().orElseThrow(() -> invalid(
+                    "“%s” has no menu items guests could choose. Add items to it, or remove the choice."
+                            .formatted(group.name().strip())));
+            minimumNormalTotal = Math.addExact(minimumNormalTotal,
+                    Math.multiplyExact(cheapest, (long) group.requiredQuantity()));
+        }
+        if (draft.reward().bundlePriceCentavos() >= minimumNormalTotal) {
+            throw invalid("The bundle price must be below %s, which is the least these items cost normally."
+                    .formatted(pesos(minimumNormalTotal)));
+        }
+    }
+
+    private static List<UUID> bundleTargetIds(PromotionBundleGroupRequest group, TargetType type) {
+        return group.targets().stream().filter(target -> target.type() == type)
+                .map(PromotionBundleTargetRequest::targetId).distinct().toList();
     }
 
     private static List<UUID> targetIds(Draft draft, TargetType type) {
@@ -397,7 +500,7 @@ public class PromotionService {
                    include_add_ons, maximum_redemptions, maximum_budget_centavos, permit_requirement,
                    permit_agency, permit_number, permit_valid_from, permit_valid_until,
                    buy_quantity, qualifier_scope, reward_quantity, reward_product_id,
-                   reward_discount_basis_points, created_at, updated_at)
+                   reward_discount_basis_points, bundle_price_centavos, created_at, updated_at)
                 values
                   (:rowId, :tenant, :promotionId, :revision, :name, :type, :activation,
                    :stacking, :priority, :startsAt, :endsAt, :minimumSpend,
@@ -405,7 +508,7 @@ public class PromotionService {
                    :includeAddOns, :maximumRedemptions, :maximumBudget, :permitRequirement,
                    :permitAgency, :permitNumber, :permitValidFrom, :permitValidUntil,
                    :buyQuantity, :qualifierScope, :rewardQuantity, :rewardProductId,
-                   :rewardBasisPoints, :now, :now)
+                   :rewardBasisPoints, :bundlePrice, :now, :now)
                 """)
                 .param("rowId", UUID.randomUUID())
                 .param("tenant", tenant)
@@ -431,6 +534,7 @@ public class PromotionService {
                        buy_quantity = :buyQuantity, qualifier_scope = :qualifierScope,
                        reward_quantity = :rewardQuantity, reward_product_id = :rewardProductId,
                        reward_discount_basis_points = :rewardBasisPoints,
+                       bundle_price_centavos = :bundlePrice,
                        updated_at = :now
                  where restaurant_id = :tenant and promotion_id = :promotionId and revision_number = :revision
                 """)
@@ -468,6 +572,7 @@ public class PromotionService {
         params.put("rewardQuantity", draft.reward().rewardQuantity());
         params.put("rewardProductId", draft.reward().rewardProductId());
         params.put("rewardBasisPoints", draft.reward().rewardDiscountBasisPoints());
+        params.put("bundlePrice", draft.reward().bundlePriceCentavos());
         params.put("now", databaseTime(now));
         return params;
     }
@@ -509,6 +614,43 @@ public class PromotionService {
                     .param("now", databaseTime(now))
                     .update();
         }
+        int groupPosition = 0;
+        for (PromotionBundleGroupRequest group : draft.reward().groups()) {
+            UUID groupId = UUID.randomUUID();
+            jdbc.sql("""
+                    insert into promotion_bundle_groups
+                      (id, restaurant_id, promotion_id, revision_number, position, name,
+                       required_quantity, created_at)
+                    values (:id, :tenant, :promotionId, :revision, :position, :name, :quantity, :now)
+                    """)
+                    .param("id", groupId)
+                    .param("tenant", tenant)
+                    .param("promotionId", promotionId)
+                    .param("revision", revision)
+                    .param("position", groupPosition++)
+                    .param("name", group.name().strip())
+                    .param("quantity", group.requiredQuantity())
+                    .param("now", databaseTime(now))
+                    .update();
+            for (PromotionBundleTargetRequest target : group.targets()) {
+                jdbc.sql("""
+                        insert into promotion_bundle_group_targets
+                          (id, restaurant_id, promotion_id, revision_number, group_id,
+                           product_id, category_id, created_at)
+                        values (:id, :tenant, :promotionId, :revision, :groupId,
+                                :productId, :categoryId, :now)
+                        """)
+                        .param("id", UUID.randomUUID())
+                        .param("tenant", tenant)
+                        .param("promotionId", promotionId)
+                        .param("revision", revision)
+                        .param("groupId", groupId)
+                        .param("productId", target.type() == TargetType.PRODUCT ? target.targetId() : null)
+                        .param("categoryId", target.type() == TargetType.CATEGORY ? target.targetId() : null)
+                        .param("now", databaseTime(now))
+                        .update();
+            }
+        }
         if (draft.code() != null) {
             jdbc.sql("""
                     insert into promotion_codes
@@ -527,7 +669,9 @@ public class PromotionService {
     }
 
     private void deleteDraftChildren(UUID tenant, UUID promotionId, int revision) {
-        for (String table : List.of("promotion_targets", "promotion_schedules", "promotion_codes")) {
+        // Bundle group targets point at their group, so they go first.
+        for (String table : List.of("promotion_targets", "promotion_schedules", "promotion_codes",
+                "promotion_bundle_group_targets", "promotion_bundle_groups")) {
             jdbc.sql("delete from " + table
                     + " where restaurant_id = :tenant and promotion_id = :id and revision_number = :revision")
                     .param("tenant", tenant)
@@ -547,7 +691,7 @@ public class PromotionService {
                        r.maximum_redemptions, r.maximum_budget_centavos, r.permit_requirement,
                        r.permit_agency, r.permit_number, r.permit_valid_from, r.permit_valid_until,
                        r.buy_quantity, r.qualifier_scope, r.reward_quantity, r.reward_product_id,
-                       r.reward_discount_basis_points,
+                       r.reward_discount_basis_points, r.bundle_price_centavos,
                        live.starts_at as live_starts_at, live.ends_at as live_ends_at,
                        live.maximum_redemptions as live_maximum_redemptions,
                        live.maximum_budget_centavos as live_maximum_budget_centavos
@@ -584,7 +728,8 @@ public class PromotionService {
                 row.minimumSpendCentavos(), new PromotionRewardView(row.percentageBasisPoints(),
                         row.fixedDiscountCentavos(), row.maximumDiscountCentavos(), row.buyQuantity(),
                         row.qualifierScope(), row.rewardQuantity(), row.rewardProductId(),
-                        row.rewardDiscountBasisPoints()),
+                        row.rewardDiscountBasisPoints(), row.bundlePriceCentavos(),
+                        bundleGroups(tenant, promotionId, row.currentRevision())),
                 row.includeAddOns(), targets, schedules,
                 new PromotionUsageLimitsView(row.maximumRedemptions(), row.maximumBudgetCentavos()),
                 new PromotionUsageView(usage.redeemedRedemptions(), usage.redeemedDiscountCentavos(),
@@ -610,7 +755,8 @@ public class PromotionService {
                 row.getObject("permit_valid_until", LocalDate.class),
                 nullableInteger(row, "buy_quantity"), nullableQualifierScope(row),
                 nullableInteger(row, "reward_quantity"), row.getObject("reward_product_id", UUID.class),
-                nullableInteger(row, "reward_discount_basis_points"), row.getInt("current_revision_number"),
+                nullableInteger(row, "reward_discount_basis_points"),
+                nullableLong(row, "bundle_price_centavos"), row.getInt("current_revision_number"),
                 nullableInteger(row, "published_revision_number"), row.getLong("version"),
                 row.getTimestamp("created_at").toInstant(), row.getTimestamp("updated_at").toInstant(),
                 nullableInstant(row, "live_starts_at"), nullableInstant(row, "live_ends_at"),
@@ -637,6 +783,41 @@ public class PromotionService {
                     UUID targetId = product != null ? product : category != null ? category : table;
                     return new PromotionTargetView(TargetPurpose.valueOf(row.getString("purpose")), type, targetId);
                 }).list();
+    }
+
+    /** The bundle choices of one revision, in the order the merchant arranged them. */
+    private List<PromotionBundleGroupView> bundleGroups(UUID tenant, UUID promotionId, int revision) {
+        return jdbc.sql("""
+                select g.id, g.position, g.name, g.required_quantity
+                  from promotion_bundle_groups g
+                 where g.restaurant_id = :tenant and g.promotion_id = :id and g.revision_number = :revision
+                 order by g.position
+                """)
+                .param("tenant", tenant)
+                .param("id", promotionId)
+                .param("revision", revision)
+                .query((row, number) -> new PromotionBundleGroupView(row.getInt("position"), row.getString("name"),
+                        row.getInt("required_quantity"),
+                        bundleGroupTargets(tenant, row.getObject("id", UUID.class))))
+                .list();
+    }
+
+    private List<PromotionBundleTargetView> bundleGroupTargets(UUID tenant, UUID groupId) {
+        return jdbc.sql("""
+                select product_id, category_id from promotion_bundle_group_targets
+                 where restaurant_id = :tenant and group_id = :groupId
+                 order by created_at, id
+                """)
+                .param("tenant", tenant)
+                .param("groupId", groupId)
+                .query((row, number) -> {
+                    UUID product = row.getObject("product_id", UUID.class);
+                    return product != null
+                            ? new PromotionBundleTargetView(TargetType.PRODUCT, product)
+                            : new PromotionBundleTargetView(TargetType.CATEGORY,
+                                    row.getObject("category_id", UUID.class));
+                })
+                .list();
     }
 
     private List<PromotionScheduleView> schedules(UUID tenant, UUID promotionId, int revision) {
@@ -827,6 +1008,11 @@ public class PromotionService {
         return value.chars().anyMatch(Character::isISOControl);
     }
 
+    /** Whole centavos as a merchant reads them, for the few messages that quote an amount back. */
+    private static String pesos(long centavos) {
+        return "\u20B1" + java.math.BigDecimal.valueOf(centavos, 2).toPlainString();
+    }
+
     private static void requireCentavos(String field, long value) {
         if (value < 0 || value > MAX_CENTAVOS) {
             throw invalid(field + " must be between 0 and 100000000 centavos.");
@@ -925,6 +1111,7 @@ public class PromotionService {
             Integer rewardQuantity,
             UUID rewardProductId,
             Integer rewardDiscountBasisPoints,
+            Long bundlePriceCentavos,
             int currentRevision,
             Integer publishedRevision,
             long version,

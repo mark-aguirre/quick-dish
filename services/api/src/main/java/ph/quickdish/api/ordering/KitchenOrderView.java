@@ -39,8 +39,11 @@ public record KitchenOrderView(
      *
      * @param promotionLabel the campaign that gave the line when a promotion added it, so the kitchen sees the
      *        item belongs on the order; it is null for every line the customer chose and drives no behaviour
+     * @param bundleLabel the bundle the customer chose this line inside, so the lines of one meal deal are
+     *        prepared together; it is null for every other line and drives no behaviour either
      */
-    public record Item(String name, int quantity, String note, String promotionLabel, List<Modifier> modifiers) {
+    public record Item(String name, int quantity, String note, String promotionLabel, String bundleLabel,
+            List<Modifier> modifiers) {
     }
 
     /** One chosen option, with the group it belongs to. */

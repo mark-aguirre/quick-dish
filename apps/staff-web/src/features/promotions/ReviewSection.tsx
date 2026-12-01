@@ -6,6 +6,10 @@ type Props = { draft: PromotionDraft };
 function rewardSummary(draft: PromotionDraft): string {
   if (draft.type === "PERCENTAGE") return `${draft.percentage || "0"}% off`;
   if (draft.type === "FIXED_AMOUNT") return `₱${draft.fixedAmount || "0"} off`;
+  if (draft.type === "BUNDLE") {
+    const choices = draft.bundleGroups.map((group) => `${group.requiredQuantity || "0"} ${group.name.trim() || "choice"}`).join(", ");
+    return `₱${draft.bundlePrice || "0"} bundle${choices === "" ? "" : ` · ${choices}`}`;
+  }
   if (draft.type === "BUY_X_GET_Y") {
     const rate = draft.rewardPercentage.trim();
     const reward = rate === "100" ? "free" : `at ${rate || "0"}% off`;

@@ -12,8 +12,10 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ph.quickdish.api.catalog.OrderableProduct;
 import ph.quickdish.api.common.tenant.TenantId;
+import ph.quickdish.api.ordering.CheckoutItems;
 import ph.quickdish.api.ordering.PricedOrder;
 import ph.quickdish.api.ordering.PricedOrder.PricedLine;
+import ph.quickdish.api.promotion.PromotionContext.BundleInstance;
 import ph.quickdish.api.promotion.PromotionDefinition.ActivationMode;
 import ph.quickdish.api.promotion.PromotionDefinition.PromotionType;
 import ph.quickdish.api.promotion.PromotionEvaluation.AppliedPromotion;
@@ -55,6 +57,29 @@ public class PromotionApplicationService {
     }
 
     /**
+     * The cart to price: the lines the diner chose, plus the lines the bundles they filled add. Each bundle is
+     * validated against the published revision it names, so a stale, foreign, paused, out-of-hours or wrongly
+     * filled bundle is refused before anything is priced or stored.
+     *
+     * @param bundles the bundles of the request, which may be empty
+     */
+    @Transactional(readOnly = true)
+    public OrderBundles bundleCart(TenantId tenant, UUID tableId, CheckoutItems items,
+            List<BundleSelection> bundles, Instant now) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(tableId, "tableId");
+        Objects.requireNonNull(now, "now");
+        if (bundles.isEmpty()) {
+            return new OrderBundles(Objects.requireNonNull(items, "items"), List.of());
+        }
+        int chosenLines = items == null ? 0 : items.lines().size();
+        PromotionQueryService.BundleLines lines = promotions.bundleLines(tenant, tableId,
+                promotions.liveDefinitions(tenant, now), bundles, chosenLines, now);
+        return new OrderBundles(items == null ? new CheckoutItems(lines.lines()) : items.plus(lines.lines()),
+                lines.instances());
+    }
+
+    /**
      * What the restaurant's live promotions take off this priced order at this table and instant. It stores
      * nothing, counts nothing and reserves nothing.
      *
@@ -64,13 +89,24 @@ public class PromotionApplicationService {
     @Transactional(readOnly = true)
     public OrderPromotions evaluate(TenantId tenant, UUID tableId, PricedOrder priced, String promoCode,
             Instant now) {
+        return evaluate(tenant, tableId, priced, promoCode, List.of(), now);
+    }
+
+    /**
+     * The same evaluation for an order that carries bundles: every bundle instance prices the lines it owns down
+     * to its published fixed price, and the diner's selected modifiers stay payable on top of it.
+     */
+    @Transactional(readOnly = true)
+    public OrderPromotions evaluate(TenantId tenant, UUID tableId, PricedOrder priced, String promoCode,
+            List<BundleInstance> bundles, Instant now) {
         Objects.requireNonNull(tenant, "tenant");
         Objects.requireNonNull(tableId, "tableId");
         Objects.requireNonNull(priced, "priced");
+        Objects.requireNonNull(bundles, "bundles");
         Objects.requireNonNull(now, "now");
         List<PromotionDefinition> candidates = promotions.liveDefinitions(tenant, now);
         PromotionContext context = new PromotionContext(tenant, now, PromotionContext.Channel.DINE_IN_QR, tableId,
-                priced.lines(), promoCode, promotions.rewardProducts(tenant, candidates));
+                priced.lines(), promoCode, promotions.rewardProducts(tenant, candidates), bundles);
         PromotionEvaluation evaluation = engine.evaluate(context, candidates);
         List<RewardOrderLine> rewardLines = rewardLines(context, evaluation);
         return new OrderPromotions(PromotionPolicy.VERSION, evaluation.grossCentavos(),
@@ -202,6 +238,29 @@ public class PromotionApplicationService {
         /** The reward lines to store with the order, in line position order after the customer's own lines. */
         public List<PricedLine> rewardPricedLines() {
             return rewardLines.stream().map(RewardOrderLine::line).toList();
+        }
+    }
+
+    /**
+     * The cart to price and the bundles it carries.
+     *
+     * @param items the diner's own lines followed by the lines their bundles add, which is the order the stored
+     *        line positions, the promotion adjustments and the bundle instances all use
+     * @param instances one per bundle, naming the line positions it owns
+     */
+    public record OrderBundles(CheckoutItems items, List<BundleInstance> instances) {
+
+        public OrderBundles {
+            Objects.requireNonNull(items, "items");
+            instances = List.copyOf(instances);
+        }
+
+        /** The bundle that owns one line, or null when the diner chose the line outside any bundle. */
+        public BundleInstance bundleOf(int linePosition) {
+            return instances.stream()
+                    .filter(instance -> instance.linePositions().contains(linePosition))
+                    .findFirst()
+                    .orElse(null);
         }
     }
 

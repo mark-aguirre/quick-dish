@@ -1,7 +1,15 @@
 import { z } from "zod";
 import type { components } from "@quickdish/api-client";
-import type { CartItem } from "../cart/cart-reducer";
-import { MAX_CHECKOUT_LINES, MAX_PROMO_CODE_LENGTH, checkoutItemSchema, toRequestItems } from "../checkout/checkout-request";
+import type { CartBundle, CartItem } from "../cart/cart-reducer";
+import {
+  MAX_CHECKOUT_BUNDLES,
+  MAX_CHECKOUT_LINES,
+  MAX_PROMO_CODE_LENGTH,
+  checkoutBundleSchema,
+  checkoutItemSchema,
+  toRequestBundles,
+  toRequestItems,
+} from "../checkout/checkout-request";
 
 export type PromotionQuote = components["schemas"]["PromotionQuote"];
 export type QuoteRequest = components["schemas"]["PromotionQuoteRequest"];
@@ -31,11 +39,17 @@ const promoCode = z
   .max(MAX_PROMO_CODE_LENGTH)
   .refine((value) => !/[\u0000-\u001f\u007f]/.test(value));
 
-/** The browser-to-BFF quote body. It is strict: a price, a total or any other field is rejected, not ignored. */
-export const quoteRequestSchema: z.ZodType<QuoteRequest> = z.strictObject({
-  items: z.array(checkoutItemSchema).min(1).max(MAX_CHECKOUT_LINES),
-  promoCode: promoCode.optional(),
-});
+/**
+ * The browser-to-BFF quote body. It is strict: a price, a total or any other field is rejected, not ignored.
+ * A cart of bundles only carries no items of its own, so `items` may be empty when `bundles` is not.
+ */
+export const quoteRequestSchema: z.ZodType<QuoteRequest> = z
+  .strictObject({
+    items: z.array(checkoutItemSchema).max(MAX_CHECKOUT_LINES),
+    promoCode: promoCode.optional(),
+    bundles: z.array(checkoutBundleSchema).max(MAX_CHECKOUT_BUNDLES).optional(),
+  })
+  .refine((body) => body.items.length > 0 || (body.bundles?.length ?? 0) > 0);
 
 /** The quote as the contract defines it. Unknown fields are dropped, so nothing extra is ever passed on. */
 export const promotionQuoteSchema: z.ZodType<PromotionQuote> = z.object({
@@ -57,7 +71,7 @@ export const promotionQuoteSchema: z.ZodType<PromotionQuote> = z.object({
     .array(
       z.object({
         name: z.string().max(500),
-        type: z.enum(["PERCENTAGE", "FIXED_AMOUNT", "BUY_X_GET_Y", "FREE_ITEM"]),
+        type: z.enum(["PERCENTAGE", "FIXED_AMOUNT", "BUY_X_GET_Y", "FREE_ITEM", "BUNDLE"]),
         activation: z.enum(["AUTOMATIC", "PROMO_CODE"]),
         offer: z.string().max(500),
         discountCentavos: centavos,
@@ -86,7 +100,12 @@ export const promotionQuoteSchema: z.ZodType<PromotionQuote> = z.object({
  * Builds the quote body from the cart: the same product ids, quantities, notes and option ids checkout
  * sends, plus at most one normalized code. No price, discount or total is ever sent.
  */
-export function buildQuoteRequest(items: readonly CartItem[], code: string | null): QuoteRequest {
+export function buildQuoteRequest(items: readonly CartItem[], code: string | null,
+  bundles: readonly CartBundle[] = []): QuoteRequest {
   const normalized = code === null ? "" : normalizePromoCode(code);
-  return { items: toRequestItems(items), ...(normalized === "" ? {} : { promoCode: normalized }) };
+  return {
+    items: toRequestItems(items),
+    ...(normalized === "" ? {} : { promoCode: normalized }),
+    ...(bundles.length === 0 ? {} : { bundles: toRequestBundles(bundles) }),
+  };
 }

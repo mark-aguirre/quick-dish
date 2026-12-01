@@ -36,6 +36,9 @@ public record PromotionDefinition(
     /** The ceiling an order line quantity has, which a generated reward line also obeys. */
     public static final int MAX_LINE_QUANTITY = 99;
 
+    /** How many groups one bundle may ask a diner to fill. */
+    public static final int MAX_BUNDLE_GROUPS = 10;
+
     public PromotionDefinition {
         Objects.requireNonNull(tenantId, "tenantId");
         Objects.requireNonNull(promotionId, "promotionId");
@@ -63,7 +66,8 @@ public record PromotionDefinition(
         PERCENTAGE,
         FIXED_AMOUNT,
         BUY_X_GET_Y,
-        FREE_ITEM
+        FREE_ITEM,
+        BUNDLE
     }
 
     /** Which units of a cart may satisfy a Buy X Get Y purchase requirement. */
@@ -144,7 +148,8 @@ public record PromotionDefinition(
         }
     }
 
-    public sealed interface Reward permits PercentageReward, FixedAmountReward, BuyXGetYReward, FreeItemReward {
+    public sealed interface Reward
+            permits PercentageReward, FixedAmountReward, BuyXGetYReward, FreeItemReward, BundleReward {
         PromotionType type();
     }
 
@@ -229,6 +234,73 @@ public record PromotionDefinition(
         @Override
         public PromotionType type() {
             return PromotionType.FREE_ITEM;
+        }
+    }
+
+    /**
+     * One fixed price for a set of groups the diner fills. A fixed bundle gives each group exactly one allowed
+     * product; a choose-your-own bundle gives a group several. The price covers the base price of the chosen
+     * products only, so a selected modifier is still charged on top of it.
+     *
+     * @param bundlePriceCentavos what the whole bundle costs, whatever its items normally cost
+     * @param groups the groups a diner must fill, in the order the merchant arranged them
+     */
+    public record BundleReward(long bundlePriceCentavos, List<BundleGroup> groups) implements Reward {
+
+        public BundleReward {
+            groups = List.copyOf(groups);
+            if (bundlePriceCentavos < 0) {
+                throw new IllegalArgumentException("A bundle price must not be negative");
+            }
+            if (groups.isEmpty() || groups.size() > MAX_BUNDLE_GROUPS) {
+                throw new IllegalArgumentException("A bundle needs 1 to %d groups".formatted(MAX_BUNDLE_GROUPS));
+            }
+        }
+
+        /** The group at one position, or null when the bundle has no such group. */
+        public BundleGroup group(int position) {
+            return groups.stream().filter(group -> group.position() == position).findFirst().orElse(null);
+        }
+
+        @Override
+        public PromotionType type() {
+            return PromotionType.BUNDLE;
+        }
+    }
+
+    /**
+     * One choice a bundle asks the diner to make, such as "1 Main" or "4 Drinks".
+     *
+     * @param position the group's place in the bundle, which is also how a selection names it
+     * @param requiredQuantity how many units of this group the bundle includes; the diner must choose exactly that
+     * @param targets the products and categories this group allows; a group with one product target is fixed
+     */
+    public record BundleGroup(int position, String name, int requiredQuantity, List<BundleGroupTarget> targets) {
+
+        public BundleGroup {
+            Objects.requireNonNull(name, "name");
+            targets = List.copyOf(targets);
+            if (position < 0) {
+                throw new IllegalArgumentException("A bundle group position must not be negative");
+            }
+            if (requiredQuantity < 1 || requiredQuantity > MAX_LINE_QUANTITY) {
+                throw new IllegalArgumentException("A bundle group quantity must be between 1 and 99");
+            }
+            if (targets.isEmpty()) {
+                throw new IllegalArgumentException("A bundle group must allow at least one product or category");
+            }
+        }
+    }
+
+    /** One product or category a bundle group allows. */
+    public record BundleGroupTarget(TargetType type, UUID targetId) {
+
+        public BundleGroupTarget {
+            Objects.requireNonNull(type, "type");
+            Objects.requireNonNull(targetId, "targetId");
+            if (type == TargetType.TABLE) {
+                throw new IllegalArgumentException("A bundle group allows products and categories only");
+            }
         }
     }
 

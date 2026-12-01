@@ -1282,10 +1282,10 @@ export interface components {
         /**
          * @description The shape of the reward. PERCENTAGE and FIXED_AMOUNT take an amount off the eligible items. BUY_X_GET_Y
          *     gives units of one product cheaper or free once the diner buys enough qualifying units. FREE_ITEM gives a
-         *     named product with a qualifying order.
+         *     named product with a qualifying order. BUNDLE sells a set of chosen items for one fixed price.
          * @enum {string}
          */
-        PromotionType: "PERCENTAGE" | "FIXED_AMOUNT" | "BUY_X_GET_Y" | "FREE_ITEM";
+        PromotionType: "PERCENTAGE" | "FIXED_AMOUNT" | "BUY_X_GET_Y" | "FREE_ITEM" | "BUNDLE";
         /**
          * @description Which units of a cart satisfy a BUY_X_GET_Y purchase requirement. SCOPE_TARGETS counts every unit the
          *     campaign's product and category targets cover; REWARD_PRODUCT counts only units of the reward item, which
@@ -1330,6 +1330,32 @@ export interface components {
             rewardProductId?: string | null;
             /** @description How much of a reward unit's price the campaign gives away; 10000 is free and 5000 is half. */
             rewardDiscountBasisPoints?: number | null;
+            /**
+             * @description What the whole bundle costs. Required for BUNDLE and refused for every other type. It must be below
+             *     the least the bundle's own items could cost at normal prices, and it covers their base prices only:
+             *     a modifier the diner chooses inside the bundle is still charged.
+             */
+            bundlePriceCentavos?: components["schemas"]["Centavos"] | null;
+            /**
+             * @description The choices a diner fills, in the order they are shown. A group with one product target is a fixed
+             *     part of the bundle; a group with several lets the diner choose. Required for BUNDLE only.
+             */
+            bundleGroups?: components["schemas"]["PromotionBundleGroupRequest"][] | null;
+        };
+        PromotionBundleGroupRequest: {
+            name: string;
+            /** @description How many units of this choice the bundle includes; the diner must choose exactly that many. */
+            requiredQuantity: number;
+            targets: components["schemas"]["PromotionBundleTargetRequest"][];
+        };
+        PromotionBundleTargetRequest: {
+            /**
+             * @description A bundle choice offers the restaurant's own products and categories only.
+             * @enum {string}
+             */
+            type: "PRODUCT" | "CATEGORY";
+            /** Format: uuid */
+            targetId: string;
         };
         PromotionTargetRequest: {
             purpose: components["schemas"]["PromotionTargetPurpose"];
@@ -1414,6 +1440,22 @@ export interface components {
             /** Format: uuid */
             rewardProductId: string | null;
             rewardDiscountBasisPoints: number | null;
+            bundlePriceCentavos: components["schemas"]["Centavos"] | null;
+            /** @description The bundle's choices in merchant order. Empty for every reward that is not a bundle. */
+            bundleGroups: components["schemas"]["PromotionBundleGroup"][];
+        };
+        PromotionBundleGroup: {
+            /** @description The choice's place in the bundle, which a diner's selection names back. */
+            position: number;
+            name: string;
+            requiredQuantity: number;
+            targets: components["schemas"]["PromotionBundleTarget"][];
+        };
+        PromotionBundleTarget: {
+            /** @enum {string} */
+            type: "PRODUCT" | "CATEGORY";
+            /** Format: uuid */
+            targetId: string;
         };
         PromotionTarget: {
             purpose: components["schemas"]["PromotionTargetPurpose"];
@@ -1516,9 +1558,32 @@ export interface components {
          *     because a quote creates nothing.
          */
         PromotionQuoteRequest: {
+            /**
+             * @description The lines the diner chose themselves. It may be empty only when `bundles` is not, exactly as at
+             *     checkout.
+             */
             items: components["schemas"]["PromotionQuoteItemRequest"][];
             /** @description At most one entered code. Normalised server side with trim plus locale-independent uppercase. */
             promoCode?: string | null;
+            /**
+             * @description The bundles the diner filled. Their items are priced as ordinary lines after the lines of `items`, in
+             *     the order the bundles and their groups are listed, which is the order the quote's `lines` use.
+             */
+            bundles?: components["schemas"]["PromotionQuoteBundleRequest"][] | null;
+        };
+        /**
+         * @description One bundle to price: the campaign and the published revision the diner was shown, and what they chose in
+         *     each of its groups. It names no price; the server reads the published bundle price.
+         */
+        PromotionQuoteBundleRequest: {
+            /** Format: uuid */
+            promotionId: string;
+            revision: number;
+            groups: components["schemas"]["PromotionQuoteBundleGroupRequest"][];
+        };
+        PromotionQuoteBundleGroupRequest: {
+            groupPosition: number;
+            items: components["schemas"]["PromotionQuoteItemRequest"][];
         };
         /**
          * @description What the cart would cost at this table right now. Amounts are whole PHP centavos and reconcile exactly:
@@ -1973,7 +2038,10 @@ export interface components {
             promotions: components["schemas"]["PublicPromotion"][];
             categories: components["schemas"]["PublicCategory"][];
         };
-        /** @description One published deal as a diner sees it. It carries no identifier, usage figure, budget or permit. */
+        /**
+         * @description One published deal as a diner sees it. It carries no usage figure, budget or permit, and no identifier
+         *     except the campaign and revision of a bundle, which the diner's selection has to name back.
+         */
         PublicPromotion: {
             /** @description The campaign name the restaurant published. */
             name: string;
@@ -1996,12 +2064,37 @@ export interface components {
             endsAt: string;
             /** @description Today's local Asia/Manila windows, start inclusive and end exclusive. Empty means all day. */
             windowsToday: components["schemas"]["PublicPromotionWindow"][];
+            /** @description The choices to fill when the deal is a bundle, and null for every other deal. */
+            bundle: components["schemas"]["PublicPromotionBundle"] | null;
         };
         PublicPromotionWindow: {
             /** Format: time */
             startsAt: string;
             /** Format: time */
             endsAt: string;
+        };
+        /**
+         * @description A bundle a diner may fill: what it costs and the choices it asks for. Unlike every other deal it names its
+         *     campaign and published revision, because a selection has to name them back so the server prices exactly
+         *     the revision the diner was shown. The price covers the base prices of the chosen items; a modifier chosen
+         *     inside the bundle is still charged.
+         */
+        PublicPromotionBundle: {
+            /** Format: uuid */
+            promotionId: string;
+            revision: number;
+            bundlePriceCentavos: components["schemas"]["Centavos"];
+            groups: components["schemas"]["PublicPromotionBundleGroup"][];
+        };
+        /**
+         * @description One choice of the bundle. `productIds` are the products of this published menu the choice allows, so a
+         *     client needs no category rules of its own.
+         */
+        PublicPromotionBundleGroup: {
+            position: number;
+            name: string;
+            requiredQuantity: number;
+            productIds: string[];
         };
         /**
          * @description Whether the deal reduces the whole order or only the menu items it names.
@@ -2154,6 +2247,10 @@ export interface components {
          */
         CheckoutRequest: {
             clientRequestId: components["schemas"]["ClientRequestId"];
+            /**
+             * @description The lines the diner chose themselves. It may be empty only when `bundles` is not: an order made up of
+             *     bundles carries no lines of its own, and the whole order still has to fit the 50-line limit.
+             */
             items: components["schemas"]["CheckoutItemRequest"][];
             /** @description Optional Senior Citizen or PWD claim. Calculated amounts are never accepted from the client. */
             statutoryClaim?: components["schemas"]["StatutoryClaimRequest"] | null;
@@ -2165,6 +2262,28 @@ export interface components {
              *     already used `clientRequestId` is a different request and answers 409.
              */
             promoCode?: string | null;
+            /**
+             * @description The bundles the diner filled. Their items become ordinary order lines after the lines of `items`, in
+             *     the order the bundles and their groups are listed, and they are not also sent in `items`. A bundle
+             *     that is no longer published, no longer the named revision, not running now, not offered at this table
+             *     or not filled as its groups require answers 409. Sending different bundles with an already used
+             *     `clientRequestId` is a different request and answers 409.
+             */
+            bundles?: components["schemas"]["CheckoutBundleRequest"][] | null;
+        };
+        /**
+         * @description One bundle of the order: the campaign and published revision the diner was shown, and what they chose in
+         *     each of its groups. It carries no price; the server reads the published bundle price.
+         */
+        CheckoutBundleRequest: {
+            /** Format: uuid */
+            promotionId: string;
+            revision: number;
+            groups: components["schemas"]["CheckoutBundleGroupRequest"][];
+        };
+        CheckoutBundleGroupRequest: {
+            groupPosition: number;
+            items: components["schemas"]["CheckoutItemRequest"][];
         };
         /** @enum {string} */
         StatutoryClaimType: "SENIOR_CITIZEN" | "PWD";
@@ -2362,6 +2481,11 @@ export interface components {
              *     diner chose. It is the published name as it stood at checkout.
              */
             promotionLabel?: string | null;
+            /**
+             * @description The bundle this line was part of, when the diner chose it inside one, and null otherwise. It is the
+             *     published name as it stood at checkout.
+             */
+            bundleLabel?: string | null;
             modifiers: components["schemas"]["PublicOrderModifier"][];
         };
         PublicOrderModifier: {
@@ -2433,6 +2557,11 @@ export interface components {
              *     the kitchen the item belongs on the order and changes nothing about how it is prepared.
              */
             promotionLabel?: string | null;
+            /**
+             * @description The bundle the diner chose this line inside, so the lines of one meal deal are prepared together, and
+             *     null otherwise. It changes nothing about how the item is prepared.
+             */
+            bundleLabel?: string | null;
             modifiers: components["schemas"]["KitchenOrderModifier"][];
         };
         KitchenOrderModifier: {

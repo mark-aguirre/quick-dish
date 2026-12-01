@@ -9,6 +9,8 @@ const item = z.object({
   note: z.string().nullable(),
   // Present only on a line a promotion added; it names the campaign and changes nothing about preparing the item.
   promotionLabel: z.string().nullable().optional(),
+  // Present only on a line a guest chose inside a bundle; it groups the lines of one meal deal on the ticket.
+  bundleLabel: z.string().nullable().optional(),
   modifiers: z.array(modifier),
 });
 export const kitchenOrderSchema = z.object({

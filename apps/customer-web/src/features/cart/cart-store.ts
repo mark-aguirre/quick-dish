@@ -2,7 +2,7 @@ import { cartReducer } from "./cart-reducer";
 import type { CartAction, CartState } from "./cart-reducer";
 import { loadCart, saveCart } from "./cart-storage";
 
-const EMPTY_CART: CartState = { items: [] };
+const EMPTY_CART: CartState = { items: [], bundles: [] };
 
 export interface CartStore {
   subscribe(listener: () => void): () => void;
@@ -31,8 +31,8 @@ export function createCartStore(scene: string, menuVersion: number, getStorage: 
   function current(): CartState {
     if (state === undefined) {
       const storage = getStorage();
-      const items = storage ? loadCart(storage, scene, menuVersion) : [];
-      state = items.length > 0 ? { items } : EMPTY_CART;
+      const saved = storage ? loadCart(storage, scene, menuVersion) : { items: [], bundles: [] };
+      state = saved.items.length === 0 && saved.bundles.length === 0 ? EMPTY_CART : { items: saved.items, bundles: saved.bundles };
     }
     return state;
   }
@@ -49,7 +49,7 @@ export function createCartStore(scene: string, menuVersion: number, getStorage: 
       if (next === state) return;
       state = next;
       const storage = getStorage();
-      if (storage) saveCart(storage, scene, menuVersion, next.items);
+      if (storage) saveCart(storage, scene, menuVersion, next.items, next.bundles);
       listeners.forEach((listener) => listener());
     },
   };

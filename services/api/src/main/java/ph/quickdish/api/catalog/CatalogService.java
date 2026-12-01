@@ -308,6 +308,28 @@ public class CatalogService {
 
     // -------------------------------------------------------------------------------------- lookups
 
+    /**
+     * The live base prices of the products one promotion bundle group allows, named directly or through their
+     * categories. A group that names nothing the restaurant still sells comes back empty, which is what makes
+     * such a bundle impossible to publish. Ownership of the references is checked separately through
+     * {@link #requirePromotionTargets(Collection, Collection)}.
+     */
+    @Transactional(readOnly = true)
+    public List<Long> promotionBundleGroupPrices(Collection<UUID> productIds, Collection<UUID> categoryIds) {
+        TenantId tenant = TenantContext.requireTenantId();
+        List<Long> prices = new ArrayList<>();
+        for (UUID productId : productIds) {
+            products.findByIdAndRestaurantIdAndDeletedAtIsNull(productId, tenant.value())
+                    .ifPresent(product -> prices.add(product.getPriceCentavos()));
+        }
+        for (UUID categoryId : categoryIds) {
+            products.findByRestaurantIdAndCategoryIdAndDeletedAtIsNull(tenant.value(), categoryId,
+                            Pageable.unpaged())
+                    .forEach(product -> prices.add(product.getPriceCentavos()));
+        }
+        return List.copyOf(prices);
+    }
+
     /** Requires every promotion product/category target to belong to the signed-in restaurant. */
     @Transactional(readOnly = true)
     public void requirePromotionTargets(Collection<UUID> productIds, Collection<UUID> categoryIds) {

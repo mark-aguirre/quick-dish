@@ -514,6 +514,86 @@
   font-weight: 500;
 }
 
+/* A bundle is the one deal a diner takes by hand, so its control sits under the deal it belongs to. */
+.cm-deals__build {
+  justify-self: start;
+  margin-top: var(--cm-snug);
+  min-height: 44px;
+}
+
+/* One bundle being filled: each choice is a block, and the dishes of one choice sit under it. */
+.cm-bundle__group {
+  display: grid;
+  gap: var(--cm-snug);
+  margin-bottom: var(--cm-row);
+}
+
+.cm-bundle__group-name {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.cm-bundle__unit {
+  display: grid;
+  gap: var(--cm-snug);
+}
+
+.cm-bundle__select {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.cm-bundle__input {
+  min-height: 44px;
+  padding: 0 var(--cm-snug);
+  border: 1px solid var(--qd-line);
+  border-radius: 10px;
+  background: var(--qd-surface);
+  color: inherit;
+  font: inherit;
+  font-size: 16px;
+}
+
+.cm-bundle__price {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--cm-snug);
+  margin: 0 0 var(--cm-snug);
+  font-weight: 700;
+}
+
+.cm-bundle__saving,
+.cm-bundle__note,
+.cm-bundle__progress {
+  margin: 0 0 var(--cm-snug);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.cm-bundle__note {
+  font-weight: 500;
+}
+
+.cm-bundle__needed {
+  margin: 0;
+  color: var(--qd-danger-fg);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* A filled bundle is one row of the order: the deal's name, what is inside it, and the way to remove it. */
+.cm-line--bundle .cm-line__detail,
+.cm-co__line--bundle .cm-line__detail {
+  overflow-wrap: anywhere;
+}
+
+.cm-line__remove {
+  min-height: 44px;
+}
+
 .cm-dish__price {
   margin-top: auto;
   padding-top: var(--cm-snug);

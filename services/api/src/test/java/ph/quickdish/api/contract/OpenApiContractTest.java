@@ -304,7 +304,7 @@ class OpenApiContractTest {
         assertThat(map(at(schemas, "PublicOrderRestaurant", "properties")).keySet()).containsExactly("name");
         assertThat(map(at(schemas, "PublicOrderItem", "properties")).keySet()).containsExactlyInAnyOrder("name",
                 "quantity", "unitPriceCentavos", "note", "lineTotalCentavos", "merchantDiscountCentavos",
-                "netLineTotalCentavos", "modifiers");
+                "netLineTotalCentavos", "promotionLabel", "bundleLabel", "modifiers");
         assertThat(map(at(schemas, "PublicOrderModifier", "properties")).keySet())
                 .containsExactlyInAnyOrder("group", "name", "priceDeltaCentavos");
         assertThat(map(at(schemas, "PublicOrderTimelineEntry", "properties")).keySet())
@@ -334,7 +334,7 @@ class OpenApiContractTest {
         assertThat(at(schemas, "CheckoutRequest", "properties", "clientRequestId", "$ref"))
                 .isEqualTo("#/components/schemas/ClientRequestId");
         assertThat(map(at(schemas, "CheckoutRequest", "properties")).keySet())
-                .containsExactlyInAnyOrder("clientRequestId", "items", "statutoryClaim", "promoCode");
+                .containsExactlyInAnyOrder("clientRequestId", "items", "statutoryClaim", "promoCode", "bundles");
         assertThat(at(schemas, "StatutoryClaimRequest", "additionalProperties")).isEqualTo(false);
         assertThat(at(schemas, "StatutoryClaimType", "enum"))
                 .isEqualTo(List.of("SENIOR_CITIZEN", "PWD"));

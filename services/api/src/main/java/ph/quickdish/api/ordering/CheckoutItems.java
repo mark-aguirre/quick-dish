@@ -1,5 +1,6 @@
 package ph.quickdish.api.ordering;
 
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
@@ -23,6 +24,20 @@ public record CheckoutItems(List<Line> lines) {
             throw OrderRules.invalid("Every item needs a product.");
         }
         lines = List.copyOf(lines);
+    }
+
+    /**
+     * The same order with extra server-decided lines appended, such as the items of a bundle the diner filled.
+     * The appended lines keep their positions after every line the customer chose, and the whole order still has
+     * to fit the per-order line limit.
+     */
+    public CheckoutItems plus(List<Line> extraLines) {
+        if (extraLines.isEmpty()) {
+            return this;
+        }
+        List<Line> combined = new ArrayList<>(lines);
+        combined.addAll(extraLines);
+        return new CheckoutItems(combined);
     }
 
     /**

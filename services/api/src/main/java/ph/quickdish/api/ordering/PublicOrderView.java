@@ -41,9 +41,11 @@ public record PublicOrderView(
      * @param merchantDiscountCentavos what the restaurant's promotions took off it
      * @param netLineTotalCentavos what remained, which is what the statutory rules worked from
      * @param promotionLabel the campaign that gave the line, when a promotion added it, and null otherwise
+     * @param bundleLabel the bundle this line was part of, when the customer chose it inside one, and null
+     *        otherwise; it is the campaign's published name as it stood at checkout
      */
     public record Item(String name, int quantity, long unitPriceCentavos, String note, long lineTotalCentavos,
-            long merchantDiscountCentavos, long netLineTotalCentavos, String promotionLabel,
+            long merchantDiscountCentavos, long netLineTotalCentavos, String promotionLabel, String bundleLabel,
             List<Modifier> modifiers) {
     }
 

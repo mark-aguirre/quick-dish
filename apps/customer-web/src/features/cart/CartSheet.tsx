@@ -6,7 +6,7 @@ import { ChevronRightIcon } from "../../components/icons";
 import { QuantityStepper } from "../../components/QuantityStepper";
 import { Sheet } from "../../components/Sheet";
 import { useCart } from "./CartProvider";
-import { lineKey } from "./cart-reducer";
+import { bundleItems, bundleTotal, lineKey } from "./cart-reducer";
 
 interface CartSheetProps {
   scene: string;
@@ -21,7 +21,7 @@ export function CartSheet({ scene, onClose }: CartSheetProps) {
       title="Your order"
       onClose={onClose}
       footer={
-        cart.items.length === 0 ? (
+        cart.items.length === 0 && cart.bundles.length === 0 ? (
           <Button variant="secondary" onClick={onClose}>
             Back to menu
           </Button>
@@ -39,10 +39,32 @@ export function CartSheet({ scene, onClose }: CartSheetProps) {
         )
       }
     >
+      {cart.bundles.length > 0 ? (
+        <ul className="cm-cart__lines">
+          {cart.bundles.map((bundle) => (
+            <li key={bundle.instanceId} className="cm-line cm-line--bundle">
+              <div className="cm-line__copy">
+                <p className="cm-line__name">{bundle.name}</p>
+                <p className="cm-line__detail">
+                  {bundleItems(bundle)
+                    .map((item) => (item.selectedModifiers.length === 0 ? item.productName : `${item.productName} (${item.selectedModifiers.map((modifier) => modifier.name).join(", ")})`))
+                    .join(", ")}
+                </p>
+              </div>
+              <Money centavos={bundleTotal(bundle)} className="cm-line__price" />
+              <Button variant="secondary" className="cm-line__remove" onClick={() => cart.removeBundle(bundle.instanceId)}>
+                Remove <span className="qd-sr-only">{bundle.name}</span>
+              </Button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
       {cart.items.length === 0 ? (
-        <p className="cm-empty" role="status">
-          Your order is empty.
-        </p>
+        cart.bundles.length === 0 ? (
+          <p className="cm-empty" role="status">
+            Your order is empty.
+          </p>
+        ) : null
       ) : (
         <ul className="cm-cart__lines">
           {cart.items.map((line) => {

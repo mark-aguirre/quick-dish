@@ -22,7 +22,7 @@ function item(overrides: Partial<CartItem> = {}): CartItem {
 const small = { groupId: "g-size", optionId: "o-small", name: "Small", priceDeltaCentavos: 0 };
 const large = { groupId: "g-size", optionId: "o-large", name: "Large", priceDeltaCentavos: 3000 };
 const egg = { groupId: "g-extra", optionId: "o-egg", name: "Egg", priceDeltaCentavos: 1500 };
-const empty: CartState = { items: [] };
+const empty: CartState = { items: [], bundles: [] };
 
 describe("cartReducer", () => {
   it("adds a line and merges a repeat of the same product, modifiers and note", () => {
@@ -84,7 +84,7 @@ describe("cartReducer", () => {
   });
 
   it("clears the cart", () => {
-    const state = cartReducer({ items: [item()] }, { type: "clear" });
+    const state = cartReducer({ items: [item()], bundles: [] }, { type: "clear" });
     expect(state.items).toEqual([]);
   });
 });

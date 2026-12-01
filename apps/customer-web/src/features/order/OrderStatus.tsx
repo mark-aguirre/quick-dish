@@ -124,6 +124,7 @@ export function OrderStatus({ orderId, variant, policy, navigate }: OrderStatusP
               <div className="cm-co__copy">
                 <p className="cm-line__name">{item.name}</p>
                 {item.promotionLabel ? <p className="cm-line__detail">Added by {item.promotionLabel}</p> : null}
+                {item.bundleLabel ? <p className="cm-line__detail">Part of {item.bundleLabel}</p> : null}
                 {item.modifiers.length > 0 ? <p className="cm-line__detail">{item.modifiers.map((modifier) => modifier.name).join(", ")}</p> : null}
                 {item.note ? <p className="cm-line__detail">Note: {item.note}</p> : null}
               </div>

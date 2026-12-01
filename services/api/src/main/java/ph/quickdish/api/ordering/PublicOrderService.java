@@ -87,6 +87,7 @@ public class PublicOrderService {
                     .map(item -> new Item(item.getProductName(), item.getQuantity(), item.getUnitPriceCentavos(),
                             item.getNote(), item.getLineTotalCentavos(), item.getMerchantDiscountCentavos(),
                             item.getNetLineTotalCentavos(), item.getRewardPromotionName(),
+                            item.getBundlePromotionName(),
                             List.copyOf(chosen.getOrDefault(item.getId(), List.of()))))
                     .toList();
             List<TimelineEntry> timeline = events

@@ -1,4 +1,14 @@
-import type { PermitRequirement, Promotion, PromotionActivation, PromotionSchedule, PromotionStacking, PromotionTarget, PromotionType, QualifierScope } from "./promotion-schemas";
+import type {
+  PermitRequirement,
+  Promotion,
+  PromotionActivation,
+  PromotionBundleTarget,
+  PromotionSchedule,
+  PromotionStacking,
+  PromotionTarget,
+  PromotionType,
+  QualifierScope,
+} from "./promotion-schemas";
 
 export const DAYS = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"] as const;
 export type Day = (typeof DAYS)[number];
@@ -9,11 +19,21 @@ export interface RecurringScheduleDraft {
   endsAt: string;
 }
 
+/** One choice of a bundle as the builder edits it: its name, how many it includes, and what guests may pick. */
+export interface BundleGroupDraft {
+  name: string;
+  requiredQuantity: string;
+  productIds: string[];
+  categoryIds: string[];
+}
+
 export interface PromotionDraft {
   name: string;
   type: PromotionType;
   percentage: string;
   fixedAmount: string;
+  bundlePrice: string;
+  bundleGroups: BundleGroupDraft[];
   buyQuantity: string;
   rewardQuantity: string;
   rewardPercentage: string;
@@ -64,6 +84,8 @@ export interface PromotionUpsertPayload {
     rewardQuantity: number | null;
     rewardProductId: string | null;
     rewardDiscountBasisPoints: number | null;
+    bundlePriceCentavos: number | null;
+    bundleGroups: { name: string; requiredQuantity: number; targets: PromotionBundleTarget[] }[] | null;
   };
   includeAddOns: boolean;
   targets: PromotionTarget[];
@@ -77,11 +99,14 @@ export class DraftValidationError extends Error {}
 
 const MAX_CENTAVOS = 100_000_000;
 const DEFAULT_SCHEDULE: RecurringScheduleDraft = { dayOfWeek: "MONDAY", startsAt: "14:00", endsAt: "17:00" };
+const DEFAULT_BUNDLE_GROUP: BundleGroupDraft = { name: "", requiredQuantity: "1", productIds: [], categoryIds: [] };
 const EMPTY_DRAFT: PromotionDraft = {
   name: "",
   type: "PERCENTAGE",
   percentage: "10",
   fixedAmount: "100",
+  bundlePrice: "999",
+  bundleGroups: [],
   buyQuantity: "1",
   rewardQuantity: "1",
   rewardPercentage: "100",
@@ -150,6 +175,13 @@ export function initialPromotionDraft(promotion?: Promotion): PromotionDraft {
     type: promotion.type,
     percentage: promotion.reward.percentageBasisPoints == null ? "10" : String(promotion.reward.percentageBasisPoints / 100),
     fixedAmount: peso(promotion.reward.fixedDiscountCentavos),
+    bundlePrice: promotion.reward.bundlePriceCentavos == null ? "999" : peso(promotion.reward.bundlePriceCentavos),
+    bundleGroups: (promotion.reward.bundleGroups ?? []).map((group) => ({
+      name: group.name,
+      requiredQuantity: String(group.requiredQuantity),
+      productIds: group.targets.filter((target) => target.type === "PRODUCT").map((target) => target.targetId),
+      categoryIds: group.targets.filter((target) => target.type === "CATEGORY").map((target) => target.targetId),
+    })),
     buyQuantity: String(promotion.reward.buyQuantity ?? 1),
     rewardQuantity: String(promotion.reward.rewardQuantity ?? 1),
     rewardPercentage: String((promotion.reward.rewardDiscountBasisPoints ?? 10000) / 100),
@@ -188,6 +220,10 @@ export function initialPromotionDraft(promotion?: Promotion): PromotionDraft {
 
 export function defaultRecurringSchedule(): RecurringScheduleDraft {
   return { ...DEFAULT_SCHEDULE };
+}
+
+export function defaultBundleGroup(): BundleGroupDraft {
+  return { ...DEFAULT_BUNDLE_GROUP, productIds: [], categoryIds: [] };
 }
 
 function decimalToHundredths(value: string, label: string, allowBlank = false): number | null {
@@ -237,6 +273,29 @@ function buildUsageLimits(draft: PromotionDraft): PromotionUpsertPayload["usageL
   return { maximumRedemptions, maximumBudgetCentavos };
 }
 
+/**
+ * A bundle: one price and the choices guests fill. Each choice needs a name, how many of it the bundle
+ * includes, and at least one item or category guests may pick from. The server refuses a price at or above
+ * what the same items cost normally, so the bundle is always a deal.
+ */
+function buildBundle(draft: PromotionDraft): Pick<PromotionUpsertPayload["reward"], "bundlePriceCentavos" | "bundleGroups"> {
+  const bundlePriceCentavos = moneyToCentavos(draft.bundlePrice, "Bundle price");
+  if (bundlePriceCentavos === null || bundlePriceCentavos < 1) throw new DraftValidationError("Bundle price must be at least ₱0.01.");
+  if (draft.bundleGroups.length === 0) throw new DraftValidationError("Add at least one choice to the bundle.");
+  if (draft.bundleGroups.length > 10) throw new DraftValidationError("A bundle can have at most 10 choices.");
+  const bundleGroups = draft.bundleGroups.map((group, index) => {
+    const name = group.name.trim();
+    if (!name) throw new DraftValidationError(`Choice ${index + 1} needs a name, such as “1 Main”.`);
+    const targets: PromotionBundleTarget[] = [
+      ...group.productIds.map((targetId) => ({ type: "PRODUCT" as const, targetId })),
+      ...group.categoryIds.map((targetId) => ({ type: "CATEGORY" as const, targetId })),
+    ];
+    if (targets.length === 0) throw new DraftValidationError(`“${name}” needs at least one item or category guests can choose from.`);
+    return { name, requiredQuantity: itemCount(group.requiredQuantity, `“${name}” quantity`), targets };
+  });
+  return { bundlePriceCentavos, bundleGroups };
+}
+
 /** A whole number of items, such as how many units a guest buys or gets. */
 function itemCount(value: string, label: string): number {
   const count = Number(value.trim());
@@ -259,7 +318,10 @@ function buildReward(draft: PromotionDraft): PromotionUpsertPayload["reward"] {
     rewardQuantity: null,
     rewardProductId: null,
     rewardDiscountBasisPoints: null,
+    bundlePriceCentavos: null,
+    bundleGroups: null,
   };
+  if (draft.type === "BUNDLE") return { ...empty, ...buildBundle(draft) };
   if (draft.type === "PERCENTAGE") {
     const percentageBasisPoints = decimalToHundredths(draft.percentage, "Percentage");
     if (percentageBasisPoints === null || percentageBasisPoints < 1 || percentageBasisPoints > 10000) throw new DraftValidationError("Percentage must be between 0.01 and 100.");
@@ -295,7 +357,8 @@ export function buildPromotionPayload(draft: PromotionDraft, promotion?: Promoti
   const endsAt = manilaDateTime(draft.endsAt, "End date and time");
   if (draft.endsAt <= draft.startsAt) throw new DraftValidationError("End date and time must be after the start.");
 
-  const minimumSpendCentavos = moneyToCentavos(draft.minimumSpend, "Minimum spend") ?? 0;
+  // A bundle's own price is its condition, so it never carries a minimum spend.
+  const minimumSpendCentavos = draft.type === "BUNDLE" ? 0 : moneyToCentavos(draft.minimumSpend, "Minimum spend") ?? 0;
   const reward = buildReward(draft);
 
   const code = draft.activation === "PROMO_CODE" ? draft.code.trim().toUpperCase() : null;

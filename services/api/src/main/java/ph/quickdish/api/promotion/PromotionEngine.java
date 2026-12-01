@@ -19,12 +19,16 @@ import ph.quickdish.api.catalog.OrderableProduct;
 import ph.quickdish.api.catalog.OrderableProduct.OrderableGroup;
 import ph.quickdish.api.ordering.PricedOrder.PricedLine;
 import ph.quickdish.api.ordering.PricedOrder.PricedModifier;
+import ph.quickdish.api.promotion.PromotionContext.BundleInstance;
 import ph.quickdish.api.promotion.PromotionDefinition.ActivationMode;
+import ph.quickdish.api.promotion.PromotionDefinition.BundleGroup;
+import ph.quickdish.api.promotion.PromotionDefinition.BundleReward;
 import ph.quickdish.api.promotion.PromotionDefinition.BuyXGetYReward;
 import ph.quickdish.api.promotion.PromotionDefinition.FixedAmountReward;
 import ph.quickdish.api.promotion.PromotionDefinition.FreeItemReward;
 import ph.quickdish.api.promotion.PromotionDefinition.PercentageReward;
 import ph.quickdish.api.promotion.PromotionDefinition.PromotionScope;
+import ph.quickdish.api.promotion.PromotionDefinition.PromotionType;
 import ph.quickdish.api.promotion.PromotionDefinition.QualifierScope;
 import ph.quickdish.api.promotion.PromotionDefinition.RecurringWindow;
 import ph.quickdish.api.promotion.PromotionDefinition.StackingPolicy;
@@ -68,11 +72,26 @@ public final class PromotionEngine {
         return itemTargetsMatch(definition.scope(), productId, categoryId);
     }
 
+    /**
+     * Whether one bundle group allows a product. A group names products, whole categories, or both; nothing else
+     * may be chosen inside it. Public so the quote and checkout validate a selection with the same rule pricing
+     * uses.
+     */
+    public static boolean groupAllows(BundleGroup group, UUID productId, UUID categoryId) {
+        return group.targets().stream().anyMatch(target -> switch (target.type()) {
+            case PRODUCT -> target.targetId().equals(productId);
+            case CATEGORY -> target.targetId().equals(categoryId);
+            case TABLE -> false;
+        });
+    }
+
+
     /** The product one definition gives as a reward, or null when it gives an amount or a cart unit. */
     public static UUID rewardProductId(PromotionDefinition definition) {
         return switch (definition.reward()) {
             case PercentageReward ignored -> null;
             case FixedAmountReward ignored -> null;
+            case BundleReward ignored -> null;
             case BuyXGetYReward buyXGetY -> buyXGetY.rewardProductId();
             case FreeItemReward freeItem -> freeItem.rewardProductId();
         };
@@ -83,7 +102,7 @@ public final class PromotionEngine {
         Objects.requireNonNull(candidates, "candidates");
         validateCandidates(context, candidates);
 
-        List<ComponentState> components = components(context.lines());
+        List<ComponentState> components = components(context.lines(), bundledLines(context, candidates));
         List<PromotionDefinition> eligible = candidates.stream()
                 .filter(candidate -> generallyEligible(context, candidate))
                 .toList();
@@ -212,6 +231,7 @@ public final class PromotionEngine {
                         adjustments, rewardLines, context.lines().size());
                 case FreeItemReward freeItem -> applyFreeItem(context, definition, freeItem, components,
                         adjustments, rewardLines, context.lines().size());
+                case BundleReward ignored -> applyBundle(context, definition, components, adjustments);
             };
             if (discount == 0) {
                 continue;
@@ -229,7 +249,7 @@ public final class PromotionEngine {
             List<ComponentState> components, List<ComponentAdjustment> adjustments) {
         List<ComponentState> eligible = components.stream()
                 .filter(component -> component.remainingCentavos > 0)
-                .filter(component -> componentEligible(component, definition.scope()))
+                .filter(component -> componentEligible(component, definition))
                 .toList();
         long eligibleTotal = eligible.stream().mapToLong(component -> component.remainingCentavos).sum();
         long discount = rewardDiscount(reward, eligibleTotal);
@@ -248,7 +268,7 @@ public final class PromotionEngine {
     private static long applyBuyXGetY(PromotionContext context, PromotionDefinition definition,
             BuyXGetYReward reward, List<ComponentState> components, List<ComponentAdjustment> adjustments,
             List<RewardLine> rewardLines, int cartLineCount) {
-        List<Unit> pool = qualifyingUnits(components, definition.scope(),
+        List<Unit> pool = qualifyingUnits(components, definition,
                 reward.qualifierScope() == QualifierScope.REWARD_PRODUCT ? reward.rewardProductId() : null);
         if (pool.isEmpty()) {
             return 0;
@@ -286,7 +306,7 @@ public final class PromotionEngine {
     private static long applyFreeItem(PromotionContext context, PromotionDefinition definition,
             FreeItemReward reward, List<ComponentState> components, List<ComponentAdjustment> adjustments,
             List<RewardLine> rewardLines, int cartLineCount) {
-        if (qualifyingUnits(components, definition.scope(), null).isEmpty()) {
+        if (qualifyingUnits(components, definition, null).isEmpty()) {
             return 0;
         }
         OrderableProduct product = context.rewardProduct(reward.rewardProductId());
@@ -297,8 +317,70 @@ public final class PromotionEngine {
                 cartLineCount);
     }
 
+    /**
+     * A bundle. Each bundle the diner filled is priced on its own: the chosen items keep their catalog prices,
+     * and what the bundle saves is the difference between their normal base total and the bundle's fixed price,
+     * allocated across those base components by largest remainder. Selected modifiers are not part of the bundle
+     * price, so they stay payable, and a bundle never takes a component below zero.
+     */
+    private static long applyBundle(PromotionContext context, PromotionDefinition definition,
+            List<ComponentState> components, List<ComponentAdjustment> adjustments) {
+        long total = 0;
+        for (BundleInstance instance : context.bundles()) {
+            if (!instance.promotionId().equals(definition.promotionId())
+                    || instance.revisionNumber() != definition.revisionNumber()) {
+                continue;
+            }
+            List<ComponentState> base = components.stream()
+                    .filter(component -> component.type == ComponentType.BASE && !component.rewardGenerated)
+                    .filter(component -> component.remainingCentavos > 0)
+                    .filter(component -> instance.linePositions().contains(component.linePosition))
+                    .toList();
+            long baseTotal = base.stream().mapToLong(component -> component.remainingCentavos).sum();
+            long discount = Math.max(baseTotal - instance.bundlePriceCentavos(), 0);
+            if (discount == 0) {
+                continue;
+            }
+            allocate(definition.promotionId(), discount, base, adjustments);
+            total = Math.addExact(total, discount);
+        }
+        return total;
+    }
+
+    /**
+     * Which lines of the order a bundle already priced, and under which stacking policy that bundle was
+     * published. A component of such a line is left to the bundle alone unless both the bundle and the other
+     * campaign are compatible, so an item reward cannot also give away what the bundle price already covers.
+     */
+    private static Map<Integer, StackingPolicy> bundledLines(PromotionContext context,
+            List<PromotionDefinition> candidates) {
+        if (context.bundles().isEmpty()) {
+            return Map.of();
+        }
+        Map<Integer, StackingPolicy> bundled = new HashMap<>();
+        for (BundleInstance instance : context.bundles()) {
+            StackingPolicy stacking = candidates.stream()
+                    .filter(candidate -> candidate.promotionId().equals(instance.promotionId()))
+                    .filter(candidate -> candidate.revisionNumber() == instance.revisionNumber())
+                    .map(PromotionDefinition::stackingPolicy)
+                    .findFirst()
+                    .orElse(StackingPolicy.EXCLUSIVE);
+            instance.linePositions().forEach(position -> bundled.put(position, stacking));
+        }
+        return bundled;
+    }
+
+    /** Whether one campaign must leave a bundled component to the bundle that already priced it. */
+    private static boolean bundleBlocked(ComponentState component, PromotionDefinition definition) {
+        if (component.bundleStacking == null || definition.type() == PromotionType.BUNDLE) {
+            return false;
+        }
+        return component.bundleStacking != StackingPolicy.COMPATIBLE
+                || definition.stackingPolicy() != StackingPolicy.COMPATIBLE;
+    }
+
     /** The cart's eligible, still payable base units, optionally narrowed to one product. */
-    private static List<Unit> qualifyingUnits(List<ComponentState> components, PromotionScope scope,
+    private static List<Unit> qualifyingUnits(List<ComponentState> components, PromotionDefinition definition,
             UUID onlyProductId) {
         List<Unit> units = new ArrayList<>();
         for (ComponentState component : components) {
@@ -306,7 +388,10 @@ public final class PromotionEngine {
                     || component.remainingCentavos <= 0 || component.unitAmountCentavos <= 0) {
                 continue;
             }
-            if (!itemTargetsMatch(scope, component.productId, component.categoryId)) {
+            if (bundleBlocked(component, definition)) {
+                continue;
+            }
+            if (!itemTargetsMatch(definition.scope(), component.productId, component.categoryId)) {
                 continue;
             }
             if (onlyProductId != null && !onlyProductId.equals(component.productId)) {
@@ -368,7 +453,7 @@ public final class PromotionEngine {
         }
         int linePosition = cartLineCount + rewardLines.size();
         ComponentState component = new ComponentState(linePosition, 0, product.id(), product.categoryId(),
-                ComponentType.BASE, product.id(), gross - discount, quantity, unitPrice, true);
+                ComponentType.BASE, product.id(), gross - discount, quantity, unitPrice, true, null);
         components.add(component);
         adjustments.add(new ComponentAdjustment(definition.promotionId(), linePosition, ComponentType.BASE,
                 product.id(), discount));
@@ -527,11 +612,15 @@ public final class PromotionEngine {
         return included.isEmpty() || included.stream().anyMatch(target -> target.targetId().equals(tableId));
     }
 
-    private static boolean componentEligible(ComponentState component, PromotionScope scope) {
+    private static boolean componentEligible(ComponentState component, PromotionDefinition definition) {
         if (component.rewardGenerated) {
             // A line another promotion gave away is not discounted again.
             return false;
         }
+        if (bundleBlocked(component, definition)) {
+            return false;
+        }
+        PromotionScope scope = definition.scope();
         if (component.type == ComponentType.MODIFIER && !scope.includeAddOns()) {
             return false;
         }
@@ -561,19 +650,21 @@ public final class PromotionEngine {
         };
     }
 
-    private static List<ComponentState> components(List<PricedLine> lines) {
+    private static List<ComponentState> components(List<PricedLine> lines,
+            Map<Integer, StackingPolicy> bundledLines) {
         List<ComponentState> components = new ArrayList<>();
         for (int linePosition = 0; linePosition < lines.size(); linePosition++) {
             PricedLine line = lines.get(linePosition);
+            StackingPolicy bundled = bundledLines.get(linePosition);
             components.add(new ComponentState(linePosition, 0, line.productId(), line.categoryId(),
                     ComponentType.BASE, line.productId(), line.baseTotalCentavos(), line.quantity(),
-                    line.unitPriceCentavos(), false));
+                    line.unitPriceCentavos(), false, bundled));
             for (int modifierPosition = 0; modifierPosition < line.modifiers().size(); modifierPosition++) {
                 PricedModifier modifier = line.modifiers().get(modifierPosition);
                 long amount = Math.multiplyExact(modifier.priceDeltaCentavos(), (long) line.quantity());
                 components.add(new ComponentState(linePosition, modifierPosition + 1, line.productId(),
                         line.categoryId(), ComponentType.MODIFIER, modifier.optionId(), amount, line.quantity(),
-                        modifier.priceDeltaCentavos(), false));
+                        modifier.priceDeltaCentavos(), false, bundled));
             }
         }
         return components;
@@ -635,11 +726,14 @@ public final class PromotionEngine {
         private final int quantity;
         private final long unitAmountCentavos;
         private final boolean rewardGenerated;
+        /** The stacking policy of the bundle that already priced this component, or null when none did. */
+        private final StackingPolicy bundleStacking;
         private long remainingCentavos;
 
         private ComponentState(int linePosition, int componentPosition, UUID productId, UUID categoryId,
                 ComponentType type, UUID componentId, long remainingCentavos, int quantity,
-                long unitAmountCentavos, boolean rewardGenerated) {
+                long unitAmountCentavos, boolean rewardGenerated, StackingPolicy bundleStacking) {
+            this.bundleStacking = bundleStacking;
             this.linePosition = linePosition;
             this.componentPosition = componentPosition;
             this.productId = productId;
@@ -654,7 +748,7 @@ public final class PromotionEngine {
 
         private ComponentState copy() {
             return new ComponentState(linePosition, componentPosition, productId, categoryId, type, componentId,
-                    remainingCentavos, quantity, unitAmountCentavos, rewardGenerated);
+                    remainingCentavos, quantity, unitAmountCentavos, rewardGenerated, bundleStacking);
         }
     }
 }

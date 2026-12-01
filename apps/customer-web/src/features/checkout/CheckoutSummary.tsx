@@ -5,7 +5,8 @@ import { useRef, useState, useSyncExternalStore } from "react";
 import { Button, Money } from "@quickdish/ui";
 import type { CheckoutPolicy } from "../../lib/checkout-policy";
 import { useCart } from "../cart/CartProvider";
-import { lineKey } from "../cart/cart-reducer";
+import { bundleItems, bundleTotal, lineKey } from "../cart/cart-reducer";
+import type { CartBundle } from "../cart/cart-reducer";
 import { checkoutFailureMessage } from "./checkout-messages";
 import { MAX_CHECKOUT_LINES, buildCheckoutRequest, checkoutFingerprint, newClientRequestId } from "./checkout-request";
 import type { StatutoryClaimInput } from "./checkout-request";
@@ -31,6 +32,11 @@ interface CheckoutSummaryProps {
 
 const noSubscription = () => () => undefined;
 
+/** How many order lines the filled bundles add, because the per-order line limit counts them too. */
+function bundleLineCount(bundles: readonly CartBundle[]): number {
+  return bundles.reduce((count, bundle) => count + bundleItems(bundle).length, 0);
+}
+
 /**
  * The last look before paying: every line, the total from the cart, and one Pay action. The browser sends
  * ids, quantities, notes and modifier ids only. When the server prices the order differently the diner sees
@@ -42,14 +48,14 @@ export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel
   const [promoCode, setPromoCode] = useState<string | null>(null);
   const claimRequest = useRef<{ fingerprint: string; clientRequestId: string } | undefined>(undefined);
   const { phase, start, confirm } = useCheckoutStart({ scene, menuVersion, policy });
-  const quote = useCartQuote({ scene, items: cart.items, promoCode });
-  const cartFingerprint = checkoutFingerprint(cart.items);
+  const quote = useCartQuote({ scene, items: cart.items, promoCode, bundles: cart.bundles });
+  const cartFingerprint = checkoutFingerprint(cart.items, null, null, cart.bundles);
   const restoredPendingOrderId = useSyncExternalStore(noSubscription, () => {
     const storage = getSessionStorage();
     return storage ? loadPendingClaimPointer(storage, scene, menuVersion, cartFingerprint)?.orderId ?? "" : "";
   }, () => "") || undefined;
-  const empty = cart.items.length === 0;
-  const tooMany = cart.items.length > MAX_CHECKOUT_LINES;
+  const empty = cart.items.length === 0 && cart.bundles.length === 0;
+  const tooMany = cart.items.length + bundleLineCount(cart.bundles) > MAX_CHECKOUT_LINES;
   const claimValid = statutoryClaim === null || [statutoryClaim.customerName, statutoryClaim.idType, statutoryClaim.idReference]
     .every((value) => value.trim().length > 0 && !/[\u0000-\u001f\u007f]/.test(value));
   const busy = phase.kind === "starting";
@@ -63,7 +69,7 @@ export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel
   function pay() {
     if (empty || tooMany || !claimValid) return;
     const storage = getSessionStorage();
-    const fingerprint = checkoutFingerprint(cart.items, statutoryClaim, promoCode);
+    const fingerprint = checkoutFingerprint(cart.items, statutoryClaim, promoCode, cart.bundles);
     let clientRequestId: string;
     if (statutoryClaim) {
       if (claimRequest.current?.fingerprint !== fingerprint) claimRequest.current = { fingerprint, clientRequestId: newClientRequestId() };
@@ -71,7 +77,7 @@ export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel
     } else {
       clientRequestId = storage ? getClientRequestId(storage, scene, fingerprint) : newClientRequestId();
     }
-    void start(buildCheckoutRequest(cart.items, clientRequestId, statutoryClaim, promoCode), dueCentavos);
+    void start(buildCheckoutRequest(cart.items, clientRequestId, statutoryClaim, promoCode, cart.bundles), dueCentavos);
   }
 
   return (
@@ -91,6 +97,20 @@ export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel
         ) : (
           <>
             <ul className="cm-co__lines">
+              {cart.bundles.map((bundle) => (
+                <li key={bundle.instanceId} className="cm-co__line cm-co__line--bundle">
+                  <span className="cm-co__qty">1 ×</span>
+                  <div className="cm-co__copy">
+                    <p className="cm-line__name">{bundle.name}</p>
+                    <p className="cm-line__detail">
+                      {bundleItems(bundle)
+                        .map((item) => (item.selectedModifiers.length === 0 ? item.productName : `${item.productName} (${item.selectedModifiers.map((modifier) => modifier.name).join(", ")})`))
+                        .join(", ")}
+                    </p>
+                  </div>
+                  <Money centavos={bundleTotal(bundle)} className="cm-co__price" />
+                </li>
+              ))}
               {cart.items.map((line) => (
                 <li key={lineKey(line)} className="cm-co__line">
                   <span className="cm-co__qty">{line.quantity} ×</span>

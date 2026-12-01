@@ -74,6 +74,15 @@ class OrderItem implements TenantScoped {
     @Column(name = "reward_promotion_name", length = 120, updatable = false)
     private String rewardPromotionName;
 
+    @Column(name = "bundle_instance_id", updatable = false)
+    private UUID bundleInstanceId;
+
+    @Column(name = "bundle_promotion_id", updatable = false)
+    private UUID bundlePromotionId;
+
+    @Column(name = "bundle_promotion_name", length = 120, updatable = false)
+    private String bundlePromotionName;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -89,15 +98,33 @@ class OrderItem implements TenantScoped {
                 null, now);
     }
 
-    /**
-     * @param source whether the customer chose the line or a merchant promotion added it as a reward
-     * @param rewardPromotionId the campaign that added the line, required for a reward line and null otherwise
-     * @param rewardPromotionName that campaign's published name, snapshotted like every other line value
-     */
+    /** A line with no bundle provenance. */
     OrderItem(TenantId tenantId, UUID orderId, int position, UUID productId, String productName,
             long unitPriceCentavos, TaxTreatment taxTreatment, boolean statutoryDiscountEligible,
             int quantity, String note, long lineTotalCentavos, OrderItemSource source,
             long merchantDiscountCentavos, UUID rewardPromotionId, String rewardPromotionName, Instant now) {
+        this(tenantId, orderId, position, productId, productName, unitPriceCentavos, taxTreatment,
+                statutoryDiscountEligible, quantity, note, lineTotalCentavos, source, merchantDiscountCentavos,
+                rewardPromotionId, rewardPromotionName, null, null, null, now);
+    }
+
+    /**
+     * @param source whether the customer chose the line or a merchant promotion added it as a reward
+     * @param rewardPromotionId the campaign that added the line, required for a reward line and null otherwise
+     * @param rewardPromotionName that campaign's published name, snapshotted like every other line value
+     * @param bundleInstanceId the bundle this line belongs to, which keeps two of the same bundle in one order
+     *        apart, or null when the line is not part of a bundle
+     * @param bundlePromotionId the campaign that priced that bundle
+     * @param bundlePromotionName that campaign's published name, snapshotted like every other line value
+     */
+    OrderItem(TenantId tenantId, UUID orderId, int position, UUID productId, String productName,
+            long unitPriceCentavos, TaxTreatment taxTreatment, boolean statutoryDiscountEligible,
+            int quantity, String note, long lineTotalCentavos, OrderItemSource source,
+            long merchantDiscountCentavos, UUID rewardPromotionId, String rewardPromotionName,
+            UUID bundleInstanceId, UUID bundlePromotionId, String bundlePromotionName, Instant now) {
+        this.bundleInstanceId = bundleInstanceId;
+        this.bundlePromotionId = bundlePromotionId;
+        this.bundlePromotionName = bundlePromotionName;
         this.source = source;
         this.merchantDiscountCentavos = merchantDiscountCentavos;
         this.rewardPromotionId = rewardPromotionId;
@@ -164,6 +191,16 @@ class OrderItem implements TenantScoped {
     /** The campaign that gave this line, or null when the customer chose it. */
     String getRewardPromotionName() {
         return rewardPromotionName;
+    }
+
+    /** The bundle this line belongs to, or null when the customer chose it outside a bundle. */
+    UUID getBundleInstanceId() {
+        return bundleInstanceId;
+    }
+
+    /** The campaign that priced the bundle this line belongs to, or null when it belongs to none. */
+    String getBundlePromotionName() {
+        return bundlePromotionName;
     }
 
     /** What the line is worth after the merchant promotions that reduced it; the database stores the same value. */

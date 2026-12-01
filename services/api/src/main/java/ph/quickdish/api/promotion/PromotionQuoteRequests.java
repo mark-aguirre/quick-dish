@@ -25,16 +25,26 @@ public final class PromotionQuoteRequests {
 
     /** Everything a quote may carry. There is no client request id because a quote creates nothing. */
     public record QuoteRequest(
-            @NotNull @Size(min = 1, max = MAX_ITEMS) List<@Valid QuoteItemRequest> items,
-            @Size(max = MAX_CODE_LENGTH) String promoCode) {
+            @Size(max = MAX_ITEMS) List<@Valid QuoteItemRequest> items,
+            @Size(max = MAX_CODE_LENGTH) String promoCode,
+            @Size(max = BundleSelection.MAX_BUNDLES) List<@Valid QuoteBundleRequest> bundles) {
+
+        /** Compatibility constructor for a quote without bundles. */
+        public QuoteRequest(List<QuoteItemRequest> items, String promoCode) {
+            this(items, promoCode, null);
+        }
 
         /**
          * The quoted cart under the ordering module's own line, quantity, note and option rules, so a quote cannot
-         * be priced from a body that checkout would refuse.
+         * be priced from a body that checkout would refuse. It is null when the cart is bundles only, exactly as
+         * at checkout: the bundles' own items are then the lines of the cart.
          */
         public CheckoutItems toItems() {
-            if (items == null) {
-                throw invalid("A quote needs between 1 and %d items.".formatted(MAX_ITEMS));
+            if (items == null || items.isEmpty()) {
+                if (checkedBundles().isEmpty()) {
+                    throw invalid("A quote needs at least one item or one bundle.");
+                }
+                return null;
             }
             return new CheckoutItems(items.stream().map(item -> {
                 if (item == null || item.quantity() == null) {
@@ -60,10 +70,58 @@ public final class PromotionQuoteRequests {
             }
             return promoCode;
         }
+
+        /**
+         * The bundles of the quote as the evaluator will see them. Whether each one exists, is still the
+         * published revision, and is filled correctly is decided against the published campaign, not here.
+         */
+        public List<BundleSelection> checkedBundles() {
+            if (bundles == null) {
+                return List.of();
+            }
+            return bundles.stream().map(QuoteBundleRequest::toSelection).toList();
+        }
     }
 
     /** One catalog line of the quoted cart, shaped exactly like a checkout item. */
     public record QuoteItemRequest(UUID productId, Integer quantity, String note, List<UUID> modifierOptionIds) {
+    }
+
+    /** One bundle of the quoted cart, shaped exactly like a checkout bundle. */
+    public record QuoteBundleRequest(
+            UUID promotionId,
+            Integer revision,
+            List<@Valid QuoteBundleGroupRequest> groups) {
+
+        BundleSelection toSelection() {
+            if (promotionId == null || revision == null || groups == null) {
+                throw invalid("Every bundle needs a promotion, its revision, and its choices.");
+            }
+            try {
+                return selection();
+            } catch (IllegalArgumentException exception) {
+                throw invalid("Fill every choice of the bundle before adding it.");
+            }
+        }
+
+        private BundleSelection selection() {
+            return new BundleSelection(promotionId, revision, groups.stream().map(group -> {
+                if (group == null || group.groupPosition() == null || group.items() == null) {
+                    throw invalid("Every bundle choice needs its group and items.");
+                }
+                return new BundleSelection.GroupSelection(group.groupPosition(), group.items().stream().map(item -> {
+                    if (item == null || item.quantity() == null) {
+                        throw invalid("Every bundle item needs a product and a quantity.");
+                    }
+                    return new BundleSelection.ItemSelection(item.productId(), item.quantity(), item.note(),
+                            item.modifierOptionIds());
+                }).toList());
+            }).toList());
+        }
+    }
+
+    /** What the diner chose inside one group of a quoted bundle. */
+    public record QuoteBundleGroupRequest(Integer groupPosition, List<@Valid QuoteItemRequest> items) {
     }
 
     private static ApiProblemException invalid(String detail) {

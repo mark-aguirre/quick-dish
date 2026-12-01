@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { components } from "@quickdish/api-client";
 import { MAX_NOTE_LENGTH, MAX_QUANTITY, MIN_QUANTITY } from "../cart/cart-reducer";
-import type { CartItem } from "../cart/cart-reducer";
+import type { CartBundle, CartItem } from "../cart/cart-reducer";
 
 /** The contract's limit of lines per order. */
 export const MAX_CHECKOUT_LINES = 50;
@@ -39,18 +39,46 @@ export const checkoutItemSchema = z.strictObject({
     .optional(),
 });
 
-/** The browser-to-BFF body. It is strict: a price, a total or any other field is rejected, not ignored. */
-export const checkoutRequestSchema: z.ZodType<CheckoutRequest> = z.strictObject({
-  clientRequestId: z.string().regex(CLIENT_REQUEST_ID_PATTERN),
-  items: z.array(checkoutItemSchema).min(1).max(MAX_CHECKOUT_LINES),
-  statutoryClaim: statutoryClaimSchema.optional(),
-  promoCode: z
-    .string()
+/** The contract's limit of bundles per order. */
+export const MAX_CHECKOUT_BUNDLES = 10;
+
+/**
+ * One bundle of the order: the campaign and published revision the diner was shown, and what they chose in
+ * each group. Shared by the checkout body and the quote body. It carries no price; the server reads the
+ * published bundle price.
+ */
+export const checkoutBundleSchema = z.strictObject({
+  promotionId: uuid,
+  revision: z.number().int().min(1),
+  groups: z
+    .array(
+      z.strictObject({
+        groupPosition: z.number().int().min(0),
+        items: z.array(checkoutItemSchema).min(1).max(MAX_QUANTITY),
+      }),
+    )
     .min(1)
-    .max(MAX_PROMO_CODE_LENGTH)
-    .refine((value) => !/[\u0000-\u001f\u007f]/.test(value))
-    .optional(),
+    .max(MAX_CHECKOUT_BUNDLES),
 });
+
+/**
+ * The browser-to-BFF body. It is strict: a price, a total or any other field is rejected, not ignored. An
+ * order of bundles only carries no items of its own, so `items` may be empty when `bundles` is not.
+ */
+export const checkoutRequestSchema: z.ZodType<CheckoutRequest> = z
+  .strictObject({
+    clientRequestId: z.string().regex(CLIENT_REQUEST_ID_PATTERN),
+    items: z.array(checkoutItemSchema).max(MAX_CHECKOUT_LINES),
+    statutoryClaim: statutoryClaimSchema.optional(),
+    promoCode: z
+      .string()
+      .min(1)
+      .max(MAX_PROMO_CODE_LENGTH)
+      .refine((value) => !/[\u0000-\u001f\u007f]/.test(value))
+      .optional(),
+    bundles: z.array(checkoutBundleSchema).max(MAX_CHECKOUT_BUNDLES).optional(),
+  })
+  .refine((body) => body.items.length > 0 || (body.bundles?.length ?? 0) > 0);
 
 /**
  * Builds the checkout body from the cart: product ids, quantities, notes, modifier option ids and at most
@@ -58,7 +86,8 @@ export const checkoutRequestSchema: z.ZodType<CheckoutRequest> = z.strictObject(
  * prices the order and decides what the code is worth.
  */
 export function buildCheckoutRequest(items: readonly CartItem[], clientRequestId: string,
-  statutoryClaim?: StatutoryClaimInput | null, promoCode?: string | null): CheckoutRequest {
+  statutoryClaim?: StatutoryClaimInput | null, promoCode?: string | null,
+  bundles: readonly CartBundle[] = []): CheckoutRequest {
   const claim = statutoryClaim ? statutoryClaimSchema.parse(statutoryClaim) : undefined;
   const code = promoCode === undefined || promoCode === null ? "" : promoCode;
   return {
@@ -66,12 +95,25 @@ export function buildCheckoutRequest(items: readonly CartItem[], clientRequestId
     items: toRequestItems(items),
     ...(claim ? { statutoryClaim: claim } : {}),
     ...(code === "" ? {} : { promoCode: code }),
+    ...(bundles.length === 0 ? {} : { bundles: toRequestBundles(bundles) }),
   };
 }
 
 /** The requested lines of a cart, in the shape both the checkout and the quote routes accept. */
 export function toRequestItems(items: readonly CartItem[]): CheckoutRequest["items"] {
   return items.map(toRequestItem);
+}
+
+/**
+ * The requested bundles of a cart, in the shape both the checkout and the quote routes accept: the campaign,
+ * the revision the diner was shown, and the chosen items of every group. No price is ever sent.
+ */
+export function toRequestBundles(bundles: readonly CartBundle[]): NonNullable<CheckoutRequest["bundles"]> {
+  return bundles.map((bundle) => ({
+    promotionId: bundle.promotionId,
+    revision: bundle.revision,
+    groups: bundle.groups.map((group) => ({ groupPosition: group.groupPosition, items: group.items.map(toRequestItem) })),
+  }));
 }
 
 function toRequestItem(line: CartItem): CheckoutRequest["items"][number] {
@@ -92,11 +134,12 @@ function toRequestItem(line: CartItem): CheckoutRequest["items"][number] {
  * an order the server already created with the other value.
  */
 export function checkoutFingerprint(items: readonly CartItem[], statutoryClaim?: StatutoryClaimInput | null,
-  promoCode?: string | null): string {
+  promoCode?: string | null, bundles: readonly CartBundle[] = []): string {
   const itemFingerprint = fingerprintOfRequestItems(toRequestItems(items));
   const code = promoCode === undefined || promoCode === null ? "" : promoCode;
-  if (!statutoryClaim && code === "") return itemFingerprint;
-  return JSON.stringify([itemFingerprint, statutoryClaim ? statutoryClaimSchema.parse(statutoryClaim) : null, code]);
+  if (!statutoryClaim && code === "" && bundles.length === 0) return itemFingerprint;
+  return JSON.stringify([itemFingerprint, statutoryClaim ? statutoryClaimSchema.parse(statutoryClaim) : null, code,
+    toRequestBundles(bundles)]);
 }
 
 /** The fingerprint of an already built request, so a stored order can be compared with the current cart. */

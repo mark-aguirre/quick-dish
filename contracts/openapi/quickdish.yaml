@@ -2506,11 +2506,11 @@ components:
   schemas:
     PromotionType:
       type: string
-      enum: [PERCENTAGE, FIXED_AMOUNT, BUY_X_GET_Y, FREE_ITEM]
+      enum: [PERCENTAGE, FIXED_AMOUNT, BUY_X_GET_Y, FREE_ITEM, BUNDLE]
       description: |
         The shape of the reward. PERCENTAGE and FIXED_AMOUNT take an amount off the eligible items. BUY_X_GET_Y
         gives units of one product cheaper or free once the diner buys enough qualifying units. FREE_ITEM gives a
-        named product with a qualifying order.
+        named product with a qualifying order. BUNDLE sells a set of chosen items for one fixed price.
     PromotionQualifierScope:
       type: string
       enum: [SCOPE_TARGETS, REWARD_PRODUCT]
@@ -2585,6 +2585,47 @@ components:
           minimum: 1
           maximum: 10000
           description: How much of a reward unit's price the campaign gives away; 10000 is free and 5000 is half.
+        bundlePriceCentavos:
+          oneOf:
+            - $ref: '#/components/schemas/Centavos'
+            - type: 'null'
+          description: |
+            What the whole bundle costs. Required for BUNDLE and refused for every other type. It must be below
+            the least the bundle's own items could cost at normal prices, and it covers their base prices only:
+            a modifier the diner chooses inside the bundle is still charged.
+        bundleGroups:
+          type: [array, 'null']
+          maxItems: 10
+          description: |
+            The choices a diner fills, in the order they are shown. A group with one product target is a fixed
+            part of the bundle; a group with several lets the diner choose. Required for BUNDLE only.
+          items: { $ref: '#/components/schemas/PromotionBundleGroupRequest' }
+    PromotionBundleGroupRequest:
+      type: object
+      additionalProperties: false
+      required: [name, requiredQuantity, targets]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 80 }
+        requiredQuantity:
+          type: integer
+          minimum: 1
+          maximum: 99
+          description: How many units of this choice the bundle includes; the diner must choose exactly that many.
+        targets:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items: { $ref: '#/components/schemas/PromotionBundleTargetRequest' }
+    PromotionBundleTargetRequest:
+      type: object
+      additionalProperties: false
+      required: [type, targetId]
+      properties:
+        type:
+          type: string
+          enum: [PRODUCT, CATEGORY]
+          description: A bundle choice offers the restaurant's own products and categories only.
+        targetId: { type: string, format: uuid }
     PromotionTargetRequest:
       type: object
       additionalProperties: false
@@ -2690,7 +2731,8 @@ components:
       type: object
       description: The campaign's reward. Only the fields of its type are filled; every other one is null.
       required: [percentageBasisPoints, fixedDiscountCentavos, maximumDiscountCentavos, buyQuantity,
-        qualifierScope, rewardQuantity, rewardProductId, rewardDiscountBasisPoints]
+        qualifierScope, rewardQuantity, rewardProductId, rewardDiscountBasisPoints, bundlePriceCentavos,
+        bundleGroups]
       properties:
         percentageBasisPoints: { type: [integer, 'null'], minimum: 1, maximum: 10000 }
         fixedDiscountCentavos:
@@ -2703,6 +2745,31 @@ components:
         rewardQuantity: { type: [integer, 'null'], minimum: 1, maximum: 99 }
         rewardProductId: { type: [string, 'null'], format: uuid }
         rewardDiscountBasisPoints: { type: [integer, 'null'], minimum: 1, maximum: 10000 }
+        bundlePriceCentavos:
+          oneOf: [{ $ref: '#/components/schemas/Centavos' }, { type: 'null' }]
+        bundleGroups:
+          type: array
+          description: The bundle's choices in merchant order. Empty for every reward that is not a bundle.
+          items: { $ref: '#/components/schemas/PromotionBundleGroup' }
+    PromotionBundleGroup:
+      type: object
+      required: [position, name, requiredQuantity, targets]
+      properties:
+        position:
+          type: integer
+          minimum: 0
+          description: The choice's place in the bundle, which a diner's selection names back.
+        name: { type: string }
+        requiredQuantity: { type: integer, minimum: 1, maximum: 99 }
+        targets:
+          type: array
+          items: { $ref: '#/components/schemas/PromotionBundleTarget' }
+    PromotionBundleTarget:
+      type: object
+      required: [type, targetId]
+      properties:
+        type: { type: string, enum: [PRODUCT, CATEGORY] }
+        targetId: { type: string, format: uuid }
     PromotionTarget:
       type: object
       required: [purpose, type, targetId]
@@ -2822,14 +2889,49 @@ components:
       properties:
         items:
           type: array
-          minItems: 1
           maxItems: 50
+          description: |
+            The lines the diner chose themselves. It may be empty only when `bundles` is not, exactly as at
+            checkout.
           items: { $ref: '#/components/schemas/PromotionQuoteItemRequest' }
         promoCode:
           type: [string, 'null']
           minLength: 1
           maxLength: 64
           description: At most one entered code. Normalised server side with trim plus locale-independent uppercase.
+        bundles:
+          type: [array, 'null']
+          maxItems: 10
+          description: |
+            The bundles the diner filled. Their items are priced as ordinary lines after the lines of `items`, in
+            the order the bundles and their groups are listed, which is the order the quote's `lines` use.
+          items: { $ref: '#/components/schemas/PromotionQuoteBundleRequest' }
+    PromotionQuoteBundleRequest:
+      type: object
+      additionalProperties: false
+      description: |
+        One bundle to price: the campaign and the published revision the diner was shown, and what they chose in
+        each of its groups. It names no price; the server reads the published bundle price.
+      required: [promotionId, revision, groups]
+      properties:
+        promotionId: { type: string, format: uuid }
+        revision: { type: integer, minimum: 1 }
+        groups:
+          type: array
+          minItems: 1
+          maxItems: 10
+          items: { $ref: '#/components/schemas/PromotionQuoteBundleGroupRequest' }
+    PromotionQuoteBundleGroupRequest:
+      type: object
+      additionalProperties: false
+      required: [groupPosition, items]
+      properties:
+        groupPosition: { type: integer, minimum: 0 }
+        items:
+          type: array
+          minItems: 1
+          maxItems: 99
+          items: { $ref: '#/components/schemas/PromotionQuoteItemRequest' }
     PromotionQuote:
       type: object
       description: |
@@ -3695,9 +3797,11 @@ components:
             $ref: '#/components/schemas/PublicCategory'
     PublicPromotion:
       type: object
-      description: One published deal as a diner sees it. It carries no identifier, usage figure, budget or permit.
+      description: |
+        One published deal as a diner sees it. It carries no usage figure, budget or permit, and no identifier
+        except the campaign and revision of a bundle, which the diner's selection has to name back.
       required: [name, type, offer, appliesTo, minimumSpendCentavos, maximumDiscountCentavos, activeNow, endsAt,
-        windowsToday]
+        windowsToday, bundle]
       properties:
         name:
           type: string
@@ -3728,12 +3832,43 @@ components:
           description: Today's local Asia/Manila windows, start inclusive and end exclusive. Empty means all day.
           items:
             $ref: '#/components/schemas/PublicPromotionWindow'
+        bundle:
+          oneOf: [{ $ref: '#/components/schemas/PublicPromotionBundle' }, { type: 'null' }]
+          description: The choices to fill when the deal is a bundle, and null for every other deal.
     PublicPromotionWindow:
       type: object
       required: [startsAt, endsAt]
       properties:
         startsAt: { type: string, format: time }
         endsAt: { type: string, format: time }
+    PublicPromotionBundle:
+      type: object
+      description: |
+        A bundle a diner may fill: what it costs and the choices it asks for. Unlike every other deal it names its
+        campaign and published revision, because a selection has to name them back so the server prices exactly
+        the revision the diner was shown. The price covers the base prices of the chosen items; a modifier chosen
+        inside the bundle is still charged.
+      required: [promotionId, revision, bundlePriceCentavos, groups]
+      properties:
+        promotionId: { type: string, format: uuid }
+        revision: { type: integer, minimum: 1 }
+        bundlePriceCentavos: { $ref: '#/components/schemas/Centavos' }
+        groups:
+          type: array
+          items: { $ref: '#/components/schemas/PublicPromotionBundleGroup' }
+    PublicPromotionBundleGroup:
+      type: object
+      description: |
+        One choice of the bundle. `productIds` are the products of this published menu the choice allows, so a
+        client needs no category rules of its own.
+      required: [position, name, requiredQuantity, productIds]
+      properties:
+        position: { type: integer, minimum: 0 }
+        name: { type: string }
+        requiredQuantity: { type: integer, minimum: 1, maximum: 99 }
+        productIds:
+          type: array
+          items: { type: string, format: uuid }
     PublicPromotionScope:
       type: string
       enum: [ENTIRE_ORDER, SELECTED_ITEMS]
@@ -3972,8 +4107,10 @@ components:
           $ref: '#/components/schemas/ClientRequestId'
         items:
           type: array
-          minItems: 1
           maxItems: 50
+          description: |
+            The lines the diner chose themselves. It may be empty only when `bundles` is not: an order made up of
+            bundles carries no lines of its own, and the whole order still has to fit the 50-line limit.
           items:
             $ref: '#/components/schemas/CheckoutItemRequest'
         statutoryClaim:
@@ -3990,6 +4127,42 @@ components:
             An unknown, foreign, expired, paused or ineligible code is not an error and never raises what the diner
             pays; the order simply receives the best automatic result instead. Sending a different code with an
             already used `clientRequestId` is a different request and answers 409.
+        bundles:
+          type: [array, 'null']
+          maxItems: 10
+          description: |
+            The bundles the diner filled. Their items become ordinary order lines after the lines of `items`, in
+            the order the bundles and their groups are listed, and they are not also sent in `items`. A bundle
+            that is no longer published, no longer the named revision, not running now, not offered at this table
+            or not filled as its groups require answers 409. Sending different bundles with an already used
+            `clientRequestId` is a different request and answers 409.
+          items: { $ref: '#/components/schemas/CheckoutBundleRequest' }
+    CheckoutBundleRequest:
+      type: object
+      additionalProperties: false
+      description: |
+        One bundle of the order: the campaign and published revision the diner was shown, and what they chose in
+        each of its groups. It carries no price; the server reads the published bundle price.
+      required: [promotionId, revision, groups]
+      properties:
+        promotionId: { type: string, format: uuid }
+        revision: { type: integer, minimum: 1 }
+        groups:
+          type: array
+          minItems: 1
+          maxItems: 10
+          items: { $ref: '#/components/schemas/CheckoutBundleGroupRequest' }
+    CheckoutBundleGroupRequest:
+      type: object
+      additionalProperties: false
+      required: [groupPosition, items]
+      properties:
+        groupPosition: { type: integer, minimum: 0 }
+        items:
+          type: array
+          minItems: 1
+          maxItems: 99
+          items: { $ref: '#/components/schemas/CheckoutItemRequest' }
     StatutoryClaimType:
       type: string
       enum: [SENIOR_CITIZEN, PWD]
@@ -4319,6 +4492,12 @@ components:
           description: |
             The campaign that gave this line, when a promotion added it as a reward, and null for every line the
             diner chose. It is the published name as it stood at checkout.
+        bundleLabel:
+          type: [string, 'null']
+          maxLength: 120
+          description: |
+            The bundle this line was part of, when the diner chose it inside one, and null otherwise. It is the
+            published name as it stood at checkout.
         modifiers:
           type: array
           items:
@@ -4421,6 +4600,12 @@ components:
           description: |
             The campaign that gave this line, when a promotion added it as a reward, and null otherwise. It tells
             the kitchen the item belongs on the order and changes nothing about how it is prepared.
+        bundleLabel:
+          type: [string, 'null']
+          maxLength: 120
+          description: |
+            The bundle the diner chose this line inside, so the lines of one meal deal are prepared together, and
+            null otherwise. It changes nothing about how the item is prepared.
         modifiers:
           type: array
           items:

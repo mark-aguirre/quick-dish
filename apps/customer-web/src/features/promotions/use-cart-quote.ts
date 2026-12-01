@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { CartItem } from "../cart/cart-reducer";
+import type { CartBundle, CartItem } from "../cart/cart-reducer";
 import { buildQuoteRequest, promotionQuoteSchema } from "./promotion-schema";
 import type { PromotionQuote } from "./promotion-schema";
 
@@ -17,6 +17,8 @@ interface Options {
   items: readonly CartItem[];
   /** The code the diner applied, already normalized, or null. */
   promoCode: string | null;
+  /** The bundles the diner filled; the server prices each one from the revision it names. */
+  bundles?: readonly CartBundle[];
 }
 
 /**
@@ -24,10 +26,13 @@ interface Options {
  * most one code; every amount in the answer is the server's. A quote holds no deal and creates no order, so
  * it is only what the diner is shown before paying: checkout prices and evaluates again.
  */
-export function useCartQuote({ scene, items, promoCode }: Options) {
+export function useCartQuote({ scene, items, promoCode, bundles = [] }: Options) {
   const [attempt, setAttempt] = useState(0);
   const [answer, setAnswer] = useState<{ request: string; state: QuoteState } | null>(null);
-  const body = useMemo(() => (items.length === 0 ? null : JSON.stringify(buildQuoteRequest(items, promoCode))), [items, promoCode]);
+  const body = useMemo(
+    () => (items.length === 0 && bundles.length === 0 ? null : JSON.stringify(buildQuoteRequest(items, promoCode, bundles))),
+    [items, promoCode, bundles],
+  );
   // One request is identified by the cart, the code, the table and the attempt, so an answer that arrives
   // after the diner changed any of them is simply not the current one and is never shown.
   const request = body === null ? "" : JSON.stringify([attempt, scene, body]);

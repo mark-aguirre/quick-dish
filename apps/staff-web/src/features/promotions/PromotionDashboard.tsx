@@ -48,6 +48,7 @@ function offerLabel(promotion: Promotion): string {
   const reward = promotion.reward;
   if (promotion.type === "PERCENTAGE") return `${(reward.percentageBasisPoints ?? 0) / 100}% off`;
   if (promotion.type === "FIXED_AMOUNT") return `${pesoLabel(reward.fixedDiscountCentavos ?? 0)} off`;
+  if (promotion.type === "BUNDLE") return `Bundle for ${pesoLabel(reward.bundlePriceCentavos ?? 0)}`;
   if (promotion.type === "BUY_X_GET_Y") {
     const buy = reward.buyQuantity ?? 1;
     const get = reward.rewardQuantity ?? 1;

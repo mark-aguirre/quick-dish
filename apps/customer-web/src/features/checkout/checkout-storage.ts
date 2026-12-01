@@ -1,6 +1,13 @@
 import { z } from "zod";
 import { loadCart, saveCart } from "../cart/cart-storage";
-import { CLIENT_REQUEST_ID_PATTERN, checkoutFingerprint, checkoutRequestSchema, fingerprintOfRequestItems, newClientRequestId } from "./checkout-request";
+import {
+  CLIENT_REQUEST_ID_PATTERN,
+  checkoutFingerprint,
+  checkoutRequestSchema,
+  fingerprintOfRequestItems,
+  newClientRequestId,
+  toRequestBundles,
+} from "./checkout-request";
 import type { CheckoutRequest } from "./checkout-request";
 
 // sessionStorage only: the values below are ids and a cart copy, never a token, a checkout URL or a price.
@@ -129,8 +136,11 @@ export function getSessionStorage(): Storage | undefined {
  */
 export function settlePaidOrder(storage: Storage, record: OrderRecord): void {
   const current = loadCart(storage, record.scene, record.menuVersion);
-  if (current.length > 0 && checkoutFingerprint(current) === fingerprintOfRequestItems(record.request.items)) {
-    saveCart(storage, record.scene, record.menuVersion, []);
+  const saved = current.items.length > 0 || current.bundles.length > 0;
+  const sameItems = checkoutFingerprint(current.items) === fingerprintOfRequestItems(record.request.items);
+  const sameBundles = JSON.stringify(toRequestBundles(current.bundles)) === JSON.stringify(record.request.bundles ?? []);
+  if (saved && sameItems && sameBundles) {
+    saveCart(storage, record.scene, record.menuVersion, [], []);
   }
   retireRequestId(storage, record);
   clearPendingClaimPointer(storage, record.scene);

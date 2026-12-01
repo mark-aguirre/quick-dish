@@ -6,6 +6,7 @@ import java.util.Objects;
 import java.util.UUID;
 import ph.quickdish.api.diningtable.TableResolution;
 import ph.quickdish.api.discount.StatutoryClaimType;
+import ph.quickdish.api.promotion.BundleSelection;
 import tools.jackson.databind.annotation.JsonDeserialize;
 
 /** The strict browser checkout body; all prices and calculated amounts remain server-owned. */
@@ -13,7 +14,8 @@ public record CheckoutRequest(
         @JsonDeserialize(using = CanonicalUuidDeserializer.class) UUID clientRequestId,
         List<ItemRequest> items,
         StatutoryClaimRequest statutoryClaim,
-        String promoCode) {
+        String promoCode,
+        List<BundleRequest> bundles) {
 
     public static final int CUSTOMER_NAME_MAX = 120;
     public static final int ID_TYPE_MAX = 40;
@@ -22,16 +24,33 @@ public record CheckoutRequest(
 
     /** Compatibility constructor for regular orders and existing tests. */
     public CheckoutRequest(UUID clientRequestId, List<ItemRequest> items) {
-        this(clientRequestId, items, null, null);
+        this(clientRequestId, items, null, null, null);
     }
 
     /** Compatibility constructor for a claim without an entered promo code. */
     public CheckoutRequest(UUID clientRequestId, List<ItemRequest> items, StatutoryClaimRequest statutoryClaim) {
-        this(clientRequestId, items, statutoryClaim, null);
+        this(clientRequestId, items, statutoryClaim, null, null);
+    }
+
+    /** Compatibility constructor for an order without bundles. */
+    public CheckoutRequest(UUID clientRequestId, List<ItemRequest> items, StatutoryClaimRequest statutoryClaim,
+            String promoCode) {
+        this(clientRequestId, items, statutoryClaim, promoCode, null);
     }
 
     /** One catalog line. */
     public record ItemRequest(UUID productId, Integer quantity, String note, List<UUID> modifierOptionIds) {
+    }
+
+    /**
+     * One bundle the diner filled: the campaign and published revision they were shown, and what they chose in
+     * each of its groups. It carries no price; the server reads the published bundle price.
+     */
+    public record BundleRequest(UUID promotionId, Integer revision, List<BundleGroupRequest> groups) {
+    }
+
+    /** What the diner chose inside one group of a bundle. */
+    public record BundleGroupRequest(Integer groupPosition, List<ItemRequest> items) {
     }
 
     /** One mutually exclusive Senior Citizen or PWD claim. */
@@ -54,8 +73,14 @@ public record CheckoutRequest(
     /** Converts customer identifiers into a validated, server-pricing command. */
     public StartCheckoutCommand toCommand(TableResolution table) {
         Objects.requireNonNull(table, "table");
-        if (items == null) {
-            throw OrderRules.invalid("An order needs between 1 and %d items.".formatted(OrderRules.MAX_LINES));
+        List<BundleSelection> selected = selectedBundles();
+        if (items == null || (items.isEmpty() && !selected.isEmpty())) {
+            if (selected.isEmpty()) {
+                throw OrderRules.invalid("An order needs between 1 and %d items."
+                        .formatted(OrderRules.MAX_LINES));
+            }
+            // An order of bundles only carries no lines of its own; the bundles' items are the order's lines.
+            return new StartCheckoutCommand(table, clientRequestId, null, claim(), normalizedPromoCode(), selected);
         }
         List<CheckoutItems.Line> lines = items.stream().map(item -> {
             if (item == null || item.quantity() == null) {
@@ -63,11 +88,53 @@ public record CheckoutRequest(
             }
             return new CheckoutItems.Line(item.productId(), item.quantity(), item.note(), item.modifierOptionIds());
         }).toList();
-        StartCheckoutCommand.StatutoryClaim claim = statutoryClaim == null ? null
+        return new StartCheckoutCommand(table, clientRequestId, new CheckoutItems(lines), claim(),
+                normalizedPromoCode(), selected);
+    }
+
+    private StartCheckoutCommand.StatutoryClaim claim() {
+        return statutoryClaim == null ? null
                 : new StartCheckoutCommand.StatutoryClaim(statutoryClaim.type(), statutoryClaim.customerName(),
                         statutoryClaim.idType(), statutoryClaim.idReference());
-        return new StartCheckoutCommand(table, clientRequestId, new CheckoutItems(lines), claim,
-                normalizedPromoCode());
+    }
+
+    /**
+     * The bundles of the request in the shape the promotion module validates. Only the obvious shape is checked
+     * here; which campaign and revision a bundle names, and whether its groups are filled correctly, is decided
+     * against the published campaign.
+     */
+    private List<BundleSelection> selectedBundles() {
+        if (bundles == null) {
+            return List.of();
+        }
+        if (bundles.size() > BundleSelection.MAX_BUNDLES) {
+            throw OrderRules.invalid("An order may carry at most %d bundles."
+                    .formatted(BundleSelection.MAX_BUNDLES));
+        }
+        try {
+            return bundles.stream().map(CheckoutRequest::toSelection).toList();
+        } catch (IllegalArgumentException exception) {
+            throw OrderRules.invalid("Fill every choice of the bundle before ordering it.");
+        }
+    }
+
+    private static BundleSelection toSelection(BundleRequest bundle) {
+        if (bundle == null || bundle.promotionId() == null || bundle.revision() == null
+                || bundle.groups() == null) {
+            throw OrderRules.invalid("Every bundle needs a promotion, its revision, and its choices.");
+        }
+        return new BundleSelection(bundle.promotionId(), bundle.revision(), bundle.groups().stream().map(group -> {
+            if (group == null || group.groupPosition() == null || group.items() == null) {
+                throw OrderRules.invalid("Every bundle choice needs its group and items.");
+            }
+            return new BundleSelection.GroupSelection(group.groupPosition(), group.items().stream().map(item -> {
+                if (item == null || item.quantity() == null) {
+                    throw OrderRules.invalid("Every bundle item needs a product and a quantity.");
+                }
+                return new BundleSelection.ItemSelection(item.productId(), item.quantity(), item.note(),
+                        item.modifierOptionIds());
+            }).toList());
+        }).toList());
     }
 
     /**

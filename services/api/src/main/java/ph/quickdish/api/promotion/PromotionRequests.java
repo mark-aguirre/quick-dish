@@ -104,7 +104,37 @@ public final class PromotionRequests {
             QualifierScope qualifierScope,
             @Min(1) @Max(99) Integer rewardQuantity,
             UUID rewardProductId,
-            @Min(1) @Max(10_000) Integer rewardDiscountBasisPoints) {
+            @Min(1) @Max(10_000) Integer rewardDiscountBasisPoints,
+            @PositiveOrZero Long bundlePriceCentavos,
+            @Size(max = PromotionDefinition.MAX_BUNDLE_GROUPS) List<@Valid PromotionBundleGroupRequest>
+                    bundleGroups) {
+
+        /** Compatibility constructor for the rewards that predate bundles. */
+        public PromotionRewardRequest(Integer percentageBasisPoints, Long fixedDiscountCentavos,
+                Long maximumDiscountCentavos, Integer buyQuantity, QualifierScope qualifierScope,
+                Integer rewardQuantity, UUID rewardProductId, Integer rewardDiscountBasisPoints) {
+            this(percentageBasisPoints, fixedDiscountCentavos, maximumDiscountCentavos, buyQuantity,
+                    qualifierScope, rewardQuantity, rewardProductId, rewardDiscountBasisPoints, null, null);
+        }
+
+        /** The bundle's groups in merchant order, or empty when the campaign is not a bundle. */
+        public List<PromotionBundleGroupRequest> groups() {
+            return bundleGroups == null ? List.of() : bundleGroups;
+        }
+    }
+
+    /**
+     * One choice of a bundle, in the order the merchant arranged it. A group with one product target is a fixed
+     * part of the bundle; a group with several lets the diner choose.
+     */
+    public record PromotionBundleGroupRequest(
+            @NotBlank @Size(max = 80) String name,
+            @NotNull @Min(1) @Max(99) Integer requiredQuantity,
+            @NotNull @Size(min = 1, max = 200) List<@Valid PromotionBundleTargetRequest> targets) {
+    }
+
+    /** One product or category a bundle group allows. */
+    public record PromotionBundleTargetRequest(@NotNull TargetType type, @NotNull UUID targetId) {
     }
 
     public record PromotionTargetRequest(

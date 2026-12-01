@@ -20,17 +20,24 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ph.quickdish.api.catalog.CatalogPricingService;
 import ph.quickdish.api.catalog.OrderableProduct;
 import ph.quickdish.api.common.tenant.TenantId;
+import ph.quickdish.api.common.web.ApiProblemException;
 import ph.quickdish.api.diningtable.TableResolution;
+import ph.quickdish.api.ordering.CheckoutItems;
 import ph.quickdish.api.ordering.OrderPricingService;
 import ph.quickdish.api.ordering.PricedOrder;
 import ph.quickdish.api.ordering.PricedOrder.PricedLine;
+import ph.quickdish.api.promotion.PromotionContext.BundleInstance;
 import ph.quickdish.api.promotion.PromotionDefinition.ActivationMode;
+import ph.quickdish.api.promotion.PromotionDefinition.BundleGroup;
+import ph.quickdish.api.promotion.PromotionDefinition.BundleGroupTarget;
+import ph.quickdish.api.promotion.PromotionDefinition.BundleReward;
 import ph.quickdish.api.promotion.PromotionDefinition.BuyXGetYReward;
 import ph.quickdish.api.promotion.PromotionDefinition.Compliance;
 import ph.quickdish.api.promotion.PromotionDefinition.FixedAmountReward;
@@ -116,7 +123,8 @@ public class PromotionQueryService {
             boolean activeNow = PromotionEngine.activeAt(definition, now);
             promotions.add(new PublicPromotion(definition.name(), definition.type(), offer, appliesTo(definition),
                     definition.minimumSpendCentavos(), maximumDiscountCentavos(definition), activeNow,
-                    definition.window().endsAtExclusive(), windowsOn(definition, local.getDayOfWeek())));
+                    definition.window().endsAtExclusive(), windowsOn(definition, local.getDayOfWeek()),
+                    bundle(definition, menuItems)));
             state.append(definition.promotionId()).append(':').append(definition.revisionNumber()).append(':')
                     .append(activeNow).append('\n');
             // An item reward badges only the dishes the campaign actually names. A free item or a Buy X Get Y that
@@ -144,11 +152,15 @@ public class PromotionQueryService {
     @Transactional(readOnly = true)
     public QuoteView quote(TableResolution table, QuoteRequest request) {
         Instant now = clock.instant();
-        PricedOrder priced = pricing.price(table, request.toItems());
         List<PromotionDefinition> candidates = liveDefinitions(table.tenantId(), now);
+        CheckoutItems chosen = request.toItems();
+        BundleLines bundles = bundleLines(table.tenantId(), table.tableId(), candidates,
+                request.checkedBundles(), chosen == null ? 0 : chosen.lines().size(), now);
+        CheckoutItems cart = chosen == null ? new CheckoutItems(bundles.lines()) : chosen.plus(bundles.lines());
+        PricedOrder priced = pricing.price(table, cart);
         PromotionContext context = new PromotionContext(table.tenantId(), now, PromotionContext.Channel.DINE_IN_QR,
                 table.tableId(), priced.lines(), request.checkedPromoCode(),
-                rewardProducts(table.tenantId(), candidates));
+                rewardProducts(table.tenantId(), candidates), bundles.instances());
         PromotionEvaluation evaluation = engine.evaluate(context, candidates);
         return view(context, priced, evaluation, candidates);
     }
@@ -165,6 +177,7 @@ public class PromotionQueryService {
         UUID restaurantId = tenant.value();
         Map<RevisionKey, List<Target>> targets = targets(restaurantId);
         Map<RevisionKey, List<RecurringWindow>> schedules = schedules(restaurantId);
+        Map<RevisionKey, List<BundleGroup>> bundleGroups = bundleGroups(restaurantId);
         return jdbc.sql("""
                 select r.promotion_id, r.revision_number, r.name, r.promotion_type, r.activation_mode,
                        r.stacking_policy, r.priority, r.starts_at, r.ends_at, r.minimum_spend_centavos,
@@ -172,7 +185,8 @@ public class PromotionQueryService {
                        r.include_add_ons, r.maximum_redemptions, r.maximum_budget_centavos,
                        r.permit_requirement, r.permit_agency, r.permit_number, r.permit_valid_from,
                        r.permit_valid_until, r.buy_quantity, r.qualifier_scope, r.reward_quantity,
-                       r.reward_product_id, r.reward_discount_basis_points, c.normalized_code
+                       r.reward_product_id, r.reward_discount_basis_points, r.bundle_price_centavos,
+                       c.normalized_code
                   from promotions p
                   join promotion_revisions r
                     on r.restaurant_id = p.restaurant_id and r.promotion_id = p.id
@@ -193,15 +207,15 @@ public class PromotionQueryService {
                 """)
                 .param("tenant", restaurantId)
                 .param("now", OffsetDateTime.ofInstant(now, ZoneOffset.UTC))
-                .query((row, number) -> definition(tenant, row, targets, schedules))
+                .query((row, number) -> definition(tenant, row, targets, schedules, bundleGroups))
                 .list().stream()
                 .filter(Objects::nonNull)
                 .toList();
     }
 
     private PromotionDefinition definition(TenantId tenant, ResultSet row,
-            Map<RevisionKey, List<Target>> targets, Map<RevisionKey, List<RecurringWindow>> schedules)
-            throws SQLException {
+            Map<RevisionKey, List<Target>> targets, Map<RevisionKey, List<RecurringWindow>> schedules,
+            Map<RevisionKey, List<BundleGroup>> bundleGroups) throws SQLException {
         UUID promotionId = row.getObject("promotion_id", UUID.class);
         int revisionNumber = row.getInt("revision_number");
         ActivationMode activation = ActivationMode.valueOf(row.getString("activation_mode"));
@@ -211,13 +225,19 @@ public class PromotionQueryService {
             return null;
         }
         RevisionKey key = new RevisionKey(promotionId, revisionNumber);
+        PromotionType type = PromotionType.valueOf(row.getString("promotion_type"));
+        List<BundleGroup> groups = bundleGroups.getOrDefault(key, List.of());
+        if (type == PromotionType.BUNDLE && groups.isEmpty()) {
+            // A bundle with no groups left to fill is nothing a diner could buy; it is simply not live.
+            return null;
+        }
         return new PromotionDefinition(tenant, promotionId, revisionNumber, row.getString("name"),
-                PromotionType.valueOf(row.getString("promotion_type")), activation, code,
+                type, activation, code,
                 StackingPolicy.valueOf(row.getString("stacking_policy")), row.getInt("priority"),
                 new PromotionWindow(row.getTimestamp("starts_at").toInstant(),
                         row.getTimestamp("ends_at").toInstant(), schedules.getOrDefault(key, List.of())),
                 new PromotionScope(targets.getOrDefault(key, List.of()), row.getBoolean("include_add_ons")),
-                row.getLong("minimum_spend_centavos"), reward(row),
+                row.getLong("minimum_spend_centavos"), reward(row, groups),
                 new UsageLimits(nullableLong(row, "maximum_redemptions"),
                         nullableLong(row, "maximum_budget_centavos")),
                 new Compliance(PermitRequirement.valueOf(row.getString("permit_requirement")),
@@ -226,7 +246,7 @@ public class PromotionQueryService {
                         row.getObject("permit_valid_until", LocalDate.class)));
     }
 
-    private static Reward reward(ResultSet row) throws SQLException {
+    private static Reward reward(ResultSet row, List<BundleGroup> bundleGroups) throws SQLException {
         PromotionType type = PromotionType.valueOf(row.getString("promotion_type"));
         return switch (type) {
             case PERCENTAGE -> new PercentageReward(row.getInt("percentage_basis_points"),
@@ -238,7 +258,149 @@ public class PromotionQueryService {
                     row.getInt("reward_discount_basis_points"));
             case FREE_ITEM -> new FreeItemReward(row.getObject("reward_product_id", UUID.class),
                     row.getInt("reward_quantity"));
+            case BUNDLE -> new BundleReward(row.getLong("bundle_price_centavos"), bundleGroups);
         };
+    }
+
+    /**
+     * The groups of every published bundle revision of the restaurant, with the products and categories each
+     * group allows, in the order the merchant arranged them.
+     */
+    private Map<RevisionKey, List<BundleGroup>> bundleGroups(UUID restaurantId) {
+        Map<RevisionKey, Map<Integer, GroupRow>> rows = new LinkedHashMap<>();
+        jdbc.sql("""
+                select g.promotion_id, g.revision_number, g.position, g.name, g.required_quantity,
+                       t.product_id, t.category_id
+                  from promotion_bundle_groups g
+                  join promotions p
+                    on p.restaurant_id = g.restaurant_id and p.id = g.promotion_id
+                   and p.published_revision_number = g.revision_number
+                  left join promotion_bundle_group_targets t
+                    on t.restaurant_id = g.restaurant_id and t.group_id = g.id
+                 where g.restaurant_id = :tenant and p.lifecycle = 'PUBLISHED'
+                 order by g.position, t.created_at, t.id
+                """)
+                .param("tenant", restaurantId)
+                .query((row, number) -> {
+                    RevisionKey key = new RevisionKey(row.getObject("promotion_id", UUID.class),
+                            row.getInt("revision_number"));
+                    String groupName = row.getString("name");
+                    int requiredQuantity = row.getInt("required_quantity");
+                    GroupRow group = rows.computeIfAbsent(key, ignored -> new LinkedHashMap<>())
+                            .computeIfAbsent(row.getInt("position"), position ->
+                                    new GroupRow(position, groupName, requiredQuantity, new ArrayList<>()));
+                    UUID product = row.getObject("product_id", UUID.class);
+                    UUID category = row.getObject("category_id", UUID.class);
+                    if (product != null) {
+                        group.targets().add(new BundleGroupTarget(TargetType.PRODUCT, product));
+                    } else if (category != null) {
+                        group.targets().add(new BundleGroupTarget(TargetType.CATEGORY, category));
+                    }
+                    return key;
+                })
+                .list();
+        Map<RevisionKey, List<BundleGroup>> groups = new LinkedHashMap<>();
+        rows.forEach((key, byPosition) -> {
+            List<BundleGroup> revisionGroups = byPosition.values().stream()
+                    .filter(group -> !group.targets().isEmpty())
+                    .map(group -> new BundleGroup(group.position(), group.name(), group.requiredQuantity(),
+                            group.targets()))
+                    .toList();
+            if (!revisionGroups.isEmpty()) {
+                groups.put(key, revisionGroups);
+            }
+        });
+        return groups;
+    }
+
+    /**
+     * The order lines the diner's chosen bundles add, each validated against the campaign revision they name.
+     *
+     * <p>A bundle that is not published, not the revision the diner was shown, not running at this instant, or
+     * not allowed at this table is refused, so a diner is never quietly charged the normal price for a bundle
+     * they chose. Every group of the revision must be filled with exactly the number of units it requires, and
+     * only with products that group allows. The chosen items are then priced from the catalog like any other
+     * line.
+     *
+     * <p>Visible to the promotion module only; the caller must already own a transaction.
+     *
+     * @param firstLinePosition the position the first bundle line takes in the combined cart
+     */
+    BundleLines bundleLines(TenantId tenant, UUID tableId, List<PromotionDefinition> candidates,
+            List<BundleSelection> selections, int firstLinePosition, Instant now) {
+        if (selections.isEmpty()) {
+            return new BundleLines(List.of(), List.of());
+        }
+        if (selections.size() > BundleSelection.MAX_BUNDLES) {
+            throw invalid("An order may carry at most %d bundles.".formatted(BundleSelection.MAX_BUNDLES));
+        }
+        Map<UUID, OrderableProduct> products = catalog.orderableProducts(tenant, selections.stream()
+                .flatMap(selection -> selection.groups().stream())
+                .flatMap(group -> group.items().stream())
+                .map(BundleSelection.ItemSelection::productId)
+                .distinct()
+                .toList());
+        List<CheckoutItems.Line> lines = new ArrayList<>();
+        List<BundleInstance> instances = new ArrayList<>();
+        int position = firstLinePosition;
+        for (BundleSelection selection : selections) {
+            PromotionDefinition definition = liveBundle(candidates, selection, tableId, now);
+            BundleReward bundle = (BundleReward) definition.reward();
+            if (selection.groups().size() != bundle.groups().size()) {
+                throw invalid("Fill every choice of this bundle, and no others.");
+            }
+            List<Integer> linePositions = new ArrayList<>();
+            for (BundleGroup group : bundle.groups()) {
+                BundleSelection.GroupSelection chosen = selected(selection, group);
+                for (BundleSelection.ItemSelection item : chosen.items()) {
+                    OrderableProduct product = products.get(item.productId());
+                    if (product == null) {
+                        throw unavailableBundle();
+                    }
+                    if (!PromotionEngine.groupAllows(group, product.id(), product.categoryId())) {
+                        throw invalid("“%s” cannot be chosen for %s.".formatted(product.name(), group.name()));
+                    }
+                    lines.add(new CheckoutItems.Line(item.productId(), item.quantity(), item.note(),
+                            item.modifierOptionIds()));
+                    linePositions.add(position++);
+                }
+            }
+            instances.add(new BundleInstance(UUID.randomUUID(), definition.promotionId(),
+                    definition.revisionNumber(), definition.name(), bundle.bundlePriceCentavos(), linePositions));
+        }
+        return new BundleLines(lines, instances);
+    }
+
+    /** The live published bundle revision a selection names, or a refusal that discloses nothing about it. */
+    private static PromotionDefinition liveBundle(List<PromotionDefinition> candidates, BundleSelection selection,
+            UUID tableId, Instant now) {
+        PromotionDefinition definition = candidates.stream()
+                .filter(candidate -> candidate.promotionId().equals(selection.promotionId()))
+                .findFirst()
+                .orElseThrow(PromotionQueryService::unavailableBundle);
+        if (definition.revisionNumber() != selection.revisionNumber()
+                || !(definition.reward() instanceof BundleReward)
+                || !PromotionEngine.activeAt(definition, now)
+                || !PromotionEngine.coversTable(definition, tableId)) {
+            throw unavailableBundle();
+        }
+        return definition;
+    }
+
+    /** What the diner chose for one group, which must be exactly the number of units the group requires. */
+    private static BundleSelection.GroupSelection selected(BundleSelection selection, BundleGroup group) {
+        List<BundleSelection.GroupSelection> chosen = selection.groups().stream()
+                .filter(candidate -> candidate.groupPosition() == group.position())
+                .toList();
+        if (chosen.size() != 1) {
+            throw invalid("Choose %s once.".formatted(group.name()));
+        }
+        BundleSelection.GroupSelection only = chosen.getFirst();
+        if (only.totalQuantity() != group.requiredQuantity()) {
+            throw invalid("%s needs exactly %d %s.".formatted(group.name(), group.requiredQuantity(),
+                    group.requiredQuantity() == 1 ? "item" : "items"));
+        }
+        return only;
     }
 
     /**
@@ -360,9 +522,42 @@ public class PromotionQueryService {
         return selected ? PublicPromotionScope.SELECTED_ITEMS : PublicPromotionScope.ENTIRE_ORDER;
     }
 
-    /** Whether the campaign's reward is an item rather than an amount off the order. */
+    /**
+     * Whether the campaign's reward is an item rather than an amount off the order. A bundle counts too: adding
+     * one of its items to the cart on its own buys nothing, so its own groups, not a dish badge, are how a diner
+     * takes it.
+     */
     private static boolean itemReward(PromotionDefinition definition) {
-        return definition.type() == PromotionType.BUY_X_GET_Y || definition.type() == PromotionType.FREE_ITEM;
+        return definition.type() == PromotionType.BUY_X_GET_Y || definition.type() == PromotionType.FREE_ITEM
+                || definition.type() == PromotionType.BUNDLE;
+    }
+
+    /**
+     * The bundle a diner may fill, or null when the deal is not a bundle. Unlike every other deal, a bundle names
+     * its campaign and published revision, because the diner's selection has to name them back: the server then
+     * prices exactly the revision they were shown. Each group lists only the products of this published menu it
+     * allows, so the client needs no category rules of its own, and a group the menu can no longer fill makes the
+     * whole bundle unavailable rather than half buyable.
+     */
+    private static PublicPromotionBundle bundle(PromotionDefinition definition, List<MenuItem> menuItems) {
+        if (!(definition.reward() instanceof BundleReward bundle)) {
+            return null;
+        }
+        List<PublicPromotionBundleGroup> groups = new ArrayList<>();
+        for (BundleGroup group : bundle.groups()) {
+            List<UUID> productIds = menuItems.stream()
+                    .filter(item -> PromotionEngine.groupAllows(group, item.productId(), item.categoryId()))
+                    .map(MenuItem::productId)
+                    .distinct()
+                    .toList();
+            if (productIds.isEmpty()) {
+                return null;
+            }
+            groups.add(new PublicPromotionBundleGroup(group.position(), group.name(), group.requiredQuantity(),
+                    productIds));
+        }
+        return new PublicPromotionBundle(definition.promotionId(), definition.revisionNumber(),
+                bundle.bundlePriceCentavos(), groups);
     }
 
     private static Long maximumDiscountCentavos(PromotionDefinition definition) {
@@ -381,6 +576,7 @@ public class PromotionQueryService {
                             rate(buyXGetY.rewardDiscountBasisPoints()));
             case FreeItemReward freeItem -> freeItem.quantity() == 1 ? "Free item"
                     : "%d free items".formatted(freeItem.quantity());
+            case BundleReward bundle -> "Bundle for " + pesos(bundle.bundlePriceCentavos());
         };
     }
 
@@ -429,7 +625,10 @@ public class PromotionQueryService {
         }
     }
 
-    /** One deal as a diner sees it. It carries no identifier, usage figure, budget or permit record. */
+    /**
+     * One deal as a diner sees it. It carries no usage figure, budget or permit record, and no identifier except
+     * the campaign and revision of a bundle, which a diner's selection has to name back.
+     */
     public record PublicPromotion(
             String name,
             PromotionType type,
@@ -439,11 +638,67 @@ public class PromotionQueryService {
             Long maximumDiscountCentavos,
             boolean activeNow,
             Instant endsAt,
-            List<PublicPromotionWindow> windowsToday) {
+            List<PublicPromotionWindow> windowsToday,
+            PublicPromotionBundle bundle) {
 
         public PublicPromotion {
             windowsToday = List.copyOf(windowsToday);
         }
+    }
+
+    /** The groups of one published bundle and what it costs, as a diner fills it. */
+    public record PublicPromotionBundle(
+            UUID promotionId,
+            int revision,
+            long bundlePriceCentavos,
+            List<PublicPromotionBundleGroup> groups) {
+
+        public PublicPromotionBundle {
+            groups = List.copyOf(groups);
+        }
+    }
+
+    /** One choice of a bundle: its name, how many units it includes, and the menu products it allows. */
+    public record PublicPromotionBundleGroup(
+            int position,
+            String name,
+            int requiredQuantity,
+            List<UUID> productIds) {
+
+        public PublicPromotionBundleGroup {
+            productIds = List.copyOf(productIds);
+        }
+    }
+
+    /**
+     * The order lines one or more chosen bundles add, and the bundle instances that own them.
+     *
+     * @param lines the chosen items, in the order the groups arrange them, to append to the diner's own items
+     * @param instances one per bundle, naming the line positions it owns in the combined cart
+     */
+    record BundleLines(List<CheckoutItems.Line> lines, List<BundleInstance> instances) {
+
+        BundleLines {
+            lines = List.copyOf(lines);
+            instances = List.copyOf(instances);
+        }
+    }
+
+    /** One bundle group being assembled from its joined target rows. */
+    private record GroupRow(int position, String name, int requiredQuantity, List<BundleGroupTarget> targets) {
+    }
+
+    private static ApiProblemException invalid(String detail) {
+        return new ApiProblemException(HttpStatus.BAD_REQUEST, detail);
+    }
+
+    /**
+     * The one answer an unusable bundle gets. It never says whether the campaign is unknown, another
+     * restaurant's, newly revised, paused, out of hours, out of budget or not offered at this table.
+     */
+    private static ApiProblemException unavailableBundle() {
+        return new ApiProblemException(HttpStatus.CONFLICT,
+                "This bundle is no longer available. Refresh the menu and choose it again.");
     }
 
     /** One of today's local Manila windows of a deal; the start is inclusive and the end exclusive. */

@@ -16,6 +16,8 @@ import ph.quickdish.api.ordering.PricedOrder.PricedLine;
  * @param rewardProducts the orderable state of the products the candidate campaigns may give as a reward, read
  *        from the catalog in the caller's transaction. A reward product the catalog no longer offers is simply
  *        absent, which makes that reward ineligible.
+ * @param bundles the bundles the diner filled, already validated against their published revisions, each naming
+ *        the lines of {@code lines} it owns
  */
 public record PromotionContext(
         TenantId tenantId,
@@ -25,7 +27,8 @@ public record PromotionContext(
         List<PricedLine> lines,
         String normalizedCode,
         long grossCentavos,
-        Map<UUID, OrderableProduct> rewardProducts) {
+        Map<UUID, OrderableProduct> rewardProducts,
+        List<BundleInstance> bundles) {
 
     public PromotionContext(TenantId tenantId, Instant now, Channel channel, UUID tableId, List<PricedLine> lines,
             String normalizedCode) {
@@ -34,7 +37,13 @@ public record PromotionContext(
 
     public PromotionContext(TenantId tenantId, Instant now, Channel channel, UUID tableId, List<PricedLine> lines,
             String normalizedCode, Map<UUID, OrderableProduct> rewardProducts) {
-        this(tenantId, now, channel, tableId, copy(lines), normalize(normalizedCode), gross(lines), rewardProducts);
+        this(tenantId, now, channel, tableId, lines, normalizedCode, rewardProducts, List.of());
+    }
+
+    public PromotionContext(TenantId tenantId, Instant now, Channel channel, UUID tableId, List<PricedLine> lines,
+            String normalizedCode, Map<UUID, OrderableProduct> rewardProducts, List<BundleInstance> bundles) {
+        this(tenantId, now, channel, tableId, copy(lines), normalize(normalizedCode), gross(lines), rewardProducts,
+                bundles);
     }
 
     public PromotionContext {
@@ -44,8 +53,35 @@ public record PromotionContext(
         Objects.requireNonNull(tableId, "tableId");
         lines = List.copyOf(lines);
         rewardProducts = Map.copyOf(rewardProducts);
+        bundles = List.copyOf(bundles);
         if (grossCentavos < 0) {
             throw new IllegalArgumentException("Promotion gross must not be negative");
+        }
+    }
+
+    /**
+     * One bundle of the order: which published revision priced it, what the whole bundle costs, and which lines
+     * of the priced order the diner chose inside it.
+     *
+     * @param bundleInstanceId the generated id that keeps two of the same bundle in one order apart
+     * @param linePositions the positions in {@link #lines()} the bundle owns, in the order they were chosen
+     */
+    public record BundleInstance(
+            UUID bundleInstanceId,
+            UUID promotionId,
+            int revisionNumber,
+            String promotionName,
+            long bundlePriceCentavos,
+            List<Integer> linePositions) {
+
+        public BundleInstance {
+            Objects.requireNonNull(bundleInstanceId, "bundleInstanceId");
+            Objects.requireNonNull(promotionId, "promotionId");
+            Objects.requireNonNull(promotionName, "promotionName");
+            linePositions = List.copyOf(linePositions);
+            if (revisionNumber < 1 || bundlePriceCentavos < 0 || linePositions.isEmpty()) {
+                throw new IllegalArgumentException("A bundle instance must name a revision, a price, and its lines");
+            }
         }
     }
 

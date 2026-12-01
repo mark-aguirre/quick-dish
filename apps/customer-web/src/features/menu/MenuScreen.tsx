@@ -8,9 +8,10 @@ import { CategoryRail } from "./CategoryRail";
 import { DishRow } from "./DishRow";
 import { MenuHeader } from "./MenuHeader";
 import { ModifierSheet } from "./ModifierSheet";
+import { BundleBuilder } from "../promotions/BundleBuilder";
 import { TodayDeals } from "../promotions/TodayDeals";
 import { menuDeals, menuHighlights, searchProducts } from "./menu-model";
-import type { PublicCategory, PublicMenu, PublicProduct } from "./menu-model";
+import type { PublicCategory, PublicMenu, PublicProduct, PublicPromotion } from "./menu-model";
 import { useMenuUpdate } from "./use-menu-update";
 
 interface MenuScreenProps {
@@ -35,6 +36,7 @@ export function MenuScreen({ scene, menu, etag }: MenuScreenProps) {
   const [activeId, setActiveId] = useState(sections[0]?.id);
   const [query, setQuery] = useState("");
   const [product, setProduct] = useState<PublicProduct | null>(null);
+  const [bundleDeal, setBundleDeal] = useState<PublicPromotion | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
   const listRef = useRef<HTMLUListElement>(null);
   const menuChanged = useMenuUpdate(scene, etag);
@@ -72,7 +74,7 @@ export function MenuScreen({ scene, menu, etag }: MenuScreenProps) {
             <ul className="cm-menu__list" ref={listRef}>
               {searching || deals.length === 0 ? null : (
                 <li className="cm-menu__deals">
-                  <TodayDeals deals={deals} />
+                  <TodayDeals deals={deals} onBuildBundle={setBundleDeal} />
                 </li>
               )}
               {shown.map((item) => (
@@ -81,7 +83,7 @@ export function MenuScreen({ scene, menu, etag }: MenuScreenProps) {
             </ul>
           ) : (
             <>
-              {deals.length > 0 && !searching ? <TodayDeals deals={deals} /> : null}
+              {deals.length > 0 && !searching ? <TodayDeals deals={deals} onBuildBundle={setBundleDeal} /> : null}
               <p className="cm-empty">{emptyMessage(menu, searching, query)}</p>
             </>
           )}
@@ -89,6 +91,9 @@ export function MenuScreen({ scene, menu, etag }: MenuScreenProps) {
       </main>
       <CartDock onViewOrder={() => setCartOpen(true)} />
       {product ? <ModifierSheet key={product.id} product={product} onClose={() => setProduct(null)} /> : null}
+      {bundleDeal ? (
+        <BundleBuilder key={bundleDeal.bundle?.promotionId ?? bundleDeal.name} deal={bundleDeal} menu={menu} onClose={() => setBundleDeal(null)} />
+      ) : null}
       {cartOpen ? <CartSheet scene={scene} onClose={() => setCartOpen(false)} /> : null}
     </div>
   );

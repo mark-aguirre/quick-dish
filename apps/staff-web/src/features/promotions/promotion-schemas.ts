@@ -4,7 +4,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const uuid = z.string().regex(UUID);
 
 export const promotionStatusSchema = z.enum(["DRAFT", "SCHEDULED", "ACTIVE", "PAUSED", "ENDED", "LIMIT_REACHED"]);
-export const promotionTypeSchema = z.enum(["PERCENTAGE", "FIXED_AMOUNT", "BUY_X_GET_Y", "FREE_ITEM"]);
+export const promotionTypeSchema = z.enum(["PERCENTAGE", "FIXED_AMOUNT", "BUY_X_GET_Y", "FREE_ITEM", "BUNDLE"]);
 export const qualifierScopeSchema = z.enum(["SCOPE_TARGETS", "REWARD_PRODUCT"]);
 export const promotionActivationSchema = z.enum(["AUTOMATIC", "PROMO_CODE"]);
 export const promotionStackingSchema = z.enum(["EXCLUSIVE", "COMPATIBLE"]);
@@ -19,6 +19,17 @@ const rewardSchema = z.object({
   rewardQuantity: z.number().int().min(1).max(99).nullable().optional(),
   rewardProductId: uuid.nullable().optional(),
   rewardDiscountBasisPoints: z.number().int().min(1).max(10000).nullable().optional(),
+  bundlePriceCentavos: z.number().int().min(0).nullable().optional(),
+  bundleGroups: z
+    .array(
+      z.object({
+        position: z.number().int().min(0),
+        name: z.string(),
+        requiredQuantity: z.number().int().min(1).max(99),
+        targets: z.array(z.object({ type: z.enum(["PRODUCT", "CATEGORY"]), targetId: uuid })),
+      }),
+    )
+    .optional(),
 });
 const targetSchema = z.object({
   purpose: z.enum(["INCLUDE", "EXCLUDE"]),
@@ -97,4 +108,6 @@ export type PromotionStacking = z.infer<typeof promotionStackingSchema>;
 export type PermitRequirement = z.infer<typeof permitRequirementSchema>;
 export type QualifierScope = z.infer<typeof qualifierScopeSchema>;
 export type PromotionTarget = z.infer<typeof targetSchema>;
+export type PromotionBundleGroup = NonNullable<z.infer<typeof rewardSchema>["bundleGroups"]>[number];
+export type PromotionBundleTarget = PromotionBundleGroup["targets"][number];
 export type PromotionSchedule = z.infer<typeof scheduleSchema>;

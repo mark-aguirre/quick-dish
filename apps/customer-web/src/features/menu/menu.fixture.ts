@@ -22,6 +22,7 @@ export const deal: PublicPromotion = {
   activeNow: true,
   endsAt: "2026-12-31T16:00:00Z",
   windowsToday: [{ startsAt: "14:00:00", endsAt: "17:00:00" }],
+  bundle: null,
 };
 
 export const menu: PublicMenu = {
