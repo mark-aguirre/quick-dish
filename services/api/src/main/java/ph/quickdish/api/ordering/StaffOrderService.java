@@ -138,6 +138,7 @@ public class StaffOrderService {
                 .map(item -> new PublicOrderView.Item(item.getProductName(), item.getQuantity(),
                         item.getUnitPriceCentavos(), item.getNote(), item.getLineTotalCentavos(),
                         item.getMerchantDiscountCentavos(), item.getNetLineTotalCentavos(),
+                        item.getRewardPromotionName(),
                         List.copyOf(chosen.getOrDefault(item.getId(), List.of()))))
                 .toList();
         List<PublicOrderView.TimelineEntry> entries = timeline

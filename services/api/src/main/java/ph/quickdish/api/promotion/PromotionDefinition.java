@@ -33,6 +33,9 @@ public record PromotionDefinition(
 
     public static final ZoneId MANILA = ZoneId.of("Asia/Manila");
 
+    /** The ceiling an order line quantity has, which a generated reward line also obeys. */
+    public static final int MAX_LINE_QUANTITY = 99;
+
     public PromotionDefinition {
         Objects.requireNonNull(tenantId, "tenantId");
         Objects.requireNonNull(promotionId, "promotionId");
@@ -58,7 +61,17 @@ public record PromotionDefinition(
 
     public enum PromotionType {
         PERCENTAGE,
-        FIXED_AMOUNT
+        FIXED_AMOUNT,
+        BUY_X_GET_Y,
+        FREE_ITEM
+    }
+
+    /** Which units of a cart may satisfy a Buy X Get Y purchase requirement. */
+    public enum QualifierScope {
+        /** Every unit the promotion's product and category targets cover. */
+        SCOPE_TARGETS,
+        /** Only units of the named reward product, which is the classic same-item offer. */
+        REWARD_PRODUCT
     }
 
     public enum ActivationMode {
@@ -131,7 +144,7 @@ public record PromotionDefinition(
         }
     }
 
-    public sealed interface Reward permits PercentageReward, FixedAmountReward {
+    public sealed interface Reward permits PercentageReward, FixedAmountReward, BuyXGetYReward, FreeItemReward {
         PromotionType type();
     }
 
@@ -163,6 +176,59 @@ public record PromotionDefinition(
         @Override
         public PromotionType type() {
             return PromotionType.FIXED_AMOUNT;
+        }
+    }
+
+    /**
+     * Buy a number of qualifying units, get a number of units of one product cheaper or free.
+     *
+     * @param buyQuantity how many units the diner must pay for before one reward unit is given
+     * @param qualifierScope which units of the cart may satisfy that requirement
+     * @param rewardQuantity how many reward units each completed group gives
+     * @param rewardProductId the product given, or null to give the cheapest qualifying unit of the cart itself
+     * @param rewardDiscountBasisPoints how much of a reward unit's base price the campaign gives away;
+     *        {@code 10000} is a free unit and {@code 5000} is the second one at half price
+     */
+    public record BuyXGetYReward(
+            int buyQuantity,
+            QualifierScope qualifierScope,
+            int rewardQuantity,
+            UUID rewardProductId,
+            int rewardDiscountBasisPoints) implements Reward {
+
+        public BuyXGetYReward {
+            Objects.requireNonNull(qualifierScope, "qualifierScope");
+            if (buyQuantity < 1 || buyQuantity > MAX_LINE_QUANTITY
+                    || rewardQuantity < 1 || rewardQuantity > MAX_LINE_QUANTITY) {
+                throw new IllegalArgumentException("Buy and reward quantities must be between 1 and 99");
+            }
+            if (rewardDiscountBasisPoints < 1 || rewardDiscountBasisPoints > 10_000) {
+                throw new IllegalArgumentException("Reward basis points must be between 1 and 10000");
+            }
+            if (qualifierScope == QualifierScope.REWARD_PRODUCT && rewardProductId == null) {
+                throw new IllegalArgumentException("Qualifying by the reward product requires a reward product");
+            }
+        }
+
+        @Override
+        public PromotionType type() {
+            return PromotionType.BUY_X_GET_Y;
+        }
+    }
+
+    /** One product given with a qualifying order; the quantity is the whole reward. */
+    public record FreeItemReward(UUID rewardProductId, int quantity) implements Reward {
+
+        public FreeItemReward {
+            Objects.requireNonNull(rewardProductId, "rewardProductId");
+            if (quantity < 1 || quantity > MAX_LINE_QUANTITY) {
+                throw new IllegalArgumentException("A free item quantity must be between 1 and 99");
+            }
+        }
+
+        @Override
+        public PromotionType type() {
+            return PromotionType.FREE_ITEM;
         }
     }
 

@@ -2506,7 +2506,18 @@ components:
   schemas:
     PromotionType:
       type: string
-      enum: [PERCENTAGE, FIXED_AMOUNT]
+      enum: [PERCENTAGE, FIXED_AMOUNT, BUY_X_GET_Y, FREE_ITEM]
+      description: |
+        The shape of the reward. PERCENTAGE and FIXED_AMOUNT take an amount off the eligible items. BUY_X_GET_Y
+        gives units of one product cheaper or free once the diner buys enough qualifying units. FREE_ITEM gives a
+        named product with a qualifying order.
+    PromotionQualifierScope:
+      type: string
+      enum: [SCOPE_TARGETS, REWARD_PRODUCT]
+      description: |
+        Which units of a cart satisfy a BUY_X_GET_Y purchase requirement. SCOPE_TARGETS counts every unit the
+        campaign's product and category targets cover; REWARD_PRODUCT counts only units of the reward item, which
+        is the classic same-item offer.
     PromotionActivation:
       type: string
       enum: [AUTOMATIC, PROMO_CODE]
@@ -2531,6 +2542,11 @@ components:
     PromotionRewardRequest:
       type: object
       additionalProperties: false
+      description: |
+        Exactly the fields of the chosen type are sent and every other one is null. A percentage promotion sends
+        percentageBasisPoints with an optional maximumDiscountCentavos, a fixed one sends fixedDiscountCentavos, a
+        BUY_X_GET_Y sends buyQuantity, qualifierScope, rewardQuantity and rewardDiscountBasisPoints, and a
+        FREE_ITEM sends rewardProductId with rewardQuantity.
       properties:
         percentageBasisPoints:
           type: [integer, 'null']
@@ -2544,6 +2560,31 @@ components:
           oneOf:
             - $ref: '#/components/schemas/Centavos'
             - type: 'null'
+        buyQuantity:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 99
+          description: How many qualifying units the diner must buy before one reward group is given.
+        qualifierScope:
+          oneOf:
+            - $ref: '#/components/schemas/PromotionQualifierScope'
+            - type: 'null'
+        rewardQuantity:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 99
+          description: How many reward units each completed group gives, or how many free items are given.
+        rewardProductId:
+          type: [string, 'null']
+          format: uuid
+          description: |
+            The product given as the reward. Required for FREE_ITEM. For BUY_X_GET_Y it may be null, which gives
+            the cheapest qualifying unit of the cart itself. A product with a required choice is refused.
+        rewardDiscountBasisPoints:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 10000
+          description: How much of a reward unit's price the campaign gives away; 10000 is free and 5000 is half.
     PromotionTargetRequest:
       type: object
       additionalProperties: false
@@ -2647,13 +2688,21 @@ components:
         expectedVersion: { type: integer, format: int64, minimum: 0 }
     PromotionReward:
       type: object
-      required: [percentageBasisPoints, fixedDiscountCentavos, maximumDiscountCentavos]
+      description: The campaign's reward. Only the fields of its type are filled; every other one is null.
+      required: [percentageBasisPoints, fixedDiscountCentavos, maximumDiscountCentavos, buyQuantity,
+        qualifierScope, rewardQuantity, rewardProductId, rewardDiscountBasisPoints]
       properties:
         percentageBasisPoints: { type: [integer, 'null'], minimum: 1, maximum: 10000 }
         fixedDiscountCentavos:
           oneOf: [{ $ref: '#/components/schemas/Centavos' }, { type: 'null' }]
         maximumDiscountCentavos:
           oneOf: [{ $ref: '#/components/schemas/Centavos' }, { type: 'null' }]
+        buyQuantity: { type: [integer, 'null'], minimum: 1, maximum: 99 }
+        qualifierScope:
+          oneOf: [{ $ref: '#/components/schemas/PromotionQualifierScope' }, { type: 'null' }]
+        rewardQuantity: { type: [integer, 'null'], minimum: 1, maximum: 99 }
+        rewardProductId: { type: [string, 'null'], format: uuid }
+        rewardDiscountBasisPoints: { type: [integer, 'null'], minimum: 1, maximum: 10000 }
     PromotionTarget:
       type: object
       required: [purpose, type, targetId]
@@ -2807,7 +2856,10 @@ components:
           items: { $ref: '#/components/schemas/PromotionQuotePromotion' }
         rewardLines:
           type: array
-          description: Items a promotion would add to the order. Always empty until item rewards ship.
+          description: |
+            Items a promotion would add to the order, such as a free item or the item of a Buy X Get Y offer the
+            cart does not already contain. Each one is priced at its catalog amount and carries what the campaign
+            gives away of it, so the amounts above already include both.
           items: { $ref: '#/components/schemas/PromotionQuoteRewardLine' }
         promoCode:
           $ref: '#/components/schemas/PromotionQuoteCode'
@@ -2839,12 +2891,21 @@ components:
           $ref: '#/components/schemas/OrderCentavos'
     PromotionQuoteRewardLine:
       type: object
-      required: [productId, quantity, unitPriceCentavos]
+      description: |
+        One item a promotion would add. discountCentavos is what the campaign gives away across the whole reward
+        line; it equals quantity x unitPriceCentavos when the item is free.
+      required: [productId, productName, quantity, unitPriceCentavos, discountCentavos, promotionName]
       properties:
         productId: { type: string, format: uuid }
-        quantity: { type: integer, minimum: 1 }
+        productName: { type: string }
+        quantity: { type: integer, minimum: 1, maximum: 99 }
         unitPriceCentavos:
           $ref: '#/components/schemas/OrderCentavos'
+        discountCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        promotionName:
+          type: string
+          description: The campaign that gives the item, named as the restaurant published it.
     PromotionQuoteCode:
       type: object
       required: [outcome, code]
@@ -4252,6 +4313,12 @@ components:
         netLineTotalCentavos:
           $ref: '#/components/schemas/OrderCentavos'
           description: lineTotalCentavos minus merchantDiscountCentavos; the amount the statutory rules worked from.
+        promotionLabel:
+          type: [string, 'null']
+          maxLength: 120
+          description: |
+            The campaign that gave this line, when a promotion added it as a reward, and null for every line the
+            diner chose. It is the published name as it stood at checkout.
         modifiers:
           type: array
           items:
@@ -4348,6 +4415,12 @@ components:
         note:
           type: [string, 'null']
           maxLength: 500
+        promotionLabel:
+          type: [string, 'null']
+          maxLength: 120
+          description: |
+            The campaign that gave this line, when a promotion added it as a reward, and null otherwise. It tells
+            the kitchen the item belongs on the order and changes nothing about how it is prepared.
         modifiers:
           type: array
           items:

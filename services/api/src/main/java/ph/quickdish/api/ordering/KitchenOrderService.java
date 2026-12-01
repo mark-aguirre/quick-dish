@@ -182,7 +182,7 @@ public class KitchenOrderService {
                         .add(entry.getValue()));
         Map<UUID, List<Item>> lines = new HashMap<>();
         jdbc.sql("""
-                select id, order_id, product_name, quantity, note from order_items
+                select id, order_id, product_name, quantity, note, reward_promotion_name from order_items
                  where restaurant_id = :restaurantId and order_id in (:ids)
                  order by order_id, position
                 """)
@@ -190,6 +190,7 @@ public class KitchenOrderService {
                 .param("ids", ids)
                 .query((rs, n) -> Map.entry(rs.getObject("order_id", UUID.class),
                         new Item(rs.getString("product_name"), rs.getInt("quantity"), rs.getString("note"),
+                                rs.getString("reward_promotion_name"),
                                 List.copyOf(chosen.getOrDefault(rs.getObject("id", UUID.class), List.of())))))
                 .list()
                 .forEach(entry -> lines.computeIfAbsent(entry.getKey(), key -> new ArrayList<>())

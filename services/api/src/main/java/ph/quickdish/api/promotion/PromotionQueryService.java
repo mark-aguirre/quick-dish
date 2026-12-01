@@ -23,19 +23,24 @@ import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import ph.quickdish.api.catalog.CatalogPricingService;
+import ph.quickdish.api.catalog.OrderableProduct;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.diningtable.TableResolution;
 import ph.quickdish.api.ordering.OrderPricingService;
 import ph.quickdish.api.ordering.PricedOrder;
 import ph.quickdish.api.ordering.PricedOrder.PricedLine;
 import ph.quickdish.api.promotion.PromotionDefinition.ActivationMode;
+import ph.quickdish.api.promotion.PromotionDefinition.BuyXGetYReward;
 import ph.quickdish.api.promotion.PromotionDefinition.Compliance;
 import ph.quickdish.api.promotion.PromotionDefinition.FixedAmountReward;
+import ph.quickdish.api.promotion.PromotionDefinition.FreeItemReward;
 import ph.quickdish.api.promotion.PromotionDefinition.PercentageReward;
 import ph.quickdish.api.promotion.PromotionDefinition.PermitRequirement;
 import ph.quickdish.api.promotion.PromotionDefinition.PromotionScope;
 import ph.quickdish.api.promotion.PromotionDefinition.PromotionType;
 import ph.quickdish.api.promotion.PromotionDefinition.PromotionWindow;
+import ph.quickdish.api.promotion.PromotionDefinition.QualifierScope;
 import ph.quickdish.api.promotion.PromotionDefinition.RecurringWindow;
 import ph.quickdish.api.promotion.PromotionDefinition.Reward;
 import ph.quickdish.api.promotion.PromotionDefinition.StackingPolicy;
@@ -67,12 +72,15 @@ public class PromotionQueryService {
 
     private final JdbcClient jdbc;
     private final OrderPricingService pricing;
+    private final CatalogPricingService catalog;
     private final PromotionEngine engine;
     private final Clock clock;
 
-    PromotionQueryService(JdbcClient jdbc, OrderPricingService pricing, PromotionEngine engine, Clock clock) {
+    PromotionQueryService(JdbcClient jdbc, OrderPricingService pricing, CatalogPricingService catalog,
+            PromotionEngine engine, Clock clock) {
         this.jdbc = jdbc;
         this.pricing = pricing;
+        this.catalog = catalog;
         this.engine = engine;
         this.clock = clock;
     }
@@ -111,9 +119,13 @@ public class PromotionQueryService {
                     definition.window().endsAtExclusive(), windowsOn(definition, local.getDayOfWeek())));
             state.append(definition.promotionId()).append(':').append(definition.revisionNumber()).append(':')
                     .append(activeNow).append('\n');
-            for (MenuItem item : menuItems) {
-                if (PromotionEngine.coversProduct(definition, item.productId(), item.categoryId())) {
-                    badges.computeIfAbsent(item.productId(), ignored -> new LinkedHashSet<>()).add(offer);
+            // An item reward badges only the dishes the campaign actually names. A free item or a Buy X Get Y that
+            // qualifies on the whole order would otherwise mark every dish on the menu as giving an item away.
+            if (!itemReward(definition) || appliesTo(definition) == PublicPromotionScope.SELECTED_ITEMS) {
+                for (MenuItem item : menuItems) {
+                    if (PromotionEngine.coversProduct(definition, item.productId(), item.categoryId())) {
+                        badges.computeIfAbsent(item.productId(), ignored -> new LinkedHashSet<>()).add(offer);
+                    }
                 }
             }
         }
@@ -133,9 +145,10 @@ public class PromotionQueryService {
     public QuoteView quote(TableResolution table, QuoteRequest request) {
         Instant now = clock.instant();
         PricedOrder priced = pricing.price(table, request.toItems());
-        PromotionContext context = new PromotionContext(table.tenantId(), now, PromotionContext.Channel.DINE_IN_QR,
-                table.tableId(), priced.lines(), request.checkedPromoCode());
         List<PromotionDefinition> candidates = liveDefinitions(table.tenantId(), now);
+        PromotionContext context = new PromotionContext(table.tenantId(), now, PromotionContext.Channel.DINE_IN_QR,
+                table.tableId(), priced.lines(), request.checkedPromoCode(),
+                rewardProducts(table.tenantId(), candidates));
         PromotionEvaluation evaluation = engine.evaluate(context, candidates);
         return view(context, priced, evaluation, candidates);
     }
@@ -158,7 +171,8 @@ public class PromotionQueryService {
                        r.maximum_discount_centavos, r.percentage_basis_points, r.fixed_discount_centavos,
                        r.include_add_ons, r.maximum_redemptions, r.maximum_budget_centavos,
                        r.permit_requirement, r.permit_agency, r.permit_number, r.permit_valid_from,
-                       r.permit_valid_until, c.normalized_code
+                       r.permit_valid_until, r.buy_quantity, r.qualifier_scope, r.reward_quantity,
+                       r.reward_product_id, r.reward_discount_basis_points, c.normalized_code
                   from promotions p
                   join promotion_revisions r
                     on r.restaurant_id = p.restaurant_id and r.promotion_id = p.id
@@ -218,7 +232,29 @@ public class PromotionQueryService {
             case PERCENTAGE -> new PercentageReward(row.getInt("percentage_basis_points"),
                     nullableLong(row, "maximum_discount_centavos"));
             case FIXED_AMOUNT -> new FixedAmountReward(row.getLong("fixed_discount_centavos"));
+            case BUY_X_GET_Y -> new BuyXGetYReward(row.getInt("buy_quantity"),
+                    QualifierScope.valueOf(row.getString("qualifier_scope")), row.getInt("reward_quantity"),
+                    row.getObject("reward_product_id", UUID.class),
+                    row.getInt("reward_discount_basis_points"));
+            case FREE_ITEM -> new FreeItemReward(row.getObject("reward_product_id", UUID.class),
+                    row.getInt("reward_quantity"));
         };
+    }
+
+    /**
+     * The orderable state of every product the given campaigns may give as a reward, read from the catalog in the
+     * caller's transaction. A product the restaurant no longer offers, or one in an unavailable category, is
+     * absent, which is what makes that reward ineligible rather than free.
+     *
+     * <p>Visible to the promotion module only; the caller must already own a transaction.
+     */
+    Map<UUID, OrderableProduct> rewardProducts(TenantId tenant, List<PromotionDefinition> candidates) {
+        List<UUID> productIds = candidates.stream()
+                .map(PromotionEngine::rewardProductId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        return productIds.isEmpty() ? Map.of() : catalog.orderableProducts(tenant, productIds);
     }
 
     private Map<RevisionKey, List<Target>> targets(UUID restaurantId) {
@@ -293,8 +329,9 @@ public class PromotionQueryService {
                         offers.get(applied.promotionId()), applied.discountCentavos()))
                 .toList();
         List<QuoteRewardLineView> rewards = evaluation.rewardLines().stream()
-                .map(reward -> new QuoteRewardLineView(reward.productId(), reward.quantity(),
-                        reward.unitPriceCentavos()))
+                .map(reward -> new QuoteRewardLineView(reward.productId(), rewardName(context, reward.productId()),
+                        reward.quantity(), reward.unitPriceCentavos(), reward.discountCentavos(),
+                        reward.promotionName()))
                 .toList();
         String appliedCode = evaluation.codeOutcome() == CodeOutcome.APPLIED ? context.normalizedCode() : null;
         return new QuoteView(evaluation.grossCentavos(), evaluation.merchantDiscountCentavos(),
@@ -323,18 +360,38 @@ public class PromotionQueryService {
         return selected ? PublicPromotionScope.SELECTED_ITEMS : PublicPromotionScope.ENTIRE_ORDER;
     }
 
+    /** Whether the campaign's reward is an item rather than an amount off the order. */
+    private static boolean itemReward(PromotionDefinition definition) {
+        return definition.type() == PromotionType.BUY_X_GET_Y || definition.type() == PromotionType.FREE_ITEM;
+    }
+
     private static Long maximumDiscountCentavos(PromotionDefinition definition) {
         return definition.reward() instanceof PercentageReward percentage
                 ? percentage.maximumDiscountCentavos() : null;
     }
 
-    /** The short customer-facing offer text of a reward, such as {@code 20% off} or {@code P100 off}. */
+    /** The short customer-facing offer text of a reward, such as {@code 20% off} or {@code Buy 1 get 1 free}. */
     private static String offer(PromotionDefinition definition) {
         return switch (definition.reward()) {
-            case PercentageReward percentage -> BigDecimal.valueOf(percentage.basisPoints(), 2)
-                    .stripTrailingZeros().toPlainString() + "% off";
+            case PercentageReward percentage -> rate(percentage.basisPoints()) + "% off";
             case FixedAmountReward fixed -> pesos(fixed.discountCentavos()) + " off";
+            case BuyXGetYReward buyXGetY -> buyXGetY.rewardDiscountBasisPoints() == 10_000
+                    ? "Buy %d get %d free".formatted(buyXGetY.buyQuantity(), buyXGetY.rewardQuantity())
+                    : "Buy %d get %d at %s%% off".formatted(buyXGetY.buyQuantity(), buyXGetY.rewardQuantity(),
+                            rate(buyXGetY.rewardDiscountBasisPoints()));
+            case FreeItemReward freeItem -> freeItem.quantity() == 1 ? "Free item"
+                    : "%d free items".formatted(freeItem.quantity());
         };
+    }
+
+    /** The name of a reward product as the catalog currently offers it, or an empty label when it is gone. */
+    private static String rewardName(PromotionContext context, UUID productId) {
+        OrderableProduct product = context.rewardProducts().get(productId);
+        return product == null ? "" : product.name();
+    }
+
+    private static String rate(int basisPoints) {
+        return BigDecimal.valueOf(basisPoints, 2).stripTrailingZeros().toPlainString();
     }
 
     private static String pesos(long centavos) {

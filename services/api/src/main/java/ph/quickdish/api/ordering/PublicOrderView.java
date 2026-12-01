@@ -40,9 +40,11 @@ public record PublicOrderView(
      * @param lineTotalCentavos the catalog amount of the line
      * @param merchantDiscountCentavos what the restaurant's promotions took off it
      * @param netLineTotalCentavos what remained, which is what the statutory rules worked from
+     * @param promotionLabel the campaign that gave the line, when a promotion added it, and null otherwise
      */
     public record Item(String name, int quantity, long unitPriceCentavos, String note, long lineTotalCentavos,
-            long merchantDiscountCentavos, long netLineTotalCentavos, List<Modifier> modifiers) {
+            long merchantDiscountCentavos, long netLineTotalCentavos, String promotionLabel,
+            List<Modifier> modifiers) {
     }
 
     public record Modifier(String group, String name, long priceDeltaCentavos) {

@@ -53,8 +53,19 @@ public final class PromotionQuoteViews {
             long discountCentavos) {
     }
 
-    /** A reward item a promotion would add. Reserved for the item-reward promotions of a later task. */
-    public record QuoteRewardLineView(UUID productId, int quantity, long unitPriceCentavos) {
+    /**
+     * A reward item a promotion would add to the order: the menu product, how many, its catalog price and what
+     * the campaign gives away of it. {@code discountCentavos} equals the gross when the item is free.
+     *
+     * @param promotionName the campaign that gives it, named as the restaurant published it
+     */
+    public record QuoteRewardLineView(
+            UUID productId,
+            String productName,
+            int quantity,
+            long unitPriceCentavos,
+            long discountCentavos,
+            String promotionName) {
     }
 
     /**

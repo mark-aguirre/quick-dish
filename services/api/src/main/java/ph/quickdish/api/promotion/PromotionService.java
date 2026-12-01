@@ -30,6 +30,7 @@ import ph.quickdish.api.identity.CurrentStaff;
 import ph.quickdish.api.promotion.PromotionDefinition.ActivationMode;
 import ph.quickdish.api.promotion.PromotionDefinition.PermitRequirement;
 import ph.quickdish.api.promotion.PromotionDefinition.PromotionType;
+import ph.quickdish.api.promotion.PromotionDefinition.QualifierScope;
 import ph.quickdish.api.promotion.PromotionDefinition.StackingPolicy;
 import ph.quickdish.api.promotion.PromotionDefinition.TargetPurpose;
 import ph.quickdish.api.promotion.PromotionDefinition.TargetType;
@@ -263,19 +264,7 @@ public class PromotionService {
         }
         requireCentavos("minimumSpendCentavos", request.minimumSpendCentavos());
         PromotionRewardRequest reward = request.reward();
-        if (request.type() == PromotionType.PERCENTAGE) {
-            if (reward.percentageBasisPoints() == null || reward.percentageBasisPoints() < 1
-                    || reward.percentageBasisPoints() > 10_000 || reward.fixedDiscountCentavos() != null) {
-                throw invalid("A percentage promotion requires percentageBasisPoints from 1 to 10000 only.");
-            }
-        } else if (request.type() == PromotionType.FIXED_AMOUNT) {
-            if (reward.fixedDiscountCentavos() == null || reward.percentageBasisPoints() != null
-                    || reward.maximumDiscountCentavos() != null) {
-                throw invalid("A fixed promotion requires fixedDiscountCentavos only.");
-            }
-        } else {
-            throw invalid("Only percentage and fixed amount promotions can be published.");
-        }
+        validateReward(request.type(), reward);
         if (reward.fixedDiscountCentavos() != null) {
             requireCentavos("fixedDiscountCentavos", reward.fixedDiscountCentavos());
         }
@@ -322,12 +311,76 @@ public class PromotionService {
                         clean(compliance.permitNumber()), compliance.validFrom(), compliance.validUntil()));
     }
 
+    /**
+     * Each reward shape carries exactly its own fields, so a campaign can never be stored with two rewards or
+     * with half of one. A Buy X Get Y that qualifies on its own reward product must name that product.
+     */
+    private static void validateReward(PromotionType type, PromotionRewardRequest reward) {
+        switch (type) {
+            case PERCENTAGE -> {
+                if (reward.percentageBasisPoints() == null || reward.percentageBasisPoints() < 1
+                        || reward.percentageBasisPoints() > 10_000 || reward.fixedDiscountCentavos() != null) {
+                    throw invalid("A percentage promotion requires percentageBasisPoints from 1 to 10000 only.");
+                }
+                requireNoItemReward(reward);
+            }
+            case FIXED_AMOUNT -> {
+                if (reward.fixedDiscountCentavos() == null || reward.percentageBasisPoints() != null
+                        || reward.maximumDiscountCentavos() != null) {
+                    throw invalid("A fixed promotion requires fixedDiscountCentavos only.");
+                }
+                requireNoItemReward(reward);
+            }
+            case BUY_X_GET_Y -> {
+                requireNoAmountReward(reward);
+                if (reward.buyQuantity() == null || reward.buyQuantity() < 1 || reward.buyQuantity() > 99
+                        || reward.rewardQuantity() == null || reward.rewardQuantity() < 1
+                        || reward.rewardQuantity() > 99 || reward.qualifierScope() == null
+                        || reward.rewardDiscountBasisPoints() == null
+                        || reward.rewardDiscountBasisPoints() < 1
+                        || reward.rewardDiscountBasisPoints() > 10_000) {
+                    throw invalid("A Buy X Get Y promotion requires buyQuantity, rewardQuantity, qualifierScope, "
+                            + "and rewardDiscountBasisPoints from 1 to 10000.");
+                }
+                if (reward.qualifierScope() == QualifierScope.REWARD_PRODUCT && reward.rewardProductId() == null) {
+                    throw invalid("Qualifying by the reward item requires a reward item.");
+                }
+            }
+            case FREE_ITEM -> {
+                requireNoAmountReward(reward);
+                if (reward.rewardProductId() == null || reward.rewardQuantity() == null
+                        || reward.rewardQuantity() < 1 || reward.rewardQuantity() > 99
+                        || reward.buyQuantity() != null || reward.qualifierScope() != null
+                        || reward.rewardDiscountBasisPoints() != null) {
+                    throw invalid("A free item promotion requires rewardProductId and rewardQuantity only.");
+                }
+            }
+        }
+    }
+
+    private static void requireNoItemReward(PromotionRewardRequest reward) {
+        if (reward.buyQuantity() != null || reward.qualifierScope() != null || reward.rewardQuantity() != null
+                || reward.rewardProductId() != null || reward.rewardDiscountBasisPoints() != null) {
+            throw invalid("An amount promotion must not carry item reward fields.");
+        }
+    }
+
+    private static void requireNoAmountReward(PromotionRewardRequest reward) {
+        if (reward.percentageBasisPoints() != null || reward.fixedDiscountCentavos() != null
+                || reward.maximumDiscountCentavos() != null) {
+            throw invalid("An item reward promotion must not carry a percentage or fixed amount.");
+        }
+    }
+
     private void validateTargets(Draft draft) {
         List<UUID> productIds = targetIds(draft, TargetType.PRODUCT);
         List<UUID> categoryIds = targetIds(draft, TargetType.CATEGORY);
         List<UUID> tableIds = targetIds(draft, TargetType.TABLE);
         catalog.requirePromotionTargets(productIds, categoryIds);
         tables.requirePromotionTargets(tableIds);
+        if (draft.reward().rewardProductId() != null) {
+            catalog.requirePromotionRewardProduct(draft.reward().rewardProductId());
+        }
     }
 
     private static List<UUID> targetIds(Draft draft, TargetType type) {
@@ -342,13 +395,17 @@ public class PromotionService {
                    stacking_policy, priority, starts_at, ends_at, minimum_spend_centavos,
                    maximum_discount_centavos, percentage_basis_points, fixed_discount_centavos,
                    include_add_ons, maximum_redemptions, maximum_budget_centavos, permit_requirement,
-                   permit_agency, permit_number, permit_valid_from, permit_valid_until, created_at, updated_at)
+                   permit_agency, permit_number, permit_valid_from, permit_valid_until,
+                   buy_quantity, qualifier_scope, reward_quantity, reward_product_id,
+                   reward_discount_basis_points, created_at, updated_at)
                 values
                   (:rowId, :tenant, :promotionId, :revision, :name, :type, :activation,
                    :stacking, :priority, :startsAt, :endsAt, :minimumSpend,
                    :maximumDiscount, :basisPoints, :fixedDiscount,
                    :includeAddOns, :maximumRedemptions, :maximumBudget, :permitRequirement,
-                   :permitAgency, :permitNumber, :permitValidFrom, :permitValidUntil, :now, :now)
+                   :permitAgency, :permitNumber, :permitValidFrom, :permitValidUntil,
+                   :buyQuantity, :qualifierScope, :rewardQuantity, :rewardProductId,
+                   :rewardBasisPoints, :now, :now)
                 """)
                 .param("rowId", UUID.randomUUID())
                 .param("tenant", tenant)
@@ -371,6 +428,9 @@ public class PromotionService {
                        maximum_budget_centavos = :maximumBudget, permit_requirement = :permitRequirement,
                        permit_agency = :permitAgency, permit_number = :permitNumber,
                        permit_valid_from = :permitValidFrom, permit_valid_until = :permitValidUntil,
+                       buy_quantity = :buyQuantity, qualifier_scope = :qualifierScope,
+                       reward_quantity = :rewardQuantity, reward_product_id = :rewardProductId,
+                       reward_discount_basis_points = :rewardBasisPoints,
                        updated_at = :now
                  where restaurant_id = :tenant and promotion_id = :promotionId and revision_number = :revision
                 """)
@@ -402,6 +462,12 @@ public class PromotionService {
         params.put("permitNumber", draft.compliance().permitNumber());
         params.put("permitValidFrom", draft.compliance().validFrom());
         params.put("permitValidUntil", draft.compliance().validUntil());
+        params.put("buyQuantity", draft.reward().buyQuantity());
+        params.put("qualifierScope", draft.reward().qualifierScope() == null ? null
+                : draft.reward().qualifierScope().name());
+        params.put("rewardQuantity", draft.reward().rewardQuantity());
+        params.put("rewardProductId", draft.reward().rewardProductId());
+        params.put("rewardBasisPoints", draft.reward().rewardDiscountBasisPoints());
         params.put("now", databaseTime(now));
         return params;
     }
@@ -480,6 +546,8 @@ public class PromotionService {
                        r.percentage_basis_points, r.fixed_discount_centavos, r.include_add_ons,
                        r.maximum_redemptions, r.maximum_budget_centavos, r.permit_requirement,
                        r.permit_agency, r.permit_number, r.permit_valid_from, r.permit_valid_until,
+                       r.buy_quantity, r.qualifier_scope, r.reward_quantity, r.reward_product_id,
+                       r.reward_discount_basis_points,
                        live.starts_at as live_starts_at, live.ends_at as live_ends_at,
                        live.maximum_redemptions as live_maximum_redemptions,
                        live.maximum_budget_centavos as live_maximum_budget_centavos
@@ -514,7 +582,9 @@ public class PromotionService {
         return new PromotionView(row.id(), row.name(), row.lifecycle(), status(row, liveSchedules, usage),
                 row.type(), row.activation(), code, row.stacking(), row.priority(), row.startsAt(), row.endsAt(),
                 row.minimumSpendCentavos(), new PromotionRewardView(row.percentageBasisPoints(),
-                        row.fixedDiscountCentavos(), row.maximumDiscountCentavos()),
+                        row.fixedDiscountCentavos(), row.maximumDiscountCentavos(), row.buyQuantity(),
+                        row.qualifierScope(), row.rewardQuantity(), row.rewardProductId(),
+                        row.rewardDiscountBasisPoints()),
                 row.includeAddOns(), targets, schedules,
                 new PromotionUsageLimitsView(row.maximumRedemptions(), row.maximumBudgetCentavos()),
                 new PromotionUsageView(usage.redeemedRedemptions(), usage.redeemedDiscountCentavos(),
@@ -537,7 +607,10 @@ public class PromotionService {
                 nullableLong(row, "maximum_budget_centavos"),
                 PermitRequirement.valueOf(row.getString("permit_requirement")), row.getString("permit_agency"),
                 row.getString("permit_number"), row.getObject("permit_valid_from", LocalDate.class),
-                row.getObject("permit_valid_until", LocalDate.class), row.getInt("current_revision_number"),
+                row.getObject("permit_valid_until", LocalDate.class),
+                nullableInteger(row, "buy_quantity"), nullableQualifierScope(row),
+                nullableInteger(row, "reward_quantity"), row.getObject("reward_product_id", UUID.class),
+                nullableInteger(row, "reward_discount_basis_points"), row.getInt("current_revision_number"),
                 nullableInteger(row, "published_revision_number"), row.getLong("version"),
                 row.getTimestamp("created_at").toInstant(), row.getTimestamp("updated_at").toInstant(),
                 nullableInstant(row, "live_starts_at"), nullableInstant(row, "live_ends_at"),
@@ -774,6 +847,11 @@ public class PromotionService {
         return row.wasNull() ? null : value;
     }
 
+    private static QualifierScope nullableQualifierScope(ResultSet row) throws SQLException {
+        String value = row.getString("qualifier_scope");
+        return value == null ? null : QualifierScope.valueOf(value);
+    }
+
     private static Instant nullableInstant(ResultSet row, String column) throws SQLException {
         java.sql.Timestamp value = row.getTimestamp(column);
         return value == null ? null : value.toInstant();
@@ -842,6 +920,11 @@ public class PromotionService {
             String permitNumber,
             LocalDate permitValidFrom,
             LocalDate permitValidUntil,
+            Integer buyQuantity,
+            QualifierScope qualifierScope,
+            Integer rewardQuantity,
+            UUID rewardProductId,
+            Integer rewardDiscountBasisPoints,
             int currentRevision,
             Integer publishedRevision,
             long version,

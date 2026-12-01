@@ -57,7 +57,8 @@ import ph.quickdish.api.promotion.PromotionApplicationService.OrderPromotions;
  *   <li>Evaluate the restaurant's live merchant promotions once against those trusted prices, store what they took
  *       off each line and the immutable applications behind it, and only then run the statutory Senior Citizen/PWD
  *       calculation from the resulting net line amounts. A replay never evaluates again, so a campaign that was
- *       edited, paused or archived in between cannot change a stored order.</li>
+ *       edited, paused or archived in between cannot change a stored order. A Buy X Get Y or free-item campaign
+ *       may also add a reward line, which is stored at catalog gross with that campaign's adjustment on it.</li>
  * </ol>
  * Everything commits or rolls back together, so a refused or failed request leaves no order and consumes no number.
  *
@@ -142,9 +143,12 @@ public class CheckoutService {
 
         OrderableTable current = tables.lockForOrder(table)
                 .orElseThrow(OrderRules::tableUnavailable);
-        PricedOrder priced = pricing.price(table, command.items());
+        PricedOrder cart = pricing.price(table, command.items());
         Instant now = clock.instant();
-        OrderPromotions applied = promotions.evaluate(tenant, current.tableId(), priced, command.promoCode(), now);
+        OrderPromotions applied = promotions.evaluate(tenant, current.tableId(), cart, command.promoCode(), now);
+        // A reward item is a real line of the order: stored at catalog gross, with the campaign's own adjustment
+        // on it, so the kitchen prepares it and the statutory layer works from its net amount like any other line.
+        PricedOrder priced = cart.plus(applied.rewardPricedLines());
         LocalDate day = LocalDate.ofInstant(now, OrderNumbers.BUSINESS_ZONE);
         String orderNumber = numbers.next(tenant, day);
         UUID orderId = UUID.randomUUID();
@@ -154,7 +158,7 @@ public class CheckoutService {
                 current.chairId(), current.chairLabel(), current.restaurantName(), orderNumber, day,
                 priced.totalCentavos(), key, fingerprint, OrderTokens.hash(token),
                 sealer.seal(token, tenant, orderId), now));
-        List<UUID> itemIds = storeSnapshots(tenant, orderId, priced, applied, now);
+        List<UUID> itemIds = storeSnapshots(tenant, orderId, priced, applied, cart.lines().size(), now);
         promotions.record(tenant, orderId, applied, itemIds, now);
         events.save(new OrderStatusEvent(tenant, orderId, 1, OrderStatus.AWAITING_PAYMENT, now));
 
@@ -173,10 +177,10 @@ public class CheckoutService {
         }
 
         long payable = currentCalculation.calculation().payableCentavos();
-        LOG.info("Pending order created orderNumber={} lines={} merchantDiscountCentavos={} promotions={} "
-                        + "codeOutcome={} totalCentavos={} claimStatus={}", orderNumber, priced.lines().size(),
-                applied.merchantDiscountCentavos(), applied.promotions().size(), applied.codeOutcome(), payable,
-                currentCalculation.claimStatus());
+        LOG.info("Pending order created orderNumber={} lines={} rewardLines={} merchantDiscountCentavos={} "
+                        + "promotions={} codeOutcome={} totalCentavos={} claimStatus={}", orderNumber,
+                priced.lines().size(), applied.rewardLines().size(), applied.merchantDiscountCentavos(),
+                applied.promotions().size(), applied.codeOutcome(), payable, currentCalculation.claimStatus());
         return new PendingCheckout(order.getId(), tenant, order.getPublicId(), orderNumber, order.getStatus(),
                 payable, token, false, currentCalculation.snapshotId(), currentCalculation.calculation(),
                 currentCalculation.claimStatus());
@@ -220,18 +224,24 @@ public class CheckoutService {
 
     /**
      * Stores the line snapshots with the merchant discount each line received, and returns their identifiers in
-     * line position order so the promotion adjustments can point at them.
+     * line position order so the promotion adjustments can point at them. The lines from {@code cartLineCount}
+     * onwards are the reward items a promotion added, and each one keeps the campaign that gave it.
      */
     private List<UUID> storeSnapshots(TenantId tenant, UUID orderId, PricedOrder priced, OrderPromotions applied,
-            Instant now) {
+            int cartLineCount, Instant now) {
         List<UUID> itemIds = new ArrayList<>(priced.lines().size());
         int position = 0;
         for (PricedLine line : priced.lines()) {
+            PromotionApplicationService.RewardOrderLine reward = position < cartLineCount ? null
+                    : applied.rewardLines().get(position - cartLineCount);
             OrderItem item = items.save(new OrderItem(tenant, orderId, position, line.productId(),
                     line.productName(), line.unitPriceCentavos(), line.taxTreatment(),
                     line.statutoryDiscountEligible(), line.quantity(), line.note(),
-                    line.lineTotalCentavos(), OrderItemSource.CUSTOMER,
-                    applied.lineDiscountCentavos(position), now));
+                    line.lineTotalCentavos(),
+                    reward == null ? OrderItemSource.CUSTOMER : OrderItemSource.PROMOTION_REWARD,
+                    applied.lineDiscountCentavos(position),
+                    reward == null ? null : reward.promotionId(),
+                    reward == null ? null : reward.promotionName(), now));
             itemIds.add(item.getId());
             position++;
             int modifierPosition = 0;

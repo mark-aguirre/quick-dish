@@ -7,6 +7,8 @@ const item = z.object({
   name: z.string(),
   quantity: z.number().int().positive(),
   note: z.string().nullable(),
+  // Present only on a line a promotion added; it names the campaign and changes nothing about preparing the item.
+  promotionLabel: z.string().nullable().optional(),
   modifiers: z.array(modifier),
 });
 export const kitchenOrderSchema = z.object({

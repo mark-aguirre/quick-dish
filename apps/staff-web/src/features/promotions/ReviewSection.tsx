@@ -2,8 +2,20 @@ import type { PromotionDraft } from "./promotion-form";
 
 type Props = { draft: PromotionDraft };
 
+/** The offer in the merchant's own words, from the draft alone, so the review needs no server round trip. */
+function rewardSummary(draft: PromotionDraft): string {
+  if (draft.type === "PERCENTAGE") return `${draft.percentage || "0"}% off`;
+  if (draft.type === "FIXED_AMOUNT") return `₱${draft.fixedAmount || "0"} off`;
+  if (draft.type === "BUY_X_GET_Y") {
+    const rate = draft.rewardPercentage.trim();
+    const reward = rate === "100" ? "free" : `at ${rate || "0"}% off`;
+    return `Buy ${draft.buyQuantity || "0"} get ${draft.rewardQuantity || "0"} ${reward}`;
+  }
+  return draft.rewardQuantity.trim() === "1" ? "Free item" : `${draft.rewardQuantity || "0"} free items`;
+}
+
 export function ReviewSection({ draft }: Props) {
-  const reward = draft.type === "PERCENTAGE" ? `${draft.percentage || "0"}% off` : `₱${draft.fixedAmount || "0"} off`;
+  const reward = rewardSummary(draft);
   const activation = draft.activation === "PROMO_CODE" ? `Code ${draft.code.trim().toUpperCase() || "not set"}` : "Automatic";
   const limit = !draft.limited ? "Unlimited" : [
     draft.maximumRedemptions.trim() ? `${draft.maximumRedemptions.trim()} redemptions` : "",

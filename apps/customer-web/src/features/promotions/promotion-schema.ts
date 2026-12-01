@@ -57,7 +57,7 @@ export const promotionQuoteSchema: z.ZodType<PromotionQuote> = z.object({
     .array(
       z.object({
         name: z.string().max(500),
-        type: z.enum(["PERCENTAGE", "FIXED_AMOUNT"]),
+        type: z.enum(["PERCENTAGE", "FIXED_AMOUNT", "BUY_X_GET_Y", "FREE_ITEM"]),
         activation: z.enum(["AUTOMATIC", "PROMO_CODE"]),
         offer: z.string().max(500),
         discountCentavos: centavos,
@@ -65,7 +65,16 @@ export const promotionQuoteSchema: z.ZodType<PromotionQuote> = z.object({
     )
     .max(MAX_PROMOTIONS),
   rewardLines: z
-    .array(z.object({ productId: z.string().regex(UUID_PATTERN), quantity: z.number().int().min(1).max(99), unitPriceCentavos: centavos }))
+    .array(
+      z.object({
+        productId: z.string().regex(UUID_PATTERN),
+        productName: z.string().max(500),
+        quantity: z.number().int().min(1).max(99),
+        unitPriceCentavos: centavos,
+        discountCentavos: centavos,
+        promotionName: z.string().max(500),
+      }),
+    )
     .max(MAX_REWARD_LINES),
   promoCode: z.object({
     outcome: z.enum(["NOT_ENTERED", "APPLIED", "UNAVAILABLE", "BETTER_AUTOMATIC_DEAL"]),

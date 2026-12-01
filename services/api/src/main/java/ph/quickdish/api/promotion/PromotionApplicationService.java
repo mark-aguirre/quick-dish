@@ -10,6 +10,7 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import ph.quickdish.api.catalog.OrderableProduct;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.ordering.PricedOrder;
 import ph.quickdish.api.ordering.PricedOrder.PricedLine;
@@ -18,6 +19,7 @@ import ph.quickdish.api.promotion.PromotionDefinition.PromotionType;
 import ph.quickdish.api.promotion.PromotionEvaluation.AppliedPromotion;
 import ph.quickdish.api.promotion.PromotionEvaluation.CodeOutcome;
 import ph.quickdish.api.promotion.PromotionEvaluation.ComponentAdjustment;
+import ph.quickdish.api.promotion.PromotionEvaluation.RewardLine;
 import ph.quickdish.api.promotion.PromotionReservationService.ReservedPromotion;
 
 /**
@@ -66,13 +68,15 @@ public class PromotionApplicationService {
         Objects.requireNonNull(tableId, "tableId");
         Objects.requireNonNull(priced, "priced");
         Objects.requireNonNull(now, "now");
+        List<PromotionDefinition> candidates = promotions.liveDefinitions(tenant, now);
         PromotionContext context = new PromotionContext(tenant, now, PromotionContext.Channel.DINE_IN_QR, tableId,
-                priced.lines(), promoCode);
-        PromotionEvaluation evaluation = engine.evaluate(context, promotions.liveDefinitions(tenant, now));
+                priced.lines(), promoCode, promotions.rewardProducts(tenant, candidates));
+        PromotionEvaluation evaluation = engine.evaluate(context, candidates);
+        List<RewardOrderLine> rewardLines = rewardLines(context, evaluation);
         return new OrderPromotions(PromotionPolicy.VERSION, evaluation.grossCentavos(),
                 evaluation.merchantDiscountCentavos(), evaluation.postPromotionSubtotalCentavos(),
-                lineDiscounts(priced, evaluation), evaluation.appliedPromotions(),
-                evaluation.componentAdjustments(), evaluation.codeOutcome(),
+                lineDiscounts(priced.lines().size() + rewardLines.size(), evaluation), rewardLines,
+                evaluation.appliedPromotions(), evaluation.componentAdjustments(), evaluation.codeOutcome(),
                 evaluation.codeOutcome() == CodeOutcome.APPLIED ? context.normalizedCode() : null);
     }
 
@@ -127,9 +131,9 @@ public class PromotionApplicationService {
                 .toList();
     }
 
-    private static List<Long> lineDiscounts(PricedOrder priced, PromotionEvaluation evaluation) {
-        List<Long> discounts = new ArrayList<>(priced.lines().size());
-        for (PricedLine ignored : priced.lines()) {
+    private static List<Long> lineDiscounts(int lineCount, PromotionEvaluation evaluation) {
+        List<Long> discounts = new ArrayList<>(lineCount);
+        for (int position = 0; position < lineCount; position++) {
             discounts.add(0L);
         }
         for (ComponentAdjustment adjustment : evaluation.componentAdjustments()) {
@@ -137,6 +141,26 @@ public class PromotionApplicationService {
             discounts.set(position, discounts.get(position) + adjustment.discountCentavos());
         }
         return discounts;
+    }
+
+    /**
+     * The lines an item reward added, priced from the same trusted catalog read the evaluation used. They sit
+     * after every line the diner chose, in the order the promotions added them, and they carry the campaign that
+     * gave them so the order, the kitchen and the diner all name the same offer.
+     */
+    private static List<RewardOrderLine> rewardLines(PromotionContext context, PromotionEvaluation evaluation) {
+        List<RewardOrderLine> lines = new ArrayList<>(evaluation.rewardLines().size());
+        for (RewardLine reward : evaluation.rewardLines()) {
+            OrderableProduct product = context.rewardProducts().get(reward.productId());
+            if (product == null) {
+                throw new IllegalStateException("A promotion reward line names a product that was not priced");
+            }
+            lines.add(new RewardOrderLine(new PricedLine(product.id(), product.categoryId(), product.name(),
+                    product.priceCentavos(), product.taxTreatment(), product.statutoryDiscountEligible(),
+                    reward.quantity(), null, List.of(), reward.grossCentavos()),
+                    reward.sourcePromotionId(), reward.promotionName()));
+        }
+        return lines;
     }
 
     /**
@@ -152,6 +176,7 @@ public class PromotionApplicationService {
             long merchantDiscountCentavos,
             long postPromotionGrossCentavos,
             List<Long> lineDiscountCentavos,
+            List<RewardOrderLine> rewardLines,
             List<AppliedPromotion> promotions,
             List<ComponentAdjustment> adjustments,
             CodeOutcome codeOutcome,
@@ -161,6 +186,7 @@ public class PromotionApplicationService {
             Objects.requireNonNull(policyVersion, "policyVersion");
             Objects.requireNonNull(codeOutcome, "codeOutcome");
             lineDiscountCentavos = List.copyOf(lineDiscountCentavos);
+            rewardLines = List.copyOf(rewardLines);
             promotions = List.copyOf(promotions);
             adjustments = List.copyOf(adjustments);
             if (grossCentavos - merchantDiscountCentavos != postPromotionGrossCentavos) {
@@ -171,6 +197,26 @@ public class PromotionApplicationService {
         /** The merchant discount of one line, or zero when no promotion reduced it. */
         public long lineDiscountCentavos(int position) {
             return lineDiscountCentavos.get(position);
+        }
+
+        /** The reward lines to store with the order, in line position order after the customer's own lines. */
+        public List<PricedLine> rewardPricedLines() {
+            return rewardLines.stream().map(RewardOrderLine::line).toList();
+        }
+    }
+
+    /**
+     * One line a merchant promotion added to the order, priced from the catalog like any other line.
+     *
+     * @param promotionName the campaign name as published, which the line keeps for the diner, the staff and the
+     *        kitchen even after the campaign is renamed or archived
+     */
+    public record RewardOrderLine(PricedLine line, UUID promotionId, String promotionName) {
+
+        public RewardOrderLine {
+            Objects.requireNonNull(line, "line");
+            Objects.requireNonNull(promotionId, "promotionId");
+            Objects.requireNonNull(promotionName, "promotionName");
         }
     }
 

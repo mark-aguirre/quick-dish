@@ -45,9 +45,17 @@ function costLabel(promotion: Promotion): string {
 }
 
 function offerLabel(promotion: Promotion): string {
-  return promotion.type === "PERCENTAGE"
-    ? `${(promotion.reward.percentageBasisPoints ?? 0) / 100}% off`
-    : `₱${((promotion.reward.fixedDiscountCentavos ?? 0) / 100).toLocaleString("en-PH", { minimumFractionDigits: 2 })} off`;
+  const reward = promotion.reward;
+  if (promotion.type === "PERCENTAGE") return `${(reward.percentageBasisPoints ?? 0) / 100}% off`;
+  if (promotion.type === "FIXED_AMOUNT") return `${pesoLabel(reward.fixedDiscountCentavos ?? 0)} off`;
+  if (promotion.type === "BUY_X_GET_Y") {
+    const buy = reward.buyQuantity ?? 1;
+    const get = reward.rewardQuantity ?? 1;
+    const rate = (reward.rewardDiscountBasisPoints ?? 10000) / 100;
+    return rate === 100 ? `Buy ${buy} get ${get} free` : `Buy ${buy} get ${get} at ${rate}% off`;
+  }
+  const quantity = reward.rewardQuantity ?? 1;
+  return quantity === 1 ? "Free item" : `${quantity} free items`;
 }
 
 const DAY_ORDER = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"] as const;

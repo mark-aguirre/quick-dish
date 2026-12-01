@@ -68,6 +68,12 @@ class OrderItem implements TenantScoped {
     @Column(name = "merchant_discount_centavos", nullable = false, updatable = false)
     private long merchantDiscountCentavos;
 
+    @Column(name = "reward_promotion_id", updatable = false)
+    private UUID rewardPromotionId;
+
+    @Column(name = "reward_promotion_name", length = 120, updatable = false)
+    private String rewardPromotionName;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -79,15 +85,23 @@ class OrderItem implements TenantScoped {
             long unitPriceCentavos, TaxTreatment taxTreatment, boolean statutoryDiscountEligible,
             int quantity, String note, long lineTotalCentavos, Instant now) {
         this(tenantId, orderId, position, productId, productName, unitPriceCentavos, taxTreatment,
-                statutoryDiscountEligible, quantity, note, lineTotalCentavos, OrderItemSource.CUSTOMER, 0, now);
+                statutoryDiscountEligible, quantity, note, lineTotalCentavos, OrderItemSource.CUSTOMER, 0, null,
+                null, now);
     }
 
+    /**
+     * @param source whether the customer chose the line or a merchant promotion added it as a reward
+     * @param rewardPromotionId the campaign that added the line, required for a reward line and null otherwise
+     * @param rewardPromotionName that campaign's published name, snapshotted like every other line value
+     */
     OrderItem(TenantId tenantId, UUID orderId, int position, UUID productId, String productName,
             long unitPriceCentavos, TaxTreatment taxTreatment, boolean statutoryDiscountEligible,
             int quantity, String note, long lineTotalCentavos, OrderItemSource source,
-            long merchantDiscountCentavos, Instant now) {
+            long merchantDiscountCentavos, UUID rewardPromotionId, String rewardPromotionName, Instant now) {
         this.source = source;
         this.merchantDiscountCentavos = merchantDiscountCentavos;
+        this.rewardPromotionId = rewardPromotionId;
+        this.rewardPromotionName = rewardPromotionName;
         this.restaurantId = tenantId.value();
         this.orderId = orderId;
         this.position = position;
@@ -145,6 +159,11 @@ class OrderItem implements TenantScoped {
 
     long getMerchantDiscountCentavos() {
         return merchantDiscountCentavos;
+    }
+
+    /** The campaign that gave this line, or null when the customer chose it. */
+    String getRewardPromotionName() {
+        return rewardPromotionName;
     }
 
     /** What the line is worth after the merchant promotions that reduced it; the database stores the same value. */

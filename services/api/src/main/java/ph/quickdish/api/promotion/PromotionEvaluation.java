@@ -63,15 +63,40 @@ public record PromotionEvaluation(
         }
     }
 
-    /** Reserved for item rewards introduced by later promotion tasks. */
-    public record RewardLine(UUID sourcePromotionId, UUID productId, int quantity, long unitPriceCentavos) {
+    /**
+     * One line an item reward added to the order. It is priced at catalog gross like any other line, and the
+     * campaign's own adjustment of {@code discountCentavos} is what makes it free or cheaper, so the order still
+     * reconciles from its gross.
+     *
+     * @param linePosition where the line sits in the order, after every line the diner chose; the component
+     *        adjustments of this reward address it by the same position
+     * @param promotionName the campaign name as published, which is the label the line carries
+     * @param quantity how many units were added; never more than {@link PromotionDefinition#MAX_LINE_QUANTITY}
+     * @param unitPriceCentavos the product's trusted catalog price
+     * @param discountCentavos what the campaign gives away across the whole line
+     */
+    public record RewardLine(
+            int linePosition,
+            UUID sourcePromotionId,
+            String promotionName,
+            UUID productId,
+            int quantity,
+            long unitPriceCentavos,
+            long discountCentavos) {
 
         public RewardLine {
             Objects.requireNonNull(sourcePromotionId, "sourcePromotionId");
+            Objects.requireNonNull(promotionName, "promotionName");
             Objects.requireNonNull(productId, "productId");
-            if (quantity < 1 || unitPriceCentavos < 0) {
-                throw new IllegalArgumentException("Reward line quantity and price are invalid");
+            if (linePosition < 0 || quantity < 1 || unitPriceCentavos < 0 || discountCentavos < 0
+                    || discountCentavos > Math.multiplyExact(unitPriceCentavos, (long) quantity)) {
+                throw new IllegalArgumentException("Reward line quantity, price, and discount are invalid");
             }
+        }
+
+        /** The catalog amount of the whole reward line. */
+        public long grossCentavos() {
+            return Math.multiplyExact(unitPriceCentavos, (long) quantity);
         }
     }
 

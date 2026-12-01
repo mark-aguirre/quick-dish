@@ -43,6 +43,8 @@ export function OrderDetailsDialog({ detail, onClose }: Readonly<{ detail: Detai
                 <strong className="qo-money">{formatPhp(item.lineTotalCentavos)}</strong>
               </div>
               <p>{item.quantity} × {formatPhp(item.unitPriceCentavos)}</p>
+              {item.promotionLabel ? <p>Promotion item: {item.promotionLabel}</p> : null}
+              {item.merchantDiscountCentavos > 0 ? <p>Promotion discount: -{formatPhp(item.merchantDiscountCentavos)}</p> : null}
               {item.modifiers.map((modifier, modifierIndex) => (
                 <p key={`${modifier.name}-${modifierIndex}`}>{modifier.group}: {modifier.name} +{formatPhp(modifier.priceDeltaCentavos)}</p>
               ))}

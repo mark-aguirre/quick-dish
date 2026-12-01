@@ -1,4 +1,4 @@
-import type { PermitRequirement, Promotion, PromotionActivation, PromotionSchedule, PromotionStacking, PromotionTarget, PromotionType } from "./promotion-schemas";
+import type { PermitRequirement, Promotion, PromotionActivation, PromotionSchedule, PromotionStacking, PromotionTarget, PromotionType, QualifierScope } from "./promotion-schemas";
 
 export const DAYS = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"] as const;
 export type Day = (typeof DAYS)[number];
@@ -14,6 +14,11 @@ export interface PromotionDraft {
   type: PromotionType;
   percentage: string;
   fixedAmount: string;
+  buyQuantity: string;
+  rewardQuantity: string;
+  rewardPercentage: string;
+  rewardProductId: string;
+  qualifierScope: QualifierScope;
   activation: PromotionActivation;
   code: string;
   minimumSpend: string;
@@ -50,7 +55,16 @@ export interface PromotionUpsertPayload {
   startsAt: string;
   endsAt: string;
   minimumSpendCentavos: number;
-  reward: { percentageBasisPoints: number | null; fixedDiscountCentavos: number | null; maximumDiscountCentavos: number | null };
+  reward: {
+    percentageBasisPoints: number | null;
+    fixedDiscountCentavos: number | null;
+    maximumDiscountCentavos: number | null;
+    buyQuantity: number | null;
+    qualifierScope: QualifierScope | null;
+    rewardQuantity: number | null;
+    rewardProductId: string | null;
+    rewardDiscountBasisPoints: number | null;
+  };
   includeAddOns: boolean;
   targets: PromotionTarget[];
   schedules: PromotionSchedule[];
@@ -68,6 +82,11 @@ const EMPTY_DRAFT: PromotionDraft = {
   type: "PERCENTAGE",
   percentage: "10",
   fixedAmount: "100",
+  buyQuantity: "1",
+  rewardQuantity: "1",
+  rewardPercentage: "100",
+  rewardProductId: "",
+  qualifierScope: "REWARD_PRODUCT",
   activation: "AUTOMATIC",
   code: "",
   minimumSpend: "0",
@@ -131,6 +150,11 @@ export function initialPromotionDraft(promotion?: Promotion): PromotionDraft {
     type: promotion.type,
     percentage: promotion.reward.percentageBasisPoints == null ? "10" : String(promotion.reward.percentageBasisPoints / 100),
     fixedAmount: peso(promotion.reward.fixedDiscountCentavos),
+    buyQuantity: String(promotion.reward.buyQuantity ?? 1),
+    rewardQuantity: String(promotion.reward.rewardQuantity ?? 1),
+    rewardPercentage: String((promotion.reward.rewardDiscountBasisPoints ?? 10000) / 100),
+    rewardProductId: promotion.reward.rewardProductId ?? "",
+    qualifierScope: promotion.reward.qualifierScope ?? "REWARD_PRODUCT",
     activation: promotion.activation,
     code: promotion.code ?? "",
     minimumSpend: peso(promotion.minimumSpendCentavos),
@@ -213,6 +237,57 @@ function buildUsageLimits(draft: PromotionDraft): PromotionUpsertPayload["usageL
   return { maximumRedemptions, maximumBudgetCentavos };
 }
 
+/** A whole number of items, such as how many units a guest buys or gets. */
+function itemCount(value: string, label: string): number {
+  const count = Number(value.trim());
+  if (!Number.isInteger(count) || count < 1 || count > 99) throw new DraftValidationError(`${label} must be a whole number from 1 to 99.`);
+  return count;
+}
+
+/**
+ * The reward of the chosen type and nothing else, so the campaign is never saved with two rewards or half of
+ * one. An item reward names the product the guest receives; a Buy X Get Y may instead leave it empty, which
+ * gives the cheapest qualifying item already in the order.
+ */
+function buildReward(draft: PromotionDraft): PromotionUpsertPayload["reward"] {
+  const empty = {
+    percentageBasisPoints: null,
+    fixedDiscountCentavos: null,
+    maximumDiscountCentavos: null,
+    buyQuantity: null,
+    qualifierScope: null,
+    rewardQuantity: null,
+    rewardProductId: null,
+    rewardDiscountBasisPoints: null,
+  };
+  if (draft.type === "PERCENTAGE") {
+    const percentageBasisPoints = decimalToHundredths(draft.percentage, "Percentage");
+    if (percentageBasisPoints === null || percentageBasisPoints < 1 || percentageBasisPoints > 10000) throw new DraftValidationError("Percentage must be between 0.01 and 100.");
+    return { ...empty, percentageBasisPoints, maximumDiscountCentavos: moneyToCentavos(draft.maximumDiscount, "Maximum discount", true) };
+  }
+  if (draft.type === "FIXED_AMOUNT") {
+    const fixedDiscountCentavos = moneyToCentavos(draft.fixedAmount, "Fixed discount");
+    if (fixedDiscountCentavos === null || fixedDiscountCentavos < 1) throw new DraftValidationError("Fixed discount must be at least ₱0.01.");
+    return { ...empty, fixedDiscountCentavos };
+  }
+  if (draft.type === "BUY_X_GET_Y") {
+    const rewardDiscountBasisPoints = decimalToHundredths(draft.rewardPercentage, "Reward discount");
+    if (rewardDiscountBasisPoints === null || rewardDiscountBasisPoints < 1 || rewardDiscountBasisPoints > 10000) throw new DraftValidationError("Reward discount must be between 0.01 and 100.");
+    const rewardProductId = draft.rewardProductId.trim() === "" ? null : draft.rewardProductId;
+    if (draft.qualifierScope === "REWARD_PRODUCT" && rewardProductId === null) throw new DraftValidationError("Choose the reward item, or count every item the promotion covers instead.");
+    return {
+      ...empty,
+      buyQuantity: itemCount(draft.buyQuantity, "Buy quantity"),
+      qualifierScope: draft.qualifierScope,
+      rewardQuantity: itemCount(draft.rewardQuantity, "Reward quantity"),
+      rewardProductId,
+      rewardDiscountBasisPoints,
+    };
+  }
+  if (draft.rewardProductId.trim() === "") throw new DraftValidationError("Choose the free item guests receive.");
+  return { ...empty, rewardProductId: draft.rewardProductId, rewardQuantity: itemCount(draft.rewardQuantity, "Free item quantity") };
+}
+
 export function buildPromotionPayload(draft: PromotionDraft, promotion?: Promotion): PromotionUpsertPayload {
   const name = draft.name.trim();
   if (!name) throw new DraftValidationError("Promotion name is required.");
@@ -221,11 +296,7 @@ export function buildPromotionPayload(draft: PromotionDraft, promotion?: Promoti
   if (draft.endsAt <= draft.startsAt) throw new DraftValidationError("End date and time must be after the start.");
 
   const minimumSpendCentavos = moneyToCentavos(draft.minimumSpend, "Minimum spend") ?? 0;
-  const maximumDiscountCentavos = draft.type === "PERCENTAGE" ? moneyToCentavos(draft.maximumDiscount, "Maximum discount", true) : null;
-  const percentageBasisPoints = draft.type === "PERCENTAGE" ? decimalToHundredths(draft.percentage, "Percentage") : null;
-  const fixedDiscountCentavos = draft.type === "FIXED_AMOUNT" ? moneyToCentavos(draft.fixedAmount, "Fixed discount") : null;
-  if (percentageBasisPoints !== null && (percentageBasisPoints < 1 || percentageBasisPoints > 10000)) throw new DraftValidationError("Percentage must be between 0.01 and 100.");
-  if (fixedDiscountCentavos !== null && fixedDiscountCentavos < 1) throw new DraftValidationError("Fixed discount must be at least ₱0.01.");
+  const reward = buildReward(draft);
 
   const code = draft.activation === "PROMO_CODE" ? draft.code.trim().toUpperCase() : null;
   if (draft.activation === "PROMO_CODE" && !code) throw new DraftValidationError("Promo code is required.");
@@ -271,7 +342,7 @@ export function buildPromotionPayload(draft: PromotionDraft, promotion?: Promoti
     startsAt,
     endsAt,
     minimumSpendCentavos,
-    reward: { percentageBasisPoints, fixedDiscountCentavos, maximumDiscountCentavos },
+    reward,
     includeAddOns: draft.includeAddOns,
     targets,
     schedules,

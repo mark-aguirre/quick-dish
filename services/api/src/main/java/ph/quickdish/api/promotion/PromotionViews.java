@@ -9,6 +9,7 @@ import java.util.UUID;
 import ph.quickdish.api.promotion.PromotionDefinition.ActivationMode;
 import ph.quickdish.api.promotion.PromotionDefinition.PermitRequirement;
 import ph.quickdish.api.promotion.PromotionDefinition.PromotionType;
+import ph.quickdish.api.promotion.PromotionDefinition.QualifierScope;
 import ph.quickdish.api.promotion.PromotionDefinition.StackingPolicy;
 import ph.quickdish.api.promotion.PromotionDefinition.TargetPurpose;
 import ph.quickdish.api.promotion.PromotionDefinition.TargetType;
@@ -63,10 +64,16 @@ public final class PromotionViews {
             Instant updatedAt) {
     }
 
+    /** The reward of one campaign; only the fields of its type are filled. */
     public record PromotionRewardView(
             Integer percentageBasisPoints,
             Long fixedDiscountCentavos,
-            Long maximumDiscountCentavos) {
+            Long maximumDiscountCentavos,
+            Integer buyQuantity,
+            QualifierScope qualifierScope,
+            Integer rewardQuantity,
+            UUID rewardProductId,
+            Integer rewardDiscountBasisPoints) {
     }
 
     public record PromotionTargetView(TargetPurpose purpose, TargetType type, UUID targetId) {

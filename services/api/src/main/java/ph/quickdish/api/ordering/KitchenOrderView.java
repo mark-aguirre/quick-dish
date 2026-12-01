@@ -34,8 +34,13 @@ public record KitchenOrderView(
         Instant statusChangedAt,
         List<Item> items) {
 
-    /** One line: the product, how many, the customer's note (or null) and the chosen options. */
-    public record Item(String name, int quantity, String note, List<Modifier> modifiers) {
+    /**
+     * One line: the product, how many, the customer's note (or null) and the chosen options.
+     *
+     * @param promotionLabel the campaign that gave the line when a promotion added it, so the kitchen sees the
+     *        item belongs on the order; it is null for every line the customer chose and drives no behaviour
+     */
+    public record Item(String name, int quantity, String note, String promotionLabel, List<Modifier> modifiers) {
     }
 
     /** One chosen option, with the group it belongs to. */

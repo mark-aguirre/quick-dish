@@ -321,6 +321,25 @@ public class CatalogService {
         }
     }
 
+    /**
+     * Requires one promotion reward product to belong to the signed-in restaurant and to be giveable without the
+     * diner choosing anything: a product with a required choice such as a size cannot be added to an order on
+     * their behalf. A foreign or unknown product is the same not-found as any other promotion target.
+     */
+    @Transactional(readOnly = true)
+    public void requirePromotionRewardProduct(UUID productId) {
+        TenantId tenant = TenantContext.requireTenantId();
+        Product product = products.findByIdAndRestaurantIdAndDeletedAtIsNull(productId, tenant.value())
+                .orElseThrow(() -> CatalogRules.notFound("Promotion target"));
+        boolean requiresChoice = groups
+                .findByRestaurantIdAndProductIdInAndDeletedAtIsNull(tenant.value(), List.of(product.getId()))
+                .stream().anyMatch(group -> group.getMinSelections() > 0);
+        if (requiresChoice) {
+            throw CatalogRules.invalid(
+                    "A reward item cannot have a required choice. Pick a product with optional choices only.");
+        }
+    }
+
     private Category findCategory(TenantId tenant, UUID id) {
         return categories.findByIdAndRestaurantIdAndDeletedAtIsNull(id, tenant.value())
                 .orElseThrow(() -> CatalogRules.notFound("Category"));

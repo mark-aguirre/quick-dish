@@ -179,3 +179,10 @@
   .qp-promotion__actions { grid-column: auto; }
   .qp-promotion__actions button { flex: 1 1 44%; }
 }
+
+/* Item-reward fields: a radio whose label carries an example, and the free-item note under them. */
+.qp-choice-group label:has(> span) { align-items: flex-start; }
+.qp-choice-group label > span { display: grid; min-width: 0; }
+.qp-choice-group label small,
+.qp-form-grid label small { color: var(--qd-muted); font-weight: 600; }
+.qp-hint { margin: 0; color: var(--qd-muted); }

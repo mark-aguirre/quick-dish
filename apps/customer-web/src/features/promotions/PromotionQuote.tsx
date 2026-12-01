@@ -11,8 +11,9 @@ interface PromotionQuoteProps {
 
 /**
  * What the restaurant's deals take off this cart, as the server priced it. The amounts are never calculated
- * here: the diner sees the menu subtotal, each deal by the name it was published with, the savings and what
- * is due. Checkout prices and evaluates again, which the note below says plainly.
+ * here: the diner sees the menu subtotal, any item a deal adds at its menu price, each deal by the name it was
+ * published with, the savings and what is due. Checkout prices and evaluates again, which the note below says
+ * plainly.
  */
 export function PromotionQuote({ state, onRetry }: PromotionQuoteProps) {
   if (state.kind === "idle") return null;
@@ -52,6 +53,19 @@ export function PromotionQuote({ state, onRetry }: PromotionQuoteProps) {
             <Money centavos={quote.grossCentavos} />
           </dd>
         </div>
+        {quote.rewardLines.map((reward, index) => (
+          <div key={`reward:${index}:${reward.productId}`}>
+            <dt>
+              {reward.quantity} × {reward.productName}{" "}
+              <span className="cm-savings__offer">
+                {reward.discountCentavos === reward.quantity * reward.unitPriceCentavos ? "free" : "reduced"} with {reward.promotionName}
+              </span>
+            </dt>
+            <dd>
+              <Money centavos={reward.quantity * reward.unitPriceCentavos} />
+            </dd>
+          </div>
+        ))}
         {quote.promotions.map((promotion, index) => (
           <div key={`${index}:${promotion.name}`}>
             <dt>

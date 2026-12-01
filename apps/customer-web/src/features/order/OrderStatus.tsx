@@ -123,6 +123,7 @@ export function OrderStatus({ orderId, variant, policy, navigate }: OrderStatusP
               <span className="cm-co__qty">{item.quantity} ×</span>
               <div className="cm-co__copy">
                 <p className="cm-line__name">{item.name}</p>
+                {item.promotionLabel ? <p className="cm-line__detail">Added by {item.promotionLabel}</p> : null}
                 {item.modifiers.length > 0 ? <p className="cm-line__detail">{item.modifiers.map((modifier) => modifier.name).join(", ")}</p> : null}
                 {item.note ? <p className="cm-line__detail">Note: {item.note}</p> : null}
               </div>

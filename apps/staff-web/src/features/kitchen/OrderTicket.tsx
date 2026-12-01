@@ -67,6 +67,7 @@ export function OrderTicket({
               <span aria-hidden="true">×</span>
               <span>{item.name}</span>
             </p>
+            {item.promotionLabel ? <p className="qk-item__promotion">Promotion item: {item.promotionLabel}</p> : null}
             {item.modifiers.length > 0 && (
               <ul className="qk-modifiers" aria-label={`Options for ${item.name}`}>
                 {item.modifiers.map((modifier, modifierIndex) => (

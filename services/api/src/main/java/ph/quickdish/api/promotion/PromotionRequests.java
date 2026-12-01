@@ -17,6 +17,7 @@ import java.util.UUID;
 import ph.quickdish.api.promotion.PromotionDefinition.ActivationMode;
 import ph.quickdish.api.promotion.PromotionDefinition.PermitRequirement;
 import ph.quickdish.api.promotion.PromotionDefinition.PromotionType;
+import ph.quickdish.api.promotion.PromotionDefinition.QualifierScope;
 import ph.quickdish.api.promotion.PromotionDefinition.StackingPolicy;
 import ph.quickdish.api.promotion.PromotionDefinition.TargetPurpose;
 import ph.quickdish.api.promotion.PromotionDefinition.TargetType;
@@ -85,10 +86,25 @@ public final class PromotionRequests {
     public record PromotionVersionRequest(@NotNull @PositiveOrZero Long expectedVersion) {
     }
 
+    /**
+     * The reward of one campaign. Exactly the fields of its type are sent: a rate, a fixed amount, a Buy X Get Y
+     * rule, or a free item.
+     *
+     * @param buyQuantity how many qualifying units a Buy X Get Y campaign requires
+     * @param qualifierScope which units may satisfy that requirement
+     * @param rewardQuantity how many reward units are given
+     * @param rewardProductId the product given, or null for the cheapest qualifying unit of the cart
+     * @param rewardDiscountBasisPoints how much of a reward unit is given away; 10000 is free
+     */
     public record PromotionRewardRequest(
             @Min(1) @Max(10_000) Integer percentageBasisPoints,
             @PositiveOrZero Long fixedDiscountCentavos,
-            @PositiveOrZero Long maximumDiscountCentavos) {
+            @PositiveOrZero Long maximumDiscountCentavos,
+            @Min(1) @Max(99) Integer buyQuantity,
+            QualifierScope qualifierScope,
+            @Min(1) @Max(99) Integer rewardQuantity,
+            UUID rewardProductId,
+            @Min(1) @Max(10_000) Integer rewardDiscountBasisPoints) {
     }
 
     public record PromotionTargetRequest(
