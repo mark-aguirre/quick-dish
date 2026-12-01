@@ -10,7 +10,7 @@ export interface StaffProfile {
   roles: StaffRole[];
 }
 
-export type StaffRouteId = "menu" | "categories" | "tables" | "orders" | "discounts" | "payments" | "kitchen";
+export type StaffRouteId = "menu" | "categories" | "tables" | "orders" | "discounts" | "promotions" | "payments" | "kitchen";
 
 export interface StaffRoute {
   id: StaffRouteId;
@@ -30,6 +30,7 @@ export const STAFF_ROUTES: readonly StaffRoute[] = [
   { id: "tables", href: "/tables", label: "Tables & QR", roles: ["ADMIN"] },
   { id: "orders", href: "/orders", label: "Orders", roles: ["ADMIN"] },
   { id: "discounts", href: "/discounts", label: "Discount claims", roles: ["ADMIN"] },
+  { id: "promotions", href: "/promotions", label: "Promotions", roles: ["ADMIN"] },
   { id: "payments", href: "/payments", label: "Payments", roles: ["ADMIN"] },
   { id: "kitchen", href: "/kitchen", label: "Kitchen", roles: ["ADMIN", "KITCHEN"] },
 ];

@@ -3,8 +3,8 @@ import { describe, expect, it } from "vitest";
 import { canAccessRoute, homePathFor, routesFor, STAFF_ROUTES } from "./staff-access";
 
 describe("staff route access policy", () => {
-  it("shows an administrator Menu, Categories, Tables & QR, Orders, Discount claims, Payments and Kitchen, in that order", () => {
-    expect(routesFor(["ADMIN"]).map((route) => route.label)).toEqual(["Menu", "Categories", "Tables & QR", "Orders", "Discount claims", "Payments", "Kitchen"]);
+  it("shows an administrator Menu, Categories, Tables & QR, Orders, Discount claims, Promotions, Payments and Kitchen, in that order", () => {
+    expect(routesFor(["ADMIN"]).map((route) => route.label)).toEqual(["Menu", "Categories", "Tables & QR", "Orders", "Discount claims", "Promotions", "Payments", "Kitchen"]);
   });
 
   it("shows kitchen staff the Kitchen only", () => {
@@ -22,7 +22,7 @@ describe("staff route access policy", () => {
 
   it("refuses every route except the kitchen to kitchen staff", () => {
     expect(canAccessRoute(["KITCHEN"], "kitchen")).toBe(true);
-    for (const id of ["menu", "categories", "tables", "orders", "discounts", "payments"] as const) {
+    for (const id of ["menu", "categories", "tables", "orders", "discounts", "promotions", "payments"] as const) {
       expect(canAccessRoute(["KITCHEN"], id)).toBe(false);
       expect(canAccessRoute(["ADMIN"], id)).toBe(true);
     }

@@ -57,6 +57,12 @@ export const ALLOWED_OPERATIONS = {
   "/api/staff/v1/orders": { get: true },
   "/api/staff/v1/orders/{orderId}": { get: true },
   "/api/staff/v1/payments": { get: true },
+  "/api/staff/v1/promotions": { get: true, post: true },
+  "/api/staff/v1/promotions/{promotionId}": { get: true, put: true },
+  "/api/staff/v1/promotions/{promotionId}/publish": { post: true },
+  "/api/staff/v1/promotions/{promotionId}/pause": { post: true },
+  "/api/staff/v1/promotions/{promotionId}/resume": { post: true },
+  "/api/staff/v1/promotions/{promotionId}/archive": { post: true },
 } satisfies OperationAllowlist;
 
 const allowlist: Readonly<Record<string, Readonly<Partial<Record<HttpMethod, true>>>>> = ALLOWED_OPERATIONS;

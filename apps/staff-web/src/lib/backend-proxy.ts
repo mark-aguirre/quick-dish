@@ -74,6 +74,14 @@ export const STAFF_OPERATIONS = {
   verifyDiscountClaim: operation({ method: "post", path: "/api/staff/v1/discount-claims/{claimId}/verify", roles: ADMIN, body: "json", response: "json" }),
   rejectDiscountClaim: operation({ method: "post", path: "/api/staff/v1/discount-claims/{claimId}/reject", roles: ADMIN, body: "json", response: "json" }),
   listStaffPayments: operation({ method: "get", path: "/api/staff/v1/payments", roles: ADMIN, body: "none", response: "json" }),
+  listPromotions: operation({ method: "get", path: "/api/staff/v1/promotions", roles: ADMIN, body: "none", response: "json" }),
+  createPromotion: operation({ method: "post", path: "/api/staff/v1/promotions", roles: ADMIN, body: "json", response: "json" }),
+  getPromotion: operation({ method: "get", path: "/api/staff/v1/promotions/{promotionId}", roles: ADMIN, body: "none", response: "json" }),
+  updatePromotion: operation({ method: "put", path: "/api/staff/v1/promotions/{promotionId}", roles: ADMIN, body: "json", response: "json" }),
+  publishPromotion: operation({ method: "post", path: "/api/staff/v1/promotions/{promotionId}/publish", roles: ADMIN, body: "json", response: "json" }),
+  pausePromotion: operation({ method: "post", path: "/api/staff/v1/promotions/{promotionId}/pause", roles: ADMIN, body: "json", response: "json" }),
+  resumePromotion: operation({ method: "post", path: "/api/staff/v1/promotions/{promotionId}/resume", roles: ADMIN, body: "json", response: "json" }),
+  archivePromotion: operation({ method: "post", path: "/api/staff/v1/promotions/{promotionId}/archive", roles: ADMIN, body: "json", response: "json" }),
 } as const;
 
 export type StaffOperation = keyof typeof STAFF_OPERATIONS;

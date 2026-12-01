@@ -70,6 +70,13 @@ export function StaffNavIcon({ id }: StaffNavIconProps) {
         </>
       );
       break;
+    case "promotions":
+      icon = (
+        <>
+          <path d="M4 9h16v11H4zM3 9h18V5H3zM12 5v15M8.5 5C6 5 5 2 7.5 2 10 2 12 5 12 5m3.5 0C18 5 19 2 16.5 2 14 2 12 5 12 5" />
+        </>
+      );
+      break;
     case "payments":
       icon = (
         <>
