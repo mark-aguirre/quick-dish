@@ -263,7 +263,9 @@ public final class PromotionEngine {
     /**
      * Buy X Get Y. The qualifying units are the cart's own eligible base units; the reward units are the cheapest
      * of them, so a diner never loses the cheaper unit to pay for the dearer one. A named reward product the cart
-     * does not contain is added as a new line, which is how "buy two milk teas, get an iced tea" works.
+     * does not contain is added as a new line, which is how "buy two milk teas, get an iced tea" works, and only
+     * when the campaign gives that line away in full; a partial reward discount applies to a unit the diner
+     * already chose and earns nothing otherwise.
      */
     private static long applyBuyXGetY(PromotionContext context, PromotionDefinition definition,
             BuyXGetYReward reward, List<ComponentState> components, List<ComponentAdjustment> adjustments,
@@ -440,7 +442,13 @@ public final class PromotionEngine {
         return total;
     }
 
-    /** Adds one reward line at catalog gross with the campaign's adjustment on it, and returns that adjustment. */
+    /**
+     * Adds one reward line at catalog gross with the campaign's adjustment on it, and returns that adjustment. A
+     * line the diner never chose is only ever a giveaway: a reward that would leave any part of the added item
+     * payable is not applied at all, because putting a dish on the order and charging for it would raise the
+     * amount due above the no-promotion price. That keeps every path's payable effect at or below zero, which is
+     * what lets {@code better} compare paths by what the diner pays.
+     */
     private static long addRewardLine(PromotionDefinition definition, OrderableProduct product, int quantity,
             int basisPoints, List<ComponentState> components, List<ComponentAdjustment> adjustments,
             List<RewardLine> rewardLines, int cartLineCount) {
@@ -448,7 +456,7 @@ public final class PromotionEngine {
         long gross = Math.multiplyExact(unitPrice, (long) quantity);
         long discount = Math.min(Math.multiplyExact(basisPointAmount(unitPrice, basisPoints), (long) quantity),
                 gross);
-        if (discount <= 0) {
+        if (discount <= 0 || discount < gross) {
             return 0;
         }
         int linePosition = cartLineCount + rewardLines.size();

@@ -103,9 +103,9 @@ test("promotions never cross a tenant, never take a client amount, and never exp
   expect((await request.get(`${api}/api/staff/v1/promotions`)).status()).toBe(401);
 
   // The public menu and quote carry no permit metadata, no usage budget and no identifier.
+  const promotionLeaks = ["DTI-E2E-00099", promotion.id, code, "maximumBudgetCentavos", "permitNumber"];
   const menu = await request.get(`${api}/api/public/v1/tables/${tenantA.scene}/menu`);
-  const menuText = await menu.text();
-  assertAbsent(menuText, ["DTI-E2E-00099", promotion.id, code, "maximumBudgetCentavos", "permitNumber"]);
+  assertAbsent(await menu.text(), promotionLeaks);
 
   // A client-named price, discount or total is refused outright, and a foreign code is simply unavailable.
   // Both carts name a dish with no required choice, so a refusal can only be about what the body named.
@@ -115,6 +115,8 @@ test("promotions never cross a tenant, never take a client amount, and never exp
     data: { items: [{ productId: plainA, quantity: 1 }] },
   });
   expect(accepted.status(), await accepted.text()).toBe(200);
+  // The quote answers with prices only: no campaign identity, no permit metadata and no budget.
+  assertAbsent(await accepted.text(), promotionLeaks);
   for (const body of [
     { items: [{ productId: plainA, quantity: 1 }], grossCentavos: 1 },
     { items: [{ productId: plainA, quantity: 1, unitPriceCentavos: 1 }] },
@@ -129,6 +131,8 @@ test("promotions never cross a tenant, never take a client amount, and never exp
   expect(foreignCode.status()).toBe(200);
   expect(((await foreignCode.json()) as { promoCode: { outcome: string }; merchantDiscountCentavos: number }).promoCode.outcome).toBe("UNAVAILABLE");
   expect(((await foreignCode.json()) as { merchantDiscountCentavos: number }).merchantDiscountCentavos).toBe(0);
+  // A refused code is not echoed back, so the body cannot confirm the code exists somewhere else.
+  assertAbsent(await foreignCode.text(), promotionLeaks);
 
   // The diner's browser keeps no deal secret and no order token in storage after a quote.
   await page.goto(`${customerUrl}/t/${tenantA.scene}`);

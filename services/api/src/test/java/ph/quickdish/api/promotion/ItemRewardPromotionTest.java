@@ -143,6 +143,22 @@ class ItemRewardPromotionTest {
     }
 
     @Test
+    void aPartlyDiscountedRewardProductIsNeverAddedAndNeverRaisesTheAmountDue() {
+        PromotionDefinition offer = buyXGetY(SECOND, 2, 1, ICED_TEA, QualifierScope.SCOPE_TARGETS, 5_000,
+                scopeOf(new Target(TargetPurpose.INCLUDE, TargetType.CATEGORY, PIZZA_CATEGORY)));
+
+        PromotionEvaluation result = engine.evaluate(context(null, rewardProducts(),
+                line(PIZZA, PIZZA_CATEGORY, 20_000, 2)), List.of(offer));
+
+        assertThat(result.grossCentavos()).as("the diner's own two pizzas and nothing else").isEqualTo(40_000);
+        assertThat(result.postPromotionSubtotalCentavos()).as("never more than the no-promotion price")
+                .isEqualTo(40_000);
+        assertThat(result.merchantDiscountCentavos()).isZero();
+        assertThat(result.rewardLines()).isEmpty();
+        assertThat(result.appliedPromotions()).isEmpty();
+    }
+
+    @Test
     void aFreeItemIsGivenOnceTheOrderMeetsTheCampaignsOwnConditions() {
         PromotionDefinition offer = definition(FIRST, PromotionType.FREE_ITEM, new FreeItemReward(ICED_TEA, 1),
                 ActivationMode.AUTOMATIC, null, StackingPolicy.COMPATIBLE, 0, scopeOf(), 50_000, always());

@@ -1,5 +1,7 @@
 # Local workspaces and agent scratch
 .worktrees/
+/progress.md
+/task-*-report.md
 .superpowers/
 .impeccable/review/
 .impeccable/mocks/
