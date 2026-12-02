@@ -160,6 +160,10 @@ set_env_value() {
     escaped=${escaped//|/\\|}
     sed -i "s|^[[:space:]]*${key}=.*|${key}=${escaped}|" -- "$file"
   else
+    # A file whose last line has no trailing newline would otherwise fuse the
+    # new key onto it (".env.example ends without one), so guarantee a newline
+    # before appending.
+    [ -s "$file" ] && [ -n "$(tail -c 1 -- "$file")" ] && printf '\n' >>"$file"
     printf '%s=%s\n' "$key" "$value" >>"$file"
   fi
 }
