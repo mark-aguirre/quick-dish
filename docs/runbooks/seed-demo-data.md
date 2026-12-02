@@ -84,3 +84,34 @@ $env:QUICKDISH_DEMO_ADMIN_PASSWORD = '<demo admin password>'
 Never point `-ApiBaseUrl` at `https://api.<domain>`: public Caddy 404s everything but the PayMongo webhooks.
 When finished, close the maintenance path (stop the proxy, remove `QUICKDISH_OPERATOR_KEY`, recreate the API)
 as described in `tenant-onboarding.md`.
+
+## Playwright alternative — drive the public console (no server access)
+`scripts/seed-demo-data-playwright.mjs` seeds the same demo restaurant and catalog by driving the **public
+staff console** with Playwright: it signs up (or signs in) through the console, then creates the catalog by
+calling the same `/api/catalog`, `/api/tables` and `/api/promotions` endpoints the browser UI uses (as in-page
+`fetch` calls, so session cookies, same-origin and CSRF are satisfied exactly like the real app). Because it
+goes through the public console it needs **no operator key and no loopback proxy** — point it straight at the
+live site.
+
+Use this when you cannot or would rather not open the server maintenance path; use the PowerShell script above
+when you are already on the server. It is re-runnable (matches by name/label), namespaces data under the demo
+slug, and reuses the eight bundled images in `e2e/assets/menu`. It runs on plain Node — no pnpm — but
+`@playwright/test` and the chromium browser must be installed (`node_modules/.bin/playwright install chromium`
+if the browser is missing).
+
+Options (flag or environment variable): `--staff-url`/`E2E_STAFF_URL`, `--customer-url`/`E2E_CUSTOMER_URL`,
+`--slug`, `--name`, `--email`, `--display-name`, `--password`/`QUICKDISH_DEMO_ADMIN_PASSWORD`, `--headed`. For
+any non-local target the admin password must be supplied; no default password is shipped for live sites.
+
+Local (verified):
+```
+node scripts/seed-demo-data-playwright.mjs
+```
+
+Production (drives the public console directly; the runner must be able to resolve the public domain):
+```powershell
+$env:QUICKDISH_DEMO_ADMIN_PASSWORD = '<demo admin password, 12+ chars>'
+node scripts/seed-demo-data-playwright.mjs `
+  --staff-url=https://quickdishhub.app --customer-url=https://order.quickdishhub.app `
+  --slug=demo --email=demo-admin@quickdish.test
+```
