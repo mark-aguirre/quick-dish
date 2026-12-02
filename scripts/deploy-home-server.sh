@@ -50,7 +50,8 @@ Options:
       --skip-source        Deploy the checkout as it is; do not clone or pull.
   -h, --help               Show this help.
 
-Serves three hostnames: order.<domain>, app.<domain>, api.<domain>
+Serves: order.<domain> (customer), <domain> (staff), api.<domain> (webhooks).
+app.<domain> redirects to the staff apex.
 
 Examples:
   bash ${SCRIPT_NAME}
@@ -296,7 +297,7 @@ validate() {
     PROBE_ADDRESS=127.0.0.1
   fi
 
-  for host in "order.${DOMAIN}" "app.${DOMAIN}"; do
+  for host in "order.${DOMAIN}" "${DOMAIN}" "app.${DOMAIN}"; do
     code=$(probe "$host")
     case $code in
       200|301|302|307|308) info "${host}: ${code}" ;;
@@ -349,20 +350,20 @@ summary() {
     The stack answers on hostnames, not on the bare IP, so point these three
     names at ${address} on whichever device you browse from:
 
-      ${address}  order.${DOMAIN} app.${DOMAIN} api.${DOMAIN}
+      ${address}  order.${DOMAIN} ${DOMAIN} app.${DOMAIN} api.${DOMAIN}
 
     Add that line to /etc/hosts (Linux, macOS) or
     C:\\Windows\\System32\\drivers\\etc\\hosts (Windows), or create the records in
     your router's or Pi-hole's local DNS. Then open:
 
       https://order.${DOMAIN}$([ "$HTTPS_PORT" = 443 ] || printf ':%s' "$HTTPS_PORT")
-      https://app.${DOMAIN}$([ "$HTTPS_PORT" = 443 ] || printf ':%s' "$HTTPS_PORT")/login
+      https://${DOMAIN}$([ "$HTTPS_PORT" = 443 ] || printf ':%s' "$HTTPS_PORT")/login
 
     Certificates come from Caddy's internal CA, so every browser warns once.
     That is expected here and is the only thing a public deployment does
     differently.
 
-  Next      1. Sign up the first restaurant at https://app.${DOMAIN}/signup
+  Next      1. Sign up the first restaurant at https://${DOMAIN}/signup
             2. Store its PayMongo keys: docs/runbooks/tenant-onboarding.md
             3. Set up backups before taking real orders:
                docs/runbooks/backup-restore.md

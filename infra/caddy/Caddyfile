@@ -12,7 +12,10 @@ https://order.{$DOMAIN:localhost} {
     }
 }
 
-https://app.{$DOMAIN:localhost} {
+# Staff console. The hostname it is served on differs by environment — the
+# domain apex in production, app.<domain> in the local e2e stack — so it is
+# injected as STAFF_HOST rather than hard-coded.
+https://{$STAFF_HOST:app.localhost} {
     import /etc/caddy/tls.conf
     encode zstd gzip
     reverse_proxy {$STAFF_UPSTREAM:staff-web:3000} {
@@ -20,6 +23,14 @@ https://app.{$DOMAIN:localhost} {
         header_up X-Forwarded-Proto https
         flush_interval -1
     }
+}
+
+# The former staff hostname (app.<domain>) permanently redirects to STAFF_HOST,
+# preserving path and query. STAFF_REDIRECT_HOST defaults to an inert name that
+# is never requested (e.g. in the e2e stack), so this block stays dormant there.
+https://{$STAFF_REDIRECT_HOST:app-redirect.invalid} {
+    import /etc/caddy/tls.conf
+    redir https://{$STAFF_HOST:app.localhost}{uri} permanent
 }
 
 https://api.{$DOMAIN:localhost} {

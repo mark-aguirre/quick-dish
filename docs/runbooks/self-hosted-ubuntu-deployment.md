@@ -71,7 +71,7 @@ The script never deletes volumes and never restores a backup. Use the manual ste
 
 ### A. Prepare the server (once)
 
-1. Point DNS A (and AAAA if you use IPv6) records for `order.<domain>`, `app.<domain>` and `api.<domain>` at the server's public IP.
+1. Point DNS A (and AAAA if you use IPv6) records for `order.<domain>`, `<domain>` (the staff console, served on the apex), `app.<domain>` (kept so the old staff URL redirects to the apex) and `api.<domain>` at the server's public IP.
 2. Open the firewall:
    ```bash
    sudo ufw allow 443/tcp
@@ -159,7 +159,8 @@ Without the webhooks, paid orders never reach the kitchen.
 | Containers healthy | `bash scripts/deploy.sh --status` | `postgres`, `storage`, `api`, `customer-web`, `staff-web`, `caddy` running and healthy. |
 | API ready | Printed by the script | `"status":"UP"` for readiness. |
 | Customer site | Open `https://order.<domain>` | Loads with a publicly trusted certificate and no port in the URL. |
-| Staff console | Open `https://app.<domain>/login` | Login page loads over HTTPS. |
+| Staff console | Open `https://<domain>/login` | Login page loads over HTTPS. |
+| Staff redirect | Open `https://app.<domain>/login` | Permanently redirects (301) to `https://<domain>/login`. |
 | Private services | From outside the server, connect to ports 5432, 8080 and 9000 | Connection refused. Only 443 is published. |
 | Webhook route | Send a request to `https://api.<domain>/api/webhooks/paymongo/test` without a valid signature | Rejected, not a 404. |
 | End to end | Sign up, build a menu, create a table, scan its QR code, pay with a PayMongo test method | Order appears on the kitchen board. |

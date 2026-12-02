@@ -113,6 +113,7 @@ services:
       API_UPSTREAM: api-e2e:8080
       CUSTOMER_UPSTREAM: customer-e2e:3000
       STAFF_UPSTREAM: staff-e2e:3000
+      STAFF_HOST: app.${E2E_DOMAIN:-localtest.me}
     ports: ["${E2E_CADDY_BIND_ADDRESS:-127.0.0.1}:${E2E_HTTPS_PORT:-8443}:443"]
     volumes:
       - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
@@ -212,6 +213,8 @@ services:
       API_UPSTREAM: api:8080
       CUSTOMER_UPSTREAM: customer-web:3000
       STAFF_UPSTREAM: staff-web:3000
+      STAFF_HOST: ${DOMAIN:-example.com}
+      STAFF_REDIRECT_HOST: app.${DOMAIN:-example.com}
     ports: ["${PRODUCTION_HTTPS_PORT:-443}:443"]
     volumes:
       - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro

@@ -226,7 +226,7 @@ This deploys the production profile to ${domain}.
 Before continuing, confirm that you have:
   - run the release gate from a clean commit (README 'Release checks'),
   - a verified PostgreSQL and object-storage backup (docs/runbooks/backup-restore.md),
-  - public DNS for order.${domain}, app.${domain} and api.${domain} pointing here,
+  - public DNS for order.${domain}, ${domain} (staff), app.${domain} and api.${domain} pointing here,
   - inbound TCP 443 open for the ACME TLS-ALPN challenge.
 NOTICE
   printf '\nType "deploy" to continue: '
@@ -310,11 +310,11 @@ report_endpoints() {
     port=${port:-443}
     if [ "$port" = 443 ]; then
       info "customer: https://order.${domain}"
-      info "staff:    https://app.${domain}"
+      info "staff:    https://${domain} (app.${domain} redirects here)"
       info "webhooks: https://api.${domain}/api/webhooks/paymongo/{test,live}"
     else
       info "customer: https://order.${domain}:${port}"
-      info "staff:    https://app.${domain}:${port}"
+      info "staff:    https://${domain}:${port} (app.${domain} redirects here)"
       info "webhooks: https://api.${domain}:${port}/api/webhooks/paymongo/{test,live}"
       warn "host port ${port} is not 443; public TCP 443 must still reach it unchanged for ACME and port-free QR URLs"
     fi
