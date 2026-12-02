@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { customerUrl, fixture, secretCanaries, staffUrl } from "./fixtures";
 
 async function signIn(page: Page) {
@@ -66,11 +66,86 @@ test("emitted browser chunks and service logs contain no secret canaries or raw 
   ]);
 });
 
+test("promotions never cross a tenant, never take a client amount, and never expose permit metadata", async ({ page, request }) => {
+  const { tenantA, tenantB } = fixture();
+  const adminA = { Authorization: `Bearer ${tenantA.token}` };
+  const adminB = { Authorization: `Bearer ${tenantB.token}` };
+  const api = process.env.E2E_API_URL ?? "http://127.0.0.1:18080";
+  const now = Date.now();
+  const code = `sec-${now.toString(36)}`.slice(0, 20);
+
+  const created = await request.post(`${api}/api/staff/v1/promotions`, {
+    headers: adminA,
+    data: {
+      name: "Security voucher", type: "FIXED_AMOUNT", activation: "PROMO_CODE", code,
+      stacking: "EXCLUSIVE", priority: 100,
+      startsAt: new Date(now - 3_600_000).toISOString(), endsAt: new Date(now + 86_400_000).toISOString(),
+      minimumSpendCentavos: 0,
+      reward: { percentageBasisPoints: null, fixedDiscountCentavos: 1_000, maximumDiscountCentavos: null },
+      includeAddOns: false, targets: [], schedules: [],
+      usageLimits: { maximumRedemptions: 5, maximumBudgetCentavos: 100_000 },
+      compliance: { permitRequirement: "YES", agency: "DTI", permitNumber: "DTI-E2E-00099", validFrom: "2026-11-01", validUntil: "2026-12-31" },
+    },
+  });
+  expect(created.status(), await created.text()).toBe(201);
+  const promotion = await created.json() as { id: string; version: number };
+  expect((await request.post(`${api}/api/staff/v1/promotions/${promotion.id}/publish`, { headers: adminA, data: { expectedVersion: promotion.version } })).status()).toBe(200);
+
+  // Another restaurant's ADMIN sees exactly what it would see for a campaign that does not exist.
+  const unknownId = crypto.randomUUID();
+  const foreign = await request.get(`${api}/api/staff/v1/promotions/${promotion.id}`, { headers: adminB });
+  const missing = await request.get(`${api}/api/staff/v1/promotions/${unknownId}`, { headers: adminB });
+  expect(foreign.status()).toBe(404);
+  expect(missing.status()).toBe(404);
+  // Identical answers once the echoed path and the correlation id are taken out: nothing says the campaign exists.
+  expect(sameProblem(await foreign.text(), promotion.id)).toEqual(sameProblem(await missing.text(), unknownId));
+  expect((await request.get(`${api}/api/staff/v1/promotions/${promotion.id}/analytics`, { headers: adminB })).status()).toBe(404);
+  expect((await request.get(`${api}/api/staff/v1/promotions`)).status()).toBe(401);
+
+  // The public menu and quote carry no permit metadata, no usage budget and no identifier.
+  const menu = await request.get(`${api}/api/public/v1/tables/${tenantA.scene}/menu`);
+  const menuText = await menu.text();
+  assertAbsent(menuText, ["DTI-E2E-00099", promotion.id, code, "maximumBudgetCentavos", "permitNumber"]);
+
+  // A client-named price, discount or total is refused outright, and a foreign code is simply unavailable.
+  // Both carts name a dish with no required choice, so a refusal can only be about what the body named.
+  const plainA = await plainProduct(request, api, tenantA.scene);
+  const plainB = await plainProduct(request, api, tenantB.scene);
+  const accepted = await request.post(`${api}/api/public/v1/tables/${tenantA.scene}/quote`, {
+    data: { items: [{ productId: plainA, quantity: 1 }] },
+  });
+  expect(accepted.status(), await accepted.text()).toBe(200);
+  for (const body of [
+    { items: [{ productId: plainA, quantity: 1 }], grossCentavos: 1 },
+    { items: [{ productId: plainA, quantity: 1, unitPriceCentavos: 1 }] },
+    { items: [{ productId: plainA, quantity: 1 }], merchantDiscountCentavos: 1 },
+  ]) {
+    const refused = await request.post(`${api}/api/public/v1/tables/${tenantA.scene}/quote`, { data: body });
+    expect(refused.status(), JSON.stringify(body)).toBe(400);
+  }
+  const foreignCode = await request.post(`${api}/api/public/v1/tables/${tenantB.scene}/quote`, {
+    data: { items: [{ productId: plainB, quantity: 1 }], promoCode: code },
+  });
+  expect(foreignCode.status()).toBe(200);
+  expect(((await foreignCode.json()) as { promoCode: { outcome: string }; merchantDiscountCentavos: number }).promoCode.outcome).toBe("UNAVAILABLE");
+  expect(((await foreignCode.json()) as { merchantDiscountCentavos: number }).merchantDiscountCentavos).toBe(0);
+
+  // The diner's browser keeps no deal secret and no order token in storage after a quote.
+  await page.goto(`${customerUrl}/t/${tenantA.scene}`);
+  await page.waitForLoadState("networkidle");
+  const storage = await browserStorage(page);
+  assertAbsent(storage, [...secretCanaries(), code, "DTI-E2E-00099", tenantA.token, tenantB.token]);
+  const cookies = await page.context().cookies();
+  expect(cookies.filter((cookie) => !cookie.httpOnly).map((cookie) => cookie.name)).not.toContain("qd_order");
+});
+
 test("mobile and tablet menu flows remain keyboard operable", async ({ page }) => {
   const { tenantA } = fixture();
   for (const viewport of [{ width: 390, height: 844 }, { width: 820, height: 1180 }]) {
     await page.setViewportSize(viewport);
     await page.goto(`${customerUrl}/t/${tenantA.scene}`);
+    // Chicken Adobo belongs to Mains; which dishes lead Most ordered depends on what diners ordered before.
+    await page.getByRole("button", { name: /^Mains/ }).click();
     await tabTo(page, "Choose options for Chicken Adobo", true);
     await page.keyboard.press("Enter");
     await expect(page.getByRole("dialog")).toBeVisible();
@@ -105,6 +180,27 @@ async function tabTo(page: Page, name: string, resetFocus = false) {
     if (activeName.includes(name)) return;
   }
   throw new Error(`Could not reach ${name} with the keyboard`);
+}
+
+/** A dish of one scene's menu that carries no required choice, so a cart may name it on its own. */
+async function plainProduct(request: APIRequestContext, api: string, scene: string): Promise<string> {
+  const response = await request.get(`${api}/api/public/v1/tables/${scene}/menu`);
+  expect(response.status()).toBe(200);
+  const menu = await response.json() as {
+    categories: Array<{ products: Array<{ id: string; modifierGroups: Array<{ minSelections: number }> }> }>;
+  };
+  const product = menu.categories
+    .flatMap((category) => category.products)
+    .find((candidate) => candidate.modifierGroups.every((group) => group.minSelections === 0));
+  expect(product, "the seeded menu needs one dish without a required choice").toBeDefined();
+  return product!.id;
+}
+
+/** One problem document with the identifier it echoes and its per-request correlation id removed. */
+function sameProblem(body: string, id: string): Record<string, unknown> {
+  const problem = JSON.parse(body.replaceAll(id, "{id}")) as Record<string, unknown>;
+  delete problem.requestId;
+  return problem;
 }
 
 function assertAbsent(text: string, values: string[]) {

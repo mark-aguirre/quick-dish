@@ -189,6 +189,39 @@ describe("PromotionWorkspace dashboard", () => {
     expect(screen.queryByText("Happy Hour")).not.toBeInTheDocument();
   });
 
+  it("ignores a lifecycle response that finishes after the administrator selects another filter", async () => {
+    let resolvePause!: (response: Response) => void;
+    const scheduled = { ...basePromotion, id: "55555555-5555-4555-8555-555555555555", name: "Scheduled brunch", status: "SCHEDULED" };
+    const listCalls: string[] = [];
+    fetchMock.mockImplementation((input, init) => {
+      const url = String(input);
+      if (url.startsWith("/api/promotions/list")) {
+        listCalls.push(url);
+        return json(page(url.includes("status=SCHEDULED") ? [scheduled] : [basePromotion]));
+      }
+      if (url === `/api/promotions/${PROMOTION_ID}/pause` && init?.method === "POST") {
+        return new Promise<Response>((resolve) => { resolvePause = resolve; });
+      }
+      return defaultFetch(input, init);
+    });
+    render(<PromotionWorkspace />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Pause Happy Hour" }));
+    await waitFor(() => expect(resolvePause).toBeDefined());
+
+    fireEvent.click(screen.getByRole("button", { name: "Scheduled" }));
+    expect(await screen.findByText("Scheduled brunch")).toBeInTheDocument();
+
+    resolvePause(await json({ ...basePromotion, lifecycle: "PAUSED", status: "PAUSED", version: 5 }));
+
+    await waitFor(() => expect(listCalls).toHaveLength(3));
+    expect(listCalls[2]).toContain("status=SCHEDULED");
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Promotion paused."));
+    expect(screen.getByText("Scheduled brunch")).toBeInTheDocument();
+    expect(screen.queryByText("Happy Hour")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Scheduled" })).toHaveAttribute("aria-pressed", "true");
+  });
+
   it("offers create, edit, publish, and pause actions for the relevant lifecycle", async () => {
     const draft = { ...basePromotion, id: "55555555-5555-4555-8555-555555555555", name: "Weekend deal", lifecycle: "DRAFT", status: "DRAFT", publishedRevision: null, version: 1 };
     fetchMock.mockImplementation((input, init) => String(input).startsWith("/api/promotions/list")

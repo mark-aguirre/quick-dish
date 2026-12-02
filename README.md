@@ -59,6 +59,14 @@ scan QR  →  /t/{scene}            resolve the table, load its menu
 
 Prices, availability and modifier options are re-read server-side at checkout, so a stale or tampered cart cannot set its own total. The order exists before the diner leaves for the payment page, so nothing depends on the browser coming back. Every payment produces one independent order; V1 has no running table tab.
 
+### 3b. Merchant promotions
+
+```text
+menu price  →  merchant promotion  →  stored net line  →  Senior/PWD calculation  →  VAT  →  amount due
+```
+
+A restaurant runs its own commercial promotions from `/promotions`: percentage and fixed discounts, Buy X Get Y, free items, bundles, one promo code, schedules and happy hours, and minimum-spend offers. Publishing creates an immutable revision, so editing a live campaign leaves diners on the published one until `Publish changes` succeeds. The menu shows a restaurant's live automatic deals and badges the items they cover; `POST /api/public/v1/tables/{scene}/quote` previews a cart's price and creates nothing. Checkout evaluates once, stores the applications, adjustments and line net amounts with the order, and holds any configured redemption count or budget for 30 minutes, so a campaign is never sold past its limit. Merchant promotions stay separate from the Senior Citizen and PWD rules: they reduce the catalog gross first, and the statutory calculation then runs from the stored net lines. A promotion that covers a whole order releases it with no payment at all. See [the merchant promotions runbook](docs/runbooks/merchant-promotions.md).
+
 ### 4. Payment confirmation
 
 ```text

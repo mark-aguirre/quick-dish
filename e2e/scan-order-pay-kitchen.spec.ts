@@ -8,6 +8,8 @@ async function addAndPay(page: import("@playwright/test").Page) {
   await expect(page.getByText("Table 12 · Chair 01", { exact: false }).first()).toBeVisible();
   const accessibility = await new AxeBuilder({ page }).analyze();
   expect(accessibility.violations.filter((item) => item.impact === "critical")).toEqual([]);
+  // Chicken Adobo belongs to Mains; which dishes lead Most ordered depends on what diners ordered before.
+  await page.getByRole("button", { name: /^Mains/ }).click();
   await page.getByRole("button", { name: "Choose options for Chicken Adobo" }).click();
   await page.getByLabel("Steamed rice").check();
   await page.getByRole("button", { name: /Add to order/ }).click();
