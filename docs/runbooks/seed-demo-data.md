@@ -103,12 +103,50 @@ Options (flag or environment variable): `--staff-url`/`E2E_STAFF_URL`, `--custom
 `--slug`, `--name`, `--email`, `--display-name`, `--password`/`QUICKDISH_DEMO_ADMIN_PASSWORD`, `--headed`. For
 any non-local target the admin password must be supplied; no default password is shipped for live sites.
 
-Local (verified):
-```
+### First-time setup on a new machine
+The script runs on plain Node, but the repo's dependencies and the Chromium browser must be installed once.
+Run everything from the repo root.
+
+1. Clone and enter the repo:
+   ```bash
+   git clone https://github.com/mark-aguirre/quick-dish.git
+   cd quick-dish
+   ```
+2. Install dependencies. The repo is a pnpm workspace, but its root is not an npm-workspaces package, so a
+   plain `npm install` at the root also works and installs `@playwright/test`:
+   ```bash
+   npm install          # or, to use pnpm without a global install: npx --yes pnpm install
+   ```
+   Windows note: `corepack enable pnpm` may fail with `EPERM ... C:\Program Files\nodejs` because it needs
+   administrator rights to write its shims. That is why `npm install` (or `npx pnpm`) is the easier route —
+   neither needs admin.
+3. Download the browser Playwright drives:
+   ```bash
+   node_modules/.bin/playwright install chromium
+   ```
+
+### Running it
+Mind the shell. The examples below are **bash / Git Bash**: the env var is set inline on the same command and
+lines continue with a trailing `\`. In **PowerShell** use `$env:VAR = '...'` and a backtick `` ` `` for line
+continuation instead. The runner must be on a host that can resolve the target domain (a locked-down corporate
+network may not resolve `quickdishhub.app`).
+
+Local e2e (verified), bash:
+```bash
 node scripts/seed-demo-data-playwright.mjs
 ```
 
-Production (drives the public console directly; the runner must be able to resolve the public domain):
+Production, bash / Git Bash:
+```bash
+QUICKDISH_DEMO_ADMIN_PASSWORD='<demo admin password, 12+ chars>' \
+node scripts/seed-demo-data-playwright.mjs \
+  --staff-url=https://quickdishhub.app \
+  --customer-url=https://order.quickdishhub.app \
+  --slug=demo \
+  --email=demo-admin@quickdish.test
+```
+
+Production, PowerShell:
 ```powershell
 $env:QUICKDISH_DEMO_ADMIN_PASSWORD = '<demo admin password, 12+ chars>'
 node scripts/seed-demo-data-playwright.mjs `
