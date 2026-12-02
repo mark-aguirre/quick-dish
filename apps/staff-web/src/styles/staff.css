@@ -424,7 +424,13 @@
     align-items: stretch;
     height: 100vh;
     height: 100dvh;
-    overflow-y: auto;
+    /* Scroll the rail vertically only; a long label must never push a sideways scrollbar. */
+    overflow: hidden auto;
+    scrollbar-width: thin;
+  }
+
+  .qs-chrome > * {
+    min-width: 0;
   }
 
   .qs-brand {
@@ -446,6 +452,7 @@
   }
 
   .qs-nav__link {
+    min-width: 0;
     border-radius: var(--qd-radius-control);
     color: var(--qd-on-green);
     box-shadow: none;
@@ -672,7 +679,8 @@
 
 /* Reference-led staff menu workspace */
 :root {
-  --qs-sidebar: 176px;
+  /* Wide enough for the longest nav label ("Discount claims") beside its icon and count badge. */
+  --qs-sidebar: 232px;
   --qs-content-max: 1360px;
   --qd-font-sans: "Nunito", "Segoe UI", system-ui, sans-serif;
   --qs-font-display: "Baloo 2", "Nunito", system-ui, sans-serif;
@@ -829,6 +837,7 @@
 
 .qs-nav__label {
   min-width: 0;
+  overflow-wrap: break-word;
 }
 
 .qs-nav__badge {
@@ -1921,13 +1930,24 @@
   }
 
   .qs-nav__link {
-    padding: 0 var(--qd-space-3);
+    gap: var(--qd-space-2);
+    /* Block padding keeps the 44px target when a label needs a second line. */
+    padding: var(--qd-space-2) var(--qd-space-3);
     color: var(--qd-green);
+    font-size: 0.9375rem;
+    line-height: 1.2;
+    white-space: normal;
   }
 
   .qs-nav__link:hover {
     background: var(--qd-surface);
     color: var(--qd-green-strong);
+  }
+
+  .qs-nav__badge {
+    min-width: 24px;
+    height: 24px;
+    font-size: 0.75rem;
   }
 
   .qs-nav__link[aria-current="page"] {
@@ -2661,8 +2681,8 @@
 
 @media (min-width: 960px) {
   .qs-user__trigger {
-    gap: 4px;
-    padding-inline: 0;
+    gap: var(--qd-space-2);
+    padding-inline: var(--qd-space-2);
   }
 
   .qs-user__avatar {
@@ -2670,11 +2690,14 @@
     height: 30px;
   }
 
+  /* A long display name truncates inside the rail instead of spilling out of it. */
   .qs-user__name {
-    overflow: visible;
-    font-size: 0.75rem;
+    min-width: 0;
+    overflow: hidden;
+    font-size: 0.8125rem;
     letter-spacing: -0.02em;
-    text-overflow: clip;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .qs-user__settings-icon {
