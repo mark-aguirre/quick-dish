@@ -235,40 +235,63 @@ deploy_stack() {
   ( cd -- "$REPO_DIR" && bash scripts/deploy.sh "${arguments[@]}" )
 }
 
+# One HTTPS request against Caddy over loopback, retried: Caddy reports healthy
+# as soon as it is listening, but provisioning certificates from its internal CA
+# for three hostnames can take a few seconds more, during which a connection is
+# refused outright (curl reports 000).
+probe() {
+  local host=$1 path=${2:-/} method=${3:-GET} attempt code
+  local -a extra=()
+  [ "$method" = GET ] || extra=(-X "$method" -H 'Content-Type: application/json' -d '{}')
+
+  for attempt in 1 2 3 4 5 6; do
+    code=$(curl -s -k -o /dev/null -w '%{http_code}' --max-time 15 \
+      --resolve "${host}:${HTTPS_PORT}:127.0.0.1" "${extra[@]}" \
+      "https://${host}:${HTTPS_PORT}${path}" || true)
+    case $code in
+      ''|000) sleep 5 ;;
+      *) printf '%s' "$code"; return 0 ;;
+    esac
+  done
+  printf '%s' "${code:-000}"
+}
+
 validate() {
   log "Validating"
   local host code failures=0
 
   for host in "order.${DOMAIN}" "app.${DOMAIN}"; do
-    code=$(curl -s -k -o /dev/null -w '%{http_code}' --max-time 20 \
-      --resolve "${host}:${HTTPS_PORT}:127.0.0.1" \
-      "https://${host}:${HTTPS_PORT}/" || true)
+    code=$(probe "$host")
     case $code in
       200|301|302|307|308) info "${host}: ${code}" ;;
-      *) warn "${host}: ${code:-no response}"; failures=$((failures + 1)) ;;
+      000) warn "${host}: no connection to 127.0.0.1:${HTTPS_PORT} after retries"; failures=$((failures + 1)) ;;
+      *) warn "${host}: ${code}"; failures=$((failures + 1)) ;;
     esac
   done
 
   # An unsigned webhook POST must be refused rather than 404: that proves the
   # api hostname reaches the API without accepting anything.
-  code=$(curl -s -k -o /dev/null -w '%{http_code}' --max-time 20 -X POST \
-    -H 'Content-Type: application/json' -d '{}' \
-    --resolve "api.${DOMAIN}:${HTTPS_PORT}:127.0.0.1" \
-    "https://api.${DOMAIN}:${HTTPS_PORT}/api/webhooks/paymongo/test" || true)
+  code=$(probe "api.${DOMAIN}" /api/webhooks/paymongo/test POST)
   case $code in
     401) info "webhook route: 401 (reachable, correctly refusing)" ;;
     404) warn "webhook route: 404 — api.${DOMAIN} is not routing to the API"; failures=$((failures + 1)) ;;
-    *)   warn "webhook route: ${code:-no response}"; failures=$((failures + 1)) ;;
+    000) warn "webhook route: no connection after retries"; failures=$((failures + 1)) ;;
+    *)   warn "webhook route: ${code}"; failures=$((failures + 1)) ;;
   esac
 
-  # Only Caddy should be published. The data services must stay private.
-  for port in 5432 8080 9000; do
-    if ss -ltn 2>/dev/null | grep -qE "(0\.0\.0\.0|\[::\]):${port}\b"; then
-      warn "port ${port} is published on all interfaces; it should not be reachable off this host"
+  # Only Caddy may publish a host port. Read what this stack actually publishes
+  # rather than scanning the whole host, whose other services are none of our
+  # business and used to trigger false alarms here.
+  local published
+  published=$(cd -- "$REPO_DIR" && docker compose --profile production ps --format '{{.Service}} {{.Publishers}}' 2>/dev/null || true)
+  local service
+  for service in api postgres storage customer-web staff-web; do
+    if printf '%s' "$published" | grep -E "^${service} " | grep -qE '0\.0\.0\.0|\[::\]'; then
+      warn "${service} publishes a host port; only caddy should"
       failures=$((failures + 1))
     fi
   done
-  info "private ports 5432, 8080 and 9000 checked"
+  info "only caddy publishes a host port"
 
   [ "$failures" -eq 0 ] || warn "${failures} check(s) need attention; see above"
 }
