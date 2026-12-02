@@ -235,30 +235,62 @@ deploy_stack() {
   ( cd -- "$REPO_DIR" && bash scripts/deploy.sh "${arguments[@]}" )
 }
 
-# One HTTPS request against Caddy over loopback, retried: Caddy reports healthy
-# as soon as it is listening, but provisioning certificates from its internal CA
-# for three hostnames can take a few seconds more, during which a connection is
-# refused outright (curl reports 000).
-probe() {
-  local host=$1 path=${2:-/} method=${3:-GET} attempt code
-  local -a extra=()
-  [ "$method" = GET ] || extra=(-X "$method" -H 'Content-Type: application/json' -d '{}')
+PROBE_ADDRESS=
+
+# Finds an address on this host that actually reaches Caddy's published port.
+#
+# 127.0.0.1 is not a safe assumption. When the Docker daemon runs with
+# "userland-proxy": false there is no host-side proxy process, and the iptables
+# DNAT rule does not apply to loopback traffic unless net.ipv4.conf.all
+# .route_localnet is enabled, so a published port answers on the LAN address
+# while 127.0.0.1 refuses the connection outright. Caddy also needs a few
+# seconds after reporting healthy to issue certificates from its internal CA,
+# so each candidate is retried before being ruled out.
+resolve_probe_address() {
+  local candidates=() address attempt code
+  address=$(hostname -I 2>/dev/null | awk '{print $1}')
+  [ -z "$address" ] || candidates+=("$address")
+  candidates+=(127.0.0.1)
 
   for attempt in 1 2 3 4 5 6; do
-    code=$(curl -s -k -o /dev/null -w '%{http_code}' --max-time 15 \
-      --resolve "${host}:${HTTPS_PORT}:127.0.0.1" "${extra[@]}" \
-      "https://${host}:${HTTPS_PORT}${path}" || true)
-    case $code in
-      ''|000) sleep 5 ;;
-      *) printf '%s' "$code"; return 0 ;;
-    esac
+    for address in "${candidates[@]}"; do
+      code=$(curl -s -k -o /dev/null -w '%{http_code}' --max-time 10 \
+        --resolve "order.${DOMAIN}:${HTTPS_PORT}:${address}" \
+        "https://order.${DOMAIN}:${HTTPS_PORT}/" 2>/dev/null || true)
+      case $code in
+        ''|000) ;;
+        *) PROBE_ADDRESS=$address; return 0 ;;
+      esac
+    done
+    sleep 5
   done
-  printf '%s' "${code:-000}"
+  return 1
+}
+
+# One HTTPS request against Caddy through PROBE_ADDRESS.
+probe() {
+  local host=$1 path=${2:-/} method=${3:-GET}
+  local -a extra=()
+  [ "$method" = GET ] || extra=(-X "$method" -H 'Content-Type: application/json' -d '{}')
+  curl -s -k -o /dev/null -w '%{http_code}' --max-time 15 \
+    --resolve "${host}:${HTTPS_PORT}:${PROBE_ADDRESS}" "${extra[@]}" \
+    "https://${host}:${HTTPS_PORT}${path}" 2>/dev/null || printf '000'
 }
 
 validate() {
   log "Validating"
   local host code failures=0
+
+  if resolve_probe_address; then
+    info "reachable on ${PROBE_ADDRESS}:${HTTPS_PORT}"
+  else
+    warn "Caddy's published port answered on neither this host's address nor 127.0.0.1.
+    Check it with:  docker logs quickdish-caddy-1 --tail 40
+    If the LAN address works but 127.0.0.1 does not, the Docker daemon is running
+    without the userland proxy; that is harmless for real clients."
+    failures=$((failures + 1))
+    PROBE_ADDRESS=127.0.0.1
+  fi
 
   for host in "order.${DOMAIN}" "app.${DOMAIN}"; do
     code=$(probe "$host")
