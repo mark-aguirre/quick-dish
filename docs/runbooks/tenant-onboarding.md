@@ -44,3 +44,6 @@ The operator API stays disabled unless `QUICKDISH_OPERATOR_KEY` is set, and publ
 5. Rotate JWT or staff-session keys in a maintenance window; either rotation signs users out.
 
 Never paste PayMongo secrets into tickets, chat, command history, browser tools, or logs. Internal provisioning must not be reachable through Caddy.
+
+## Related
+To populate a demo restaurant with a browsable catalog (categories, products, tables with QR codes and promotions) through the same loopback path, see [seed-demo-data.md](seed-demo-data.md).
