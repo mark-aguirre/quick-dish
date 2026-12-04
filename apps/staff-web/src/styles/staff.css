@@ -1262,11 +1262,15 @@
 
 .qm-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
   align-items: stretch;
   gap: 10px;
   width: 100%;
   margin-top: var(--qd-space-1);
+}
+
+/* Each view owns its own columns, so responsive overrides below name the variant, never .qm-grid. */
+.qm-grid--grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
 }
 
 .qm-card {
@@ -1629,11 +1633,30 @@
   align-items: center;
 }
 
+/* The thumbnail takes its width from the column and its height from the ratio, so it cannot
+   outgrow the column and overlap the product name. */
 .qm-grid--list .qm-card__media {
   width: auto;
-  height: 96px;
+  height: auto;
   margin: 8px;
   aspect-ratio: 16 / 9;
+}
+
+/* That thumbnail is too small for the full placeholder, so the row keeps only the initial,
+   pushed left of the actions menu. */
+.qm-grid--list .qm-card__fallback {
+  place-content: center start;
+  padding-left: 8px;
+}
+
+.qm-grid--list .qm-card__fallback-text {
+  display: none;
+}
+
+.qm-grid--list .qm-card__initial {
+  width: 36px;
+  height: 36px;
+  font-size: 1.1rem;
 }
 
 .qm-grid--list .qm-card__heading {
@@ -1985,7 +2008,7 @@
     --qs-gutter: 24px;
   }
 
-  .qm-grid,
+  .qm-grid--grid,
   .qm-loading__grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
@@ -2008,11 +2031,7 @@
   }
 
   .qm-grid--list .qm-card {
-    grid-template-columns: 104px minmax(0, 1fr);
-  }
-
-  .qm-grid--list .qm-card__media {
-    height: 76px;
+    grid-template-columns: 120px minmax(0, 1fr);
   }
 
   .qm-grid--list .qm-card__footer {
@@ -2047,7 +2066,7 @@
     width: 100%;
   }
 
-  .qm-grid,
+  .qm-grid--grid,
   .qm-loading__grid {
     grid-template-columns: minmax(0, 1fr);
   }

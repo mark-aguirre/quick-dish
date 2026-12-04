@@ -67,7 +67,7 @@ export function ProductCard({ product, categoryName, busy, onEdit, onToggle, onD
             <span className="qm-card__initial" aria-hidden="true">
               {product.name.trim().charAt(0).toLocaleUpperCase() || "Q"}
             </span>
-            <span>No photo</span>
+            <span className="qm-card__fallback-text">No photo</span>
           </div>
         )}
         <details className="qm-card__menu">
