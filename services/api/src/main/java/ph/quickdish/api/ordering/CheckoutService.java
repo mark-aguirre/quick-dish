@@ -4,6 +4,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -21,11 +22,13 @@ import java.util.random.RandomGenerator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import ph.quickdish.api.common.tenant.TenantId;
+import ph.quickdish.api.common.web.ApiProblemException;
 import ph.quickdish.api.diningtable.OrderableTableService;
 import ph.quickdish.api.diningtable.OrderableTableService.OrderableTable;
 import ph.quickdish.api.diningtable.TableResolution;
@@ -34,6 +37,7 @@ import ph.quickdish.api.discount.StatutoryCalculation;
 import ph.quickdish.api.discount.StatutoryDiscountService;
 import ph.quickdish.api.discount.StatutoryDiscountService.CurrentCalculation;
 import ph.quickdish.api.discount.StatutoryDiscountService.PendingClaim;
+import ph.quickdish.api.discount.UnlawfulDiscountPreferenceException;
 import ph.quickdish.api.ordering.CheckoutItems.Line;
 import ph.quickdish.api.ordering.PricedOrder.PricedLine;
 import ph.quickdish.api.ordering.PricedOrder.PricedModifier;
@@ -77,9 +81,9 @@ public class CheckoutService {
 
     private static final Logger LOG = LoggerFactory.getLogger(CheckoutService.class);
     // Versions 2 and 3 predate merchant promotions; 4 and 5 also cover the entered code, so the same key with a
-    // different code is a different request.
+    // different code is a different request. Version 6 adds the claim's discount preference, for the same reason.
     private static final String FINGERPRINT_VERSION_REGULAR = "quickdish-checkout-v4";
-    private static final String FINGERPRINT_VERSION_CLAIM = "quickdish-checkout-v5";
+    private static final String FINGERPRINT_VERSION_CLAIM = "quickdish-checkout-v6";
 
     private final OrderRepository orders;
     private final OrderItemRepository items;
@@ -176,9 +180,23 @@ public class CheckoutService {
             currentCalculation = discounts.createRegularCalculation(tenant, orderId, priced, merchant);
         } else {
             StartCheckoutCommand.StatutoryClaim requested = command.statutoryClaim();
-            PendingClaim claim = discounts.createPending(tenant, orderId,
-                    new StatutoryDiscountService.ClaimEvidence(requested.type(), requested.customerName(),
-                            requested.idType(), requested.idReference()));
+            PendingClaim claim;
+            try {
+                claim = discounts.createPending(tenant, orderId,
+                        new StatutoryDiscountService.ClaimEvidence(requested.type(), requested.preference(),
+                                requested.customerName(), requested.idType(), requested.idReference()));
+            } catch (UnlawfulDiscountPreferenceException refused) {
+                // The one lawful refusal of this request: the diner asked to keep the merchant promotion while it
+                // costs them more than the statutory benefit. Only this type is caught. A wider catch would also
+                // swallow requireOrder, required(...) and the CANCELLED precondition, turning a defect into a 422
+                // naming an amount that was never computed; those still roll the checkout back and answer 500.
+                LOG.info("Discount preference refused merchantPayableCentavos={} statutoryPayableCentavos={}",
+                        refused.merchantPayableCentavos(), refused.statutoryPayableCentavos());
+                throw new ApiProblemException(HttpStatus.UNPROCESSABLE_ENTITY,
+                        ("Keeping today's deal would cost more than the discount this order qualifies for, "
+                                + "which is PHP %s. Choose the statutory discount, or let us pick the better one.")
+                                .formatted(pesos(refused.statutoryPayableCentavos())));
+            }
             currentCalculation = new CurrentCalculation(claim.snapshotId(), claim.status(), true,
                     claim.calculation(), claim.selection());
         }
@@ -325,6 +343,9 @@ public class CheckoutService {
             writeBundles(out, bundles);
             if (claim != null) {
                 out.writeUTF(claim.type().name());
+                // The preference is part of what was requested, so the same key with a different preference is a
+                // different request and answers 409, as every other content change does.
+                out.writeUTF(claim.preference().name());
                 out.writeUTF(claim.customerName());
                 out.writeUTF(claim.idType());
                 out.writeUTF(claim.idReference());
@@ -337,6 +358,14 @@ public class CheckoutService {
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException("SHA-256 is unavailable", e);
         }
+    }
+
+    /**
+     * Whole centavos as pesos, for the one problem detail that names an amount. Exact: an integer count of
+     * centavos moved two places is never rounded, so this introduces no rounding point.
+     */
+    private static String pesos(long centavos) {
+        return BigDecimal.valueOf(centavos).movePointLeft(2).toPlainString();
     }
 
     /**

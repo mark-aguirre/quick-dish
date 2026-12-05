@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import ph.quickdish.api.diningtable.TableResolution;
+import ph.quickdish.api.discount.DiscountPreference;
 import ph.quickdish.api.discount.StatutoryClaimType;
 import ph.quickdish.api.promotion.BundleSelection;
 
@@ -44,12 +45,24 @@ public record StartCheckoutCommand(TableResolution table, UUID clientRequestId, 
         this(table, clientRequestId, items, statutoryClaim, promoCode, List.of());
     }
 
-    public record StatutoryClaim(StatutoryClaimType type, String customerName, String idType, String idReference) {
+    /**
+     * @param preference what the claimant asked the selection to do; an absent value is {@code BEST}, the better
+     *        of the two options
+     */
+    public record StatutoryClaim(StatutoryClaimType type, DiscountPreference preference, String customerName,
+            String idType, String idReference) {
+
         public StatutoryClaim {
             Objects.requireNonNull(type, "type");
+            preference = preference == null ? DiscountPreference.BEST : preference;
             Objects.requireNonNull(customerName, "customerName");
             Objects.requireNonNull(idType, "idType");
             Objects.requireNonNull(idReference, "idReference");
+        }
+
+        /** Call sites that predate the preference, for which it is {@code BEST}. */
+        public StatutoryClaim(StatutoryClaimType type, String customerName, String idType, String idReference) {
+            this(type, DiscountPreference.BEST, customerName, idType, idReference);
         }
     }
 }

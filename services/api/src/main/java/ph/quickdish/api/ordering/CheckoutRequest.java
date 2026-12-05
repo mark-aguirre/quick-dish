@@ -5,6 +5,7 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.UUID;
 import ph.quickdish.api.diningtable.TableResolution;
+import ph.quickdish.api.discount.DiscountPreference;
 import ph.quickdish.api.discount.StatutoryClaimType;
 import ph.quickdish.api.promotion.BundleSelection;
 import tools.jackson.databind.annotation.JsonDeserialize;
@@ -53,9 +54,15 @@ public record CheckoutRequest(
     public record BundleGroupRequest(Integer groupPosition, List<ItemRequest> items) {
     }
 
-    /** One mutually exclusive Senior Citizen or PWD claim. */
+    /**
+     * One mutually exclusive Senior Citizen or PWD claim.
+     *
+     * @param preference what the claimant asks the selection to do; absent or null is {@code BEST}. It sits
+     *        inside the claim, so a preference without a claim is structurally impossible.
+     */
     public record StatutoryClaimRequest(
             StatutoryClaimType type,
+            DiscountPreference preference,
             String customerName,
             String idType,
             String idReference) {
@@ -64,9 +71,16 @@ public record CheckoutRequest(
             if (type == null) {
                 throw OrderRules.invalid("statutoryClaim.type is required.");
             }
+            preference = preference == null ? DiscountPreference.BEST : preference;
             customerName = evidence(customerName, "customerName", CUSTOMER_NAME_MAX);
             idType = evidence(idType, "idType", ID_TYPE_MAX);
             idReference = evidence(idReference, "idReference", ID_REFERENCE_MAX);
+        }
+
+        /** Compatibility constructor for a claimant who states no preference, which is {@code BEST}. */
+        public StatutoryClaimRequest(StatutoryClaimType type, String customerName, String idType,
+                String idReference) {
+            this(type, DiscountPreference.BEST, customerName, idType, idReference);
         }
     }
 
@@ -94,8 +108,8 @@ public record CheckoutRequest(
 
     private StartCheckoutCommand.StatutoryClaim claim() {
         return statutoryClaim == null ? null
-                : new StartCheckoutCommand.StatutoryClaim(statutoryClaim.type(), statutoryClaim.customerName(),
-                        statutoryClaim.idType(), statutoryClaim.idReference());
+                : new StartCheckoutCommand.StatutoryClaim(statutoryClaim.type(), statutoryClaim.preference(),
+                        statutoryClaim.customerName(), statutoryClaim.idType(), statutoryClaim.idReference());
     }
 
     /**
