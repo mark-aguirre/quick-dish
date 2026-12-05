@@ -322,6 +322,7 @@ describe("statutory discount status", () => {
     statutoryDiscountCentavos: 10000,
     payableCentavos: 40000,
     provisional: true,
+    selection: null,
   };
 
   it("shows a pending masked claim and labels the calculation as an estimate", async () => {

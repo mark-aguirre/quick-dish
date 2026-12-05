@@ -11,7 +11,7 @@ const summary = {
 };
 const detail = {
   ...summary, decidedAt: null, decidedBy: null, rejectionReason: null,
-  calculation: { calculationVersion: "QUICKDISH_CALCULATION_2.0", policyVersion: "PH_STATUTORY_DISCOUNT_1.0", provisional: true, grossCentavos: 112000, merchantDiscountCentavos: 0, postPromotionGrossCentavos: 112000, eligibleGrossCentavos: 112000, eligibleBaseCentavos: 100000, vatExemptCentavos: 12000, discountCentavos: 20000, nonEligibleCentavos: 0, payableCentavos: 80000 },
+  calculation: { calculationVersion: "QUICKDISH_CALCULATION_2.0", policyVersion: "PH_STATUTORY_DISCOUNT_1.0", provisional: true, grossCentavos: 112000, merchantDiscountCentavos: 0, postPromotionGrossCentavos: 112000, eligibleGrossCentavos: 112000, eligibleBaseCentavos: 100000, vatExemptCentavos: 12000, discountCentavos: 20000, nonEligibleCentavos: 0, payableCentavos: 80000, selection: null },
   items: [{ name: "Meal", quantity: 1, lineTotalCentavos: 112000, taxTreatment: "VATABLE", statutoryDiscountEligible: true }],
 };
 const json = (value: unknown, status = 200) => Promise.resolve(Response.json(value, { status }));

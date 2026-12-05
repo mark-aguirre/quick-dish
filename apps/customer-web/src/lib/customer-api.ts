@@ -150,6 +150,31 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const ORDER_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 export const orderIdSchema = z.string().regex(UUID);
 
+/**
+ * The recorded choice between the merchant and the statutory option. Zod strips unknown keys and this schema
+ * carries no `z.ZodType` annotation, so every field the browser needs has to be listed here: the BFF is the
+ * hop that would otherwise discard the selection before `checkout-client.ts` could see it.
+ */
+const discountSelectionSchema = z.object({
+  selectionVersion: z.string().max(100),
+  selectedOption: z.enum(["MERCHANT", "STATUTORY"]),
+  reason: z.enum([
+    "MERCHANT_LOWER_PAYABLE",
+    "STATUTORY_LOWER_PAYABLE",
+    "EQUAL_PAYABLE_STATUTORY_PREFERRED",
+    "NO_STATUTORY_BENEFIT",
+    "CLAIM_REJECTED",
+    "CUSTOMER_SELECTED_STATUTORY",
+    "CUSTOMER_SELECTED_MERCHANT",
+  ]),
+  merchantPayableCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  statutoryPayableCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  merchantDiscountForgoneCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  statutoryBenefitForgoneCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  excludedRewardLineCount: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  provisional: z.boolean(),
+  customerPreference: z.enum(["BEST", "STATUTORY", "MERCHANT"]).nullable(),
+});
 const checkoutCalculationSchema = z.object({
   grossCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   merchantDiscountCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
@@ -160,6 +185,7 @@ const checkoutCalculationSchema = z.object({
   discountCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   nonEligibleCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   payableCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  selection: discountSelectionSchema.nullable(),
 });
 const checkoutStartSchema = z.object({
   state: z.enum(["READY_FOR_PAYMENT", "AWAITING_VERIFICATION", "ORDER_CONFIRMED"]),

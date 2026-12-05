@@ -2162,7 +2162,9 @@ paths:
       tags: [Staff Discounts]
       operationId: rejectDiscountClaim
       summary: Reject one pending statutory claim
-      description: Requires the `ADMIN` role. A reason is mandatory; the regular-price calculation becomes final.
+      description: |
+        Requires the `ADMIN` role. A reason is mandatory; the regular-price calculation becomes final. Rejecting
+        restores the merchant promotion the order was sold with, in full.
       security:
         - StaffBearer: []
       requestBody:
@@ -3049,8 +3051,9 @@ components:
       description: |
         What the cart would cost at this table right now. Amounts are whole PHP centavos and reconcile exactly:
         `postPromotionSubtotalCentavos = grossCentavos - merchantDiscountCentavos`, every line's net is its gross
-        minus its merchant discount, and the line discounts sum to `merchantDiscountCentavos`. Statutory Senior
-        Citizen and PWD benefits are not part of a quote; they are calculated at checkout from these net amounts.
+        minus its merchant discount, and the line discounts sum to `merchantDiscountCentavos`. A quote prices the
+        merchant option only. A claimed order's final amount is the better of the merchant and statutory options,
+        which is decided at checkout.
       required: [grossCentavos, merchantDiscountCentavos, postPromotionSubtotalCentavos, currency, lines,
         promotions, rewardLines, promoCode]
       properties:
@@ -4123,10 +4126,52 @@ components:
       properties:
         expectedVersion: { type: integer, format: int64, minimum: 0 }
         reason: { type: string, minLength: 1, maxLength: 500 }
+    DiscountSelectionOption:
+      type: string
+      enum: [MERCHANT, STATUTORY]
+    DiscountSelectionReason:
+      type: string
+      enum: [MERCHANT_LOWER_PAYABLE, STATUTORY_LOWER_PAYABLE, EQUAL_PAYABLE_STATUTORY_PREFERRED,
+        NO_STATUTORY_BENEFIT, CLAIM_REJECTED,
+        CUSTOMER_SELECTED_STATUTORY, CUSTOMER_SELECTED_MERCHANT]
+    DiscountPreference:
+      type: string
+      enum: [BEST, STATUTORY, MERCHANT]
+    DiscountSelection:
+      type: object
+      additionalProperties: false
+      required: [selectionVersion, selectedOption, reason, merchantPayableCentavos, statutoryPayableCentavos,
+        merchantDiscountForgoneCentavos, statutoryBenefitForgoneCentavos, excludedRewardLineCount,
+        provisional, customerPreference]
+      properties:
+        selectionVersion: { type: string }
+        selectedOption: { $ref: '#/components/schemas/DiscountSelectionOption' }
+        reason: { $ref: '#/components/schemas/DiscountSelectionReason' }
+        merchantPayableCentavos: { $ref: '#/components/schemas/OrderCentavos' }
+        statutoryPayableCentavos: { $ref: '#/components/schemas/OrderCentavos' }
+        merchantDiscountForgoneCentavos: { $ref: '#/components/schemas/OrderCentavos' }
+        statutoryBenefitForgoneCentavos: { $ref: '#/components/schemas/OrderCentavos' }
+        excludedRewardLineCount:
+          type: integer
+          minimum: 0
+          description: |
+            How many statutory-eligible lines the statutory option could not reach because a
+            Buy-one-get-one, free-item or bundle campaign priced them. Counts added reward lines,
+            lines inside a bundle, and ordinary purchased lines a Buy-one-get-one campaign
+            discounted on their own units. No promotion type is recorded per line, so a client
+            must not word its explanation by campaign type.
+        provisional: { type: boolean }
+        customerPreference:
+          oneOf:
+            - $ref: '#/components/schemas/DiscountPreference'
+            - type: 'null'
+          description: |
+            The preference the claimant recorded at checkout. Always null in release 1, which has no
+            preference column; populated from release 2.
     DiscountCalculation:
       type: object
       additionalProperties: false
-      required: [calculationVersion, policyVersion, provisional, grossCentavos, merchantDiscountCentavos, postPromotionGrossCentavos, eligibleGrossCentavos, eligibleBaseCentavos, vatExemptCentavos, discountCentavos, nonEligibleCentavos, payableCentavos]
+      required: [calculationVersion, policyVersion, provisional, grossCentavos, merchantDiscountCentavos, postPromotionGrossCentavos, eligibleGrossCentavos, eligibleBaseCentavos, vatExemptCentavos, discountCentavos, nonEligibleCentavos, payableCentavos, selection]
       properties:
         calculationVersion: { type: string }
         policyVersion: { type: string }
@@ -4140,6 +4185,13 @@ components:
         discountCentavos: { $ref: '#/components/schemas/OrderCentavos' }
         nonEligibleCentavos: { $ref: '#/components/schemas/OrderCentavos' }
         payableCentavos: { $ref: '#/components/schemas/OrderCentavos' }
+        selection:
+          oneOf:
+            - $ref: '#/components/schemas/DiscountSelection'
+            - type: 'null'
+          description: |
+            The recorded choice between the merchant and statutory options, or null for an order with no
+            statutory claim and for a historical QUICKDISH_CALCULATION_2.0 snapshot.
     DiscountClaimItem:
       type: object
       additionalProperties: false
@@ -4402,10 +4454,11 @@ components:
       type: object
       additionalProperties: false
       description: |
-        The stored calculation in the order its two layers run. Merchant promotions reduce the catalog gross first;
-        the statutory rules then work from `postPromotionGrossCentavos`, so
+        The stored calculation of the order. The merchant promotion and the statutory benefit are alternatives on
+        the same eligible amount, never layers: `merchantDiscountCentavos` is the merchant discount the selected
+        option granted, and
         `payableCentavos = grossCentavos - merchantDiscountCentavos - vatExemptCentavos - discountCentavos`.
-      required: [grossCentavos, merchantDiscountCentavos, postPromotionGrossCentavos, eligibleGrossCentavos, eligibleBaseCentavos, vatExemptCentavos, discountCentavos, nonEligibleCentavos, payableCentavos]
+      required: [grossCentavos, merchantDiscountCentavos, postPromotionGrossCentavos, eligibleGrossCentavos, eligibleBaseCentavos, vatExemptCentavos, discountCentavos, nonEligibleCentavos, payableCentavos, selection]
       properties:
         grossCentavos:
           $ref: '#/components/schemas/OrderCentavos'
@@ -4425,6 +4478,13 @@ components:
           $ref: '#/components/schemas/OrderCentavos'
         payableCentavos:
           $ref: '#/components/schemas/OrderCentavos'
+        selection:
+          oneOf:
+            - $ref: '#/components/schemas/DiscountSelection'
+            - type: 'null'
+          description: |
+            The recorded choice between the merchant and statutory options, or null for an order with no
+            statutory claim and for a historical QUICKDISH_CALCULATION_2.0 snapshot.
     CheckoutStart:
       type: object
       additionalProperties: false
@@ -4541,19 +4601,26 @@ components:
       type: object
       additionalProperties: false
       description: One merchant promotion as the order received it, named as the restaurant published it.
-      required: [name, type, activation, discountCentavos]
+      required: [name, type, activation, discountCentavos, granted]
       properties:
         name: { type: string }
         type: { $ref: '#/components/schemas/PromotionType' }
         activation: { $ref: '#/components/schemas/PromotionActivation' }
         discountCentavos: { $ref: '#/components/schemas/OrderCentavos' }
+        granted:
+          type: boolean
+          description: |
+            False when this is a deal the order qualified for and the statutory benefit bettered. A non-granted
+            deal reduces nothing, and `discountCentavos` is what it would have taken off.
     PublicOrderCalculation:
       type: object
       additionalProperties: false
       description: |
-        The stored calculation of the order. `payableCentavos = grossCentavos - merchantDiscountCentavos -
-        vatExemptCentavos - statutoryDiscountCentavos`.
-      required: [version, grossCentavos, merchantDiscountCentavos, postPromotionGrossCentavos, eligibleBaseCentavos, vatExemptCentavos, statutoryDiscountCentavos, payableCentavos, provisional]
+        The stored calculation of the order. The merchant promotion and the statutory benefit are alternatives on
+        the same eligible amount, never layers: `merchantDiscountCentavos` is the merchant discount the selected
+        option granted, and `payableCentavos = grossCentavos - merchantDiscountCentavos - vatExemptCentavos -
+        statutoryDiscountCentavos`.
+      required: [version, grossCentavos, merchantDiscountCentavos, postPromotionGrossCentavos, eligibleBaseCentavos, vatExemptCentavos, statutoryDiscountCentavos, payableCentavos, provisional, selection]
       properties:
         version: { type: string }
         grossCentavos: { $ref: '#/components/schemas/OrderCentavos' }
@@ -4564,6 +4631,13 @@ components:
         statutoryDiscountCentavos: { $ref: '#/components/schemas/OrderCentavos' }
         payableCentavos: { $ref: '#/components/schemas/OrderCentavos' }
         provisional: { type: boolean }
+        selection:
+          oneOf:
+            - $ref: '#/components/schemas/DiscountSelection'
+            - type: 'null'
+          description: |
+            The recorded choice between the merchant and statutory options, or null for an order with no
+            statutory claim and for a historical QUICKDISH_CALCULATION_2.0 snapshot.
     PublicOrderRestaurant:
       type: object
       required: [name]
@@ -4597,7 +4671,9 @@ components:
           description: What the restaurant's promotions took off this line. Zero when none did.
         netLineTotalCentavos:
           $ref: '#/components/schemas/OrderCentavos'
-          description: lineTotalCentavos minus merchantDiscountCentavos; the amount the statutory rules worked from.
+          description: |
+            lineTotalCentavos minus merchantDiscountCentavos; the line amount as sold. It is the amount the
+            statutory rules worked from only when the merchant option was selected.
         promotionLabel:
           type: [string, 'null']
           maxLength: 120

@@ -1,6 +1,30 @@
 import { z } from "zod";
 import type { CheckoutRequest } from "./checkout-request";
 
+const selectionSchema = z.object({
+  selectionVersion: z.string().max(100),
+  selectedOption: z.enum(["MERCHANT", "STATUTORY"]),
+  reason: z.enum([
+    "MERCHANT_LOWER_PAYABLE",
+    "STATUTORY_LOWER_PAYABLE",
+    "EQUAL_PAYABLE_STATUTORY_PREFERRED",
+    "NO_STATUTORY_BENEFIT",
+    "CLAIM_REJECTED",
+    "CUSTOMER_SELECTED_STATUTORY",
+    "CUSTOMER_SELECTED_MERCHANT",
+  ]),
+  merchantPayableCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  statutoryPayableCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  merchantDiscountForgoneCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  statutoryBenefitForgoneCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  excludedRewardLineCount: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  provisional: z.boolean(),
+  customerPreference: z.enum(["BEST", "STATUTORY", "MERCHANT"]).nullable(),
+});
+
+/** The recorded choice between the merchant and the statutory option, as both customer surfaces read it. */
+export type DiscountSelection = z.infer<typeof selectionSchema>;
+
 const calculationSchema = z.object({
   grossCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   merchantDiscountCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
@@ -11,6 +35,7 @@ const calculationSchema = z.object({
   discountCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   nonEligibleCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   payableCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  selection: selectionSchema.nullable(),
 });
 const common = {
   orderId: z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/),

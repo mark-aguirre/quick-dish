@@ -50,7 +50,7 @@ export function checkoutStart(overrides: Partial<{ state: "READY_FOR_PAYMENT" | 
   };
 }
 
-/** The combined calculation as the contract defines it: the merchant layer first, then the statutory one. */
+/** The calculation as the contract defines it. No claim, so no selection was made. */
 function calculationFixture(amount: number) {
   return {
     grossCentavos: LOCAL_TOTAL,
@@ -62,6 +62,7 @@ function calculationFixture(amount: number) {
     discountCentavos: 0,
     nonEligibleCentavos: LOCAL_TOTAL,
     payableCentavos: amount,
+    selection: null,
   };
 }
 
@@ -115,6 +116,7 @@ export function publicOrder(status: string, overrides: Record<string, unknown> =
       statutoryDiscountCentavos: 0,
       payableCentavos: LOCAL_TOTAL,
       provisional: false,
+      selection: null,
     },
     ...overrides,
   };

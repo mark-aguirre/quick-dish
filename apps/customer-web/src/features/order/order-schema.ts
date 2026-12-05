@@ -50,6 +50,7 @@ export const publicOrderSchema: z.ZodType<PublicOrder> = z.object({
         type: z.enum(["PERCENTAGE", "FIXED_AMOUNT", "BUY_X_GET_Y", "FREE_ITEM", "BUNDLE"]),
         activation: z.enum(["AUTOMATIC", "PROMO_CODE"]),
         discountCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+        granted: z.boolean(),
       }),
     )
     .max(50),
@@ -69,5 +70,25 @@ export const publicOrderSchema: z.ZodType<PublicOrder> = z.object({
     statutoryDiscountCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
     payableCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
     provisional: z.boolean(),
+    selection: z.object({
+      selectionVersion: z.string().max(100),
+      selectedOption: z.enum(["MERCHANT", "STATUTORY"]),
+      reason: z.enum([
+        "MERCHANT_LOWER_PAYABLE",
+        "STATUTORY_LOWER_PAYABLE",
+        "EQUAL_PAYABLE_STATUTORY_PREFERRED",
+        "NO_STATUTORY_BENEFIT",
+        "CLAIM_REJECTED",
+        "CUSTOMER_SELECTED_STATUTORY",
+        "CUSTOMER_SELECTED_MERCHANT",
+      ]),
+      merchantPayableCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+      statutoryPayableCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+      merchantDiscountForgoneCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+      statutoryBenefitForgoneCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+      excludedRewardLineCount: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+      provisional: z.boolean(),
+      customerPreference: z.enum(["BEST", "STATUTORY", "MERCHANT"]).nullable(),
+    }).nullable(),
   }).nullable(),
 });
