@@ -5,19 +5,41 @@
 | Application | QuickDish |
 | Scope | Restaurant-controlled commercial promotions for chair-based QR ordering |
 | Promotion policy version | `QUICKDISH_PROMOTION_1.0` |
-| Calculation version | `QUICKDISH_CALCULATION_2.0` |
-| Migrations | `V17`–`V22`, applied on top of the `V16` baseline |
+| Calculation version | `QUICKDISH_CALCULATION_3.0` |
+| Selection version | `QUICKDISH_DISCOUNT_SELECTION_1.0` |
+| Migrations | `V17`–`V23`, applied on top of the `V16` baseline |
 | Status | Implemented; production enablement requires the rollout gates below |
 
 > Never put a promo code a restaurant handed to selected diners, a permit document, customer identification details, a password, a token, or an encryption key in this document, in a ticket, in a screenshot, or in a log.
 
 ## Overview
 
-A restaurant creates its own promotions: percentage and fixed discounts, Buy X Get Y, free items, bundles, one promo code, schedules, happy hours, and minimum-spend offers. They are separate from the Senior Citizen and PWD rules, which QuickDish owns. Merchant promotions reduce the catalog gross first; the statutory calculation then runs from the stored post-promotion line amounts, and payment freezes the combined calculation.
+A restaurant creates its own promotions: percentage and fixed discounts, Buy X Get Y, free items, bundles, one promo code, schedules, happy hours, and minimum-spend offers. They are separate from the Senior Citizen and PWD rules, which QuickDish owns.
+
+### A promotion and the statutory benefit are alternatives
+
+On an order carrying a Senior Citizen or PWD claim, a merchant promotion and the statutory benefit are **alternatives on the same eligible amount, never layers.** QuickDish derives two candidate calculations from the order's stored rows, selects the one that leaves the **lower payable**, and records both candidates with the reason. A tie goes to the statutory benefit. The selected option's amounts are charged; the other grants nothing. Payment then freezes that calculation.
 
 ```text
-Menu price → Merchant promotion → Stored net line → Senior/PWD calculation → VAT treatment → Amount due
+Menu price → Merchant promotion ┐
+                                ├→ Compare both candidates → Select the lower payable → Amount due
+Eligible amount → Senior/PWD    ┘
 ```
+
+On an order with no claim nothing is compared and nothing changes: the promotion applies exactly as before, and only the calculation version moves.
+
+### What that means for a campaign
+
+- **Superseded capacity comes back, and is never counted.** When the statutory benefit wins, the promotions it outbid have their reservations released with reason `SUPERSEDED`. That capacity returns to the campaign's limit and budget, the redemption is never counted, and the order is excluded from that campaign's results. A payment arriving after the release does not revive a `SUPERSEDED` hold. A diner still sees the deal listed on the order page, struck through and tagged `Not applied`, so a recognised campaign never looks ignored.
+- **Reward and bundle campaigns are never superseded.** A `BUY_X_GET_Y`, `FREE_ITEM` or `BUNDLE` campaign keeps its promotion, its reward and bundle lines keep their price, and its capacity redeems normally. The lines that campaign priced are excluded from the statutory eligible set, and the statutory benefit still applies to the order's other eligible purchased lines. **A claimant whose eligible lines are all deal-priced therefore receives no statutory benefit in release 1**, recorded as `NO_STATUTORY_BENEFIT` with the excluded-line count. Closing that carve-out is a named follow-on and is pending legal escalation.
+- **A promoted, claimed order must be reviewed inside its 30-minute hold.** When the hold lapses the expiry sweep closes the checkout: the order becomes `PAYMENT_FAILED` and the pending claim is `CANCELLED`. This is pre-existing behaviour, not introduced by the selection rule, and lengthening the hold is a named follow-on.
+- **Read the right table for the right question.** On a statutory-wins order, `order_items.merchant_discount_centavos` and `net_line_total_centavos` record what the order was **sold** with, not what was **granted**.
+
+| Question | Authoritative source |
+|---|---|
+| Amount payable, receipts, any future invoice, any financial report | the frozen `calculation_snapshots` row, plus its `order_discount_selections` row for the reason |
+| Which campaign was granted | `order_promotion_applications` joined to `promotion_reservations` where the state is not `RELEASED` with reason `SUPERSEDED` |
+| What the diner agreed to at checkout | `order_items` and the provisional snapshot |
 
 ## Purpose
 
@@ -118,12 +140,18 @@ A promoted order is sent to the payment provider as one positive aggregate line 
 - **A 99-unit ceiling applies silently.** A repeated reward is capped at 99 units per line, and nothing tells the merchant or the diner that the cap applied.
 - **A bundle's price ceiling is checked only at publication.** A later price rise or a deleted product can make a published bundle a worse deal than buying its items; nothing re-checks a live revision.
 
+## Deploy order
+
+1. **Deploy `services/api` before `apps/customer-web`.** The three hand-written customer schemas declare `selection` required-nullable, so they cannot parse a response that omits the key. A missing `selection` makes `startCheckout` and `fetchPublicOrder` answer unavailable, which the BFF routes render as a `502`.
+2. Deploy `apps/customer-web` and `apps/staff-web` once the API is serving the field.
+3. **Do not roll `services/api` back on its own once the web app carries the strict schemas.** That reproduces step 1's failure in reverse. A rollback has to take the API and the web app together.
+
 ## Rollback
 
 1. **Stop new campaigns first.** Pause every active campaign from `/promotions`. A pause takes effect immediately for the menu, the quote and checkout, and it deactivates the code.
 2. **Let the holds settle.** Wait out one reservation hold (30 minutes) plus one expiry sweep so no checkout is holding capacity.
 3. **Leave placed orders alone.** Every promoted order is immutable. Do not edit, delete or recalculate one; its applications, adjustments and calculation are the record of what was sold.
-4. **If the code must be reverted,** deploy the previous application version. `V17`–`V22` are additive: new tables, new nullable or defaulted columns, and generated columns. A rolled-back application reads `order_items` and `calculation_snapshots` through its own mapped columns, and the promotion tables are simply unused.
+4. **If the code must be reverted,** deploy the previous application version, API and web app together. `V17`–`V23` are additive: new tables, new nullable or defaulted columns, and generated columns. A rolled-back application reads `order_items` and `calculation_snapshots` through its own mapped columns, and the promotion and selection tables are simply unused. New snapshots then revert to the stacked identity, so the release gate must be green before enablement.
 5. **Do not drop a migration.** Dropping `V18`'s columns would destroy the stored net line amounts and the merchant layer of historical calculations. A reverted release keeps them.
 6. **Record what you did** in the release ticket, including the campaigns paused and the orders in flight at the time.
 
@@ -142,3 +170,4 @@ A promoted order is sent to the payment provider as one positive aggregate line 
 | Date | Change |
 |---|---|
 | 2026-12-02 | First version: V1 promotion engine, lifecycle, quote, checkout application, limits, item rewards, bundles, and attributable analytics. |
+| 2026-12-05 | A promotion and the statutory benefit are alternatives, not layers: the selection rule, superseded capacity, the reward and bundle split, the 30-minute review window, the authoritative-reader table, and the API-before-frontend deploy order. |

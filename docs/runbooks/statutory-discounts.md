@@ -5,7 +5,8 @@
 | Application | QuickDish |
 | Scope | Chair-based Senior Citizen and PWD checkout |
 | Policy version | `PH_STATUTORY_DISCOUNT_1.0` |
-| Calculation version | `QUICKDISH_CALCULATION_1.0` |
+| Calculation version | `QUICKDISH_CALCULATION_3.0` |
+| Selection version | `QUICKDISH_DISCOUNT_SELECTION_1.0` |
 | Status | Implemented; production launch requires accounting and legal sign-off |
 
 > Never put customer identification details, passwords, tokens, or encryption keys in this document, tickets, screenshots, or logs.
@@ -13,6 +14,33 @@
 ## Overview
 
 QuickDish separates statutory eligibility, the 20% benefit, and VAT treatment. A customer submits a Senior Citizen or PWD claim during chair checkout. An ADMIN verifies or rejects it before payment starts. The final calculation is frozen and bound to the payment.
+
+### The selection rule
+
+A merchant promotion and the statutory benefit are **alternatives on the same eligible amount, never layers.** QuickDish derives two candidate calculations from the order's stored rows, selects the one that leaves the **lower payable**, and records both candidates with the reason. A tie goes to the statutory benefit. The selected option's amounts are the ones the order is charged; the other option grants nothing.
+
+| Recorded value | What it is |
+|---|---|
+| `selected_option` | `MERCHANT` or `STATUTORY` |
+| `selection_reason` | Which rule decided it, including `NO_STATUTORY_BENEFIT` and `CLAIM_REJECTED` |
+| `merchant_payable_centavos`, `statutory_payable_centavos` | Both candidate amounts, always both |
+| `merchant_discount_forgone_centavos`, `statutory_benefit_forgone_centavos` | What the option that lost would have granted |
+| `excluded_reward_line_count` | Eligible lines a deal priced, so the statutory option could not reach them |
+
+The selection rule has its own version, `QUICKDISH_DISCOUNT_SELECTION_1.0`, and new snapshots are written at calculation version `QUICKDISH_CALCULATION_3.0`. No historical `QUICKDISH_CALCULATION_2.0` order is recomputed or restated.
+
+### Operational consequences
+
+- **Superseded capacity is released, never redeemed.** When the statutory benefit wins, the promotions it outbid have their reservations released with reason `SUPERSEDED`. That capacity goes back to the campaign, the redemption is never counted, and the order is excluded from that campaign's analytics. A payment that lands afterwards does not revive a `SUPERSEDED` hold.
+- **Reward and bundle campaigns are never superseded.** A `BUY_X_GET_Y`, `FREE_ITEM` or `BUNDLE` campaign keeps its promotion, its reward and bundle lines keep their price, and its capacity redeems normally. The lines that campaign priced are excluded from the statutory eligible set, and the statutory benefit still applies to the order's other eligible purchased lines. **A claimant whose eligible lines are all deal-priced therefore receives no statutory benefit in release 1**; the outcome is recorded as `NO_STATUTORY_BENEFIT` with the excluded-line count, and both customer surfaces state it before any payment exists. Closing that carve-out is a named follow-on and is pending legal escalation.
+- **A promoted, claimed order must be reviewed inside its 30-minute hold.** When the hold lapses, the expiry sweep closes the checkout: the order becomes `PAYMENT_FAILED` and the pending claim is `CANCELLED`, so the order is unpayable and the diner starts again. This is pre-existing behaviour, not introduced by the selection rule. Lengthening the hold or decoupling claim review from it is a named follow-on.
+- **Read the right table for the right question.** On a statutory-wins order, `order_items.merchant_discount_centavos` and `net_line_total_centavos` record what the order was **sold** with, not what was **granted**.
+
+| Question | Authoritative source |
+|---|---|
+| Amount payable, receipts, any future invoice, any financial report | the frozen `calculation_snapshots` row, plus its `order_discount_selections` row for the reason |
+| Which campaign was granted | `order_promotion_applications` joined to `promotion_reservations` where the state is not `RELEASED` with reason `SUPERSEDED` |
+| What the diner agreed to at checkout | `order_items` and the provisional snapshot |
 
 ## Purpose
 
@@ -68,9 +96,10 @@ Do not use product classification to change the statutory rate or permit Senior/
 1. Open **Discount claims**.
 2. Select the pending customer.
 3. Compare the customer name, masked reference, order items, and calculation with the presented accepted ID.
-4. Do not photograph or upload the ID.
-5. Select **Verify claim** when the evidence is accepted.
-6. Select **Reject claim** and enter a specific reason when it cannot be accepted.
+4. Read the **Discount comparison** block: both candidate amounts, the selected option, its reason, and the deal-priced eligible line count. That is what verifying will grant. **Customer preference** reads `Not recorded` on every order in this release, because nothing stores a preference yet.
+5. Do not photograph or upload the ID.
+6. Select **Verify claim** when the evidence is accepted. The dialog states the amount the decision produces.
+7. Select **Reject claim** and enter a specific reason when it cannot be accepted. **Rejecting restores the restaurant promotion in full**, with no diner action and no capacity release; every amount on that path is unchanged.
 
 The customer must explicitly continue to payment after the decision. QuickDish does not redirect automatically.
 
@@ -82,7 +111,14 @@ The customer must explicitly continue to payment after the decision. QuickDish d
 4. Ask the customer to keep the order-status page open or refresh it.
 5. Confirm payment becomes available only after `VERIFIED` or `REJECTED`.
 
-### 4. Roll back safely
+### 4. Deploy the selection release in order
+
+1. **Deploy `services/api` before `apps/customer-web`.** The three hand-written customer schemas declare `selection` required-nullable, so they cannot parse a response that omits the key. A missing `selection` makes `startCheckout` and `fetchPublicOrder` answer unavailable, which the BFF routes render as a `502`.
+2. Deploy `apps/customer-web` and `apps/staff-web` once the API is serving the field.
+3. **Do not roll `services/api` back on its own once the web app carries the strict schemas.** That reproduces step 1's failure in reverse. A rollback has to take the API and the web app together.
+4. `V23` is forward-only, as every QuickDish migration is. A full code rollback leaves `order_discount_selections` populated and unread, and new snapshots revert to the stacked identity, so the release gate must be green before enablement.
+
+### 5. Roll back safely
 
 1. Stop rollout before accepting new claimed orders.
 2. Leave V14, V15, and V16 database objects in place. Do not delete claim, snapshot, or payment history.
@@ -157,7 +193,9 @@ The PostgreSQL and browser tests are authoritative. Static checks are necessary 
 ## Known Issues / Limitations
 
 - Shared platters, table-level allocations, and split bills are not included.
-- Promotions, vouchers, BOGO, loyalty, employee, manager, and complimentary adjustments are not included.
+- Merchant promotions are compared against the statutory benefit and the lower payable is selected; they are never stacked on it. Vouchers, loyalty, employee, manager, and complimentary adjustments are not included.
+- A claimant whose eligible lines are all priced by a Buy X Get Y, free-item or bundle campaign receives no statutory benefit in release 1. See the reward and bundle split above; closing it is a named follow-on pending legal escalation.
+- The diner cannot choose between the two options yet. Release 1 always selects the lower payable, which is why `customer_preference` is always null.
 - Refund and void reversal workflows are not included.
 - QuickDish does not validate IDs against a government registry.
 - The production retention period for encrypted claim evidence requires legal approval.
@@ -170,9 +208,14 @@ The PostgreSQL and browser tests are authoritative. Static checks are necessary 
 - `services/api/src/main/resources/db/migration/V14__product_tax_classification.sql`
 - `services/api/src/main/resources/db/migration/V15__statutory_discount_claims.sql`
 - `services/api/src/main/resources/db/migration/V16__payment_calculation_snapshot.sql`
+- `docs/superpowers/specs/2026-12-05-discount-compliance-selection-design.md`
+- `docs/superpowers/plans/2026-12-05-discount-compliance-selection.md`
+- `services/api/src/main/resources/db/migration/V23__discount_selection.sql`
+- Merchant interaction: [the merchant promotions runbook](merchant-promotions.md)
 
 ## Change History
 
 | Date | Version | Author | Changes |
 |---|---|---|---|
 | 2026-11-30 | 1.0 | QuickDish team | Initial statutory-discount launch runbook |
+| 2026-12-05 | 2.0 | QuickDish team | The selection rule replaces promotion-then-statutory stacking: both candidates recorded, superseded capacity, the reward and bundle split, the 30-minute review window, the authoritative-reader table, and the API-before-frontend deploy order |
