@@ -43,11 +43,14 @@ describe("checkout and order status layout", () => {
     expect(rule(".cm-co__back")).toMatch(/min-height:\s*var\(--qd-target-min\)/);
     expect(rule(".cm-disclosure__trigger")).toMatch(/min-height:\s*68px/);
     expect(rule(".cm-co__pay")).toMatch(/min-height:\s*48px/);
+    expect(rule(".cm-co__bar")).toMatch(/grid-template-columns:\s*minmax\(min-content,\s*0\.72fr\)/);
+    expect(rule(".cm-co__bar")).not.toMatch(/minmax\(88px/);
     expect(rule(".cm-link")).toMatch(/min-height:\s*var\(--qd-target-min\)/);
   });
 
-  it("shows keyboard focus on the paper header and plain links", () => {
+  it("shows keyboard focus on the paper header, disclosure triggers and plain links", () => {
     expect(checkoutCss).toMatch(/\.cm-co__back:focus-visible[\s\S]*?outline:\s*3px solid var\(--qd-focus\)/);
+    expect(rule(".cm-disclosure__trigger:focus-visible")).toMatch(/outline-offset:\s*-3px/);
     expect(checkoutCss).toMatch(/\.cm-link:focus-visible\s*\{[^}]*outline:\s*3px solid var\(--qd-focus\)/);
   });
 

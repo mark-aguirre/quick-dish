@@ -116,6 +116,7 @@ export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel
               quoteState={quote.state}
               fallbackSubtotalCentavos={cart.totalCentavos}
               authoritativeCalculation={authoritativeCalculation}
+              provisional={phase.kind === "awaiting-verification" || restoredPending !== undefined}
               onRetry={quote.retry}
             />
             <p className="cm-co__recheck"><InformationIcon aria-hidden="true" /> <span>Prices and offers are rechecked before payment.</span></p>

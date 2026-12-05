@@ -9,11 +9,13 @@ interface PaymentSummaryProps {
   quoteState: QuoteState;
   fallbackSubtotalCentavos: number;
   authoritativeCalculation?: CalculationBreakdownValue;
+  /** True while restaurant review can still change a statutory discount. */
+  provisional?: boolean;
   onRetry(): void;
 }
 
 /** Server-priced discounts and the amount due, with the cart total as a stable loading fallback. */
-export function PaymentSummary({ quoteState, fallbackSubtotalCentavos, authoritativeCalculation, onRetry }: PaymentSummaryProps) {
+export function PaymentSummary({ quoteState, fallbackSubtotalCentavos, authoritativeCalculation, provisional = false, onRetry }: PaymentSummaryProps) {
   const quote = quoteState.kind === "ready" ? quoteState.quote : undefined;
   const subtotalCentavos = authoritativeCalculation?.grossCentavos ?? quote?.grossCentavos ?? fallbackSubtotalCentavos;
   const merchantSavingsCentavos = authoritativeCalculation?.merchantDiscountCentavos ?? quote?.merchantDiscountCentavos ?? 0;
@@ -63,14 +65,15 @@ export function PaymentSummary({ quoteState, fallbackSubtotalCentavos, authorita
           </div>
         ) : null}
         <div className="cm-payment__total">
-          <dt>Total to pay</dt>
+          <dt>{provisional ? "Estimated total" : "Total to pay"}</dt>
           <dd><Money centavos={totalCentavos} /></dd>
         </div>
       </dl>
+      {provisional ? <p className="cm-payment__provisional">This total may change after the restaurant reviews your discount.</p> : null}
       {totalSavingsCentavos > 0 ? (
         <p className="cm-payment__saved" role="status">
           <span className="cm-payment__saved-icon" aria-hidden="true"><CheckIcon /></span>
-          <span>You’re saving <Money centavos={totalSavingsCentavos} /> on this order.</span>
+          <span>{provisional ? <>Estimated savings: <Money centavos={totalSavingsCentavos} /> if your discount is approved.</> : <>You’re saving <Money centavos={totalSavingsCentavos} /> on this order.</>}</span>
         </p>
       ) : null}
       {authoritativeCalculation === undefined && quoteState.kind === "loading" ? <p className="cm-payment__status" role="status">Checking today’s deals…</p> : null}

@@ -136,6 +136,21 @@ describe("PaymentSummary with the cart quote", () => {
 });
 
 describe("PaymentSummary authoritative checkout totals", () => {
+  it("labels an unverified statutory calculation as an estimate", () => {
+    render(
+      <PaymentSummary
+        quoteState={{ kind: "ready", quote: promotionQuoteSchema.parse(quote()) }}
+        fallbackSubtotalCentavos={40000}
+        authoritativeCalculation={{ grossCentavos: 41000, merchantDiscountCentavos: 2000, eligibleBaseCentavos: 32000, vatExemptCentavos: 3000, discountCentavos: 4000, payableCentavos: 32000 }}
+        provisional
+        onRetry={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("Estimated total")).toBeInTheDocument();
+    expect(screen.getByText(/may change after the restaurant reviews your discount/i)).toBeInTheDocument();
+    expect(screen.queryByText("Total to pay")).toBeNull();
+  });
+
   it("replaces an older advisory quote with the checkout calculation", () => {
     render(
       <PaymentSummary

@@ -103,6 +103,8 @@ describe("CheckoutSummary", () => {
 
     const waitingMessage = await screen.findByText(/waiting for restaurant verification/i);
     expect(waitingMessage.closest("[role='status']")).toBeInTheDocument();
+    expect(screen.getByText("Estimated total")).toBeInTheDocument();
+    expect(screen.getByText(/may change after the restaurant reviews your discount/i)).toBeInTheDocument();
     expect(screen.getAllByText("VAT exemption")).toHaveLength(1);
     expect(screen.getByRole("link", { name: /view verification status/i })).toHaveAttribute("href", `/order/${ORDER_ID}`);
     expect(navigate).not.toHaveBeenCalled();
@@ -117,6 +119,7 @@ describe("CheckoutSummary", () => {
     view.unmount();
     renderCheckout();
     expect(screen.getByText(/verification in progress/i).closest("[role='status']")).toBeInTheDocument();
+    expect(screen.getByText("Estimated total")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /view verification status/i })).toHaveAttribute("href", `/order/${ORDER_ID}`);
     expect(fetchMock).toHaveBeenCalledOnce();
   });
