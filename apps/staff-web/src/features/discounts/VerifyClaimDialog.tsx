@@ -1,8 +1,11 @@
 "use client";
 import { useEffect, useRef } from "react";
+import { Money } from "@quickdish/ui";
 
-export function VerifyClaimDialog({ customerName, busy, onVerify, onClose }: Readonly<{
+export function VerifyClaimDialog({ customerName, payableCentavos, busy, onVerify, onClose }: Readonly<{
   customerName: string;
+  /** What the order will come to once this claim is verified: the selected option's payable. */
+  payableCentavos: number;
   busy: boolean;
   onVerify: () => void;
   onClose: () => void;
@@ -28,6 +31,7 @@ export function VerifyClaimDialog({ customerName, busy, onVerify, onClose }: Rea
     <section ref={panel} className="qd-dialog" role="dialog" aria-modal="true" aria-labelledby="verify-title" onKeyDown={keys}>
       <h2 id="verify-title">Verify discount claim</h2>
       <p>Confirm that you checked {customerName}’s accepted identification. This finalizes the statutory calculation.</p>
+      <p>This order will come to <Money centavos={payableCentavos} />.</p>
       <div className="qd-dialog__actions"><button type="button" onClick={onClose} disabled={busy}>Cancel</button><button ref={confirm} type="button" className="qd-discounts__verify" disabled={busy} onClick={onVerify}>{busy ? "Verifying…" : "Confirm verification"}</button></div>
     </section>
   </div>;

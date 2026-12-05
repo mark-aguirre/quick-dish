@@ -66,7 +66,7 @@ export function DiscountClaimWorkspace() {
       <section className="qd-discounts__queue" aria-label="Discount claim queue"><h2>Pending review</h2><DiscountClaimList claims={claims} selectedId={selected?.id} onSelect={(claim) => void select(claim)} />{detailLoading ? <p role="status">Loading claim review…</p> : null}</section>
       {selected ? <DiscountClaimReviewPanel claim={selected} busy={busy} onBack={() => setSelected(undefined)} onVerify={() => setVerifying(true)} onReject={() => setRejecting(true)} /> : <aside className="qd-discounts__placeholder"><p>Select a claim to review its evidence and calculation.</p></aside>}
     </div> : null}
-    {verifying && selected ? <VerifyClaimDialog customerName={selected.customerName} busy={busy} onClose={() => setVerifying(false)} onVerify={() => void decide("verify")} /> : null}
-    {rejecting && selected ? <RejectClaimDialog customerName={selected.customerName} busy={busy} onClose={() => setRejecting(false)} onReject={(reason) => void decide("reject", reason)} /> : null}
+    {verifying && selected ? <VerifyClaimDialog customerName={selected.customerName} payableCentavos={selected.calculation.payableCentavos} busy={busy} onClose={() => setVerifying(false)} onVerify={() => void decide("verify")} /> : null}
+    {rejecting && selected ? <RejectClaimDialog customerName={selected.customerName} merchantPayableCentavos={selected.calculation.selection?.merchantPayableCentavos ?? null} busy={busy} onClose={() => setRejecting(false)} onReject={(reason) => void decide("reject", reason)} /> : null}
   </main>;
 }
