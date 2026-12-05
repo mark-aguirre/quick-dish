@@ -11,6 +11,7 @@ import type { PublicModifierGroup, PublicProduct, Selection } from "./menu-model
 
 interface ModifierSheetProps {
   product: PublicProduct;
+  scene: string;
   onClose(): void;
 }
 
@@ -20,7 +21,7 @@ function groupHint({ min, max }: { min: number; max: number }): string {
 }
 
 /** Options, quantity and a note for one dish. Add stays off until every group's limits are met. */
-export function ModifierSheet({ product, onClose }: ModifierSheetProps) {
+export function ModifierSheet({ product, scene, onClose }: ModifierSheetProps) {
   const cart = useCart();
   const noteId = useId();
   const [selection, setSelection] = useState<Selection>({});
@@ -30,7 +31,7 @@ export function ModifierSheet({ product, onClose }: ModifierSheetProps) {
   const lineTotal = unitPrice(product, selectedModifiers(product, selection)) * quantity;
 
   function add() {
-    cart.add(buildCartItem(product, selection, quantity, note));
+    cart.add(buildCartItem(product, selection, quantity, note, scene));
     onClose();
   }
 

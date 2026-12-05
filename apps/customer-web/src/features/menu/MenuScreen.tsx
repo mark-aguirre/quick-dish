@@ -90,9 +90,9 @@ export function MenuScreen({ scene, menu, etag }: MenuScreenProps) {
         </section>
       </main>
       <CartDock onViewOrder={() => setCartOpen(true)} />
-      {product ? <ModifierSheet key={product.id} product={product} onClose={() => setProduct(null)} /> : null}
+      {product ? <ModifierSheet key={product.id} product={product} scene={scene} onClose={() => setProduct(null)} /> : null}
       {bundleDeal ? (
-        <BundleBuilder key={bundleDeal.bundle?.promotionId ?? bundleDeal.name} deal={bundleDeal} menu={menu} onClose={() => setBundleDeal(null)} />
+        <BundleBuilder key={bundleDeal.bundle?.promotionId ?? bundleDeal.name} deal={bundleDeal} menu={menu} scene={scene} onClose={() => setBundleDeal(null)} />
       ) : null}
       {cartOpen ? <CartSheet scene={scene} onClose={() => setCartOpen(false)} /> : null}
     </div>

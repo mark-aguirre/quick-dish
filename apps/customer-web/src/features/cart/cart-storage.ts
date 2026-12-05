@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { safeProductImageUrl } from "../../lib/product-image";
 import { MAX_NOTE_LENGTH, MAX_QUANTITY, MIN_QUANTITY } from "./cart-reducer";
 import type { CartBundle, CartItem } from "./cart-reducer";
 
@@ -9,6 +10,7 @@ const centavos = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const cartItemSchema = z.object({
   productId: z.string().min(1).max(64),
   productName: z.string().min(1).max(500),
+  imageUrl: z.string().max(2048).nullable().optional(),
   unitPriceCentavos: centavos,
   quantity: z.number().int().min(MIN_QUANTITY).max(MAX_QUANTITY),
   note: z.string().max(MAX_NOTE_LENGTH),
@@ -58,6 +60,24 @@ export interface SavedCart {
   bundles: CartBundle[];
 }
 
+function sanitizeItem({ imageUrl, ...item }: CartItem, scene: string): CartItem {
+  const safeImageUrl = safeProductImageUrl(imageUrl, scene);
+  return safeImageUrl === null ? item : { ...item, imageUrl: safeImageUrl };
+}
+
+function sanitizeCart(cart: SavedCart, scene: string): SavedCart {
+  return {
+    items: cart.items.map((item) => sanitizeItem(item, scene)),
+    bundles: cart.bundles.map((bundle) => ({
+      ...bundle,
+      groups: bundle.groups.map((group) => ({
+        ...group,
+        items: group.items.map((item) => sanitizeItem(item, scene)),
+      })),
+    })),
+  };
+}
+
 /** The sessionStorage key of one scene at one menu version. */
 export function cartStorageKey(scene: string, menuVersion: number): string {
   return `${KEY_PREFIX}${scene}.${menuVersion}`;
@@ -78,7 +98,7 @@ export function loadCart(storage: Storage, scene: string, menuVersion: number): 
     const raw = storage.getItem(currentKey);
     if (raw === null) return { items: [], bundles: [] };
     const parsed = savedCartSchema.safeParse(JSON.parse(raw));
-    if (parsed.success) return { items: parsed.data.items, bundles: parsed.data.bundles };
+    if (parsed.success) return sanitizeCart({ items: parsed.data.items, bundles: parsed.data.bundles }, scene);
     storage.removeItem(currentKey);
   } catch {
     try {
@@ -96,7 +116,7 @@ export function saveCart(storage: Storage, scene: string, menuVersion: number, i
   const key = cartStorageKey(scene, menuVersion);
   try {
     if (items.length === 0 && bundles.length === 0) storage.removeItem(key);
-    else storage.setItem(key, JSON.stringify({ items, bundles }));
+    else storage.setItem(key, JSON.stringify(sanitizeCart({ items: [...items], bundles: [...bundles] }, scene)));
   } catch {
     // Storage is full or unavailable; the cart simply lives in memory.
   }

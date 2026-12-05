@@ -1,5 +1,6 @@
 import type { components } from "@quickdish/api-client";
 import type { PublicMenu } from "../../lib/customer-api";
+import { safeProductImageUrl } from "../../lib/product-image";
 import { MAX_NOTE_LENGTH } from "../cart/cart-reducer";
 import type { CartItem, SelectedModifier } from "../cart/cart-reducer";
 
@@ -17,8 +18,6 @@ export interface GroupLimits {
   /** Never above the number of options that can actually be picked. */
   max: number;
 }
-
-const IMAGE_URL = /^\/api\/public\/v1\/tables\/([A-Za-z0-9_-]{32})\/product-images\/[0-9a-f-]{36}$/;
 
 /** The smallest and largest number of options a diner may pick, given the options really offered. */
 export function groupLimits(group: PublicModifierGroup): GroupLimits {
@@ -70,11 +69,12 @@ export function unitPrice(product: PublicProduct, modifiers: readonly SelectedMo
 }
 
 /** A cart line for the product with the given choices. */
-export function buildCartItem(product: PublicProduct, selection: Selection, quantity: number, note: string): CartItem {
+export function buildCartItem(product: PublicProduct, selection: Selection, quantity: number, note: string, scene: string): CartItem {
   const modifiers = selectedModifiers(product, selection);
   return {
     productId: product.id,
     productName: product.name,
+    imageUrl: safeProductImageUrl(product.imageUrl, scene),
     unitPriceCentavos: unitPrice(product, modifiers),
     quantity,
     note: note.trim().slice(0, MAX_NOTE_LENGTH),
@@ -128,8 +128,4 @@ export function menuDeals(menu: PublicMenu): PublicPromotion[] {
 }
 
 /** Accepts only the contract's own image path for this scene, so nothing else can be loaded as a dish photo. */
-export function safeImageUrl(url: string | null | undefined, scene: string): string | null {
-  if (!url) return null;
-  const match = IMAGE_URL.exec(url);
-  return match && match[1] === scene ? url : null;
-}
+export { safeProductImageUrl as safeImageUrl };

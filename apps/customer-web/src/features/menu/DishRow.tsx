@@ -25,7 +25,7 @@ export function DishRow({ product, scene, onOpen }: DishRowProps) {
   const imageUrl = safeImageUrl(product.imageUrl, scene);
   const productLines = cart.items.filter((line) => line.productId === product.id);
   const inOrder = productLines.reduce((sum, line) => sum + line.quantity, 0);
-  const plainItem = buildCartItem(product, {}, 1, "");
+  const plainItem = buildCartItem(product, {}, 1, "", scene);
   const plainLine = productLines.find((line) => lineKey(line) === lineKey(plainItem));
   const simple = product.modifierGroups.length === 0;
   const showStepper = orderable && simple && plainLine !== undefined && productLines.length === 1;

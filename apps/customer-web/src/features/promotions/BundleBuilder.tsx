@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Button, Money, formatPhp } from "@quickdish/ui";
 import { Sheet } from "../../components/Sheet";
+import { safeProductImageUrl } from "../../lib/product-image";
 import { useCart } from "../cart/CartProvider";
 import type { CartBundle, CartBundleGroup, CartItem, SelectedModifier } from "../cart/cart-reducer";
 import { newClientRequestId } from "../checkout/checkout-request";
@@ -16,6 +17,7 @@ type PublicBundleGroup = PublicBundle["groups"][number];
 interface BundleBuilderProps {
   deal: PublicPromotion;
   menu: PublicMenu;
+  scene: string;
   onClose(): void;
 }
 
@@ -30,13 +32,13 @@ interface GroupChoice {
  * the restaurant's published price and covers the base prices of the chosen dishes; options chosen inside the
  * bundle are charged on top, which is said plainly. Every amount is confirmed by the server before paying.
  */
-export function BundleBuilder({ deal, menu, onClose }: BundleBuilderProps) {
+export function BundleBuilder({ deal, menu, scene, onClose }: BundleBuilderProps) {
   if (!deal.bundle) return null;
-  return <BundleSheet deal={deal} bundle={deal.bundle} menu={menu} onClose={onClose} />;
+  return <BundleSheet deal={deal} bundle={deal.bundle} menu={menu} scene={scene} onClose={onClose} />;
 }
 
 /** The sheet itself, which exists only for a deal that really is a bundle. */
-function BundleSheet({ deal, bundle, menu, onClose }: BundleBuilderProps & { bundle: PublicBundle }) {
+function BundleSheet({ deal, bundle, menu, scene, onClose }: BundleBuilderProps & { bundle: PublicBundle }) {
   const cart = useCart();
   const products = menuProducts(menu);
   const [choices, setChoices] = useState<Record<number, GroupChoice[]>>({});
@@ -68,7 +70,7 @@ function BundleSheet({ deal, bundle, menu, onClose }: BundleBuilderProps & { bun
   function add() {
     const cartGroups: CartBundleGroup[] = groups.map((group) => ({
       groupPosition: group.position,
-      items: (choices[group.position] ?? []).map((choice) => buildBundleItem(choice, products)).filter((item): item is CartItem => item !== null),
+      items: (choices[group.position] ?? []).map((choice) => buildBundleItem(choice, products, scene)).filter((item): item is CartItem => item !== null),
     }));
     const filledBundle: CartBundle = {
       // A local id only: the server generates the bundle instance the order actually stores.
@@ -262,13 +264,14 @@ function modifierTotal(modifiers: readonly SelectedModifier[]): number {
 }
 
 /** One chosen dish as a cart line of the bundle: ids, the name and price the menu showed, and the options. */
-function buildBundleItem(choice: GroupChoice, products: Map<string, PublicProduct>): CartItem | null {
+function buildBundleItem(choice: GroupChoice, products: Map<string, PublicProduct>, scene: string): CartItem | null {
   const product = products.get(choice.productId);
   if (!product) return null;
   const modifiers = selectedModifiers(product, choice.selection);
   return {
     productId: product.id,
     productName: product.name,
+    imageUrl: safeProductImageUrl(product.imageUrl, scene),
     unitPriceCentavos: unitPrice(product, modifiers),
     quantity: 1,
     note: "",

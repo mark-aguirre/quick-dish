@@ -14,6 +14,8 @@ export interface SelectedModifier {
 export interface CartItem {
   productId: string;
   productName: string;
+  /** Display-only, scene-scoped photo path. It is never sent in quote or checkout requests. */
+  imageUrl?: string | null;
   unitPriceCentavos: number;
   quantity: number;
   note: string;
