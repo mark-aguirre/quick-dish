@@ -133,6 +133,35 @@ class VerifiedDiscountPaymentIT {
                 UUID.randomUUID(), "Changed mind")).isInstanceOf(ApiProblemException.class);
     }
 
+    /** V12: the payment binds the snapshot the selection explains, and none exists while the claim is pending. */
+    @Test
+    void thePaymentBindsTheFrozenSnapshotTheSelectionExplains() {
+        PendingCheckout pending = claimed("binding", StatutoryClaimType.SENIOR_CITIZEN);
+        UUID claimId = claimId(pending.orderId());
+
+        assertThat(startPayment(pending, pending.orderToken()).status()).isEqualTo(409);
+        assertThat(jdbc.queryForObject("select count(*) from payments", Integer.class))
+                .as("no payment session exists while the claim is PENDING").isZero();
+
+        discounts.verify(new TenantId(restaurantId), claimId, 0, UUID.randomUUID());
+        assertThat(startPayment(pending, pending.orderToken()).status()).isEqualTo(200);
+
+        Map<String, Object> binding = jdbc.queryForMap("""
+                select p.calculation_snapshot_id, o.frozen_calculation_snapshot_id, d.selected_option,
+                       d.provisional, d.statutory_payable_centavos
+                  from payments p
+                  join orders o on o.restaurant_id = p.restaurant_id and o.id = p.order_id
+                  join order_discount_selections d
+                    on d.restaurant_id = p.restaurant_id and d.snapshot_id = p.calculation_snapshot_id
+                 where p.order_id = ?
+                """, pending.orderId());
+        assertThat(binding.get("calculation_snapshot_id"))
+                .isEqualTo(binding.get("frozen_calculation_snapshot_id"));
+        assertThat(binding.get("selected_option")).isEqualTo("STATUTORY");
+        assertThat(binding.get("provisional")).isEqualTo(false);
+        assertThat(((Number) binding.get("statutory_payable_centavos")).longValue()).isEqualTo(80_000L);
+    }
+
     @Test
     void rejectedClaimStartsPaymentForTheRegularStoredAmount() {
         PendingCheckout pending = claimed("rejected", StatutoryClaimType.PWD);

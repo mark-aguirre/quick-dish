@@ -97,6 +97,16 @@ class StaffDiscountClaimIT {
         assertThat(detail.<Number>json("$.calculation.grossCentavos").longValue()).isEqualTo(112_000L);
         assertThat(detail.<Number>json("$.payableCentavos").longValue()).isEqualTo(80_000L);
         assertThat(detail.<List<String>>json("$.items[*].name")).containsExactly("Meal");
+        // What verifying will grant, and what the alternative would have cost, before the decision is made.
+        assertThat(detail.<String>json("$.calculation.selection.selectedOption")).isEqualTo("STATUTORY");
+        assertThat(detail.<String>json("$.calculation.selection.reason")).isEqualTo("STATUTORY_LOWER_PAYABLE");
+        assertThat(detail.<Number>json("$.calculation.selection.merchantPayableCentavos").longValue())
+                .isEqualTo(112_000L);
+        assertThat(detail.<Number>json("$.calculation.selection.statutoryPayableCentavos").longValue())
+                .isEqualTo(80_000L);
+        assertThat(detail.<Boolean>json("$.calculation.selection.provisional")).isTrue();
+        assertThat(detail.<Object>json("$.calculation.selection.customerPreference"))
+                .as("release 1 records no customer preference").isNull();
 
         Response verified = send("POST", PATH + "/" + claimId + "/verify", "{\"expectedVersion\":0}", admin);
         assertThat(verified.status()).isEqualTo(200);

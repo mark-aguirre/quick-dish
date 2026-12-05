@@ -105,6 +105,8 @@ class PromotionCheckoutIT {
     private UUID sisig;
     private UUID adobo;
     private UUID icedTea;
+    private UUID feast;
+    private UUID beer;
     private UUID riceGroup;
     private UUID garlic;
     private String casaAdmin;
@@ -122,6 +124,8 @@ class PromotionCheckoutIT {
         sisig = product(casaId, mains, "Sisig", 18_000);
         adobo = product(casaId, mains, "Adobo", 15_000);
         icedTea = product(casaId, drinks, "Iced Tea", 5_000);
+        feast = product(casaId, mains, "Feast", 100_000);
+        beer = notStatutoryEligible(product(casaId, drinks, "Beer", 50_000));
         riceGroup = group(casaId, sisig, "Rice", 1, 1);
         option(casaId, riceGroup, "Plain", 0);
         garlic = option(casaId, riceGroup, "Garlic", 2_500);
@@ -170,7 +174,7 @@ class PromotionCheckoutIT {
         assertThat(jdbc.queryForObject("select promotion_policy_version from calculation_snapshots "
                 + "where order_id = ?", String.class, pending.orderId())).isEqualTo(PromotionPolicy.VERSION);
         assertThat(jdbc.queryForObject("select calculation_version from calculation_snapshots where order_id = ?",
-                String.class, pending.orderId())).isEqualTo("QUICKDISH_CALCULATION_2.0");
+                String.class, pending.orderId())).isEqualTo("QUICKDISH_CALCULATION_3.0");
     }
 
     @Test
@@ -297,26 +301,212 @@ class PromotionCheckoutIT {
         assertThat(pending.calculation().merchantDiscountCentavos()).isZero();
     }
 
-    // --------------------------------------------------------------- merchant first, statutory after
+    // ------------------------------------------------- one benefit on the eligible amount, never two
 
+    /** V3: the two benefits are alternatives on the same eligible amount, so only one of them is granted. */
     @Test
-    void theStatutoryCalculationRunsOnTheStoredPostPromotionLineAmounts() {
-        publish(percentage("Merienda 20", 2_000, null));
-        StartCheckoutCommand.StatutoryClaim claim = new StartCheckoutCommand.StatutoryClaim(
-                StatutoryClaimType.SENIOR_CITIZEN, "Juan Dela Cruz", "NCSC", "NCSC-12345678");
+    void aVerifiedClaimAndAMerchantPromotionGrantExactlyOneBenefitOnTheEligibleAmount() {
+        publish(percentage("Merienda 10", 1_000, null));
+        PendingCheckout pending = claimed("req-exclusive", StatutoryClaimType.SENIOR_CITIZEN,
+                new Line(feast, 1, null, List.of()));
 
-        PendingCheckout pending = checkout.start(new StartCheckoutCommand(casaTable, key("req-statutory"),
-                new CheckoutItems(List.of(new Line(adobo, 1, null, List.of()))), claim));
+        verify(pending.orderId());
 
-        assertThat(pending.calculation().grossCentavos()).isEqualTo(15_000);
-        assertThat(pending.calculation().merchantDiscountCentavos()).isEqualTo(3_000);
-        assertThat(pending.calculation().postPromotionGrossCentavos()).isEqualTo(12_000);
-        // 12_000 gross VAT-inclusive: VAT 1_285, net 10_715, 20% statutory discount 2_143, payable 9_857.
-        assertThat(pending.calculation().vatExemptCentavos()).isEqualTo(1_286L);
-        assertThat(pending.calculation().discountCentavos()).isEqualTo(2_143L);
-        assertThat(pending.calculation().payableCentavos()).isEqualTo(15_000 - 3_000 - 1_286 - 2_143);
-        assertThat(jdbc.queryForObject("select net_line_total_centavos from order_items where order_id = ?",
-                Long.class, pending.orderId())).isEqualTo(12_000L);
+        Map<String, Object> snapshot = finalSnapshot(pending.orderId());
+        assertThat(amount(snapshot, "vat_exempt_centavos") + amount(snapshot, "discount_centavos"))
+                .as("the statutory benefit was granted").isEqualTo(28_571L);
+        assertThat(amount(snapshot, "merchant_discount_centavos"))
+                .as("and the campaign's discount is not also in the amount charged").isZero();
+        assertThat(amount(snapshot, "eligible_gross_centavos"))
+                .as("the benefit is taken from the undiscounted eligible amount").isEqualTo(100_000L);
+        assertThat(amount(snapshot, "payable_centavos")).isEqualTo(amount(snapshot, "gross_centavos")
+                - amount(snapshot, "merchant_discount_centavos") - amount(snapshot, "vat_exempt_centavos")
+                - amount(snapshot, "discount_centavos"));
+        Map<String, Object> selection = selection(pending.orderId(), false);
+        assertThat(amount(selection, "merchant_discount_forgone_centavos")).isEqualTo(10_000L);
+        assertThat(amount(selection, "kept_merchant_discount_centavos")).isZero();
+    }
+
+    /** V4, design E1: the deal pays less, so it is kept whole and no statutory benefit is granted. */
+    @Test
+    void aDealThatPaysLessThanTheStatutoryBenefitIsSelectedAndKeptWhole() {
+        String promotionId = publish(percentage("Merienda 30", 3_000, null));
+        PendingCheckout pending = claimed("req-merchant-wins", StatutoryClaimType.SENIOR_CITIZEN,
+                new Line(feast, 1, null, List.of()));
+
+        StatutoryDiscountService.ClaimView view = verify(pending.orderId());
+
+        Map<String, Object> snapshot = finalSnapshot(pending.orderId());
+        assertThat(amount(snapshot, "payable_centavos")).isEqualTo(70_000L);
+        assertThat(amount(snapshot, "merchant_discount_centavos")).isEqualTo(30_000L);
+        assertThat(amount(snapshot, "vat_exempt_centavos") + amount(snapshot, "discount_centavos")).isZero();
+        Map<String, Object> selection = selection(pending.orderId(), false);
+        assertThat(selection.get("selected_option")).isEqualTo("MERCHANT");
+        assertThat(selection.get("selection_reason")).isEqualTo("MERCHANT_LOWER_PAYABLE");
+        assertThat(amount(selection, "merchant_payable_centavos")).isEqualTo(70_000L);
+        assertThat(amount(selection, "statutory_payable_centavos")).isEqualTo(71_429L);
+        assertThat(amount(selection, "statutory_benefit_forgone_centavos")).isEqualTo(28_571L);
+        assertThat(amount(selection, "kept_merchant_discount_centavos"))
+                .as("the kept footprint of the statutory candidate, not the snapshot's merchant discount")
+                .isZero();
+        assertThat(view.selection().merchantPayableCentavos()).isEqualTo(70_000L);
+        assertThat(view.selection().statutoryPayableCentavos()).isEqualTo(71_429L);
+        assertThat(state(pending.orderId())).as("the campaign still redeems on payment").isEqualTo("RESERVED");
+        assertThat(api.send("GET", PROMOTIONS + "/" + promotionId + "/analytics", casaAdmin, null)
+                .<Number>json("$.totals.paidOrders").longValue()).isZero();
+    }
+
+    /** V5, design E2: the statutory benefit pays less, so the campaign is released rather than redeemed. */
+    @Test
+    void aSupersededDealIsReleasedWithoutEverBeingRedeemed() {
+        String promotionId = publish(percentage("Merienda 10", 1_000, null));
+        PendingCheckout pending = claimed("req-statutory-wins", StatutoryClaimType.SENIOR_CITIZEN,
+                new Line(feast, 1, null, List.of()));
+        assertThat(state(pending.orderId())).as("no capacity moves while the claim is pending")
+                .isEqualTo("RESERVED");
+
+        verify(pending.orderId());
+
+        Map<String, Object> snapshot = finalSnapshot(pending.orderId());
+        assertThat(amount(snapshot, "payable_centavos")).isEqualTo(71_429L);
+        Map<String, Object> selection = selection(pending.orderId(), false);
+        assertThat(selection.get("selected_option")).isEqualTo("STATUTORY");
+        assertThat(selection.get("selection_reason")).isEqualTo("STATUTORY_LOWER_PAYABLE");
+        assertThat(amount(selection, "merchant_payable_centavos")).isEqualTo(90_000L);
+        assertThat(amount(selection, "statutory_payable_centavos")).isEqualTo(71_429L);
+        Map<String, Object> reservation = jdbc.queryForMap("select state, release_reason, holds_capacity "
+                + "from promotion_reservations where order_id = ?", pending.orderId());
+        assertThat(reservation.get("state")).isEqualTo("RELEASED");
+        assertThat(reservation.get("release_reason")).isEqualTo("SUPERSEDED");
+        assertThat(api.send("GET", PROMOTIONS + "/" + promotionId + "/analytics", casaAdmin, null)
+                .<Number>json("$.totals.paidOrders").longValue()).as("the order never counts as a redemption")
+                .isZero();
+        freeze(pending.orderId());
+        assertNoFrozenSnapshotGrantsBothBenefits();
+    }
+
+    /** V6: equal payables select the statutory benefit, deterministically. */
+    @Test
+    void equalPayablesSelectTheStatutoryBenefit() {
+        publish(fixedAmount("Bawas 285.71", 28_571, feast));
+        PendingCheckout pending = claimed("req-tie", StatutoryClaimType.PWD,
+                new Line(feast, 1, null, List.of()));
+
+        verify(pending.orderId());
+
+        Map<String, Object> selection = selection(pending.orderId(), false);
+        assertThat(amount(selection, "merchant_payable_centavos")).isEqualTo(71_429L);
+        assertThat(amount(selection, "statutory_payable_centavos")).isEqualTo(71_429L);
+        assertThat(selection.get("selected_option")).isEqualTo("STATUTORY");
+        assertThat(selection.get("selection_reason")).isEqualTo("EQUAL_PAYABLE_STATUTORY_PREFERRED");
+        assertThat(amount(finalSnapshot(pending.orderId()), "payable_centavos")).isEqualTo(71_429L);
+    }
+
+    /** V8, design E3: a deal on a line the benefit cannot reach is kept alongside it. */
+    @Test
+    void aDealOnANonEligibleLineIsKeptAlongsideTheStatutoryBenefit() {
+        publish(fixedAmount("Beer 50", 5_000, beer));
+        PendingCheckout pending = claimed("req-per-line", StatutoryClaimType.SENIOR_CITIZEN,
+                new Line(feast, 1, null, List.of()), new Line(beer, 1, null, List.of()));
+
+        verify(pending.orderId());
+
+        Map<String, Object> snapshot = finalSnapshot(pending.orderId());
+        assertThat(amount(snapshot, "gross_centavos")).isEqualTo(150_000L);
+        assertThat(amount(snapshot, "merchant_discount_centavos")).isEqualTo(5_000L);
+        assertThat(amount(snapshot, "vat_exempt_centavos")).isEqualTo(10_714L);
+        assertThat(amount(snapshot, "discount_centavos")).isEqualTo(17_857L);
+        assertThat(amount(snapshot, "payable_centavos")).isEqualTo(116_429L);
+        Map<String, Object> selection = selection(pending.orderId(), false);
+        assertThat(selection.get("selected_option")).isEqualTo("STATUTORY");
+        assertThat(amount(selection, "kept_merchant_discount_centavos"))
+                .as("here the kept footprint and the snapshot's merchant discount do coincide")
+                .isEqualTo(5_000L);
+        assertThat(amount(selection, "merchant_discount_forgone_centavos")).isZero();
+        assertThat(state(pending.orderId())).as("nothing was superseded").isEqualTo("RESERVED");
+        freeze(pending.orderId());
+        assertNoFrozenSnapshotGrantsBothBenefits();
+    }
+
+    /** V9, design E4: a free reward line is out of the benefit's reach, and the purchased line still gets it. */
+    @Test
+    void aFreeRewardLineIsExcludedAndTheStatutoryBenefitStillApplies() {
+        publish(freeItem("Free Iced Tea", icedTea, 1, 20_000));
+        PendingCheckout pending = claimed("req-free-reward", StatutoryClaimType.SENIOR_CITIZEN,
+                new Line(feast, 1, null, List.of()));
+
+        verify(pending.orderId());
+
+        Map<String, Object> snapshot = finalSnapshot(pending.orderId());
+        assertThat(amount(snapshot, "gross_centavos")).isEqualTo(105_000L);
+        assertThat(amount(snapshot, "merchant_discount_centavos")).as("the free item stays free").isEqualTo(5_000L);
+        assertThat(amount(snapshot, "payable_centavos")).isEqualTo(71_429L);
+        Map<String, Object> selection = selection(pending.orderId(), false);
+        assertThat(selection.get("selected_option")).isEqualTo("STATUTORY");
+        assertThat(((Number) selection.get("excluded_reward_line_count")).intValue()).isOne();
+        assertThat(state(pending.orderId())).as("its capacity still redeems").isEqualTo("RESERVED");
+    }
+
+    /** V9, design E5: a Buy X Get Y on the only eligible line leaves no statutory benefit to grant. */
+    @Test
+    void aBuyOneGetOneOnTheOnlyEligibleLineLeavesNoStatutoryBenefit() {
+        publish(buyXGetY("Pizza Tuesday", adobo, 1, 1, "REWARD_PRODUCT", 10_000));
+        PendingCheckout pending = claimed("req-bogo-claim", StatutoryClaimType.PWD,
+                new Line(adobo, 2, null, List.of()));
+
+        verify(pending.orderId());
+
+        Map<String, Object> snapshot = finalSnapshot(pending.orderId());
+        assertThat(amount(snapshot, "merchant_discount_centavos")).isEqualTo(15_000L);
+        assertThat(amount(snapshot, "vat_exempt_centavos") + amount(snapshot, "discount_centavos")).isZero();
+        assertThat(amount(snapshot, "payable_centavos")).isEqualTo(15_000L);
+        Map<String, Object> selection = selection(pending.orderId(), false);
+        assertThat(selection.get("selected_option")).isEqualTo("MERCHANT");
+        assertThat(selection.get("selection_reason")).isEqualTo("NO_STATUTORY_BENEFIT");
+        assertThat(((Number) selection.get("excluded_reward_line_count")).intValue()).isOne();
+        assertThat(amount(selection, "statutory_benefit_forgone_centavos"))
+                .as("there was no benefit to forgo").isZero();
+        assertThat(state(pending.orderId())).isEqualTo("RESERVED");
+    }
+
+    /** V26: both snapshot writers name the promotion policy that priced the order. */
+    @Test
+    void bothSnapshotWritersNameThePromotionPolicyOfAPromotedClaimedOrder() {
+        publish(fixedAmount("Beer 50", 5_000, beer));
+        PendingCheckout pending = claimed("req-policy-named", StatutoryClaimType.SENIOR_CITIZEN,
+                new Line(feast, 1, null, List.of()), new Line(beer, 1, null, List.of()));
+
+        verify(pending.orderId());
+
+        List<Map<String, Object>> snapshots = jdbc.queryForList("select provisional, "
+                + "promotion_policy_version, merchant_discount_centavos from calculation_snapshots "
+                + "where order_id = ? and claim_id is not null order by provisional desc", pending.orderId());
+        assertThat(snapshots).hasSize(2);
+        assertThat(snapshots).allSatisfy(snapshot -> {
+            assertThat(snapshot.get("promotion_policy_version")).isEqualTo(PromotionPolicy.VERSION);
+            assertThat(((Number) snapshot.get("merchant_discount_centavos")).longValue()).isEqualTo(5_000L);
+        });
+        assertThat(count("select count(*) from order_discount_selections where order_id = ?",
+                pending.orderId())).isEqualTo(2);
+    }
+
+    /** V26: and a claimed order with no campaign at all names none, on either snapshot. */
+    @Test
+    void neitherSnapshotOfAnUnpromotedClaimedOrderNamesAPromotionPolicy() {
+        PendingCheckout pending = claimed("req-no-policy", StatutoryClaimType.PWD,
+                new Line(feast, 1, null, List.of()));
+
+        verify(pending.orderId());
+
+        List<Map<String, Object>> snapshots = jdbc.queryForList("select promotion_policy_version, "
+                + "merchant_discount_centavos from calculation_snapshots where order_id = ? "
+                + "and claim_id is not null", pending.orderId());
+        assertThat(snapshots).hasSize(2);
+        assertThat(snapshots).allSatisfy(snapshot -> {
+            assertThat(snapshot.get("promotion_policy_version")).isNull();
+            assertThat(((Number) snapshot.get("merchant_discount_centavos")).longValue()).isZero();
+        });
+        assertThat(amount(finalSnapshot(pending.orderId()), "payable_centavos")).isEqualTo(71_429L);
     }
 
     @Test
@@ -344,6 +534,12 @@ class PromotionCheckoutIT {
         assertThat(snapshot.get("promotion_policy_version")).isEqualTo(PromotionPolicy.VERSION);
         assertThat(count("select count(*) from order_promotion_applications where order_id = ?",
                 pending.orderId())).isEqualTo(1);
+        // V7: rejection grants the campaign the order was sold with, in full, and releases nothing.
+        assertThat(state(pending.orderId())).isEqualTo("RESERVED");
+        Map<String, Object> selection = selection(pending.orderId(), false);
+        assertThat(selection.get("selected_option")).isEqualTo("MERCHANT");
+        assertThat(selection.get("selection_reason")).isEqualTo("CLAIM_REJECTED");
+        assertThat(amount(selection, "merchant_discount_forgone_centavos")).isZero();
     }
 
     @Test
@@ -512,6 +708,67 @@ class PromotionCheckoutIT {
         return checkout.start(new StartCheckoutCommand(casaTable, key(keyLabel), new CheckoutItems(List.of(lines))));
     }
 
+    /** A checkout carrying a statutory claim, which is what makes the order comparable in the first place. */
+    private PendingCheckout claimed(String keyLabel, StatutoryClaimType type, Line... lines) {
+        StartCheckoutCommand.StatutoryClaim claim = new StartCheckoutCommand.StatutoryClaim(type,
+                "Juan Dela Cruz", "NCSC", "NCSC-12345678");
+        return checkout.start(new StartCheckoutCommand(casaTable, key(keyLabel),
+                new CheckoutItems(List.of(lines)), claim));
+    }
+
+    private StatutoryDiscountService.ClaimView verify(UUID orderId) {
+        UUID claimId = jdbc.queryForObject("select id from statutory_claims where order_id = ?", UUID.class,
+                orderId);
+        return discounts.verify(new TenantId(casaId), claimId, 0, UUID.randomUUID());
+    }
+
+    /** The non-provisional snapshot a claim decision wrote, which is the one the diner is charged against. */
+    private Map<String, Object> finalSnapshot(UUID orderId) {
+        return jdbc.queryForMap("select * from calculation_snapshots where order_id = ? and not provisional",
+                orderId);
+    }
+
+    private Map<String, Object> selection(UUID orderId, boolean provisional) {
+        return jdbc.queryForMap("select * from order_discount_selections where order_id = ? and provisional = ?",
+                orderId, provisional);
+    }
+
+    private static long amount(Map<String, Object> row, String column) {
+        return ((Number) row.get(column)).longValue();
+    }
+
+    private String state(UUID orderId) {
+        return jdbc.queryForObject("select state from promotion_reservations where order_id = ?", String.class,
+                orderId);
+    }
+
+    private void freeze(UUID orderId) {
+        payableOrders.freezeForPayment(new TenantId(casaId), orderId);
+    }
+
+    /**
+     * Design 17's V21 query: a frozen snapshot that granted a statutory benefit records exactly the merchant
+     * discount of the applications that were not superseded. A row here is the stacking this release removes.
+     */
+    private void assertNoFrozenSnapshotGrantsBothBenefits() {
+        assertThat(count("""
+                select count(*)
+                  from calculation_snapshots s
+                  join orders o
+                    on o.restaurant_id = s.restaurant_id and o.frozen_calculation_snapshot_id = s.id
+                 where s.vat_exempt_centavos + s.discount_centavos > 0
+                   and s.merchant_discount_centavos <> (
+                       select coalesce(sum(a.discount_centavos), 0)
+                         from order_promotion_applications a
+                         join promotion_reservations r
+                           on r.restaurant_id = a.restaurant_id and r.order_id = a.order_id
+                              and r.application_id = a.id
+                        where a.restaurant_id = o.restaurant_id and a.order_id = o.id
+                          and not (r.state = 'RELEASED' and r.release_reason = 'SUPERSEDED'))
+                """)).as("a snapshot that granted a statutory benefit and still counted a superseded deal")
+                .isZero();
+    }
+
     /**
      * A checkout as the public route builds it, so the code the diner typed is normalised by the request layer and
      * the stored request fingerprint sees exactly the normalised value.
@@ -573,6 +830,15 @@ class PromotionCheckoutIT {
             reward.put("percentageBasisPoints", basisPoints);
             reward.put("maximumDiscountCentavos", maximumDiscount);
         }));
+        return body;
+    }
+
+    /** An automatic fixed-amount campaign aimed at one product, so its discount lands on that line alone. */
+    private Map<String, Object> fixedAmount(String name, long amount, UUID targetProductId) {
+        Map<String, Object> body = draft(name, "FIXED_AMOUNT");
+        body.put("reward", reward(reward -> reward.put("fixedDiscountCentavos", amount)));
+        body.put("targets", List.of(Map.of("purpose", "INCLUDE", "type", "PRODUCT",
+                "targetId", targetProductId.toString())));
         return body;
     }
 
@@ -685,6 +951,12 @@ class PromotionCheckoutIT {
                 + "display_position, available) values (?, ?, ?, ?, ?, 0, true)",
                 id, restaurantId, categoryId, name, price);
         return id;
+    }
+
+    /** A product no statutory benefit reaches, so a deal on its line competes with nothing. */
+    private UUID notStatutoryEligible(UUID productId) {
+        jdbc.update("update products set statutory_discount_eligible = false where id = ?", productId);
+        return productId;
     }
 
     private UUID group(UUID restaurantId, UUID productId, String name, int min, int max) {

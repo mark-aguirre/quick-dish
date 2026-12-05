@@ -102,6 +102,8 @@ class PromotionAnalyticsIT {
     private UUID mains;
     private UUID adobo;
     private UUID sisig;
+    private UUID feast;
+    private UUID beer;
     private String casaAdmin;
     private String casaKitchen;
     private String azulAdmin;
@@ -117,6 +119,8 @@ class PromotionAnalyticsIT {
         mains = category(casaId, "Mains");
         adobo = product(casaId, mains, "Adobo", 15_000);
         sisig = product(casaId, mains, "Sisig", 18_000);
+        feast = product(casaId, mains, "Feast", 100_000);
+        beer = notStatutoryEligible(product(casaId, mains, "Beer", 50_000));
         casaAdmin = token(casaId, "ADMIN");
         casaKitchen = token(casaId, "KITCHEN");
         azulAdmin = token(azulId, "ADMIN");
@@ -219,28 +223,48 @@ class PromotionAnalyticsIT {
                 pending.orderId())).isEqualTo("RELEASED");
     }
 
+    /**
+     * A campaign on a line no statutory benefit reaches is kept alongside the benefit, so the one order grants
+     * both layers and the report has to keep them apart.
+     */
     @Test
     void theMerchantAndStatutoryLayersAreReportedApart() {
-        String id = publish(percentage("Merienda 20", 2_000));
-        StartCheckoutCommand.StatutoryClaim claim = new StartCheckoutCommand.StatutoryClaim(
-                ph.quickdish.api.discount.StatutoryClaimType.SENIOR_CITIZEN, "Juan Dela Cruz", "NCSC",
-                "NCSC-12345678");
-        PendingCheckout pending = checkout.start(new StartCheckoutCommand(casaTable, key("req-statutory"),
-                new CheckoutItems(List.of(new Line(adobo, 1, null, List.of()))), claim));
-        UUID claimId = jdbc.queryForObject("select id from statutory_claims where order_id = ?", UUID.class,
-                pending.orderId());
-        discounts.verify(new TenantId(casaId), claimId, 0, UUID.randomUUID());
+        String id = publish(fixedAmount("Beer 50", 5_000, beer));
+        PendingCheckout pending = claimed("req-statutory", new Line(feast, 1, null, List.of()),
+                new Line(beer, 1, null, List.of()));
+        verify(pending.orderId());
         payAndRedeem(pending);
 
         Response analytics = api.get(PROMOTIONS + "/" + id + "/analytics", casaAdmin);
 
-        assertThat(analytics.<Number>json("$.totals.catalogGrossCentavos").longValue()).isEqualTo(15_000L);
-        assertThat(analytics.<Number>json("$.totals.merchantDiscountCentavos").longValue()).isEqualTo(3_000L);
+        assertThat(analytics.<Number>json("$.totals.paidOrders").longValue()).isOne();
+        assertThat(analytics.<Number>json("$.totals.catalogGrossCentavos").longValue()).isEqualTo(150_000L);
+        assertThat(analytics.<Number>json("$.totals.merchantDiscountCentavos").longValue()).isEqualTo(5_000L);
         assertThat(analytics.<Number>json("$.totals.statutoryDiscountCentavos").longValue())
                 .as("the Senior Citizen VAT exemption plus discount, apart from the merchant layer")
-                .isEqualTo(1_286L + 2_143L);
+                .isEqualTo(10_714L + 17_857L);
         assertThat(analytics.<Number>json("$.totals.paidSalesCentavos").longValue())
-                .isEqualTo(15_000L - 3_000L - 1_286L - 2_143L);
+                .isEqualTo(150_000L - 5_000L - 10_714L - 17_857L);
+    }
+
+    /**
+     * And a campaign the statutory benefit superseded was never granted, so the order it was held for is not a
+     * sale of that campaign at all.
+     */
+    @Test
+    void aSupersededCampaignReportsNoSale() {
+        String id = publish(percentage("Merienda 20", 2_000));
+        PendingCheckout pending = claimed("req-superseded", new Line(adobo, 1, null, List.of()));
+        verify(pending.orderId());
+        payAndRedeem(pending);
+
+        Response analytics = api.get(PROMOTIONS + "/" + id + "/analytics", casaAdmin);
+
+        assertThat(analytics.<Number>json("$.totals.paidOrders").longValue()).isZero();
+        assertThat(analytics.<Number>json("$.totals.catalogGrossCentavos").longValue()).isZero();
+        assertThat(analytics.<Number>json("$.totals.merchantDiscountCentavos").longValue()).isZero();
+        assertThat(jdbc.queryForObject("select state || '/' || release_reason from promotion_reservations "
+                + "where order_id = ?", String.class, pending.orderId())).isEqualTo("RELEASED/SUPERSEDED");
     }
 
     @Test
@@ -336,6 +360,21 @@ class PromotionAnalyticsIT {
         return checkout.start(new StartCheckoutCommand(table, key(keyLabel), new CheckoutItems(List.of(lines))));
     }
 
+    /** A checkout carrying a statutory claim, which is what makes the order's two layers comparable. */
+    private PendingCheckout claimed(String keyLabel, Line... lines) {
+        StartCheckoutCommand.StatutoryClaim claim = new StartCheckoutCommand.StatutoryClaim(
+                ph.quickdish.api.discount.StatutoryClaimType.SENIOR_CITIZEN, "Juan Dela Cruz", "NCSC",
+                "NCSC-12345678");
+        return checkout.start(new StartCheckoutCommand(casaTable, key(keyLabel),
+                new CheckoutItems(List.of(lines)), claim));
+    }
+
+    private void verify(UUID orderId) {
+        UUID claimId = jdbc.queryForObject("select id from statutory_claims where order_id = ?", UUID.class,
+                orderId);
+        discounts.verify(new TenantId(casaId), claimId, 0, UUID.randomUUID());
+    }
+
     private static UUID key(String label) {
         return UUID.nameUUIDFromBytes(label.getBytes(StandardCharsets.UTF_8));
     }
@@ -347,6 +386,21 @@ class PromotionAnalyticsIT {
         assertThat(api.send("POST", PROMOTIONS + "/" + id + "/publish", casaAdmin,
                 Map.of("expectedVersion", 0)).status()).isEqualTo(200);
         return id;
+    }
+
+    /** An automatic fixed-amount campaign aimed at one product, so its discount lands on that line alone. */
+    private Map<String, Object> fixedAmount(String name, long amount, UUID targetProductId) {
+        Map<String, Object> body = percentage(name, 1_000);
+        body.put("name", name);
+        body.put("type", "FIXED_AMOUNT");
+        body.put("targets", List.of(Map.of("purpose", "INCLUDE", "type", "PRODUCT",
+                "targetId", targetProductId.toString())));
+        Map<String, Object> reward = new LinkedHashMap<>();
+        reward.put("percentageBasisPoints", null);
+        reward.put("fixedDiscountCentavos", amount);
+        reward.put("maximumDiscountCentavos", null);
+        body.put("reward", reward);
+        return body;
     }
 
     private Map<String, Object> percentage(String name, int basisPoints) {
@@ -417,6 +471,12 @@ class PromotionAnalyticsIT {
                 + "display_position, available) values (?, ?, ?, ?, ?, 0, true)",
                 id, restaurantId, categoryId, name, price);
         return id;
+    }
+
+    /** A product no statutory benefit reaches, so a deal on its line competes with nothing. */
+    private UUID notStatutoryEligible(UUID productId) {
+        jdbc.update("update products set statutory_discount_eligible = false where id = ?", productId);
+        return productId;
     }
 
     private String token(UUID restaurantId, String... roles) {

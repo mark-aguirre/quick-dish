@@ -39,6 +39,8 @@ import ph.quickdish.api.common.security.JwtService;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.common.web.ApiProblemException;
 import ph.quickdish.api.diningtable.TableResolution;
+import ph.quickdish.api.discount.StatutoryClaimType;
+import ph.quickdish.api.discount.StatutoryDiscountService;
 import ph.quickdish.api.ordering.CheckoutItems;
 import ph.quickdish.api.ordering.CheckoutItems.Line;
 import ph.quickdish.api.ordering.CheckoutService;
@@ -79,6 +81,8 @@ class PromotionReservationIT {
     private PromotionReservationService reservations;
     @Autowired
     private PromotionReservationExpiryJob expiry;
+    @Autowired
+    private StatutoryDiscountService discounts;
     @Autowired
     private TransactionTemplate transaction;
     @Autowired
@@ -243,6 +247,32 @@ class PromotionReservationIT {
         assertCountersMatchTheirRows();
     }
 
+    /** V10: a campaign the statutory benefit superseded is never counted, even if the order is then paid. */
+    @Test
+    void aSupersededHoldIsNeverRedeemedEvenWhenThePaymentArrives() {
+        UUID promotionId = UUID.fromString(publish(limited(5L, null)));
+        PendingCheckout pending = claimed("req-superseded", new Line(adobo, 1, null, List.of()));
+        UUID claimId = jdbc.queryForObject("select id from statutory_claims where order_id = ?", UUID.class,
+                pending.orderId());
+
+        discounts.verify(new TenantId(casaId), claimId, 0, UUID.randomUUID());
+
+        assertThat(state(pending.orderId())).isEqualTo("RELEASED");
+        assertThat(jdbc.queryForObject("select release_reason from promotion_reservations where order_id = ?",
+                String.class, pending.orderId())).isEqualTo("SUPERSEDED");
+
+        transaction.executeWithoutResult(status ->
+                assertThat(reservations.redeem(new TenantId(casaId), pending.orderId(), Instant.now()))
+                        .as("the payment redeems nothing it was never granted").isZero());
+
+        assertThat(state(pending.orderId())).isEqualTo("RELEASED");
+        PromotionUsage usage = reservations.usage(new TenantId(casaId), promotionId);
+        assertThat(usage.redeemedRedemptions()).isZero();
+        assertThat(usage.redeemedDiscountCentavos()).isZero();
+        assertThat(usage.reservedRedemptions()).as("its capacity went back to the campaign").isZero();
+        assertCountersMatchTheirRows();
+    }
+
     @Test
     void onlyLapsedHoldsThatReallyHoldCapacityAreLeased() {
         publish(limited(5L, null));
@@ -344,6 +374,13 @@ class PromotionReservationIT {
 
     private PendingCheckout start(String keyLabel, Line... lines) {
         return checkout.start(new StartCheckoutCommand(casaTable, key(keyLabel), new CheckoutItems(List.of(lines))));
+    }
+
+    /** A checkout carrying a statutory claim, so a decision can supersede the campaign it was sold with. */
+    private PendingCheckout claimed(String keyLabel, Line... lines) {
+        return checkout.start(new StartCheckoutCommand(casaTable, key(keyLabel),
+                new CheckoutItems(List.of(lines)), new StartCheckoutCommand.StatutoryClaim(
+                        StatutoryClaimType.SENIOR_CITIZEN, "Juan Dela Cruz", "NCSC", "NCSC-12345678")));
     }
 
     private static UUID key(String label) {

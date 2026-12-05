@@ -121,6 +121,74 @@ class StatutoryDiscountPersistenceIT {
                 .hasMessageContaining("order");
     }
 
+    /** V13, PWD-09: one statutory benefit per order, enforced by the database and not only by the service. */
+    @Test
+    void aSecondClaimOnTheSameOrderIsRefusedByTheDatabase() {
+        discounts.createPending(new TenantId(restaurantId), order.orderId(), evidence());
+
+        assertThatThrownBy(() -> jdbc.update("""
+                insert into statutory_claims
+                  (id, restaurant_id, order_id, claim_type, status, id_type, id_reference_masked,
+                   customer_name_key_version, customer_name_nonce, customer_name_ciphertext,
+                   id_reference_key_version, id_reference_nonce, id_reference_ciphertext, submitted_at)
+                values (?, ?, ?, 'PWD', 'PENDING', 'PWD_ID', '••••1111', 1,
+                        decode('000000000000000000000000', 'hex'),
+                        decode('0000000000000000000000000000000000', 'hex'), 1,
+                        decode('000000000000000000000000', 'hex'),
+                        decode('0000000000000000000000000000000000', 'hex'), now())
+                """, UUID.randomUUID(), restaurantId, order.orderId()))
+                .isInstanceOf(DataAccessException.class);
+        assertThat(jdbc.queryForObject("select count(*) from statutory_claims where order_id = ?",
+                Integer.class, order.orderId())).isOne();
+    }
+
+    /** V7: a rejected claim is charged the amount the order was sold with, and records why. */
+    @Test
+    void aRejectedClaimIsChargedWhatTheOrderWasSoldWithAndRecordsTheReason() {
+        StatutoryDiscountService.PendingClaim pending = discounts.createPending(
+                new TenantId(restaurantId), order.orderId(), evidence());
+        assertThat(pending.calculation().payableCentavos()).isEqualTo(80_000);
+
+        StatutoryDiscountService.ClaimView view = discounts.reject(new TenantId(restaurantId),
+                pending.claimId(), 0, UUID.randomUUID(), "ID could not be verified");
+
+        assertThat(view.provisional()).isFalse();
+        assertThat(view.calculation().vatExemptCentavos()).isZero();
+        assertThat(view.calculation().discountCentavos()).isZero();
+        assertThat(view.calculation().merchantDiscountCentavos()).isZero();
+        assertThat(view.calculation().payableCentavos()).isEqualTo(112_000);
+        assertThat(view.selection().selectedOption()).isEqualTo(DiscountSelectionOption.MERCHANT);
+        assertThat(view.selection().reason()).isEqualTo(DiscountSelectionReason.CLAIM_REJECTED);
+        assertThat(view.selection().provisional()).isFalse();
+        assertThat(view.selection().statutoryBenefitForgoneCentavos()).isEqualTo(32_000);
+        assertThat(jdbc.queryForObject("select total_centavos from orders where id = ?", Long.class,
+                order.orderId())).isEqualTo(112_000L);
+    }
+
+    /** V11, design 9.7: the candidates are a function of immutable rows, so a verified claim cannot move. */
+    @Test
+    void theProvisionalAndFinalSelectionsAgreeWheneverTheClaimIsVerified() {
+        StatutoryDiscountService.PendingClaim pending = discounts.createPending(
+                new TenantId(restaurantId), order.orderId(), evidence());
+
+        discounts.verify(new TenantId(restaurantId), pending.claimId(), 0, UUID.randomUUID());
+
+        List<Map<String, Object>> selections = jdbc.queryForList("select provisional, selected_option, "
+                + "selection_reason, merchant_payable_centavos, statutory_payable_centavos, "
+                + "kept_merchant_discount_centavos from order_discount_selections where order_id = ? "
+                + "order by provisional desc", order.orderId());
+        assertThat(selections).hasSize(2);
+        assertThat(selections.get(0).get("provisional")).isEqualTo(true);
+        assertThat(selections.get(1).get("provisional")).isEqualTo(false);
+        assertThat(selections).allSatisfy(selection -> {
+            assertThat(selection.get("selected_option")).isEqualTo("STATUTORY");
+            assertThat(selection.get("selection_reason")).isEqualTo("STATUTORY_LOWER_PAYABLE");
+            assertThat(((Number) selection.get("merchant_payable_centavos")).longValue()).isEqualTo(112_000L);
+            assertThat(((Number) selection.get("statutory_payable_centavos")).longValue()).isEqualTo(80_000L);
+            assertThat(((Number) selection.get("kept_merchant_discount_centavos")).longValue()).isZero();
+        });
+    }
+
     @Test
     void snapshotsAreAppendOnlyAndPreserveTheOriginalCalculation() {
         StatutoryDiscountService.PendingClaim pending = discounts.createPending(
