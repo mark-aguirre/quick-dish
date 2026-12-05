@@ -96,7 +96,8 @@ public class PublicOrderService {
             List<Promotion> applied = promotions
                     .findForOrder(new TenantId(holder.restaurantId()), holder.orderId()).stream()
                     .map(promotion -> new Promotion(promotion.name(), promotion.type().name(),
-                            promotion.activationMode().name(), promotion.discountCentavos()))
+                            promotion.activationMode().name(), promotion.discountCentavos(),
+                            promotion.granted()))
                     .toList();
             PricingView pricing = pricing(holder);
             return new PublicOrderView(order.getPublicId(), order.getOrderNumber(), order.getStatus(),

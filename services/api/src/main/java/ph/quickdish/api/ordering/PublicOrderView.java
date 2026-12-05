@@ -55,8 +55,13 @@ public record PublicOrderView(
     public record TimelineEntry(OrderStatus status, Instant at) {
     }
 
-    /** One merchant promotion the order received, named as the restaurant published it. */
-    public record Promotion(String name, String type, String activation, long discountCentavos) {
+    /**
+     * One merchant promotion the order received, named as the restaurant published it.
+     *
+     * @param granted false when the statutory benefit was selected instead, so this deal was not applied
+     */
+    public record Promotion(String name, String type, String activation, long discountCentavos,
+            boolean granted) {
     }
 
     /** Safe claim metadata; customer name and full identification reference are intentionally absent. */

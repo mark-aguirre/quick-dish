@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -40,20 +41,26 @@ import ph.quickdish.api.promotion.PromotionReservationService.ReservedPromotion;
 @Service
 public class PromotionApplicationService {
 
+    /** The reservation state and reason that prove a campaign's discount was never granted. */
+    private static final String SUPERSEDED_STATE = "RELEASED";
+    private static final String SUPERSEDED_REASON = "SUPERSEDED";
+
     private final PromotionQueryService promotions;
     private final PromotionEngine engine;
     private final PromotionReservationService reservations;
     private final OrderPromotionApplicationRepository applications;
     private final OrderPromotionAdjustmentRepository adjustments;
+    private final JdbcClient jdbc;
 
     PromotionApplicationService(PromotionQueryService promotions, PromotionEngine engine,
             PromotionReservationService reservations, OrderPromotionApplicationRepository applications,
-            OrderPromotionAdjustmentRepository adjustments) {
+            OrderPromotionAdjustmentRepository adjustments, JdbcClient jdbc) {
         this.promotions = promotions;
         this.engine = engine;
         this.reservations = reservations;
         this.applications = applications;
         this.adjustments = adjustments;
+        this.jdbc = jdbc;
     }
 
     /**
@@ -156,15 +163,37 @@ public class PromotionApplicationService {
         }
     }
 
-    /** The merchant promotions one order carries, as it was sold, in the order they were applied. */
+    /**
+     * The merchant promotions one order carries, as it was sold, in the order they were applied, each saying
+     * whether its discount was actually granted. A campaign whose hold was released as {@code SUPERSEDED} was
+     * recognised and then bettered by the statutory benefit, so it is still listed and marked not granted.
+     *
+     * <p>The reservation is left-joined, not inner-joined: a missing reservation row yields {@code granted = true},
+     * the conservative reading, since only an explicit {@code SUPERSEDED} release proves a discount was not given.
+     */
     @Transactional(readOnly = true)
     public List<OrderPromotionView> findForOrder(TenantId tenant, UUID orderId) {
         Objects.requireNonNull(tenant, "tenant");
         Objects.requireNonNull(orderId, "orderId");
-        return applications.findByRestaurantIdAndOrderIdOrderByPositionAsc(tenant.value(), orderId).stream()
-                .map(application -> new OrderPromotionView(application.getName(), application.getPromotionType(),
-                        application.getActivationMode(), application.getDiscountCentavos()))
-                .toList();
+        return jdbc.sql("""
+                select a.name, a.promotion_type, a.activation_mode, a.discount_centavos,
+                       r.state, r.release_reason
+                  from order_promotion_applications a
+                  left join promotion_reservations r
+                    on r.restaurant_id = a.restaurant_id and r.order_id = a.order_id
+                       and r.application_id = a.id
+                 where a.restaurant_id = :tenant and a.order_id = :orderId
+                 order by a.position
+                """)
+                .param("tenant", tenant.value())
+                .param("orderId", orderId)
+                .query((row, number) -> new OrderPromotionView(row.getString("name"),
+                        PromotionType.valueOf(row.getString("promotion_type")),
+                        ActivationMode.valueOf(row.getString("activation_mode")),
+                        row.getLong("discount_centavos"),
+                        !(SUPERSEDED_STATE.equals(row.getString("state"))
+                                && SUPERSEDED_REASON.equals(row.getString("release_reason")))))
+                .list();
     }
 
     private static List<Long> lineDiscounts(int lineCount, PromotionEvaluation evaluation) {
@@ -279,8 +308,13 @@ public class PromotionApplicationService {
         }
     }
 
-    /** One applied merchant promotion as a stored order carries it; it names no campaign identifier. */
+    /**
+     * One applied merchant promotion as a stored order carries it; it names no campaign identifier.
+     *
+     * @param granted false exactly when the statutory benefit was selected instead of this campaign, so its
+     *        discount was never given
+     */
     public record OrderPromotionView(String name, PromotionType type, ActivationMode activationMode,
-            long discountCentavos) {
+            long discountCentavos, boolean granted) {
     }
 }
