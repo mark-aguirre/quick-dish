@@ -47,7 +47,7 @@ function renderBuilder(deal = bundleDeal(), source: PublicMenu = menu) {
   const onClose = vi.fn();
   const view = render(
     <CartProvider scene={SCENE} menuVersion={source.menuVersion}>
-      <BundleBuilder deal={deal} menu={source} onClose={onClose} />
+      <BundleBuilder deal={deal} menu={source} scene={SCENE} onClose={onClose} />
       <CartProbe />
     </CartProvider>,
   );

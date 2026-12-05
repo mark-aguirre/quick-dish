@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { menu } from "./menu.fixture";
-import { menuHighlights } from "./menu-model";
+import { SCENE, menu } from "./menu.fixture";
+import { buildCartItem, menuHighlights } from "./menu-model";
+
+describe("cart item display metadata", () => {
+  it("keeps only the current scene's uploaded product photo", () => {
+    const product = menu.categories[0]!.products[0]!;
+    expect(buildCartItem(product, {}, 1, "", SCENE).imageUrl).toBe(product.imageUrl);
+    expect(buildCartItem(product, {}, 1, "", "B".repeat(32)).imageUrl).toBeNull();
+  });
+});
 
 describe("menuHighlights", () => {
   it("sorts merchant popularity by rank and preserves menu order for chef recommendations", () => {

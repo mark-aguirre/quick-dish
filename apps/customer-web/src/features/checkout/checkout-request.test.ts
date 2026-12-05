@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MAX_CHECKOUT_LINES, buildCheckoutRequest, checkoutFingerprint, newClientRequestId } from "./checkout-request";
-import { CLIENT_REQUEST_ID, EGG_OPTION_ID, LARGE_OPTION_ID, RICE_ID, SISIG_ID, cartItems } from "./checkout.fixture";
+import { CLIENT_REQUEST_ID, EGG_OPTION_ID, LARGE_OPTION_ID, RICE_ID, SISIG_ID, SISIG_IMAGE_URL, cartItems } from "./checkout.fixture";
 
 describe("buildCheckoutRequest", () => {
   it("sends only ids, quantities, notes and modifier option ids", () => {
@@ -14,9 +14,9 @@ describe("buildCheckoutRequest", () => {
     });
   });
 
-  it("never carries a price, a name, a total or a group id", () => {
+  it("never carries a photo, price, name, total or group id", () => {
     const text = JSON.stringify(buildCheckoutRequest(cartItems(), CLIENT_REQUEST_ID));
-    for (const forbidden of ["price", "Price", "Centavos", "total", "Pork sisig", "Large", "groupId", "name"]) {
+    for (const forbidden of ["imageUrl", SISIG_IMAGE_URL, "price", "Price", "Centavos", "total", "Pork sisig", "Large", "groupId", "name"]) {
       expect(text).not.toContain(forbidden);
     }
   });
@@ -43,9 +43,9 @@ describe("checkoutFingerprint", () => {
     expect(checkoutFingerprint(shuffled)).toBe(checkoutFingerprint(items));
   });
 
-  it("ignores prices and names, which the server decides", () => {
+  it("ignores display prices, names and images, which the server decides", () => {
     const items = cartItems();
-    const repriced = items.map((line) => ({ ...line, unitPriceCentavos: line.unitPriceCentavos + 500, productName: "Renamed" }));
+    const repriced = items.map((line) => ({ ...line, unitPriceCentavos: line.unitPriceCentavos + 500, productName: "Renamed", imageUrl: null }));
     expect(checkoutFingerprint(repriced)).toBe(checkoutFingerprint(items));
   });
 

@@ -234,11 +234,12 @@ test.describe("merchant promotions", () => {
     expect(quoted.promotions.map((promotion) => promotion.name)).toEqual(["E2E Happy Hour"]);
   });
 
-  test("a promo code is honoured once, never advertised, and never raises what a diner pays", async ({ request }) => {
+  test("a promo code is honoured once, never advertised, and never raises what a diner pays", async ({ request, page }) => {
     const { tenantA, tenantB } = fixture();
     await archiveAll(request, tenantA.token);
     const { products } = await menuProducts(request, tenantA.scene);
     const tapa = products.find((product) => product.name === "Beef Tapa")!;
+    const rice = products.find((product) => product.name === "Garlic Rice")!;
     await publish(request, tenantA.token, draft({
       name: "E2E Voucher",
       type: "FIXED_AMOUNT",
@@ -263,6 +264,18 @@ test.describe("merchant promotions", () => {
     const foreignScene = await quote(request, tenantB.scene, { items: [{ productId: tapa.id, quantity: 1 }] });
     expect(((await unknown.json()) as { promoCode: { outcome: string } }).promoCode.outcome).toBe("UNAVAILABLE");
     expect(foreignScene.status()).toBe(409);
+
+    await page.goto(`${customerUrl}/t/${tenantA.scene}`);
+    await page.getByRole("button", { name: `Add ${rice.name}` }).click();
+    await page.goto(`${customerUrl}/t/${tenantA.scene}/checkout`);
+    const promoTrigger = page.getByRole("button", { name: /add a promo code/i });
+    await expect(promoTrigger).toHaveAttribute("aria-expanded", "false");
+    await promoTrigger.click();
+    await page.getByLabel("Enter a promo code").fill(code.toLowerCase());
+    await page.getByRole("button", { name: "Apply" }).click();
+    await expect(page.getByText(`Code ${code} applied.`)).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Payment summary" })).toBeVisible();
+    await expect(page.getByText("E2E Voucher")).toBeVisible();
   });
 
   test("a free item is added, sent to the kitchen and charged at nothing", async ({ request }) => {
@@ -489,7 +502,10 @@ test.describe("merchant promotions", () => {
     await page.getByRole("button", { name: `Add ${rice.name}` }).click();
     await page.goto(`${customerUrl}/t/${tenantA.scene}/checkout`);
     await expect(page.getByRole("heading", { name: "Review and pay" })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Promo code" })).toBeVisible();
+    const promoTrigger = page.getByRole("button", { name: /add a promo code/i });
+    await expect(promoTrigger).toBeVisible();
+    await promoTrigger.click();
+    await expect(page.getByLabel("Enter a promo code")).toBeVisible();
     const checkoutAxe = await new AxeBuilder({ page }).analyze();
     expect(checkoutAxe.violations.filter((finding) => finding.impact === "critical")).toEqual([]);
   });

@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { cartReducer, cartTotals, lineKey } from "./cart-reducer";
-import type { CartItem, CartState } from "./cart-reducer";
+import type { CartBundle, CartItem, CartState } from "./cart-reducer";
 import { cartStorageKey, loadCart, saveCart } from "./cart-storage";
 
 const SCENE = "A".repeat(32);
 const SISIG = "11111111-1111-4111-8111-111111111111";
 const INASAL = "22222222-2222-4222-8222-222222222222";
+const IMAGE_ID = "33333333-3333-4333-8333-333333333333";
+const IMAGE_URL = `/api/public/v1/tables/${SCENE}/product-images/${IMAGE_ID}`;
 
 function item(overrides: Partial<CartItem> = {}): CartItem {
   return {
@@ -30,6 +32,14 @@ describe("cartReducer", () => {
     state = cartReducer(state, { type: "add", item: item({ quantity: 3 }) });
     expect(state.items).toHaveLength(1);
     expect(state.items[0]?.quantity).toBe(5);
+  });
+
+  it("merges the same line even when its display image changes", () => {
+    let state = cartReducer(empty, { type: "add", item: item({ imageUrl: IMAGE_URL }) });
+    state = cartReducer(state, { type: "add", item: item({ imageUrl: null }) });
+    expect(state.items).toHaveLength(1);
+    expect(state.items[0]?.quantity).toBe(2);
+    expect(state.items[0]?.imageUrl).toBe(IMAGE_URL);
   });
 
   it("keeps the same product with different modifier selections as separate lines", () => {
@@ -113,6 +123,39 @@ describe("session cart persistence", () => {
     storage.clear();
     saveCart(storage, SCENE, 7, [item({ selectedModifiers: [large] })]);
     expect(loadCart(storage, SCENE, 7)).toEqual({ items: [item({ selectedModifiers: [large] })], bundles: [] });
+  });
+
+  it("keeps same-scene photos on direct and bundled items", () => {
+    const storage = window.sessionStorage;
+    storage.clear();
+    const bundle: CartBundle = {
+      instanceId: "bundle-1",
+      promotionId: "44444444-4444-4444-8444-444444444444",
+      revision: 1,
+      name: "Barkada meal",
+      priceCentavos: 25000,
+      groups: [{ groupPosition: 0, items: [item({ imageUrl: IMAGE_URL })] }],
+    };
+    saveCart(storage, SCENE, 7, [item({ imageUrl: IMAGE_URL })], [bundle]);
+    const restored = loadCart(storage, SCENE, 7);
+    expect(restored.items[0]?.imageUrl).toBe(IMAGE_URL);
+    expect(restored.bundles[0]?.groups[0]?.items[0]?.imageUrl).toBe(IMAGE_URL);
+  });
+
+  it("strips external and cross-scene photos before they enter storage", () => {
+    const storage = window.sessionStorage;
+    storage.clear();
+    const otherSceneUrl = `/api/public/v1/tables/${"B".repeat(32)}/product-images/${IMAGE_ID}`;
+    saveCart(storage, SCENE, 7, [item({ imageUrl: "https://evil.example/sisig.jpg" }), item({ productId: INASAL, imageUrl: otherSceneUrl })]);
+    expect(storage.getItem(cartStorageKey(SCENE, 7))).not.toMatch(/evil\.example|product-images/);
+    expect(loadCart(storage, SCENE, 7).items.every((line) => line.imageUrl === undefined)).toBe(true);
+  });
+
+  it("sanitizes unsafe photos already present in an older stored cart", () => {
+    const storage = window.sessionStorage;
+    storage.clear();
+    storage.setItem(cartStorageKey(SCENE, 7), JSON.stringify({ items: [item({ imageUrl: "https://evil.example/sisig.jpg" })], bundles: [] }));
+    expect(loadCart(storage, SCENE, 7)).toEqual({ items: [item()], bundles: [] });
   });
 
   it("discards stale carts of other menu versions for the same scene only", () => {

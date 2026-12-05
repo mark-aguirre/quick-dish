@@ -1,0 +1,167 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { CartItem } from "../cart/cart-reducer";
+import { promotionQuoteSchema } from "../promotions/promotion-schema";
+import { useCartQuote } from "../promotions/use-cart-quote";
+import { PaymentSummary } from "./PaymentSummary";
+
+const SCENE = "Ab1_-".repeat(6) + "Ab";
+const PRODUCT = "00000000-0000-4000-8000-000000000001";
+const TEA = "00000000-0000-4000-8000-000000000009";
+const IMAGE_URL = `/api/public/v1/tables/${SCENE}/product-images/00000000-0000-4000-8000-000000000900`;
+
+function items(): CartItem[] {
+  return [{ productId: PRODUCT, productName: "Pork sisig", imageUrl: IMAGE_URL, unitPriceCentavos: 20000, quantity: 2, note: "", selectedModifiers: [] }];
+}
+
+const quote = (overrides: Record<string, unknown> = {}) => ({
+  grossCentavos: 40000,
+  merchantDiscountCentavos: 8000,
+  postPromotionSubtotalCentavos: 32000,
+  currency: "PHP",
+  lines: [{ position: 0, grossCentavos: 40000, merchantDiscountCentavos: 8000, netCentavos: 32000 }],
+  promotions: [{ name: "Happy Hour", type: "PERCENTAGE", activation: "AUTOMATIC", offer: "20% off", discountCentavos: 8000 }],
+  rewardLines: [],
+  promoCode: { outcome: "NOT_ENTERED", code: null },
+  ...overrides,
+});
+
+function Harness({ cart = items(), promoCode = null as string | null }: { cart?: CartItem[]; promoCode?: string | null }) {
+  const { state, retry } = useCartQuote({ scene: SCENE, items: cart, promoCode });
+  return <PaymentSummary quoteState={state} fallbackSubtotalCentavos={40000} onRetry={retry} />;
+}
+
+function stubQuote(...responses: Array<Response | Error>) {
+  const queue = [...responses];
+  const fetchMock = vi.fn().mockImplementation(() => {
+    const next = queue.length > 1 ? queue.shift() : queue[0];
+    return next instanceof Error ? Promise.reject(next) : Promise.resolve((next as Response).clone());
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("PaymentSummary with the cart quote", () => {
+  it("asks for the current cart without display metadata and shows server-priced savings", async () => {
+    const fetchMock = stubQuote(Response.json(quote()));
+    render(<Harness />);
+
+    expect(await screen.findByText("Happy Hour")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Payment summary" })).toBeInTheDocument();
+    expect(screen.getByText("Subtotal")).toBeInTheDocument();
+    expect(screen.getByText("Merchant savings")).toBeInTheDocument();
+    expect(screen.getByText("Total to pay")).toBeInTheDocument();
+    expect(screen.getByText("₱320.00")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("You’re saving ₱80.00 on this order.");
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe(`/api/quote/${SCENE}`);
+    expect(init.method).toBe("POST");
+    expect(init.cache).toBe("no-store");
+    const body = JSON.parse(String(init.body)) as { items: unknown[]; promoCode?: string };
+    expect(body.items).toEqual([{ productId: PRODUCT, quantity: 2 }]);
+    expect(JSON.stringify(body)).not.toMatch(/imageUrl|product-images|Centavos|unitPrice|productName/);
+  });
+
+  it("keeps fallback totals while checking, then retries a recoverable failure", async () => {
+    const fetchMock = stubQuote(new Response("", { status: 502 }), Response.json(quote()));
+    render(<Harness />);
+
+    expect(screen.getByRole("status")).toHaveTextContent(/checking today’s deals/i);
+    expect(screen.getAllByText("₱400.00")).toHaveLength(2);
+    const failure = await screen.findByRole("alert");
+    expect(failure).toHaveTextContent(/couldn’t check today’s deals/i);
+    expect(failure).toHaveTextContent(/still priced when you pay/i);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: /try again/i })));
+    await waitFor(() => expect(screen.getByText("Happy Hour")).toBeInTheDocument());
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("uses the danger recovery message when the cart no longer prices", async () => {
+    stubQuote(new Response("", { status: 409 }));
+    render(<Harness />);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/menu changed/i);
+    expect(screen.getByText("Total to pay")).toBeInTheDocument();
+  });
+
+  it("treats an unreadable or tampered answer as a failure", async () => {
+    stubQuote(Response.json({ ...quote(), merchantDiscountCentavos: -1 }));
+    render(<Harness />);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/couldn’t check today’s deals/i);
+  });
+
+  it("keeps a stable fallback summary for an empty quote input and never asks", () => {
+    const fetchMock = stubQuote(Response.json(quote()));
+    render(<Harness cart={[]} />);
+    expect(screen.getByRole("heading", { name: "Payment summary" })).toBeInTheDocument();
+    expect(screen.getAllByText("₱400.00")).toHaveLength(2);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("shows subtotal and total without a savings claim when no deal applies", async () => {
+    stubQuote(Response.json(quote({ merchantDiscountCentavos: 0, postPromotionSubtotalCentavos: 40000, promotions: [], lines: [{ position: 0, grossCentavos: 40000, merchantDiscountCentavos: 0, netCentavos: 40000 }] })));
+    render(<Harness />);
+    const summary = screen.getByRole("region", { name: "Payment summary" });
+    await waitFor(() => expect(within(summary).getAllByText("₱400.00")).toHaveLength(2));
+    expect(within(summary).queryByText(/you’re saving/i)).toBeNull();
+  });
+
+  it("lists an item a deal adds before the discount that pays for it", async () => {
+    stubQuote(Response.json(quote({
+      grossCentavos: 45000,
+      merchantDiscountCentavos: 5000,
+      postPromotionSubtotalCentavos: 40000,
+      rewardLines: [{ productId: TEA, productName: "Iced Tea", quantity: 1, unitPriceCentavos: 5000, discountCentavos: 5000, promotionName: "Free Iced Tea" }],
+      promotions: [{ name: "Free Iced Tea", type: "FREE_ITEM", activation: "AUTOMATIC", offer: "Free item", discountCentavos: 5000 }],
+    })));
+    render(<Harness />);
+    expect(await screen.findByText("1 × Iced Tea")).toBeInTheDocument();
+    expect(screen.getByText("Free Iced Tea")).toBeInTheDocument();
+    expect(screen.getAllByText("₱400.00")).toHaveLength(1);
+  });
+
+  it("announces updated pricing politely without moving focus", async () => {
+    stubQuote(Response.json(quote()));
+    render(<Harness />);
+    const region = screen.getByRole("region", { name: "Payment summary" });
+    await screen.findByText("Happy Hour");
+    expect(region).toHaveAttribute("aria-live", "polite");
+    expect(document.activeElement).toBe(document.body);
+  });
+});
+
+describe("PaymentSummary authoritative checkout totals", () => {
+  it("replaces an older advisory quote with the checkout calculation", () => {
+    render(
+      <PaymentSummary
+        quoteState={{ kind: "ready", quote: promotionQuoteSchema.parse(quote()) }}
+        fallbackSubtotalCentavos={40000}
+        authoritativeCalculation={{ grossCentavos: 41000, merchantDiscountCentavos: 2000, eligibleBaseCentavos: 32000, vatExemptCentavos: 3000, discountCentavos: 4000, payableCentavos: 32000 }}
+        onRetry={vi.fn()}
+      />,
+    );
+    const summary = screen.getByRole("region", { name: "Payment summary" });
+    expect(within(summary).getByText("₱410.00")).toBeInTheDocument();
+    expect(within(summary).getByText("VAT exemption")).toBeInTheDocument();
+    expect(within(summary).getByText("Senior / PWD discount")).toBeInTheDocument();
+    expect(within(summary).getByText("₱320.00")).toBeInTheDocument();
+    expect(within(summary).getByRole("status")).toHaveTextContent("You’re saving ₱90.00 on this order.");
+    expect(within(summary).queryByText("Happy Hour")).toBeNull();
+  });
+});
+
+describe("the quote response schema", () => {
+  it("drops unknown fields and refuses impossible amounts", () => {
+    const parsed = promotionQuoteSchema.safeParse({ ...quote(), orderAccessToken: "leaked" });
+    expect(parsed.success).toBe(true);
+    expect(JSON.stringify(parsed.success ? parsed.data : {})).not.toMatch(/leaked/);
+    expect(promotionQuoteSchema.safeParse({ ...quote(), currency: "USD" }).success).toBe(false);
+    expect(promotionQuoteSchema.safeParse({ ...quote(), grossCentavos: 1.5 }).success).toBe(false);
+    expect(promotionQuoteSchema.safeParse({ ...quote(), promoCode: { outcome: "MAYBE", code: null } }).success).toBe(false);
+  });
+});

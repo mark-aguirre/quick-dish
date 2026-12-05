@@ -14,6 +14,7 @@ export const SIZE_GROUP_ID = id(50);
 export const LARGE_OPTION_ID = id(51);
 export const EGG_GROUP_ID = id(53);
 export const EGG_OPTION_ID = id(52);
+export const SISIG_IMAGE_URL = `/api/public/v1/tables/${SCENE}/product-images/${id(900)}`;
 
 /** Two lines: a dish with a modifier and a note, and a plain one. Local total: 2 x 18500 + 1 x 3000 = 40000. */
 export function cartItems(): CartItem[] {
@@ -21,6 +22,7 @@ export function cartItems(): CartItem[] {
     {
       productId: SISIG_ID,
       productName: "Pork sisig",
+      imageUrl: SISIG_IMAGE_URL,
       unitPriceCentavos: 18500,
       quantity: 2,
       note: "No onions",

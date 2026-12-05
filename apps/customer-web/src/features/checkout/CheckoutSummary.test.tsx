@@ -5,7 +5,7 @@ import { CartProvider } from "../cart/CartProvider";
 import { cartStorageKey, loadCart, saveCart } from "../cart/cart-storage";
 import { CheckoutSummary } from "./CheckoutSummary";
 import { orderRecordKey, parseOrderRecord } from "./checkout-storage";
-import { CHECKOUT_URL, LOCAL_TOTAL, MENU_VERSION, ORDER_ID, SCENE, bffProblem, bffQuote, bffStarted, cartItems } from "./checkout.fixture";
+import { CHECKOUT_URL, LOCAL_TOTAL, MENU_VERSION, ORDER_ID, SCENE, SISIG_IMAGE_URL, bffProblem, bffQuote, bffStarted, cartItems } from "./checkout.fixture";
 
 const POLICY = { fakeCheckoutBase: null };
 const QUOTE_PATH = `/api/quote/${SCENE}`;
@@ -57,9 +57,12 @@ afterEach(() => {
 });
 
 describe("CheckoutSummary", () => {
-  it("shows the table, every line with its options and note, and the total the diner will be asked to confirm", () => {
-    renderCheckout();
+  it("shows the reference hierarchy, every order line, and one matching payment total", () => {
+    const { container } = renderCheckout();
     expect(screen.getByRole("heading", { name: "Review and pay" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Order summary" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Payment summary" })).toBeInTheDocument();
+    expect(screen.getByText("QuickDish")).toBeInTheDocument();
     expect(screen.getByText(/Mang Tomas Grill/)).toBeInTheDocument();
     expect(screen.getByText(/Table 12/)).toBeInTheDocument();
     expect(screen.getByText(/Chair 03/)).toBeInTheDocument();
@@ -68,10 +71,16 @@ describe("CheckoutSummary", () => {
     expect(within(lines[0]!).getByText("Pork sisig")).toBeInTheDocument();
     expect(within(lines[0]!).getByText(/Large, Egg/)).toBeInTheDocument();
     expect(within(lines[0]!).getByText(/No onions/)).toBeInTheDocument();
-    expect(within(lines[0]!).getByText("2 ×")).toBeInTheDocument();
-    expect(screen.getByText(/final price is confirmed/i)).toBeInTheDocument();
+    expect(within(lines[0]!).getByText("Qty 2")).toBeInTheDocument();
+    const photo = container.querySelector("img.cm-co__image");
+    expect(photo).toBeInTheDocument();
+    expect(photo?.getAttribute("src")).toContain(SISIG_IMAGE_URL);
+    expect(container.querySelector(".cm-co__image--empty")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /add a promo code/i })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("button", { name: /senior \/ pwd discount/i })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText(/prices and offers are rechecked before payment/i)).toBeInTheDocument();
     expect(payButton()).toHaveTextContent("₱400.00");
-    expect(screen.getByRole("link", { name: /back to menu/i })).toHaveAttribute("href", `/t/${SCENE}`);
+    expect(screen.getByRole("link", { name: "Menu" })).toHaveAttribute("href", `/t/${SCENE}`);
   });
 
   it("submits a PWD claim, stores the order, and waits without redirecting", async () => {
@@ -86,13 +95,14 @@ describe("CheckoutSummary", () => {
     const fetchMock = stubFetch(pending);
     const view = renderCheckout();
     const { navigate } = view;
+    fireEvent.click(screen.getByRole("button", { name: /senior \/ pwd discount/i }));
     fireEvent.click(screen.getByRole("radio", { name: "PWD" }));
     fireEvent.change(screen.getByLabelText("Customer name"), { target: { value: "  Maria Santos  " } });
     fireEvent.change(screen.getByLabelText("ID reference"), { target: { value: " PWD-12345678 " } });
     await tap(screen.getByRole("button", { name: /submit for verification/i }));
 
-    const waiting = await screen.findByRole("status");
-    expect(waiting).toHaveTextContent(/waiting for restaurant verification/i);
+    const waitingMessage = await screen.findByText(/waiting for restaurant verification/i);
+    expect(waitingMessage.closest("[role='status']")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /view verification status/i })).toHaveAttribute("href", `/order/${ORDER_ID}`);
     expect(navigate).not.toHaveBeenCalled();
     const sent = bodyOf(fetchMock) as ReturnType<typeof bodyOf> & { statutoryClaim: Record<string, string> };
@@ -105,9 +115,20 @@ describe("CheckoutSummary", () => {
 
     view.unmount();
     renderCheckout();
-    expect(screen.getByRole("status")).toHaveTextContent(/verification in progress/i);
+    expect(screen.getByText(/verification in progress/i).closest("[role='status']")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /view verification status/i })).toHaveAttribute("href", `/order/${ORDER_ID}`);
     expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it("blocks an incomplete statutory claim and restores ordinary payment when removed", () => {
+    renderCheckout();
+    fireEvent.click(screen.getByRole("button", { name: /senior \/ pwd discount/i }));
+    fireEvent.click(screen.getByRole("radio", { name: "PWD" }));
+    expect(screen.getByRole("button", { name: /submit for verification/i })).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent(/enter the customer name/i);
+    fireEvent.click(screen.getByRole("button", { name: /remove discount details/i }));
+    expect(payButton()).toBeEnabled();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("starts checkout with ids, quantities, notes and modifier option ids only, then redirects when the total matches", async () => {
@@ -124,7 +145,7 @@ describe("CheckoutSummary", () => {
     const sent = bodyOf(fetchMock);
     expect(sent.clientRequestId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     const text = JSON.stringify(sent);
-    for (const forbidden of ["Centavos", "price", "total", "Pork sisig", "groupId"]) expect(text).not.toContain(forbidden);
+    for (const forbidden of ["Centavos", "price", "total", "Pork sisig", "groupId", "imageUrl", "product-images"]) expect(text).not.toContain(forbidden);
     expect(Object.keys(sent).sort()).toEqual(["clientRequestId", "items"]);
     expect(navigate).toHaveBeenCalledOnce();
   });
@@ -223,7 +244,7 @@ describe("CheckoutSummary", () => {
       expect(notice).toHaveTextContent("₱425.00");
       expect(notice).toHaveTextContent("₱400.00");
       expect(navigate).not.toHaveBeenCalled();
-      expect(screen.getByRole("link", { name: /back to menu/i })).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: "Menu" })).toBeInTheDocument();
       await tap(screen.getByRole("button", { name: /continue to payment/i }));
       expect(navigate).toHaveBeenCalledOnce();
       expect(navigate).toHaveBeenCalledWith(CHECKOUT_URL);
@@ -319,7 +340,7 @@ describe("CheckoutSummary", () => {
       renderCheckout([]);
       expect(screen.getByText(/your order is empty/i)).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: /^pay/i })).toBeNull();
-      expect(screen.getByRole("link", { name: /back to menu/i })).toHaveAttribute("href", `/t/${SCENE}`);
+      expect(screen.getByRole("link", { name: "Menu" })).toHaveAttribute("href", `/t/${SCENE}`);
     });
 
     it("disables payment above 50 lines and says why, without calling the API", async () => {
