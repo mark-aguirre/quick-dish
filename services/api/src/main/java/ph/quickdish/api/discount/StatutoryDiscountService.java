@@ -1,11 +1,14 @@
 package ph.quickdish.api.discount;
 
+import jakarta.persistence.EntityManager;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -17,42 +20,58 @@ import ph.quickdish.api.catalog.TaxTreatment;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.common.web.ApiProblemException;
 import ph.quickdish.api.ordering.PricedOrder;
+import ph.quickdish.api.promotion.PromotionDefinition.PromotionType;
+import ph.quickdish.api.promotion.PromotionPolicy;
+import ph.quickdish.api.promotion.PromotionReservationService;
+import ph.quickdish.api.promotion.PromotionReservationService.ReleaseReason;
 
 /** Stores encrypted claims and immutable versioned calculations for one tenant's orders. */
 @Service
 public class StatutoryDiscountService {
 
+    /** The {@code order_items.source} value of a line a merchant campaign added. */
+    private static final String REWARD_SOURCE = "PROMOTION_REWARD";
+
     private final StatutoryClaimRepository claims;
     private final CalculationSnapshotRepository snapshots;
+    private final OrderDiscountSelectionRepository selections;
     private final ClaimEvidenceCipher evidenceCipher;
     private final StatutoryDiscountCalculator calculator;
+    private final BestEligibleDiscountSelector selector;
+    private final PromotionReservationService reservations;
+    private final EntityManager entityManager;
     private final JdbcClient jdbc;
     private final Clock clock;
 
     StatutoryDiscountService(StatutoryClaimRepository claims, CalculationSnapshotRepository snapshots,
-            ClaimEvidenceCipher evidenceCipher, JdbcClient jdbc, Clock clock) {
+            OrderDiscountSelectionRepository selections, ClaimEvidenceCipher evidenceCipher,
+            BestEligibleDiscountSelector selector, PromotionReservationService reservations,
+            EntityManager entityManager, JdbcClient jdbc, Clock clock) {
         this.claims = claims;
         this.snapshots = snapshots;
+        this.selections = selections;
         this.evidenceCipher = evidenceCipher;
         this.calculator = new StatutoryDiscountCalculator();
+        this.selector = selector;
+        this.reservations = reservations;
+        this.entityManager = entityManager;
         this.jdbc = jdbc;
         this.clock = clock;
     }
 
-    /** A claim on an order no merchant promotion touched. */
+    /**
+     * The provisional calculation and selection of a claimed order, derived entirely from the rows checkout has
+     * just written. Flushes first, so the lines, applications and adjustments of this transaction are visible to
+     * the projections the candidates are built from.
+     *
+     * <p>No capacity moves here: a merchant application the statutory benefit would supersede stays reserved while
+     * the claim is pending, because a rejection must still be able to grant it in full.
+     */
     @Transactional
-    public PendingClaim createPending(TenantId tenant, UUID orderId, ClaimEvidence evidence, PricedOrder priced) {
-        return createPending(tenant, orderId, evidence, priced, MerchantAdjustment.none());
-    }
-
-    @Transactional
-    public PendingClaim createPending(TenantId tenant, UUID orderId, ClaimEvidence evidence, PricedOrder priced,
-            MerchantAdjustment merchant) {
+    public PendingClaim createPending(TenantId tenant, UUID orderId, ClaimEvidence evidence) {
         Objects.requireNonNull(tenant, "tenant");
         Objects.requireNonNull(orderId, "orderId");
         Objects.requireNonNull(evidence, "evidence");
-        Objects.requireNonNull(priced, "priced");
-        Objects.requireNonNull(merchant, "merchant");
         requireOrder(tenant, orderId);
         if (claims.existsByRestaurantIdAndOrderId(tenant.value(), orderId)) {
             throw new IllegalStateException("This order already has a statutory claim");
@@ -68,13 +87,19 @@ public class StatutoryDiscountService {
         StatutoryClaim claim = claims.saveAndFlush(StatutoryClaim.pending(tenant, claimId, orderId,
                 Objects.requireNonNull(evidence.type(), "type"), idType, ClaimEvidenceCipher.mask(idReference),
                 sealed, now));
-        StatutoryCalculation calculation = calculator.calculate(input(evidence.type(), priced, merchant))
-                .withMerchantDiscount(merchant.merchantDiscountCentavos());
+
+        entityManager.flush();
+        SelectionInput facts = selectionFacts(tenant, orderId, claim.getClaimType(), claim.getStatus(),
+                DiscountPreference.BEST);
+        DiscountSelection selection = selector.select(facts);
         CalculationSnapshot snapshot = snapshots.saveAndFlush(CalculationSnapshot.create(tenant, orderId,
-                claim.getId(), claim.getClaimType(), claim.getStatus(), true, merchant.policyVersion(),
-                calculation, now));
+                claim.getId(), claim.getClaimType(), claim.getStatus(), true,
+                facts.applications().isEmpty() ? null : PromotionPolicy.VERSION, selection.selected(), now));
+        RecordedDiscountSelection recorded = storeSelection(tenant, orderId, snapshot, claim.getId(), selection,
+                true, now);
         pointOrderAt(tenant, orderId, snapshot);
-        return new PendingClaim(claim.getId(), snapshot.getId(), claim.getVersion(), claim.getStatus(), calculation);
+        return new PendingClaim(claim.getId(), snapshot.getId(), claim.getVersion(), claim.getStatus(),
+                selection.selected(), recorded);
     }
 
     /** The calculation of an order no merchant promotion touched. */
@@ -87,7 +112,7 @@ public class StatutoryDiscountService {
     public CurrentCalculation createRegularCalculation(TenantId tenant, UUID orderId, PricedOrder priced,
             MerchantAdjustment merchant) {
         CalculationSnapshot snapshot = createRegularSnapshot(tenant, orderId, priced, merchant);
-        return new CurrentCalculation(snapshot.getId(), null, false, snapshot.calculation());
+        return new CurrentCalculation(snapshot.getId(), null, false, snapshot.calculation(), null);
     }
 
     @Transactional
@@ -181,13 +206,12 @@ public class StatutoryDiscountService {
                     "The discount claim changed. Refresh it and try again.");
         }
 
-        StatutoryClaimType calculationType = target == StatutoryClaimStatus.VERIFIED
-                ? claim.getClaimType() : null;
-        // The stored lines are already net of the merchant promotions the order was sold with, and those
-        // applications stay exactly as they are: a decision only grants or removes the statutory benefit.
-        MerchantAdjustment merchant = storedMerchantAdjustment(tenant, claim.getOrderId());
-        StatutoryCalculation calculation = calculator.calculate(storedInput(calculationType, tenant,
-                claim.getOrderId())).withMerchantDiscount(merchant.merchantDiscountCentavos());
+        // The stored lines record what the order was sold with. A decision selects between two candidates derived
+        // from them - the merchant promotions, or the statutory benefit on the same eligible amount - and a
+        // statutory selection may supersede a merchant application that competed with it.
+        SelectionInput facts = selectionFacts(tenant, claim.getOrderId(), claim.getClaimType(), target,
+                DiscountPreference.BEST);
+        DiscountSelection selection = selector.select(facts);
         Instant now = clock.instant();
         if (target == StatutoryClaimStatus.VERIFIED) {
             claim.verify(actor, now);
@@ -197,8 +221,14 @@ public class StatutoryDiscountService {
         claims.saveAndFlush(claim);
         CalculationSnapshot snapshot = snapshots.saveAndFlush(CalculationSnapshot.create(tenant,
                 claim.getOrderId(), claim.getId(), claim.getClaimType(), target, false,
-                merchant.policyVersion(), calculation, now));
+                storedPromotionPolicyVersion(tenant, claim.getOrderId()), selection.selected(), now));
+        storeSelection(tenant, claim.getOrderId(), snapshot, claim.getId(), selection, false, now);
         pointOrderAt(tenant, claim.getOrderId(), snapshot);
+        if (selection.selectedOption() == DiscountSelectionOption.STATUTORY
+                && !selection.supersededApplicationIds().isEmpty()) {
+            reservations.releaseApplications(tenant, claim.getOrderId(), selection.supersededApplicationIds(),
+                    ReleaseReason.SUPERSEDED, now);
+        }
         return toView(tenant, claim, snapshot);
     }
 
@@ -208,7 +238,8 @@ public class StatutoryDiscountService {
         return new ClaimView(claim.getId(), claim.getOrderId(), claim.getClaimType(), claim.getStatus(),
                 claim.getVersion(), evidence.customerName(), claim.getIdType(), claim.getIdReferenceMasked(),
                 claim.getSubmittedAt(), claim.getDecidedAt(), claim.getDecidedBy(), claim.getRejectionReason(),
-                snapshot.getId(), snapshot.isProvisional(), snapshot.calculation());
+                snapshot.getId(), snapshot.isProvisional(), snapshot.calculation(),
+                storedSelection(tenant, snapshot.getId()));
     }
 
     private CalculationSnapshot currentSnapshot(TenantId tenant, UUID orderId) {
@@ -226,7 +257,7 @@ public class StatutoryDiscountService {
             CalculationSnapshot snapshot = snapshots.findByIdAndRestaurantId(snapshotId, tenant.value())
                     .orElseThrow(() -> new IllegalStateException("Current calculation snapshot is missing"));
             return new CurrentCalculation(snapshot.getId(), snapshot.getClaimStatus(), snapshot.isProvisional(),
-                    snapshot.calculation());
+                    snapshot.calculation(), storedSelection(tenant, snapshot.getId()));
         });
     }
 
@@ -273,31 +304,104 @@ public class StatutoryDiscountService {
                 .optional();
     }
 
-    /** The order as sold, read from its immutable line snapshots: amounts already net of merchant promotions. */
-    private StatutoryCalculationInput storedInput(StatutoryClaimType type, TenantId tenant, UUID orderId) {
-        List<StatutoryCalculationInput.Line> lines = jdbc.sql("""
-                select net_line_total_centavos, tax_treatment, statutory_discount_eligible
-                  from order_items
-                 where restaurant_id = :tenant and order_id = :orderId
-                 order by position
+    /**
+     * Writes the selection row of one snapshot and returns the same decision in the shape the responses carry, so
+     * a stored row and the response that publishes it cannot disagree.
+     *
+     * @param provisional the writing path's own flag: true at checkout, false at a claim decision
+     */
+    private RecordedDiscountSelection storeSelection(TenantId tenant, UUID orderId, CalculationSnapshot snapshot,
+            UUID claimId, DiscountSelection selection, boolean provisional, Instant now) {
+        RecordedDiscountSelection recorded = new RecordedDiscountSelection(StatutoryPolicy.SELECTION_VERSION,
+                selection.selectedOption(), selection.reason(),
+                selection.merchantCandidate().payableCentavos(), selection.statutoryCandidate().payableCentavos(),
+                selection.merchantDiscountForgoneCentavos(), selection.statutoryBenefitForgoneCentavos(),
+                selection.excludedRewardLineCount(), provisional, null);
+        selections.saveAndFlush(OrderDiscountSelection.create(tenant, orderId, snapshot.getId(), claimId,
+                recorded, selection.keptMerchantDiscountCentavos(), now));
+        return recorded;
+    }
+
+    /** The stored selection of one snapshot, or null for a snapshot written before this calculation version. */
+    private RecordedDiscountSelection storedSelection(TenantId tenant, UUID snapshotId) {
+        return selections.findByRestaurantIdAndSnapshotId(tenant.value(), snapshotId)
+                .map(OrderDiscountSelection::selection)
+                .orElse(null);
+    }
+
+    /**
+     * Everything the selection is a function of, read from the order's immutable rows: the lines as they were
+     * sold, the merchant promotions the order received and where each of them landed.
+     */
+    private SelectionInput selectionFacts(TenantId tenant, UUID orderId, StatutoryClaimType claimType,
+            StatutoryClaimStatus claimStatus, DiscountPreference preference) {
+        List<SelectionInput.SelectionLine> lines = jdbc.sql("""
+                select i.position,
+                       i.line_total_centavos,
+                       i.merchant_discount_centavos,
+                       i.tax_treatment,
+                       i.statutory_discount_eligible,
+                       i.source,
+                       i.bundle_instance_id
+                  from order_items i
+                 where i.restaurant_id = :tenant and i.order_id = :orderId
+                 order by i.position
                 """)
                 .param("tenant", tenant.value())
                 .param("orderId", orderId)
-                .query((row, number) -> new StatutoryCalculationInput.Line(
-                        row.getLong("net_line_total_centavos"),
+                .query((row, number) -> new SelectionInput.SelectionLine(row.getInt("position"),
+                        row.getLong("line_total_centavos"), row.getLong("merchant_discount_centavos"),
                         TaxTreatment.valueOf(row.getString("tax_treatment")),
-                        row.getBoolean("statutory_discount_eligible")))
+                        row.getBoolean("statutory_discount_eligible"),
+                        REWARD_SOURCE.equals(row.getString("source")),
+                        row.getObject("bundle_instance_id", UUID.class) != null))
                 .list();
         if (lines.isEmpty()) {
             throw new IllegalStateException("Discount claim order has no item snapshots");
         }
-        return new StatutoryCalculationInput(type, lines);
+        List<Footprint> footprints = jdbc.sql("""
+                select a.id              as application_id,
+                       a.promotion_type  as promotion_type,
+                       a.discount_centavos as application_discount_centavos,
+                       i.position        as line_position,
+                       sum(d.discount_centavos) as discount_centavos
+                  from order_promotion_adjustments d
+                  join order_promotion_applications a
+                    on a.restaurant_id = d.restaurant_id and a.order_id = d.order_id and a.id = d.application_id
+                  join order_items i
+                    on i.restaurant_id = d.restaurant_id and i.order_id = d.order_id and i.id = d.order_item_id
+                 where d.restaurant_id = :tenant and d.order_id = :orderId
+                 group by a.id, a.promotion_type, a.discount_centavos, i.position
+                 order by a.id, i.position
+                """)
+                .param("tenant", tenant.value())
+                .param("orderId", orderId)
+                .query((row, number) -> new Footprint(row.getObject("application_id", UUID.class),
+                        PromotionType.valueOf(row.getString("promotion_type")),
+                        row.getLong("application_discount_centavos"), row.getInt("line_position"),
+                        row.getLong("discount_centavos")))
+                .list();
+        Map<UUID, SelectionInput.SelectionApplication> applications = new LinkedHashMap<>();
+        List<SelectionInput.SelectionAdjustment> adjustments = new ArrayList<>(footprints.size());
+        for (Footprint footprint : footprints) {
+            applications.computeIfAbsent(footprint.applicationId(),
+                    id -> new SelectionInput.SelectionApplication(id, footprint.promotionType(),
+                            footprint.applicationDiscountCentavos()));
+            adjustments.add(new SelectionInput.SelectionAdjustment(footprint.applicationId(),
+                    footprint.linePosition(), footprint.discountCentavos()));
+        }
+        return new SelectionInput(claimType, claimStatus, preference, lines,
+                List.copyOf(applications.values()), adjustments);
     }
 
-    /** The merchant promotion layer the order already carries, so a claim decision cannot change it. */
-    private MerchantAdjustment storedMerchantAdjustment(TenantId tenant, UUID orderId) {
+    /**
+     * The merchant promotion policy the order's current snapshot was priced under. Reading it here, rather than
+     * from the constant again, keeps a policy bump between a diner's checkout and a decision from retroactively
+     * relabelling which promotion rules priced the order.
+     */
+    private String storedPromotionPolicyVersion(TenantId tenant, UUID orderId) {
         return jdbc.sql("""
-                select cs.promotion_policy_version, cs.merchant_discount_centavos
+                select cs.promotion_policy_version
                   from orders o
                   join calculation_snapshots cs
                     on cs.restaurant_id = o.restaurant_id and cs.id = o.current_calculation_snapshot_id
@@ -305,10 +409,9 @@ public class StatutoryDiscountService {
                 """)
                 .param("tenant", tenant.value())
                 .param("orderId", orderId)
-                .query((row, number) -> MerchantAdjustment.alreadyDeducted(
-                        row.getString("promotion_policy_version"), row.getLong("merchant_discount_centavos")))
+                .query(String.class)
                 .optional()
-                .orElse(MerchantAdjustment.none());
+                .orElse(null);
     }
 
     private static StatutoryCalculationInput input(StatutoryClaimType type, PricedOrder priced,
@@ -330,20 +433,25 @@ public class StatutoryDiscountService {
         return value.trim();
     }
 
+    /** What one application took off one line, with the application's own type and total. */
+    private record Footprint(UUID applicationId, PromotionType promotionType, long applicationDiscountCentavos,
+            int linePosition, long discountCentavos) {
+    }
+
     public record ClaimEvidence(StatutoryClaimType type, String customerName, String idType, String idReference) {
     }
 
     public record PendingClaim(UUID claimId, UUID snapshotId, long version, StatutoryClaimStatus status,
-            StatutoryCalculation calculation) {
+            StatutoryCalculation calculation, RecordedDiscountSelection selection) {
     }
 
     public record CurrentCalculation(UUID snapshotId, StatutoryClaimStatus claimStatus, boolean provisional,
-            StatutoryCalculation calculation) {
+            StatutoryCalculation calculation, RecordedDiscountSelection selection) {
     }
 
     public record ClaimView(UUID claimId, UUID orderId, StatutoryClaimType type, StatutoryClaimStatus status,
             long version, String customerName, String idType, String idReferenceMasked, Instant submittedAt,
             Instant decidedAt, UUID decidedBy, String rejectionReason, UUID snapshotId, boolean provisional,
-            StatutoryCalculation calculation) {
+            StatutoryCalculation calculation, RecordedDiscountSelection selection) {
     }
 }

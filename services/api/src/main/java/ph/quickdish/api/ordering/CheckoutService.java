@@ -178,9 +178,9 @@ public class CheckoutService {
             StartCheckoutCommand.StatutoryClaim requested = command.statutoryClaim();
             PendingClaim claim = discounts.createPending(tenant, orderId,
                     new StatutoryDiscountService.ClaimEvidence(requested.type(), requested.customerName(),
-                            requested.idType(), requested.idReference()), priced, merchant);
+                            requested.idType(), requested.idReference()));
             currentCalculation = new CurrentCalculation(claim.snapshotId(), claim.status(), true,
-                    claim.calculation());
+                    claim.calculation(), claim.selection());
         }
 
         long payable = currentCalculation.calculation().payableCentavos();
@@ -211,7 +211,7 @@ public class CheckoutService {
     private static CurrentCalculation legacyCalculation(Order order) {
         long total = order.getTotalCentavos();
         return new CurrentCalculation(null, null, false,
-                new StatutoryCalculation(total, 0, 0, 0, 0, total, total));
+                new StatutoryCalculation(total, 0, 0, 0, 0, total, total), null);
     }
 
     /** Rehydrates an existing token-authorized order for a later payment-start request. */

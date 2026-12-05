@@ -72,7 +72,7 @@ class StatutoryDiscountPersistenceIT {
     @Test
     void pendingClaimEncryptsEvidenceAndReturnsOnlyTheAuthorizedView() {
         StatutoryDiscountService.PendingClaim pending = discounts.createPending(
-                new TenantId(restaurantId), order.orderId(), evidence(), priced);
+                new TenantId(restaurantId), order.orderId(), evidence());
 
         Map<String, Object> row = jdbc.queryForMap("select * from statutory_claims where id = ?", pending.claimId());
         assertThat(new String((byte[]) row.get("customer_name_ciphertext"), UTF_8))
@@ -109,14 +109,14 @@ class StatutoryDiscountPersistenceIT {
 
     @Test
     void oneClaimPerOrderAndTenantScopedForeignKeysAreEnforced() {
-        discounts.createPending(new TenantId(restaurantId), order.orderId(), evidence(), priced);
+        discounts.createPending(new TenantId(restaurantId), order.orderId(), evidence());
 
         assertThatThrownBy(() -> discounts.createPending(
-                new TenantId(restaurantId), order.orderId(), evidence(), priced))
+                new TenantId(restaurantId), order.orderId(), evidence()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("already has");
         assertThatThrownBy(() -> discounts.createPending(
-                new TenantId(otherRestaurantId), order.orderId(), evidence(), priced))
+                new TenantId(otherRestaurantId), order.orderId(), evidence()))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("order");
     }
@@ -124,7 +124,7 @@ class StatutoryDiscountPersistenceIT {
     @Test
     void snapshotsAreAppendOnlyAndPreserveTheOriginalCalculation() {
         StatutoryDiscountService.PendingClaim pending = discounts.createPending(
-                new TenantId(restaurantId), order.orderId(), evidence(), priced);
+                new TenantId(restaurantId), order.orderId(), evidence());
         jdbc.update("update products set price_centavos = 999999, tax_treatment = 'ZERO_RATED' where id = ?",
                 productId);
 
@@ -144,7 +144,7 @@ class StatutoryDiscountPersistenceIT {
     @Test
     void databaseRejectsBrokenSnapshotArithmeticAndIllegalClaimTransitions() {
         StatutoryDiscountService.PendingClaim pending = discounts.createPending(
-                new TenantId(restaurantId), order.orderId(), evidence(), priced);
+                new TenantId(restaurantId), order.orderId(), evidence());
 
         assertThatThrownBy(() -> jdbc.update("""
                 insert into calculation_snapshots
