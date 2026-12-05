@@ -1,6 +1,6 @@
 # Customer Review and Pay Redesign
 
-**Date:** 2026-12-05  
+**Date:** 2026-12-05
 **Surface:** `apps/customer-web`, `/t/[scene]/checkout`
 
 ## Intent
