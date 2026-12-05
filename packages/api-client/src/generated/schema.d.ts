@@ -1672,6 +1672,12 @@ export interface components {
              *     the order the bundles and their groups are listed, which is the order the quote's `lines` use.
              */
             bundles?: components["schemas"]["PromotionQuoteBundleRequest"][] | null;
+            /**
+             * @description The statutory claim type the diner says they hold, so the quote can answer with `statutoryComparison`.
+             *     Intent only: no name, no ID type and no ID reference are accepted here, no claim is created and
+             *     nothing is stored. Absent or null means the quote prices the merchant option alone.
+             */
+            statutoryClaimIntent?: components["schemas"]["StatutoryClaimType"] | null;
         };
         /**
          * @description One bundle to price: the campaign and the published revision the diner was shown, and what they chose in
@@ -1690,8 +1696,9 @@ export interface components {
         /**
          * @description What the cart would cost at this table right now. Amounts are whole PHP centavos and reconcile exactly:
          *     `postPromotionSubtotalCentavos = grossCentavos - merchantDiscountCentavos`, every line's net is its gross
-         *     minus its merchant discount, and the line discounts sum to `merchantDiscountCentavos`. A quote prices the
-         *     merchant option only. A claimed order's final amount is the better of the merchant and statutory options,
+         *     minus its merchant discount, and the line discounts sum to `merchantDiscountCentavos`. The amounts above
+         *     price the merchant option; a request that names a `statutoryClaimIntent` is also answered with
+         *     `statutoryComparison`. A claimed order's final amount is the better of the merchant and statutory options,
          *     which is decided at checkout.
          */
         PromotionQuote: {
@@ -1710,6 +1717,33 @@ export interface components {
              */
             rewardLines: components["schemas"]["PromotionQuoteRewardLine"][];
             promoCode: components["schemas"]["PromotionQuoteCode"];
+            /**
+             * @description What each of the two lawful options would cost this cart, or null when the request named no
+             *     `statutoryClaimIntent`. Advisory: no claim exists and nothing is stored, and checkout decides again
+             *     from the order's own rows.
+             */
+            statutoryComparison: components["schemas"]["PromotionQuoteStatutoryComparison"] | null;
+        };
+        /**
+         * @description The merchant promotions and the statutory Senior Citizen or PWD benefit as alternatives on the same
+         *     eligible amount, never a stack. Amounts are whole PHP centavos.
+         */
+        PromotionQuoteStatutoryComparison: {
+            merchantPayableCentavos: components["schemas"]["OrderCentavos"];
+            statutoryPayableCentavos: components["schemas"]["OrderCentavos"];
+            /** @description The option the server selects by default, which is the one with the lower payable. */
+            recommendedOption: components["schemas"]["DiscountSelectionOption"];
+            /**
+             * @description Whether the diner may lawfully keep the merchant promotion. False when it costs more than the
+             *     statutory benefit, which checkout refuses with `422`.
+             */
+            merchantSelectable: boolean;
+            /**
+             * @description How many statutory-eligible lines the statutory option could not reach because a Buy-one-get-one,
+             *     free-item or bundle campaign priced them. No promotion type is reported per line, so a client must
+             *     not word its explanation by campaign type.
+             */
+            excludedRewardLineCount: number;
         };
         PromotionQuoteLine: {
             /** @description Index of the line in the request, so a client can match it without an identifier. */
@@ -2298,8 +2332,10 @@ export interface components {
             excludedRewardLineCount: number;
             provisional: boolean;
             /**
-             * @description The preference the claimant recorded at checkout. Always null in release 1, which has no
-             *     preference column; populated from release 2.
+             * @description The preference the claimant recorded at checkout: `BEST` for the cheaper of the two options,
+             *     or `STATUTORY` or `MERCHANT` for the one they asked to keep. Null means the selection predates
+             *     the preference column, that is any order placed before it existed, and is rendered as not
+             *     recorded rather than as a default.
              */
             customerPreference: components["schemas"]["DiscountPreference"] | null;
         };
@@ -2426,6 +2462,13 @@ export interface components {
         StatutoryClaimType: "SENIOR_CITIZEN" | "PWD";
         StatutoryClaimRequest: {
             type: components["schemas"]["StatutoryClaimType"];
+            /**
+             * @description What the claimant asks the discount selection to do. Absent means `BEST`, the cheaper of the merchant
+             *     and statutory options. It sits inside the claim, so a preference without a claim is impossible.
+             *     `MERCHANT` is refused with `422` when the merchant option costs more than the statutory benefit.
+             * @default BEST
+             */
+            preference: components["schemas"]["DiscountPreference"];
             customerName: string;
             idType: string;
             idReference: string;
@@ -3143,10 +3186,17 @@ export interface components {
             };
         };
         /**
-         * @description Payment cannot be started for this order: the restaurant has no usable PayMongo credentials, PayMongo refused the
-         *     request, or PayMongo's answer was unsafe. The text is fixed and safe; it never
-         *     carries anything from PayMongo. The order exists and stays payable, so a repeat of the request tries again after
-         *     the restaurant fixes its setup.
+         * @description The request cannot be carried out as asked.
+         *
+         *     On `startCheckout`, the claim named `preference: MERCHANT` while keeping the merchant promotion would cost
+         *     the diner more than the statutory benefit, which the discount rules forbid. The detail names what the
+         *     statutory option costs instead. Nothing was created: resubmit the same cart with `BEST` or `STATUTORY` and
+         *     a new `clientRequestId`, because the preference is part of the request content.
+         *
+         *     On either route, payment cannot be started for this order: the restaurant has no usable PayMongo
+         *     credentials, PayMongo refused the request, or PayMongo's answer was unsafe. That text is fixed and safe;
+         *     it never carries anything from PayMongo. The order exists and stays payable, so a repeat of the request
+         *     tries again after the restaurant fixes its setup.
          */
         CheckoutUnprocessable: {
             headers: {
