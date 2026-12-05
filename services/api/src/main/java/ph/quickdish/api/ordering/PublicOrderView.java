@@ -3,6 +3,7 @@ package ph.quickdish.api.ordering;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import ph.quickdish.api.discount.RecordedDiscountSelection;
 
 /**
  * What the holder of an order token may see: the order as the customer placed it and how it is progressing. It has
@@ -71,9 +72,13 @@ public record PublicOrderView(
     /**
      * Stored calculation snapshot; never recomputed from current catalog or policy data. It reads in the order the
      * layers ran: {@code payable = gross - merchantDiscount - vatExempt - statutoryDiscount}.
+     *
+     * @param selection which of the two alternative benefits this snapshot granted, or null when the order carries
+     *        no claim or its snapshot predates the selection
      */
     public record Calculation(String version, long grossCentavos, long merchantDiscountCentavos,
             long postPromotionGrossCentavos, long eligibleBaseCentavos, long vatExemptCentavos,
-            long statutoryDiscountCentavos, long payableCentavos, boolean provisional) {
+            long statutoryDiscountCentavos, long payableCentavos, boolean provisional,
+            RecordedDiscountSelection selection) {
     }
 }

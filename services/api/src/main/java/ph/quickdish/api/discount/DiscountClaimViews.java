@@ -68,7 +68,8 @@ public final class DiscountClaimViews {
             long vatExemptCentavos,
             long discountCentavos,
             long nonEligibleCentavos,
-            long payableCentavos) {
+            long payableCentavos,
+            RecordedDiscountSelection selection) {
     }
 
     public record ItemView(String name, int quantity, long lineTotalCentavos, TaxTreatment taxTreatment,

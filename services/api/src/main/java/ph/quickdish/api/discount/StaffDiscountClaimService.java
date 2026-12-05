@@ -93,7 +93,8 @@ public class StaffDiscountClaimService {
                 claim.calculation().postPromotionGrossCentavos(),
                 claim.calculation().eligibleGrossCentavos(), claim.calculation().eligibleBaseCentavos(),
                 claim.calculation().vatExemptCentavos(), claim.calculation().discountCentavos(),
-                claim.calculation().nonEligibleCentavos(), claim.calculation().payableCentavos());
+                claim.calculation().nonEligibleCentavos(), claim.calculation().payableCentavos(),
+                claim.selection());
         return new ClaimDetail(claim.claimId(), claim.orderId(), order.orderNumber(), order.tableNumber(),
                 order.chairNumber(), claim.type(), claim.status(), claim.version(), claim.customerName(),
                 claim.idType(), claim.idReferenceMasked(), claim.submittedAt(), claim.decidedAt(), claim.decidedBy(),

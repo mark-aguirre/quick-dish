@@ -10,6 +10,10 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ph.quickdish.api.common.tenant.TenantId;
+import ph.quickdish.api.discount.DiscountPreference;
+import ph.quickdish.api.discount.DiscountSelectionOption;
+import ph.quickdish.api.discount.DiscountSelectionReason;
+import ph.quickdish.api.discount.RecordedDiscountSelection;
 import ph.quickdish.api.ordering.PublicOrderView.Item;
 import ph.quickdish.api.ordering.PublicOrderView.Modifier;
 import ph.quickdish.api.ordering.PublicOrderView.Promotion;
@@ -113,12 +117,18 @@ public class PublicOrderService {
                 select cs.calculation_version, cs.gross_centavos, cs.merchant_discount_centavos,
                        cs.post_promotion_gross_centavos, cs.eligible_base_centavos,
                        cs.vat_exempt_centavos, cs.discount_centavos, cs.payable_centavos, cs.provisional,
-                       sc.claim_type, sc.status as claim_status, sc.id_reference_masked, sc.rejection_reason
+                       sc.claim_type, sc.status as claim_status, sc.id_reference_masked, sc.rejection_reason,
+                       d.selection_version, d.selected_option, d.selection_reason, d.customer_preference,
+                       d.merchant_payable_centavos, d.statutory_payable_centavos,
+                       d.merchant_discount_forgone_centavos, d.statutory_benefit_forgone_centavos,
+                       d.excluded_reward_line_count, d.provisional as selection_provisional
                   from orders o
                   left join calculation_snapshots cs
                     on cs.restaurant_id = o.restaurant_id and cs.id = o.current_calculation_snapshot_id
                   left join statutory_claims sc
                     on sc.restaurant_id = cs.restaurant_id and sc.id = cs.claim_id
+                  left join order_discount_selections d
+                    on d.restaurant_id = cs.restaurant_id and d.snapshot_id = cs.id
                  where o.restaurant_id = :tenant and o.id = :orderId
                 """)
                 .param("tenant", holder.restaurantId())
@@ -132,11 +142,24 @@ public class PublicOrderService {
                     PublicOrderView.StatutoryClaim claim = claimType == null ? null
                             : new PublicOrderView.StatutoryClaim(claimType, row.getString("claim_status"),
                                     row.getString("id_reference_masked"), row.getString("rejection_reason"));
+                    String selectionVersion = row.getString("selection_version");
+                    String preference = row.getString("customer_preference");
+                    RecordedDiscountSelection selection = selectionVersion == null ? null
+                            : new RecordedDiscountSelection(selectionVersion,
+                                    DiscountSelectionOption.valueOf(row.getString("selected_option")),
+                                    DiscountSelectionReason.valueOf(row.getString("selection_reason")),
+                                    row.getLong("merchant_payable_centavos"),
+                                    row.getLong("statutory_payable_centavos"),
+                                    row.getLong("merchant_discount_forgone_centavos"),
+                                    row.getLong("statutory_benefit_forgone_centavos"),
+                                    row.getInt("excluded_reward_line_count"),
+                                    row.getBoolean("selection_provisional"),
+                                    preference == null ? null : DiscountPreference.valueOf(preference));
                     PublicOrderView.Calculation calculation = new PublicOrderView.Calculation(version,
                             row.getLong("gross_centavos"), row.getLong("merchant_discount_centavos"),
                             row.getLong("post_promotion_gross_centavos"), row.getLong("eligible_base_centavos"),
                             row.getLong("vat_exempt_centavos"), row.getLong("discount_centavos"),
-                            row.getLong("payable_centavos"), row.getBoolean("provisional"));
+                            row.getLong("payable_centavos"), row.getBoolean("provisional"), selection);
                     return new PricingView(claim, calculation);
                 })
                 .single();
