@@ -16,8 +16,11 @@ import ph.quickdish.api.common.tenant.TenantScoped;
 @Table(name = "calculation_snapshots")
 public class CalculationSnapshot implements TenantScoped {
 
-    /** Version 2.0 adds the merchant promotion layer that runs before the statutory rules. */
-    public static final String CALCULATION_VERSION = "QUICKDISH_CALCULATION_2.0";
+    /**
+     * Version 3.0 makes the merchant and statutory benefits alternatives on the same eligible amount, selected by
+     * {@code BestEligibleDiscountSelector}.
+     */
+    public static final String CALCULATION_VERSION = "QUICKDISH_CALCULATION_3.0";
 
     @Id
     private UUID id;
