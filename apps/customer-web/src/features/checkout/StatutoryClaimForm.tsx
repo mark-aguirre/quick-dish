@@ -2,31 +2,67 @@
 
 import { useId, useState } from "react";
 import { Button } from "@quickdish/ui";
-import { ChevronRightIcon, IdentificationIcon } from "../../components/icons";
+import { IdentificationIcon, InformationIcon } from "../../components/icons";
+import { Sheet } from "../../components/Sheet";
 import type { StatutoryClaimInput } from "./checkout-request";
 
-export function StatutoryClaimForm({ value, onChange }: Readonly<{
+interface StatutoryClaimFormProps {
+  chairLabel: string;
   value: StatutoryClaimInput | null;
   onChange: (claim: StatutoryClaimInput | null) => void;
-}>) {
-  const [expanded, setExpanded] = useState(false);
-  const [collapsedWithValue, setCollapsedWithValue] = useState(false);
-  const regionId = useId();
-  const titleId = useId();
-  const open = value !== null ? !collapsedWithValue : expanded;
+}
 
-  const select = (type: StatutoryClaimInput["type"]) => {
-    setExpanded(true);
-    setCollapsedWithValue(false);
-    onChange({ type, customerName: "", idType: type === "SENIOR_CITIZEN" ? "NCSC" : "PWD_ID", idReference: "" });
-  };
-  const update = (patch: Partial<StatutoryClaimInput>) => value && onChange({ ...value, ...patch });
+const defaultIdType = (type: StatutoryClaimInput["type"]) => type === "SENIOR_CITIZEN" ? "NCSC" : "PWD_ID";
+
+function isComplete(claim: StatutoryClaimInput | null): claim is StatutoryClaimInput {
+  return claim !== null && [claim.customerName, claim.idReference]
+    .every((value) => value.trim().length > 0 && !/[\u0000-\u001f\u007f]/.test(value));
+}
+
+/** Collects one chair-scoped Senior Citizen or PWD claim without retaining unfinished evidence. */
+export function StatutoryClaimForm({ chairLabel, value, onChange }: Readonly<StatutoryClaimFormProps>) {
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState<StatutoryClaimInput | null>(null);
+  const titleId = useId();
+  const dialogId = useId();
+  const selectedType = draft?.type;
+  const idLabel = selectedType === "SENIOR_CITIZEN" ? "Senior Citizen ID number" : "PWD ID number";
+
+  function openSheet() {
+    setDraft(value);
+    setOpen(true);
+  }
+
+  function closeSheet() {
+    setDraft(null);
+    setOpen(false);
+  }
+
+  function select(type: StatutoryClaimInput["type"]) {
+    setDraft((current) => ({
+      type,
+      customerName: current?.customerName ?? "",
+      idType: defaultIdType(type),
+      idReference: current?.idReference ?? "",
+    }));
+  }
+
+  function update(patch: Partial<Pick<StatutoryClaimInput, "customerName" | "idReference">>) {
+    setDraft((current) => current ? { ...current, ...patch } : current);
+  }
+
+  function save() {
+    if (!isComplete(draft)) return;
+    onChange(draft);
+    closeSheet();
+  }
 
   function remove() {
     onChange(null);
-    setExpanded(false);
-    setCollapsedWithValue(false);
+    closeSheet();
   }
+
+  const typeName = value?.type === "SENIOR_CITIZEN" ? "Senior Citizen" : "PWD";
 
   return (
     <section className="cm-disclosure cm-claim" aria-labelledby={titleId}>
@@ -35,44 +71,64 @@ export function StatutoryClaimForm({ value, onChange }: Readonly<{
         type="button"
         className="cm-disclosure__trigger qd-focusable"
         aria-expanded={open}
-        aria-controls={regionId}
-        onClick={() => (value !== null ? setCollapsedWithValue((current) => !current) : setExpanded((current) => !current))}
+        aria-haspopup="dialog"
+        aria-controls={open ? dialogId : undefined}
+        onClick={openSheet}
       >
         <span className="cm-disclosure__icon" aria-hidden="true"><IdentificationIcon /></span>
         <span className="cm-disclosure__copy">
           <span className="cm-disclosure__title">Senior / PWD discount</span>
-          <span className="cm-disclosure__hint">{value ? `${value.type === "SENIOR_CITIZEN" ? "Senior Citizen" : "PWD"} details added` : "Eligible? Add your discount details"}</span>
+          <span className="cm-disclosure__hint">{value ? `${typeName} discount added` : "Eligible? Add your discount details"}</span>
         </span>
-        <span className="cm-disclosure__action">{value ? "Added" : open ? "Close" : "Add"}</span>
-        <ChevronRightIcon className="cm-disclosure__chevron" />
+        <span className="cm-disclosure__action">{value ? "Edit" : "Add"}</span>
       </button>
       {open ? (
-        <fieldset className="cm-disclosure__region cm-claim__region" id={regionId}>
-          <legend className="qd-sr-only">Choose a statutory discount</legend>
-          <p className="cm-claim__hint">Choose one benefit for the person ordering from this chair.</p>
-          <div className="cm-claim__choices">
-            <label><input type="radio" name="statutory-claim" checked={value?.type === "SENIOR_CITIZEN"} onChange={() => select("SENIOR_CITIZEN")} /> Senior Citizen</label>
-            <label><input type="radio" name="statutory-claim" checked={value?.type === "PWD"} onChange={() => select("PWD")} /> PWD</label>
-          </div>
-          {value ? (
-            <div className="cm-claim__fields">
-              <label htmlFor="claim-customer-name">Customer name</label>
-              <input id="claim-customer-name" required maxLength={120} autoComplete="name" value={value.customerName} onChange={(event) => update({ customerName: event.target.value })} />
-              <label htmlFor="claim-id-type">ID type</label>
-              <select id="claim-id-type" required value={value.idType} onChange={(event) => update({ idType: event.target.value })}>
-                {value.type === "SENIOR_CITIZEN" ? (
-                  <><option value="NCSC">Senior Citizen ID</option><option value="DIGITAL_SENIOR_ID">Digital Senior Citizen ID</option><option value="OTHER">Other accepted ID</option></>
-                ) : (
-                  <><option value="PWD_ID">PWD ID</option><option value="DIGITAL_PWD_ID">Digital PWD ID</option><option value="OTHER">Other accepted ID</option></>
-                )}
-              </select>
-              <label htmlFor="claim-id-reference">ID reference</label>
-              <input id="claim-id-reference" required maxLength={100} autoComplete="off" value={value.idReference} onChange={(event) => update({ idReference: event.target.value })} />
-              <p className="cm-claim__privacy">Enter the reference only. Do not upload an ID image. Restaurant staff will verify the claim before payment.</p>
-              <Button variant="secondary" onClick={remove}>Remove discount details</Button>
+        <Sheet
+          id={dialogId}
+          title="Add Senior / PWD discount"
+          onClose={closeSheet}
+          footer={(
+            <div className="cm-claim__footer">
+              <Button className="cm-claim__submit" disabled={!isComplete(draft)} onClick={save}>Add discount</Button>
+              <button type="button" className="cm-claim__cancel qd-focusable" onClick={closeSheet}>Cancel</button>
             </div>
-          ) : null}
-        </fieldset>
+          )}
+        >
+          <div className="cm-claim__sheet">
+            <p className="cm-claim__context">For the guest ordering from {chairLabel}.</p>
+            <fieldset className="cm-claim__fieldset">
+              <legend className="cm-claim__legend">Discount type</legend>
+              <div className="cm-claim__choices">
+                <label className="cm-claim__choice" data-selected={selectedType === "SENIOR_CITIZEN" || undefined}>
+                  <input type="radio" name="statutory-claim-type" checked={selectedType === "SENIOR_CITIZEN"} onChange={() => select("SENIOR_CITIZEN")} />
+                  <span>Senior Citizen</span>
+                </label>
+                <label className="cm-claim__choice" data-selected={selectedType === "PWD" || undefined}>
+                  <input type="radio" name="statutory-claim-type" checked={selectedType === "PWD"} onChange={() => select("PWD")} />
+                  <span>PWD</span>
+                </label>
+              </div>
+            </fieldset>
+            {draft ? (
+              <div className="cm-claim__fields">
+                <div className="cm-claim__field">
+                  <label htmlFor="claim-customer-name">Full name on ID</label>
+                  <input id="claim-customer-name" required maxLength={120} autoComplete="name" placeholder="Enter full name" value={draft.customerName} onChange={(event) => update({ customerName: event.target.value })} />
+                </div>
+                <div className="cm-claim__field">
+                  <label htmlFor="claim-id-reference">{idLabel}</label>
+                  <input id="claim-id-reference" required maxLength={100} autoComplete="off" placeholder="Enter ID number" value={draft.idReference} onChange={(event) => update({ idReference: event.target.value })} />
+                  <p className="cm-claim__helper">Your restaurant may ask to see your valid ID. Enter the number only. Do not upload an ID image.</p>
+                </div>
+                {value ? <Button variant="secondary" className="cm-claim__remove" onClick={remove}>Remove discount</Button> : null}
+              </div>
+            ) : null}
+            <div className="cm-claim__notice">
+              <InformationIcon aria-hidden="true" />
+              <p>Your total will be recalculated after you add your details. Discount eligibility and applicable offers will be checked.</p>
+            </div>
+          </div>
+        </Sheet>
       ) : null}
     </section>
   );

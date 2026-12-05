@@ -1492,42 +1492,76 @@
   padding: var(--cm-block) var(--cm-section) var(--cm-section);
   border-top: 1px solid var(--qd-line);
 }
-.cm-claim__region {
+.cm-claim__sheet {
   display: grid;
-  gap: var(--cm-row);
+  gap: var(--cm-section);
   min-width: 0;
-  margin: 0;
+  padding: var(--cm-block) 0 var(--cm-tight);
 }
-.cm-claim__hint,
-.cm-claim__privacy {
+.cm-claim__context {
   margin: 0;
   color: var(--qd-muted);
-  font-size: 13px;
+  font-size: 15px;
+  font-weight: 600;
 }
-.cm-claim__choices,
-.cm-claim__fields {
+.cm-claim__fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.cm-claim__legend {
+  margin-bottom: var(--cm-row);
+  padding: 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+.cm-claim__choices {
   display: grid;
-  gap: var(--cm-row);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--cm-block);
 }
-.cm-claim__choices label {
+.cm-claim__choice {
   display: flex;
   align-items: center;
-  min-height: var(--qd-target-min);
-  gap: var(--cm-row);
+  min-width: 0;
+  min-height: 58px;
+  gap: var(--cm-block);
+  padding: var(--cm-row) var(--cm-block);
+  border: 1px solid var(--qd-border-control);
+  border-radius: var(--qd-radius-control);
+  background: var(--qd-surface);
+  color: var(--qd-ink);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.2;
   cursor: pointer;
+  touch-action: manipulation;
 }
-.cm-claim__choices input {
+.cm-claim__choice[data-selected="true"] {
+  border-color: var(--qd-green);
+  background: var(--qd-success-bg);
+  color: var(--qd-success-fg);
+}
+.cm-claim__choice input {
   flex: none;
   width: 22px;
   height: 22px;
   margin: 0;
   accent-color: var(--qd-green);
 }
-.cm-claim__fields label {
+.cm-claim__fields {
+  display: grid;
+  gap: var(--cm-section);
+}
+.cm-claim__field {
+  display: grid;
+  gap: var(--cm-snug);
+}
+.cm-claim__field > label {
   font-weight: 700;
 }
-.cm-claim__fields input,
-.cm-claim__fields select {
+.cm-claim__field input {
   box-sizing: border-box;
   width: 100%;
   min-height: var(--qd-target-min);
@@ -1539,8 +1573,55 @@
   font: inherit;
   font-size: 16px;
 }
-.cm-claim__fields .qd-button {
+.cm-claim__field input::placeholder {
+  color: var(--qd-muted);
+  opacity: 0.75;
+}
+.cm-claim__helper {
+  margin: 0;
+  color: var(--qd-muted);
+  font-size: 13px;
+  line-height: 1.35;
+}
+.cm-claim__notice {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: var(--cm-row);
+  align-items: start;
+  padding: var(--cm-block);
+  border: 1px solid var(--qd-line);
+  border-radius: var(--qd-radius-control);
+  background: var(--qd-neutral-bg);
+  color: var(--qd-neutral-fg);
+}
+.cm-claim__notice svg {
+  width: 22px;
+  height: 22px;
+}
+.cm-claim__notice p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.35;
+}
+.cm-claim__remove {
   justify-self: start;
+}
+.cm-claim__footer {
+  display: grid;
+  gap: var(--cm-snug);
+}
+.cm-claim__submit {
+  width: 100%;
+}
+.cm-claim__cancel {
+  min-height: var(--qd-target-min);
+  border: 0;
+  background: transparent;
+  color: var(--qd-green);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
 }
 .cm-calculation {
   padding: var(--cm-row);

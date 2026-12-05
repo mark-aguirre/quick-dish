@@ -108,7 +108,7 @@ export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel
                   onApply={setPromoCode}
                   onRemove={() => setPromoCode(null)}
                 />
-                <StatutoryClaimForm value={statutoryClaim} onChange={setStatutoryClaim} />
+                <StatutoryClaimForm chairLabel={chairLabel} value={statutoryClaim} onChange={setStatutoryClaim} />
               </>
             )}
             {!claimValid ? <p className="cm-notice-card cm-notice-card--danger" role="alert">Enter the customer name and identification details to request this discount.</p> : null}

@@ -8,6 +8,8 @@
 #
 # Rollback is a manual procedure: see docs/runbooks/deployment.md.
 
+# cd /home/koi/quick-dish && git pull --ff-only && docker compose --profile production --env-file .env up -d --build --no-deps customer-web
+
 set -Eeuo pipefail
 
 readonly SCRIPT_NAME=${0##*/}

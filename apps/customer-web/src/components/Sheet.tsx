@@ -6,6 +6,7 @@ import { Button } from "@quickdish/ui";
 import { CloseIcon } from "./icons";
 
 interface SheetProps {
+  id?: string;
   title: string;
   /** Called when the diner closes the sheet with Escape, the close button or a tap outside it. */
   onClose(): void;
@@ -17,7 +18,7 @@ interface SheetProps {
  * A bottom sheet on the native modal `<dialog>`: the browser traps focus, makes the page behind inert and
  * closes on Escape. Mount it to open it; it returns focus to the control that opened it when it goes away.
  */
-export function Sheet({ title, onClose, children, footer }: SheetProps) {
+export function Sheet({ id, title, onClose, children, footer }: SheetProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const openerRef = useRef<HTMLElement | null>(null);
@@ -40,6 +41,7 @@ export function Sheet({ title, onClose, children, footer }: SheetProps) {
   return (
     <dialog
       ref={dialogRef}
+      id={id}
       className="cm-sheet"
       aria-labelledby={titleId}
       onClose={onClose}

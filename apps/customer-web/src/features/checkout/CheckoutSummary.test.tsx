@@ -97,8 +97,9 @@ describe("CheckoutSummary", () => {
     const { navigate } = view;
     fireEvent.click(screen.getByRole("button", { name: /senior \/ pwd discount/i }));
     fireEvent.click(screen.getByRole("radio", { name: "PWD" }));
-    fireEvent.change(screen.getByLabelText("Customer name"), { target: { value: "  Maria Santos  " } });
-    fireEvent.change(screen.getByLabelText("ID reference"), { target: { value: " PWD-12345678 " } });
+    fireEvent.change(screen.getByLabelText("Full name on ID"), { target: { value: "  Maria Santos  " } });
+    fireEvent.change(screen.getByLabelText("PWD ID number"), { target: { value: " PWD-12345678 " } });
+    fireEvent.click(screen.getByRole("button", { name: "Add discount" }));
     await tap(screen.getByRole("button", { name: /submit for verification/i }));
 
     const waitingMessage = await screen.findByText(/waiting for restaurant verification/i);
@@ -124,13 +125,13 @@ describe("CheckoutSummary", () => {
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 
-  it("blocks an incomplete statutory claim and restores ordinary payment when removed", () => {
+  it("keeps an incomplete statutory claim in the sheet and restores ordinary payment when cancelled", () => {
     renderCheckout();
     fireEvent.click(screen.getByRole("button", { name: /senior \/ pwd discount/i }));
     fireEvent.click(screen.getByRole("radio", { name: "PWD" }));
-    expect(screen.getByRole("button", { name: /submit for verification/i })).toBeDisabled();
-    expect(screen.getByRole("alert")).toHaveTextContent(/enter the customer name/i);
-    fireEvent.click(screen.getByRole("button", { name: /remove discount details/i }));
+    expect(screen.getByRole("button", { name: "Add discount" })).toBeDisabled();
+    expect(payButton()).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(payButton()).toBeEnabled();
     expect(screen.queryByRole("alert")).toBeNull();
   });
