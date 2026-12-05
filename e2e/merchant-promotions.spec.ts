@@ -385,7 +385,7 @@ test.describe("merchant promotions", () => {
     expect(stale.status()).toBe(409);
   });
 
-  test("a merchant promotion runs before a verified statutory claim", async ({ request }) => {
+  test("a deal and a verified statutory claim are alternatives, and only the better one is granted", async ({ request }) => {
     const { tenantA } = fixture();
     const admin = { Authorization: `Bearer ${tenantA.token}` };
     await archiveAll(request, tenantA.token);
@@ -398,10 +398,29 @@ test.describe("merchant promotions", () => {
       statutoryClaim: { type: "SENIOR_CITIZEN", customerName: "E2E Promo Customer", idType: "TEST_ID", idReference: "TEST-00005678" },
     });
     expect(started.status(), await started.text()).toBe(201);
-    const order = await started.json() as { state: string; calculation: Record<string, number>; orderPublicId: string; orderAccessToken: string };
+    const order = await started.json() as {
+      state: string;
+      calculation: Record<string, number> & { selection: Record<string, unknown> | null };
+      orderPublicId: string;
+      orderAccessToken: string;
+    };
     expect(order.state).toBe("AWAITING_VERIFICATION");
-    expect(order.calculation.merchantDiscountCentavos).toBe(Math.round(tapa.priceCentavos * 0.2));
-    expect(order.calculation.postPromotionGrossCentavos).toBe(order.calculation.grossCentavos - order.calculation.merchantDiscountCentavos);
+
+    // The deal takes 20% off; the statutory benefit works from the undiscounted VAT-exclusive base, which on a
+    // whole eligible order always leaves less to pay. So the benefit is selected and the deal is forgone.
+    const dealPayable = tapa.priceCentavos - Math.round(tapa.priceCentavos * 0.2);
+    expect(order.calculation.selection).toMatchObject({
+      selectedOption: "STATUTORY",
+      reason: "STATUTORY_LOWER_PAYABLE",
+      merchantPayableCentavos: dealPayable,
+      statutoryPayableCentavos: order.calculation.payableCentavos,
+      merchantDiscountForgoneCentavos: Math.round(tapa.priceCentavos * 0.2),
+      excludedRewardLineCount: 0,
+      provisional: true,
+      customerPreference: null,
+    });
+    expect(order.calculation.payableCentavos).toBeLessThan(dealPayable);
+    expect(order.calculation.merchantDiscountCentavos).toBe(0);
     expect(order.calculation.payableCentavos)
       .toBe(order.calculation.grossCentavos - order.calculation.merchantDiscountCentavos - order.calculation.vatExemptCentavos! - order.calculation.discountCentavos!);
 
@@ -409,10 +428,52 @@ test.describe("merchant promotions", () => {
     const claim = ((await queue.json()) as { items: Array<{ id: string; orderId: string; version: number }> }).items[0]!;
     const verified = await request.post(`${apiUrl}/api/staff/v1/discount-claims/${claim.id}/verify`, { headers: admin, data: { expectedVersion: claim.version } });
     expect(verified.status()).toBe(200);
+
     const final = await request.get(`${apiUrl}/api/public/v1/orders/${order.orderPublicId}`, { headers: { "X-Order-Token": order.orderAccessToken } });
-    const view = await final.json() as { calculation: Record<string, number>; promotions: Array<{ name: string }> };
-    expect(view.promotions.map((promotion) => promotion.name)).toContain("E2E Statutory Mix");
-    expect(view.calculation.merchantDiscountCentavos).toBe(order.calculation.merchantDiscountCentavos);
+    const view = await final.json() as {
+      calculation: Record<string, number> & { selection: Record<string, unknown> | null };
+      promotions: Array<{ name: string; discountCentavos: number; granted: boolean }>;
+    };
+    expect(view.calculation.merchantDiscountCentavos).toBe(0);
+    expect(view.calculation.payableCentavos).toBe(order.calculation.payableCentavos);
+    expect(view.calculation.selection).toMatchObject({ selectedOption: "STATUTORY", reason: "STATUTORY_LOWER_PAYABLE", provisional: false });
+    // The superseded campaign is still named, so the breakdown's "Deal not applied" row has something to point
+    // at, but it is not presented as a granted saving.
+    expect(view.promotions).toEqual([expect.objectContaining({ name: "E2E Statutory Mix", granted: false })]);
+  });
+
+  test("a diner with no claim is unaffected: the deal is granted in full", async ({ request }) => {
+    const { tenantA } = fixture();
+    await archiveAll(request, tenantA.token);
+    const { products } = await menuProducts(request, tenantA.scene);
+    const tapa = products.find((product) => product.name === "Beef Tapa")!;
+    await publish(request, tenantA.token, draft({ name: "E2E No Claim Deal", reward: reward({ percentageBasisPoints: 2_000 }) }));
+
+    const started = await checkout(request, tenantA.scene, { items: [{ productId: tapa.id, quantity: 1 }] });
+    expect(started.status(), await started.text()).toBe(201);
+    const order = await started.json() as {
+      state: string;
+      calculation: Record<string, number> & { selection: Record<string, unknown> | null };
+      orderPublicId: string;
+      orderAccessToken: string;
+    };
+
+    const discount = Math.round(tapa.priceCentavos * 0.2);
+    expect(order.state).toBe("READY_FOR_PAYMENT");
+    expect(order.calculation.merchantDiscountCentavos).toBe(discount);
+    expect(order.calculation.payableCentavos).toBe(tapa.priceCentavos - discount);
+    expect(order.calculation.vatExemptCentavos).toBe(0);
+    expect(order.calculation.discountCentavos).toBe(0);
+    expect(order.calculation.selection).toBeNull();
+
+    const status = await request.get(`${apiUrl}/api/public/v1/orders/${order.orderPublicId}`, { headers: { "X-Order-Token": order.orderAccessToken } });
+    const view = await status.json() as {
+      calculation: Record<string, number> & { selection: Record<string, unknown> | null };
+      promotions: Array<{ name: string; granted: boolean }>;
+    };
+    expect(view.calculation.selection).toBeNull();
+    expect(view.calculation.merchantDiscountCentavos).toBe(discount);
+    expect(view.promotions).toEqual([expect.objectContaining({ name: "E2E No Claim Deal", granted: true })]);
   });
 
   test("an order a deal covers entirely is confirmed without any payment", async ({ request }) => {

@@ -1,8 +1,45 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
-import { apiUrl, fixture, staffUrl } from "./fixtures";
+import { apiUrl, customerUrl, fixture, staffUrl } from "./fixtures";
 
 const claimEvidence = { customerName: "E2E Test Customer", idType: "TEST_ID", idReference: "TEST-00001234" };
+
+/** One automatic percentage campaign, published and then archived by the test that needs it. */
+async function publishDeal(api: import("@playwright/test").APIRequestContext, token: string, name: string, basisPoints: number) {
+  const headers = { Authorization: `Bearer ${token}` };
+  const now = Date.now();
+  const created = await api.post(`${apiUrl}/api/staff/v1/promotions`, {
+    headers,
+    data: {
+      name, type: "PERCENTAGE", activation: "AUTOMATIC", code: null, stacking: "EXCLUSIVE", priority: 100,
+      startsAt: new Date(now - 3_600_000).toISOString(), endsAt: new Date(now + 86_400_000).toISOString(),
+      minimumSpendCentavos: 0, includeAddOns: false, targets: [], schedules: [],
+      reward: {
+        percentageBasisPoints: basisPoints, fixedDiscountCentavos: null, maximumDiscountCentavos: null,
+        buyQuantity: null, qualifierScope: null, rewardQuantity: null, rewardProductId: null,
+        rewardDiscountBasisPoints: null, bundlePriceCentavos: null, bundleGroups: null,
+      },
+      usageLimits: { maximumRedemptions: null, maximumBudgetCentavos: null },
+      compliance: { permitRequirement: "NOT_SURE", agency: null, permitNumber: null, validFrom: null, validUntil: null },
+    },
+  });
+  expect(created.status(), await created.text()).toBe(201);
+  const promotion = await created.json() as { id: string; version: number };
+  const published = await api.post(`${apiUrl}/api/staff/v1/promotions/${promotion.id}/publish`, {
+    headers, data: { expectedVersion: promotion.version },
+  });
+  expect(published.status(), await published.text()).toBe(200);
+}
+
+/** Archives every campaign of the restaurant, so one test's deals never price another's cart. */
+async function archiveAll(api: import("@playwright/test").APIRequestContext, token: string) {
+  const headers = { Authorization: `Bearer ${token}` };
+  const list = await api.get(`${apiUrl}/api/staff/v1/promotions?page=0&size=100`, { headers });
+  for (const promotion of ((await list.json()) as { items: Array<{ id: string; version: number; lifecycle: string }> }).items) {
+    if (promotion.lifecycle === "ARCHIVED") continue;
+    await api.post(`${apiUrl}/api/staff/v1/promotions/${promotion.id}/archive`, { headers, data: { expectedVersion: promotion.version } });
+  }
+}
 
 async function signIn(page: import("@playwright/test").Page) {
   const { tenantA } = fixture();
@@ -87,4 +124,56 @@ test("statutory claims move from public checkout through staff review to one fro
   expect((await request.post(`${apiUrl}/api/staff/v1/discount-claims/${pwdClaim.id}/reject`, { headers: admin, data: { expectedVersion: pwdClaim.version, reason: "E2E rejection" } })).status()).toBe(200);
   const rejectedPayment = await request.post(`${apiUrl}/api/public/v1/orders/${pwd.orderPublicId}/payment`, { headers: { "X-Order-Token": pwd.orderAccessToken } });
   expect((await rejectedPayment.json()).amountCentavos).toBe(pwd.calculation.grossCentavos);
+});
+
+/**
+ * V22: the diner's own checkout panel, in a real browser, on an order that carries both a deal and a claim.
+ * This is the layer that catches a selection stranded on the server: the panel can only name the comparison
+ * if the selection travelled through CheckoutStart, the BFF schema and the browser schema.
+ */
+test("the checkout panel explains which benefit applied on a promoted claimed order", async ({ page, request, browserName }) => {
+  test.skip(browserName === "webkit", "The stateful financial flow runs once in Chromium; shared UI suites cover WebKit.");
+  const { tenantA } = fixture();
+  await archiveAll(request, tenantA.token);
+  await publishDeal(request, tenantA.token, "E2E Selection Deal", 2_000);
+  try {
+    await page.goto(`${customerUrl}/t/${tenantA.scene}`);
+    await page.getByRole("button", { name: /^Mains/ }).click();
+    await page.getByRole("button", { name: "Choose options for Chicken Adobo" }).click();
+    await page.getByLabel("Steamed rice").check();
+    await page.getByRole("button", { name: /Add to order/ }).click();
+    await page.getByRole("button", { name: "View order" }).click();
+    await page.getByRole("link", { name: /Checkout/ }).click();
+
+    await page.getByRole("button", { name: /Senior \/ PWD discount/ }).click();
+    await page.getByRole("radio", { name: "Senior Citizen" }).check();
+    await page.getByLabel("Full name on ID").fill("E2E Panel Customer");
+    await page.getByLabel("Senior Citizen ID number").fill("TEST-00009876");
+    await page.getByRole("button", { name: "Add discount" }).click();
+    await page.getByRole("button", { name: /Submit for verification/ }).click();
+
+    // Chicken Adobo 25000 plus steamed rice 5000. The deal takes 20% of the dish alone, because it does not
+    // include add-ons, so it leaves 25000 to pay; the statutory benefit works from the VAT-exclusive base of
+    // the whole eligible line and leaves 21429, so the benefit is selected and the deal is named as forgone.
+    const breakdown = page.getByRole("region", { name: "Estimated price calculation" });
+    await expect(breakdown).toBeVisible();
+    await expect(breakdown).toContainText("Deal not applied");
+    await expect(breakdown).toContainText("₱50.00");
+    await expect(breakdown).toContainText("The Senior Citizen benefit gave you more than today’s deal on this order (₱214.29 instead of ₱250.00).");
+    await expect(breakdown).toContainText("Senior Citizen discount");
+    await expect(breakdown).toContainText("₱214.29");
+    // The pre-change rows would have shown a zero VAT exemption and no explanation at all.
+    await expect(breakdown).not.toContainText("₱0.00");
+    await expect(page.getByText("Restaurant discounts")).toHaveCount(0);
+    await expect(page.getByText("This total may change after the restaurant reviews your discount.")).toBeVisible();
+
+    const accessibility = await new AxeBuilder({ page }).analyze();
+    expect(accessibility.violations.filter((finding) => finding.impact === "critical")).toEqual([]);
+    // V24: the page order is a deliberate h2 then h3, with one h1 for the page itself.
+    expect(await page.getByRole("heading", { level: 1 }).count()).toBe(1);
+    expect(await page.locator(".cm-payment > h2").count()).toBe(1);
+    expect(await page.locator(".cm-calculation > h3").count()).toBe(1);
+  } finally {
+    await archiveAll(request, tenantA.token);
+  }
 });
