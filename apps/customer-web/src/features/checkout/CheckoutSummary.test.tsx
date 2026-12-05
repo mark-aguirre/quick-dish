@@ -5,7 +5,7 @@ import { CartProvider } from "../cart/CartProvider";
 import { cartStorageKey, loadCart, saveCart } from "../cart/cart-storage";
 import { CheckoutSummary } from "./CheckoutSummary";
 import { orderRecordKey, parseOrderRecord } from "./checkout-storage";
-import { CHECKOUT_URL, LOCAL_TOTAL, MENU_VERSION, ORDER_ID, SCENE, SISIG_IMAGE_URL, bffProblem, bffQuote, bffStarted, cartItems } from "./checkout.fixture";
+import { CHECKOUT_URL, LOCAL_TOTAL, MENU_VERSION, ORDER_ID, SCENE, SISIG_IMAGE_URL, bffProblem, bffQuote, bffStarted, cartItems, selectionFixture } from "./checkout.fixture";
 
 const POLICY = { fakeCheckoutBase: null };
 const QUOTE_PATH = `/api/quote/${SCENE}`;
@@ -51,6 +51,16 @@ async function tap(element: Element) {
   });
 }
 const payButton = () => screen.getByRole("button", { name: /^pay/i });
+
+/** Fills and submits the statutory claim form, which is the only way a selection can exist. */
+async function submitPwdClaim() {
+  fireEvent.click(screen.getByRole("button", { name: /senior \/ pwd discount/i }));
+  fireEvent.click(screen.getByRole("radio", { name: "PWD" }));
+  fireEvent.change(screen.getByLabelText("Full name on ID"), { target: { value: "Maria Santos" } });
+  fireEvent.change(screen.getByLabelText("PWD ID number"), { target: { value: "PWD-12345678" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add discount" }));
+  await tap(screen.getByRole("button", { name: /submit for verification/i }));
+}
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -123,6 +133,73 @@ describe("CheckoutSummary", () => {
     expect(screen.getByText("Estimated total")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /view verification status/i })).toHaveAttribute("href", `/order/${ORDER_ID}`);
     expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it("explains which benefit applied on a repeated submit, instead of the pre-change rows", async () => {
+    // The replay shape: a repeated POST with the same request, which is also the shape a payment start is
+    // answered with. Its selection must reach the panel, or the no-claim rows would be shown instead.
+    stubFetch(bffStarted({
+      state: "AWAITING_VERIFICATION",
+      checkoutUrl: null,
+      amountCentavos: 71429,
+      calculation: {
+        grossCentavos: 100000, merchantDiscountCentavos: 0, postPromotionGrossCentavos: 100000,
+        eligibleGrossCentavos: 100000, eligibleBaseCentavos: 89286, vatExemptCentavos: 10714,
+        discountCentavos: 17857, nonEligibleCentavos: 0, payableCentavos: 71429,
+        selection: selectionFixture({ provisional: true }),
+      },
+    }));
+    renderCheckout();
+    await submitPwdClaim();
+
+    const breakdown = await screen.findByRole("region", { name: /estimated price calculation/i });
+    expect(within(breakdown).getByText("Deal not applied")).toBeInTheDocument();
+    expect(within(breakdown).getByText("PWD discount")).toBeInTheDocument();
+    expect(breakdown.querySelector(".cm-calculation__why")).toHaveTextContent(/The PWD benefit gave you more than today’s deal/);
+    expect(screen.queryByText("Restaurant discounts")).toBeNull();
+    expect(screen.queryByText("Senior / PWD discount")).toBeNull();
+    expect(screen.queryByText("Estimated total")).toBeNull();
+    expect(screen.getByText(/may change after the restaurant reviews your discount/i)).toBeInTheDocument();
+  });
+
+  it("shows no zero VAT exemption row when the deal gave the diner more", async () => {
+    stubFetch(bffStarted({
+      state: "AWAITING_VERIFICATION",
+      checkoutUrl: null,
+      amountCentavos: 70000,
+      calculation: {
+        grossCentavos: 100000, merchantDiscountCentavos: 30000, postPromotionGrossCentavos: 70000,
+        eligibleGrossCentavos: 0, eligibleBaseCentavos: 0, vatExemptCentavos: 0, discountCentavos: 0,
+        nonEligibleCentavos: 70000, payableCentavos: 70000,
+        selection: selectionFixture({
+          selectedOption: "MERCHANT", reason: "MERCHANT_LOWER_PAYABLE", provisional: true,
+          merchantPayableCentavos: 70000, statutoryPayableCentavos: 71429,
+          merchantDiscountForgoneCentavos: 0, statutoryBenefitForgoneCentavos: 1429,
+        }),
+      },
+    }));
+    renderCheckout();
+    await submitPwdClaim();
+
+    await screen.findByRole("region", { name: /estimated price calculation/i });
+    expect(screen.queryByText("VAT exemption")).toBeNull();
+    expect(screen.queryByText("PWD discount")).toBeNull();
+    expect(screen.getByText("PWD benefit not applied")).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent("₱0.00");
+  });
+
+  it("keeps today's rows and exactly one total for an order with no claim", async () => {
+    stubFetch(bffStarted({ amountCentavos: 42500 }));
+    renderCheckout();
+    await tap(payButton());
+
+    await screen.findByRole("button", { name: /continue to payment/i });
+    const panel = screen.getByRole("region", { name: "Payment summary" });
+    expect(within(panel).getAllByText("Total to pay")).toHaveLength(1);
+    expect(within(panel).queryByText("Eligible amount")).toBeNull();
+    expect(within(panel).queryByText("VAT exemption")).toBeNull();
+    expect(within(panel).queryByText("Senior / PWD discount")).toBeNull();
+    expect(panel.querySelectorAll(".cm-calculation__total")).toHaveLength(0);
   });
 
   it("keeps an incomplete statutory claim in the sheet and restores ordinary payment when cancelled", () => {

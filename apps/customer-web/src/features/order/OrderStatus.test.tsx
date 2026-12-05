@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cartStorageKey, loadCart, saveCart } from "../cart/cart-storage";
 import { buildCheckoutRequest, checkoutFingerprint } from "../checkout/checkout-request";
 import { getClientRequestId, saveOrderRecord } from "../checkout/checkout-storage";
-import { CHECKOUT_URL, MENU_VERSION, ORDER_ID, SCENE, bffProblem, bffStarted, cartItems, publicOrder } from "../checkout/checkout.fixture";
+import { CHECKOUT_URL, MENU_VERSION, ORDER_ID, SCENE, bffProblem, bffStarted, cartItems, publicOrder, supersededDealOrder } from "../checkout/checkout.fixture";
 import { OrderStatus } from "./OrderStatus";
 
 const POLICY = { fakeCheckoutBase: null };
@@ -397,6 +397,36 @@ describe("statutory discount status", () => {
     expect(screen.getByRole("heading", { name: /PWD discount not applied/i })).toBeInTheDocument();
     expect(screen.getByText("ID could not be verified")).toBeInTheDocument();
     expect(screen.getByRole("region", { name: /final price calculation/i })).toHaveTextContent("₱560.00");
+  });
+});
+
+describe("a deal the statutory benefit superseded", () => {
+  it("still lists the deal, marks it not applied and leaves it out of the merchant savings", async () => {
+    stubApi({ order: ok("NEW", supersededDealOrder()) });
+    const { container } = renderOrder();
+    await flush();
+
+    const deals = container.querySelector(".cm-order__breakdown");
+    expect(deals).not.toBeNull();
+    expect(within(deals as HTMLElement).getByText("Merienda 10")).toBeInTheDocument();
+    expect(within(deals as HTMLElement).getByText(/not applied/i)).toBeInTheDocument();
+    expect(deals?.querySelector("s")).toHaveTextContent("₱100.00");
+    const savings = within(deals as HTMLElement).getByText("Merchant savings").closest("div");
+    expect(savings).toHaveTextContent("₱0.00");
+    expect(within(deals as HTMLElement).getByText("Menu subtotal").closest("div")).toHaveTextContent("₱1,000.00");
+    expect(screen.queryByText("Total")).toBeNull();
+  });
+
+  it("explains the choice in the claim card, where the amounts that were charged live", async () => {
+    stubApi({ order: ok("NEW", supersededDealOrder()) });
+    renderOrder();
+    await flush();
+
+    const breakdown = screen.getByRole("region", { name: /final price calculation/i });
+    expect(within(breakdown).getByText("Deal not applied").closest("div")).toHaveTextContent("₱100.00");
+    expect(breakdown.querySelector(".cm-calculation__why"))
+      .toHaveTextContent(/The Senior Citizen benefit gave you more than today’s deal/);
+    expect(within(breakdown).queryByText("Merchant savings")).toBeNull();
   });
 });
 

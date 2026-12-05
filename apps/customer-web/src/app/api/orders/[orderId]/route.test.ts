@@ -1,6 +1,6 @@
 /** @vitest-environment node */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ORDER_ID, ORDER_TOKEN, publicOrder } from "../../../../features/checkout/checkout.fixture";
+import { ORDER_ID, ORDER_TOKEN, publicOrder, withoutSelection } from "../../../../features/checkout/checkout.fixture";
 import { GET } from "./route";
 
 const COOKIE = `qd_order_${ORDER_ID}=${ORDER_TOKEN}`;
@@ -112,6 +112,16 @@ describe("GET /api/orders/[orderId]", () => {
   it("answers 502 for a body that does not match the contract", async () => {
     backendReplies(Response.json({ id: ORDER_ID, status: "TELEPORTED" }));
     expect((await call(ORDER_ID, COOKIE)).status).toBe(502);
+  });
+
+  it("answers 502 when the API omits the selection, which is why the API deploys first", async () => {
+    const order = publicOrder("NEW");
+    backendReplies(Response.json({ ...order, calculation: withoutSelection(order.calculation) }));
+
+    expect((await call(ORDER_ID, COOKIE)).status).toBe(502);
+
+    backendReplies(Response.json(order));
+    expect((await call(ORDER_ID, COOKIE)).status).toBe(200);
   });
 
   it("returns only fields of the public order", async () => {

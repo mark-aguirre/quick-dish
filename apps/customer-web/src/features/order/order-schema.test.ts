@@ -1,0 +1,58 @@
+import { describe, expect, it } from "vitest";
+import { publicOrder, selectionFixture, withoutSelection } from "../checkout/checkout.fixture";
+import { publicOrderSchema } from "./order-schema";
+
+type Calculation = Record<string, unknown> & { selection: unknown };
+
+const order = (calculation: Record<string, unknown> | null) => ({ ...publicOrder("NEW"), calculation });
+
+const claimed = (): Calculation => ({
+  version: "QUICKDISH_CALCULATION_3.0",
+  grossCentavos: 100000,
+  merchantDiscountCentavos: 0,
+  postPromotionGrossCentavos: 100000,
+  eligibleBaseCentavos: 89286,
+  vatExemptCentavos: 10714,
+  statutoryDiscountCentavos: 17857,
+  payableCentavos: 71429,
+  provisional: false,
+  selection: selectionFixture(),
+});
+
+describe("the public order schema", () => {
+  it("rejects a calculation that omits the selection key", () => {
+    expect(publicOrderSchema.safeParse(order(withoutSelection(claimed()))).success).toBe(false);
+  });
+
+  it("accepts an explicit null, which is an order with no claim or a historical calculation", () => {
+    expect(publicOrderSchema.safeParse(order({ ...claimed(), selection: null })).success).toBe(true);
+    expect(publicOrderSchema.safeParse(order(null)).success).toBe(true);
+  });
+
+  it("accepts a recorded selection and keeps every field the breakdown reads", () => {
+    const parsed = publicOrderSchema.safeParse(order(claimed()));
+
+    expect(parsed.success).toBe(true);
+    expect(parsed.success ? parsed.data.calculation?.selection : null).toEqual(selectionFixture());
+  });
+
+  it("refuses a selection with an unknown reason, option or preference", () => {
+    for (const broken of [
+      { reason: "CLAIM_CANCELLED" },
+      { selectedOption: "BOTH" },
+      { customerPreference: "CHEAPEST" },
+      { merchantPayableCentavos: -1 },
+      { excludedRewardLineCount: 1.5 },
+    ]) {
+      const calculation = { ...claimed(), selection: { ...selectionFixture(), ...broken } };
+      expect(publicOrderSchema.safeParse(order(calculation)).success, JSON.stringify(broken)).toBe(false);
+    }
+  });
+
+  it("requires the granted flag on every listed promotion", () => {
+    const promotion = { name: "Merienda 10", type: "PERCENTAGE", activation: "AUTOMATIC", discountCentavos: 10000 };
+
+    expect(publicOrderSchema.safeParse({ ...order(claimed()), promotions: [promotion] }).success).toBe(false);
+    expect(publicOrderSchema.safeParse({ ...order(claimed()), promotions: [{ ...promotion, granted: false }] }).success).toBe(true);
+  });
+});

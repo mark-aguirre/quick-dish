@@ -68,12 +68,14 @@ export function CalculationBreakdown({ calculation, claimType, selection, provis
 }
 
 /**
- * What the option that was not selected would have taken off, named rather than priced into the total. R2
- * suppresses the row when the amount is zero, so a diner who never had a deal never reads "Deal not
- * applied -₱0.00" and a refused claim is never priced as if it had been outbid.
+ * What the option that was not selected would have taken off, named rather than priced into the total. It
+ * appears only where a second lawful option was actually weighed: a claim that was refused, or an order the
+ * statutory benefit grants nothing on, forgoes nothing the diner could have had, and the rejection surface
+ * carries that explanation. R2 then suppresses the row when the amount is zero, so a diner who never had a
+ * deal never reads "Deal not applied -₱0.00".
  */
 function NotAppliedRow({ benefit, selection }: Readonly<{ benefit: string; selection: DiscountSelection | null }>) {
-  if (!selection) return null;
+  if (!selection || !COMPARED.has(selection.reason)) return null;
   if (selection.selectedOption === "MERCHANT") {
     if (selection.statutoryBenefitForgoneCentavos === 0) return null;
     return <div><dt>{benefit} benefit not applied</dt><dd><Money centavos={selection.statutoryBenefitForgoneCentavos} /></dd></div>;

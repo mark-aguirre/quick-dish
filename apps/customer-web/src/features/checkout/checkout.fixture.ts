@@ -1,4 +1,5 @@
 import type { CartItem } from "../cart/cart-reducer";
+import type { DiscountSelection } from "./checkout-client";
 
 export const SCENE = "Ab1_-".repeat(6) + "Ab";
 export const MENU_VERSION = 7;
@@ -37,7 +38,35 @@ export function cartItems(): CartItem[] {
 
 export const LOCAL_TOTAL = 40000;
 
-export function checkoutStart(overrides: Partial<{ state: "READY_FOR_PAYMENT" | "AWAITING_VERIFICATION"; amountCentavos: number; checkoutUrl: string | null }> = {}) {
+/** The checkout calculation as the contract defines it, with the selection every response carries. */
+export interface CheckoutCalculation {
+  grossCentavos: number;
+  merchantDiscountCentavos: number;
+  postPromotionGrossCentavos: number;
+  eligibleGrossCentavos: number;
+  eligibleBaseCentavos: number;
+  vatExemptCentavos: number;
+  discountCentavos: number;
+  nonEligibleCentavos: number;
+  payableCentavos: number;
+  selection: DiscountSelection | null;
+}
+
+type CheckoutStartOverrides = Partial<{
+  state: "READY_FOR_PAYMENT" | "AWAITING_VERIFICATION";
+  amountCentavos: number;
+  checkoutUrl: string | null;
+  calculation: Partial<CheckoutCalculation>;
+}>;
+
+/** The same body an API that has not been deployed yet would answer with: no `selection` key at all. */
+export function withoutSelection<T extends { selection: unknown }>(calculation: T): Omit<T, "selection"> {
+  const remaining = { ...calculation } as Record<string, unknown>;
+  delete remaining.selection;
+  return remaining as Omit<T, "selection">;
+}
+
+export function checkoutStart(overrides: CheckoutStartOverrides = {}) {
   const amount = overrides.amountCentavos ?? LOCAL_TOTAL;
   return {
     state: overrides.state ?? "READY_FOR_PAYMENT",
@@ -46,12 +75,12 @@ export function checkoutStart(overrides: Partial<{ state: "READY_FOR_PAYMENT" | 
     checkoutUrl: Object.hasOwn(overrides, "checkoutUrl") ? overrides.checkoutUrl ?? null : CHECKOUT_URL,
     amountCentavos: amount,
     currency: "PHP",
-    calculation: calculationFixture(amount),
+    calculation: calculationFixture(amount, overrides.calculation),
   };
 }
 
-/** The calculation as the contract defines it. No claim, so no selection was made. */
-function calculationFixture(amount: number) {
+/** No claim by default, so no selection was made. */
+function calculationFixture(amount: number, overrides: Partial<CheckoutCalculation> = {}): CheckoutCalculation {
   return {
     grossCentavos: LOCAL_TOTAL,
     merchantDiscountCentavos: 0,
@@ -63,6 +92,53 @@ function calculationFixture(amount: number) {
     nonEligibleCentavos: LOCAL_TOTAL,
     payableCentavos: amount,
     selection: null,
+    ...overrides,
+  };
+}
+
+/**
+ * The recorded choice between the two lawful options, as every response carries it. The default is design
+ * E2: the statutory benefit left less to pay, so the deal it bettered was forgone. Release 1 records no
+ * customer preference, so `customerPreference` is null on every selection the server writes.
+ */
+export function selectionFixture(overrides: Partial<DiscountSelection> = {}): DiscountSelection {
+  return {
+    selectionVersion: "QUICKDISH_DISCOUNT_SELECTION_1.0",
+    selectedOption: "STATUTORY",
+    reason: "STATUTORY_LOWER_PAYABLE",
+    merchantPayableCentavos: 90000,
+    statutoryPayableCentavos: 71429,
+    merchantDiscountForgoneCentavos: 10000,
+    statutoryBenefitForgoneCentavos: 0,
+    excludedRewardLineCount: 0,
+    provisional: false,
+    customerPreference: null,
+    ...overrides,
+  };
+}
+
+/**
+ * Design E2 on the order page: the statutory benefit superseded the only deal, so the order's stored
+ * merchant discount is zero and the campaign is listed as not granted. The deal must still be listed,
+ * because the breakdown names it as not applied.
+ */
+export function supersededDealOrder() {
+  return {
+    promotions: [{ name: "Merienda 10", type: "PERCENTAGE", activation: "AUTOMATIC", discountCentavos: 10000, granted: false }],
+    statutoryClaim: { type: "SENIOR_CITIZEN", status: "VERIFIED", maskedIdReference: "••••1234", rejectionReason: null },
+    totalCentavos: 71429,
+    calculation: {
+      version: "QUICKDISH_CALCULATION_3.0",
+      grossCentavos: 100000,
+      merchantDiscountCentavos: 0,
+      postPromotionGrossCentavos: 100000,
+      eligibleBaseCentavos: 89286,
+      vatExemptCentavos: 10714,
+      statutoryDiscountCentavos: 17857,
+      payableCentavos: 71429,
+      provisional: false,
+      selection: selectionFixture(),
+    },
   };
 }
 
@@ -123,7 +199,7 @@ export function publicOrder(status: string, overrides: Record<string, unknown> =
 }
 
 /** What the same-origin checkout route answers the browser on success. */
-export function bffStarted(overrides: Partial<{ state: "READY_FOR_PAYMENT" | "AWAITING_VERIFICATION"; amountCentavos: number; checkoutUrl: string | null; orderId: string }> = {}): Response {
+export function bffStarted(overrides: CheckoutStartOverrides & { orderId?: string } = {}): Response {
   const amount = overrides.amountCentavos ?? LOCAL_TOTAL;
   return Response.json({
     state: overrides.state ?? "READY_FOR_PAYMENT",
@@ -131,7 +207,7 @@ export function bffStarted(overrides: Partial<{ state: "READY_FOR_PAYMENT" | "AW
     checkoutUrl: Object.hasOwn(overrides, "checkoutUrl") ? overrides.checkoutUrl ?? null : CHECKOUT_URL,
     amountCentavos: amount,
     currency: "PHP",
-    calculation: calculationFixture(amount),
+    calculation: calculationFixture(amount, overrides.calculation),
   });
 }
 

@@ -1,7 +1,7 @@
 /** @vitest-environment node */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildCheckoutRequest } from "../../../../features/checkout/checkout-request";
-import { CHECKOUT_URL, CLIENT_REQUEST_ID, ORDER_ID, ORDER_TOKEN, SCENE, cartItems, checkoutStart } from "../../../../features/checkout/checkout.fixture";
+import { CHECKOUT_URL, CLIENT_REQUEST_ID, ORDER_ID, ORDER_TOKEN, SCENE, cartItems, checkoutStart, withoutSelection } from "../../../../features/checkout/checkout.fixture";
 import { POST } from "./route";
 
 const body = () => buildCheckoutRequest(cartItems(), CLIENT_REQUEST_ID);
@@ -199,6 +199,16 @@ describe("POST /api/checkout/[scene]", () => {
       const result = await expectSafeProblem(response, 503);
       expect(String(result.type)).toBe("urn:quickdish:problem:checkout-busy");
       expect(response.headers.get("Retry-After")).toBe("3600");
+    });
+
+    it("answers 502 when the API omits the selection, which is why the API deploys first", async () => {
+      const started = checkoutStart();
+      backendReplies(Response.json({ ...started, calculation: withoutSelection(started.calculation) }, { status: 201 }));
+
+      await expectSafeProblem(await call(SCENE), 502);
+
+      backendReplies(Response.json(started, { status: 201 }));
+      expect((await call(SCENE)).status).toBe(200);
     });
 
     it("answers 502 for a 500, an unreachable backend and an unusable success body", async () => {
