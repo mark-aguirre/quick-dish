@@ -19,4 +19,6 @@ Java 21, Node 24, pnpm 12.21.0, Docker, and Compose.
 To run the HTTPS order flow from a phone on the same network, follow [Test the order flow from a phone](mobile-lan-testing.md).
 
 ## Troubleshooting
+Both web apps cap Vitest at `maxWorkers: "33%"` in `apps/customer-web/vitest.config.ts` and `apps/staff-web/vitest.config.ts`. That setting arrived with the 2026-12-05 discount selection release and is unrelated to it: one jsdom environment per worker starves the workers of CPU on a many-core host, so whichever `findBy` call happens to be waiting times out, in a different suite on each run. A bisect that lands on that release for a web test timeout is landing on this setting, not on the selection rule. Raise the share before suspecting a suite.
+
 The pinned RustFS image health check uses `curl http://localhost:9000/health`. If a future digest removes `curl`, pin a verified replacement digest or add a purpose-built health-check image. Do not silently change object storage.

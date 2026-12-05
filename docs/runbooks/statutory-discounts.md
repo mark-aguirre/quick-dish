@@ -196,6 +196,7 @@ The PostgreSQL and browser tests are authoritative. Static checks are necessary 
 - Merchant promotions are compared against the statutory benefit and the lower payable is selected; they are never stacked on it. Vouchers, loyalty, employee, manager, and complimentary adjustments are not included.
 - A claimant whose eligible lines are all priced by a Buy X Get Y, free-item or bundle campaign receives no statutory benefit in release 1. See the reward and bundle split above; closing it is a named follow-on pending legal escalation.
 - The diner cannot choose between the two options yet. Release 1 always selects the lower payable, which is why `customer_preference` is always null.
+- On a claim the restaurant deal wins, the staff claim-review calculation block still lists Eligible amount, VAT exemption and the benefit discount as `₱0.00`, because the three statutory values are zero by construction when the merchant option is selected. The customer breakdown omits those rows; applying the same suppression to the reviewer's screen is an accepted follow-on, not a defect in the stored amounts. Read the Discount comparison block below them for what verifying will grant.
 - Refund and void reversal workflows are not included.
 - QuickDish does not validate IDs against a government registry.
 - The production retention period for encrypted claim evidence requires legal approval.
