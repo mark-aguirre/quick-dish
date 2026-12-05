@@ -35,6 +35,10 @@ class StatutoryClaim implements TenantScoped {
     @Column(nullable = false)
     private StatutoryClaimStatus status;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "customer_preference", nullable = false, updatable = false)
+    private DiscountPreference customerPreference;
+
     @Version
     @Column(nullable = false)
     private Long version;
@@ -79,13 +83,15 @@ class StatutoryClaim implements TenantScoped {
     }
 
     static StatutoryClaim pending(TenantId tenant, UUID id, UUID orderId, StatutoryClaimType claimType,
-            String idType, String maskedReference, ClaimEvidenceCipher.SealedEvidence evidence, Instant now) {
+            DiscountPreference customerPreference, String idType, String maskedReference,
+            ClaimEvidenceCipher.SealedEvidence evidence, Instant now) {
         StatutoryClaim claim = new StatutoryClaim();
         claim.id = id;
         claim.restaurantId = tenant.value();
         claim.orderId = orderId;
         claim.claimType = claimType;
         claim.status = StatutoryClaimStatus.PENDING;
+        claim.customerPreference = customerPreference;
         claim.idType = idType;
         claim.idReferenceMasked = maskedReference;
         claim.customerNameKeyVersion = evidence.name().keyVersion();
@@ -117,6 +123,11 @@ class StatutoryClaim implements TenantScoped {
 
     StatutoryClaimStatus getStatus() {
         return status;
+    }
+
+    /** What the claimant asked the selection to do. The only authoritative source of the preference. */
+    DiscountPreference getCustomerPreference() {
+        return customerPreference;
     }
 
     long getVersion() {

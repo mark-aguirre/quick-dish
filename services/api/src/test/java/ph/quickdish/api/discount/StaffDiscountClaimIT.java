@@ -105,8 +105,8 @@ class StaffDiscountClaimIT {
         assertThat(detail.<Number>json("$.calculation.selection.statutoryPayableCentavos").longValue())
                 .isEqualTo(80_000L);
         assertThat(detail.<Boolean>json("$.calculation.selection.provisional")).isTrue();
-        assertThat(detail.<Object>json("$.calculation.selection.customerPreference"))
-                .as("release 1 records no customer preference").isNull();
+        assertThat(detail.<String>json("$.calculation.selection.customerPreference"))
+                .as("a claimant who stated no preference records BEST").isEqualTo("BEST");
 
         Response verified = send("POST", PATH + "/" + claimId + "/verify", "{\"expectedVersion\":0}", admin);
         assertThat(verified.status()).isEqualTo(200);

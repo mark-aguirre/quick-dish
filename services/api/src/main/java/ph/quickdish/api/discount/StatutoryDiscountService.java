@@ -85,18 +85,18 @@ public class StatutoryDiscountService {
         ClaimEvidenceCipher.SealedEvidence sealed = evidenceCipher.seal(
                 tenant, claimId, customerName, idReference);
         StatutoryClaim claim = claims.saveAndFlush(StatutoryClaim.pending(tenant, claimId, orderId,
-                Objects.requireNonNull(evidence.type(), "type"), idType, ClaimEvidenceCipher.mask(idReference),
-                sealed, now));
+                Objects.requireNonNull(evidence.type(), "type"), preferenceOf(evidence), idType,
+                ClaimEvidenceCipher.mask(idReference), sealed, now));
 
         entityManager.flush();
         SelectionInput facts = selectionFacts(tenant, orderId, claim.getClaimType(), claim.getStatus(),
-                DiscountPreference.BEST);
+                claim.getCustomerPreference());
         DiscountSelection selection = selector.select(facts);
         CalculationSnapshot snapshot = snapshots.saveAndFlush(CalculationSnapshot.create(tenant, orderId,
                 claim.getId(), claim.getClaimType(), claim.getStatus(), true,
                 facts.applications().isEmpty() ? null : PromotionPolicy.VERSION, selection.selected(), now));
         RecordedDiscountSelection recorded = storeSelection(tenant, orderId, snapshot, claim.getId(), selection,
-                true, now);
+                claim.getCustomerPreference(), true, now);
         pointOrderAt(tenant, orderId, snapshot);
         return new PendingClaim(claim.getId(), snapshot.getId(), claim.getVersion(), claim.getStatus(),
                 selection.selected(), recorded);
@@ -210,7 +210,7 @@ public class StatutoryDiscountService {
         // from them - the merchant promotions, or the statutory benefit on the same eligible amount - and a
         // statutory selection may supersede a merchant application that competed with it.
         SelectionInput facts = selectionFacts(tenant, claim.getOrderId(), claim.getClaimType(), target,
-                DiscountPreference.BEST);
+                claim.getCustomerPreference());
         DiscountSelection selection = selector.select(facts);
         Instant now = clock.instant();
         if (target == StatutoryClaimStatus.VERIFIED) {
@@ -222,7 +222,8 @@ public class StatutoryDiscountService {
         CalculationSnapshot snapshot = snapshots.saveAndFlush(CalculationSnapshot.create(tenant,
                 claim.getOrderId(), claim.getId(), claim.getClaimType(), target, false,
                 storedPromotionPolicyVersion(tenant, claim.getOrderId()), selection.selected(), now));
-        storeSelection(tenant, claim.getOrderId(), snapshot, claim.getId(), selection, false, now);
+        storeSelection(tenant, claim.getOrderId(), snapshot, claim.getId(), selection,
+                claim.getCustomerPreference(), false, now);
         pointOrderAt(tenant, claim.getOrderId(), snapshot);
         if (selection.selectedOption() == DiscountSelectionOption.STATUTORY
                 && !selection.supersededApplicationIds().isEmpty()) {
@@ -308,15 +309,18 @@ public class StatutoryDiscountService {
      * Writes the selection row of one snapshot and returns the same decision in the shape the responses carry, so
      * a stored row and the response that publishes it cannot disagree.
      *
+     * @param preference the claim's own recorded preference, copied onto the row so no reader of a selection has
+     *        to join the claim to learn whose choice the outcome was
      * @param provisional the writing path's own flag: true at checkout, false at a claim decision
      */
     private RecordedDiscountSelection storeSelection(TenantId tenant, UUID orderId, CalculationSnapshot snapshot,
-            UUID claimId, DiscountSelection selection, boolean provisional, Instant now) {
+            UUID claimId, DiscountSelection selection, DiscountPreference preference, boolean provisional,
+            Instant now) {
         RecordedDiscountSelection recorded = new RecordedDiscountSelection(StatutoryPolicy.SELECTION_VERSION,
                 selection.selectedOption(), selection.reason(),
                 selection.merchantCandidate().payableCentavos(), selection.statutoryCandidate().payableCentavos(),
                 selection.merchantDiscountForgoneCentavos(), selection.statutoryBenefitForgoneCentavos(),
-                selection.excludedRewardLineCount(), provisional, null);
+                selection.excludedRewardLineCount(), provisional, preference);
         selections.saveAndFlush(OrderDiscountSelection.create(tenant, orderId, snapshot.getId(), claimId,
                 recorded, selection.keptMerchantDiscountCentavos(), now));
         return recorded;
@@ -426,6 +430,11 @@ public class StatutoryDiscountService {
         return new StatutoryCalculationInput(type, lines);
     }
 
+    /** An absent preference is {@code BEST}: a claimant who said nothing asked for the better of the two. */
+    private static DiscountPreference preferenceOf(ClaimEvidence evidence) {
+        return evidence.preference() == null ? DiscountPreference.BEST : evidence.preference();
+    }
+
     private static String required(String value, String field) {
         if (value == null || value.isBlank()) {
             throw new IllegalArgumentException(field + " is required");
@@ -438,7 +447,19 @@ public class StatutoryDiscountService {
             int linePosition, long discountCentavos) {
     }
 
-    public record ClaimEvidence(StatutoryClaimType type, String customerName, String idType, String idReference) {
+    /**
+     * The claimant's own submission. The preference travels with the claim it belongs to, so it is stated once
+     * here rather than as a separate argument to {@code createPending}.
+     *
+     * @param preference what the claimant asked the selection to do; absent means {@code BEST}
+     */
+    public record ClaimEvidence(StatutoryClaimType type, DiscountPreference preference, String customerName,
+            String idType, String idReference) {
+
+        /** Compatibility constructor for a claimant who stated no preference, which is {@code BEST}. */
+        public ClaimEvidence(StatutoryClaimType type, String customerName, String idType, String idReference) {
+            this(type, DiscountPreference.BEST, customerName, idType, idReference);
+        }
     }
 
     public record PendingClaim(UUID claimId, UUID snapshotId, long version, StatutoryClaimStatus status,
