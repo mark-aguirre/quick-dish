@@ -2,6 +2,7 @@ package ph.quickdish.api.promotion;
 
 import java.util.List;
 import java.util.UUID;
+import ph.quickdish.api.discount.DiscountSelectionOption;
 import ph.quickdish.api.promotion.PromotionDefinition.ActivationMode;
 import ph.quickdish.api.promotion.PromotionDefinition.PromotionType;
 import ph.quickdish.api.promotion.PromotionEvaluation.CodeOutcome;
@@ -18,7 +19,12 @@ public final class PromotionQuoteViews {
     private PromotionQuoteViews() {
     }
 
-    /** What the cart would cost right now. Advisory only: no order, reservation, usage or analytics event exists. */
+    /**
+     * What the cart would cost right now. Advisory only: no order, reservation, usage or analytics event exists.
+     *
+     * @param statutoryComparison what each of the two lawful options would cost this cart, or null when the quote
+     *        carried no claim intent and when the comparison could not be built
+     */
     public record QuoteView(
             long grossCentavos,
             long merchantDiscountCentavos,
@@ -27,13 +33,33 @@ public final class PromotionQuoteViews {
             List<QuoteLineView> lines,
             List<QuotePromotionView> promotions,
             List<QuoteRewardLineView> rewardLines,
-            QuoteCodeView promoCode) {
+            QuoteCodeView promoCode,
+            StatutoryComparisonView statutoryComparison) {
 
         public QuoteView {
             lines = List.copyOf(lines);
             promotions = List.copyOf(promotions);
             rewardLines = List.copyOf(rewardLines);
         }
+    }
+
+    /**
+     * What the merchant promotions and the statutory Senior Citizen/PWD benefit would each cost this cart, so a
+     * diner can see the choice before they check out. The two are alternatives on the same eligible amount, never
+     * a stack. Advisory: nothing is stored, no claim is created, and checkout decides again from its own rows.
+     *
+     * @param recommendedOption the option the selector would take by default, which is the lower payable
+     * @param merchantSelectable whether the diner may lawfully keep the merchant promotion; false when it costs
+     *        them more than the statutory benefit, which the server refuses at checkout
+     * @param excludedRewardLineCount how many statutory-eligible lines the statutory option could not reach
+     *        because a Buy-one-get-one, free-item or bundle campaign priced them
+     */
+    public record StatutoryComparisonView(
+            long merchantPayableCentavos,
+            long statutoryPayableCentavos,
+            DiscountSelectionOption recommendedOption,
+            boolean merchantSelectable,
+            int excludedRewardLineCount) {
     }
 
     /** One quoted cart line, addressed by its position in the request. */

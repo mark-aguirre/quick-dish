@@ -20,6 +20,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -29,6 +31,10 @@ import ph.quickdish.api.catalog.OrderableProduct;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.common.web.ApiProblemException;
 import ph.quickdish.api.diningtable.TableResolution;
+import ph.quickdish.api.discount.BestEligibleDiscountSelector;
+import ph.quickdish.api.discount.DiscountSelection;
+import ph.quickdish.api.discount.SelectionInput;
+import ph.quickdish.api.discount.StatutoryClaimType;
 import ph.quickdish.api.ordering.CheckoutItems;
 import ph.quickdish.api.ordering.OrderPricingService;
 import ph.quickdish.api.ordering.PricedOrder;
@@ -63,6 +69,7 @@ import ph.quickdish.api.promotion.PromotionQuoteViews.QuoteLineView;
 import ph.quickdish.api.promotion.PromotionQuoteViews.QuotePromotionView;
 import ph.quickdish.api.promotion.PromotionQuoteViews.QuoteRewardLineView;
 import ph.quickdish.api.promotion.PromotionQuoteViews.QuoteView;
+import ph.quickdish.api.promotion.PromotionQuoteViews.StatutoryComparisonView;
 
 /**
  * The live promotions of one restaurant, read for a scene: the deals a diner may be shown with the menu, and the
@@ -77,18 +84,22 @@ public class PromotionQueryService {
 
     private static final String PESO_SIGN = "\u20B1";
 
+    private static final Logger LOG = LoggerFactory.getLogger(PromotionQueryService.class);
+
     private final JdbcClient jdbc;
     private final OrderPricingService pricing;
     private final CatalogPricingService catalog;
     private final PromotionEngine engine;
+    private final BestEligibleDiscountSelector selector;
     private final Clock clock;
 
     PromotionQueryService(JdbcClient jdbc, OrderPricingService pricing, CatalogPricingService catalog,
-            PromotionEngine engine, Clock clock) {
+            PromotionEngine engine, BestEligibleDiscountSelector selector, Clock clock) {
         this.jdbc = jdbc;
         this.pricing = pricing;
         this.catalog = catalog;
         this.engine = engine;
+        this.selector = selector;
         this.clock = clock;
     }
 
@@ -162,7 +173,36 @@ public class PromotionQueryService {
                 table.tableId(), priced.lines(), request.checkedPromoCode(),
                 rewardProducts(table.tenantId(), candidates), bundles.instances());
         PromotionEvaluation evaluation = engine.evaluate(context, candidates);
-        return view(context, priced, evaluation, candidates);
+        return view(context, priced, evaluation, candidates,
+                statutoryComparison(context, evaluation, request.statutoryClaimIntent()));
+    }
+
+    /**
+     * What each of the two lawful options would cost this cart, or null when the diner stated no claim intent.
+     * The comparison runs the same {@link BestEligibleDiscountSelector} checkout runs, fed by
+     * {@link SelectionInput#fromEvaluation} from the one evaluation this quote performed, so the recommendation
+     * shown before checkout cannot differ from the selection made at it.
+     *
+     * <p>Nothing is stored: no claim, no selection row, no reservation, no usage count. A quote is advisory and
+     * must never fail a cart, so any failure inside the comparison leaves the quote as the merchant-only answer
+     * it returns today.
+     */
+    private StatutoryComparisonView statutoryComparison(PromotionContext context, PromotionEvaluation evaluation,
+            StatutoryClaimType intent) {
+        if (intent == null) {
+            return null;
+        }
+        try {
+            DiscountSelection selection = selector.select(
+                    SelectionInput.fromEvaluation(context, evaluation, intent));
+            long merchantPayable = selection.merchantCandidate().payableCentavos();
+            long statutoryPayable = selection.statutoryCandidate().payableCentavos();
+            return new StatutoryComparisonView(merchantPayable, statutoryPayable, selection.selectedOption(),
+                    merchantPayable <= statutoryPayable, selection.excludedRewardLineCount());
+        } catch (RuntimeException failure) {
+            LOG.warn("Advisory discount comparison skipped reason={}", failure.getMessage());
+            return null;
+        }
     }
 
     /**
@@ -472,7 +512,7 @@ public class PromotionQueryService {
     }
 
     private static QuoteView view(PromotionContext context, PricedOrder priced, PromotionEvaluation evaluation,
-            List<PromotionDefinition> candidates) {
+            List<PromotionDefinition> candidates, StatutoryComparisonView statutoryComparison) {
         Map<Integer, Long> discountByLine = new LinkedHashMap<>();
         for (ComponentAdjustment adjustment : evaluation.componentAdjustments()) {
             discountByLine.merge(adjustment.linePosition(), adjustment.discountCentavos(), Long::sum);
@@ -498,7 +538,7 @@ public class PromotionQueryService {
         String appliedCode = evaluation.codeOutcome() == CodeOutcome.APPLIED ? context.normalizedCode() : null;
         return new QuoteView(evaluation.grossCentavos(), evaluation.merchantDiscountCentavos(),
                 evaluation.postPromotionSubtotalCentavos(), PromotionQuoteViews.CURRENCY, lines, promotions, rewards,
-                new QuoteCodeView(evaluation.codeOutcome(), appliedCode));
+                new QuoteCodeView(evaluation.codeOutcome(), appliedCode), statutoryComparison);
     }
 
     private static boolean availableOn(PromotionDefinition definition, DayOfWeek day) {

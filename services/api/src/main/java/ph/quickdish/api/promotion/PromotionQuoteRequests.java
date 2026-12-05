@@ -7,11 +7,13 @@ import java.util.List;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import ph.quickdish.api.common.web.ApiProblemException;
+import ph.quickdish.api.discount.StatutoryClaimType;
 import ph.quickdish.api.ordering.CheckoutItems;
 
 /**
- * The strict body of an advisory cart quote. A customer names products, quantities, chosen options and at most one
- * promo code; prices, discounts, totals and promotion identity stay server-owned exactly as at checkout.
+ * The strict body of an advisory cart quote. A customer names products, quantities, chosen options, at most one
+ * promo code and, optionally, the statutory claim type they intend to present; prices, discounts, totals and
+ * promotion identity stay server-owned exactly as at checkout.
  */
 public final class PromotionQuoteRequests {
 
@@ -23,15 +25,27 @@ public final class PromotionQuoteRequests {
     private PromotionQuoteRequests() {
     }
 
-    /** Everything a quote may carry. There is no client request id because a quote creates nothing. */
+    /**
+     * Everything a quote may carry. There is no client request id because a quote creates nothing.
+     *
+     * @param statutoryClaimIntent the claim type the diner says they hold, so the quote can compare both lawful
+     *        options before checkout. Intent only: no name, no ID type, no ID reference. No claim is created and
+     *        nothing is stored. Null means the quote prices the merchant option alone, as it does today.
+     */
     public record QuoteRequest(
             @Size(max = MAX_ITEMS) List<@Valid QuoteItemRequest> items,
             @Size(max = MAX_CODE_LENGTH) String promoCode,
-            @Size(max = BundleSelection.MAX_BUNDLES) List<@Valid QuoteBundleRequest> bundles) {
+            @Size(max = BundleSelection.MAX_BUNDLES) List<@Valid QuoteBundleRequest> bundles,
+            StatutoryClaimType statutoryClaimIntent) {
 
         /** Compatibility constructor for a quote without bundles. */
         public QuoteRequest(List<QuoteItemRequest> items, String promoCode) {
-            this(items, promoCode, null);
+            this(items, promoCode, null, null);
+        }
+
+        /** Compatibility constructor for a quote that states no claim intent. */
+        public QuoteRequest(List<QuoteItemRequest> items, String promoCode, List<QuoteBundleRequest> bundles) {
+            this(items, promoCode, bundles, null);
         }
 
         /**

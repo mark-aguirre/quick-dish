@@ -29,6 +29,11 @@ import ph.quickdish.api.promotion.PromotionQuoteViews.QuoteView;
  * <p>A quote changes nothing: it creates no order, no payment, no reservation and no usage count, and it holds no
  * promotion for the diner. Checkout prices and evaluates again, so a deal that ends in between is simply not
  * applied there. The answer depends on the current time and is never cached.
+ *
+ * <p>The body may name a statutory claim <strong>type</strong>, which is answered with what each of the two
+ * lawful options would cost. That is an intent, not a claim: no name, no ID type and no ID reference are
+ * accepted here, no claim is created and nothing is stored. The comparison is advisory, and checkout decides
+ * again from the order's own rows.
  */
 @RestController
 @RequestMapping("/api/public/v1/tables/{scene}")
