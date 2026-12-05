@@ -47,6 +47,53 @@ export const ChevronRightIcon = (props: IconProps) => (
   </Icon>
 );
 
+export const BackArrowIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="m15 18-6-6 6-6M9 12h11" />
+  </Icon>
+);
+
+export const ForwardArrowIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="m14 6 6 6-6 6M4 12h16" />
+  </Icon>
+);
+
+export const TagIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M20 13 13 20l-9-9V4h7l9 9Z" />
+    <circle cx="8.5" cy="8.5" r="1" />
+  </Icon>
+);
+
+export const IdentificationIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <rect x="3" y="5" width="18" height="14" rx="2" />
+    <circle cx="8" cy="10" r="2" />
+    <path d="M5.5 16c.7-1.8 1.5-2.7 2.5-2.7s1.8.9 2.5 2.7M13 9h5M13 13h5" />
+  </Icon>
+);
+
+export const InformationIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M12 11v6M12 7h.01" />
+  </Icon>
+);
+
+export const CheckIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="m5 12 4 4L19 6" />
+  </Icon>
+);
+
+export const LockIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <rect x="5" y="10" width="14" height="10" rx="2" />
+    <path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v2" />
+  </Icon>
+);
+
 export const CloseIcon = (props: IconProps) => (
   <Icon {...props}>
     <path d="M6 6l12 12M18 6 6 18" />

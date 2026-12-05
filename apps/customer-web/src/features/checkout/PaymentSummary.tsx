@@ -1,0 +1,86 @@
+"use client";
+
+import { Button, Money } from "@quickdish/ui";
+import { CheckIcon } from "../../components/icons";
+import type { QuoteState } from "../promotions/use-cart-quote";
+import type { CalculationBreakdownValue } from "./CalculationBreakdown";
+
+interface PaymentSummaryProps {
+  quoteState: QuoteState;
+  fallbackSubtotalCentavos: number;
+  authoritativeCalculation?: CalculationBreakdownValue;
+  onRetry(): void;
+}
+
+/** Server-priced discounts and the amount due, with the cart total as a stable loading fallback. */
+export function PaymentSummary({ quoteState, fallbackSubtotalCentavos, authoritativeCalculation, onRetry }: PaymentSummaryProps) {
+  const quote = quoteState.kind === "ready" ? quoteState.quote : undefined;
+  const subtotalCentavos = authoritativeCalculation?.grossCentavos ?? quote?.grossCentavos ?? fallbackSubtotalCentavos;
+  const merchantSavingsCentavos = authoritativeCalculation?.merchantDiscountCentavos ?? quote?.merchantDiscountCentavos ?? 0;
+  const vatExemptCentavos = authoritativeCalculation?.vatExemptCentavos ?? 0;
+  const statutoryDiscountCentavos = authoritativeCalculation?.discountCentavos ?? 0;
+  const totalCentavos = authoritativeCalculation?.payableCentavos ?? quote?.postPromotionSubtotalCentavos ?? fallbackSubtotalCentavos;
+  const totalSavingsCentavos = merchantSavingsCentavos + vatExemptCentavos + statutoryDiscountCentavos;
+  const showAdvisoryDetails = authoritativeCalculation === undefined && quote !== undefined;
+
+  return (
+    <section className="cm-co-card cm-payment" aria-labelledby="cm-payment-title" aria-live="polite">
+      <h2 className="cm-co-card__title" id="cm-payment-title">Payment summary</h2>
+      <dl className="cm-payment__rows">
+        <div>
+          <dt>Subtotal</dt>
+          <dd><Money centavos={subtotalCentavos} /></dd>
+        </div>
+        {showAdvisoryDetails && quote ? quote.rewardLines.map((reward, index) => (
+          <div key={`reward:${index}:${reward.productId}`}>
+            <dt>{reward.quantity} × {reward.productName}</dt>
+            <dd><Money centavos={reward.quantity * reward.unitPriceCentavos} /></dd>
+          </div>
+        )) : null}
+        {showAdvisoryDetails && quote ? quote.promotions.map((promotion, index) => (
+          <div className="cm-payment__discount" key={`${index}:${promotion.name}`}>
+            <dt>{promotion.name}</dt>
+            <dd>−<Money centavos={promotion.discountCentavos} /></dd>
+          </div>
+        )) : null}
+        {merchantSavingsCentavos > 0 ? (
+          <div className="cm-payment__discount cm-payment__savings-row">
+            <dt>{showAdvisoryDetails && (quote?.promotions.length ?? 0) > 0 ? "Merchant savings" : "Restaurant discounts"}</dt>
+            <dd>−<Money centavos={merchantSavingsCentavos} /></dd>
+          </div>
+        ) : null}
+        {vatExemptCentavos > 0 ? (
+          <div className="cm-payment__discount">
+            <dt>VAT exemption</dt>
+            <dd>−<Money centavos={vatExemptCentavos} /></dd>
+          </div>
+        ) : null}
+        {statutoryDiscountCentavos > 0 ? (
+          <div className="cm-payment__discount">
+            <dt>Senior / PWD discount</dt>
+            <dd>−<Money centavos={statutoryDiscountCentavos} /></dd>
+          </div>
+        ) : null}
+        <div className="cm-payment__total">
+          <dt>Total to pay</dt>
+          <dd><Money centavos={totalCentavos} /></dd>
+        </div>
+      </dl>
+      {totalSavingsCentavos > 0 ? (
+        <p className="cm-payment__saved" role="status">
+          <span className="cm-payment__saved-icon" aria-hidden="true"><CheckIcon /></span>
+          <span>You’re saving <Money centavos={totalSavingsCentavos} /> on this order.</span>
+        </p>
+      ) : null}
+      {authoritativeCalculation === undefined && quoteState.kind === "loading" ? <p className="cm-payment__status" role="status">Checking today’s deals…</p> : null}
+      {authoritativeCalculation === undefined && quoteState.kind === "failed" ? (
+        <div className={`cm-payment__status cm-notice-card cm-notice-card--${quoteState.reason === "stale-cart" ? "danger" : "warning"}`} role="alert">
+          <p>{quoteState.reason === "stale-cart"
+            ? "Something on the menu changed. Go back to the menu to review your order."
+            : "We couldn’t check today’s deals just now. Your order is still priced when you pay."}</p>
+          <Button variant="secondary" onClick={onRetry}>Try again</Button>
+        </div>
+      ) : null}
+    </section>
+  );
+}
