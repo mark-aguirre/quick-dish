@@ -9,11 +9,13 @@ export function statutoryClaimLabel(type: StatutoryClaimType): string {
 
 /**
  * What the restaurant's deals took off this order, as the stored calculation recorded it. The applied
- * promotions are the fallback for a historical order created before calculations were stored.
+ * promotions are the fallback for a historical order created before calculations were stored, and only a
+ * granted promotion counts: a deal the statutory benefit bettered reduced nothing. Historical behaviour is
+ * unchanged, because every application that predates the selection rule is granted.
  */
 export function merchantDiscountCentavos(order: PublicOrder): number {
   if (order.calculation) return order.calculation.merchantDiscountCentavos;
-  return order.promotions.reduce((total, promotion) => total + promotion.discountCentavos, 0);
+  return order.promotions.reduce((total, promotion) => total + (promotion.granted ? promotion.discountCentavos : 0), 0);
 }
 
 export type StatusTone = "neutral" | "info" | "success" | "warning" | "danger";

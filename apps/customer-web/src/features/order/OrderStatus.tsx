@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Button, Money } from "@quickdish/ui";
 import { isApprovedCheckoutUrl } from "../../lib/checkout-policy";
 import type { CheckoutPolicy } from "../../lib/checkout-policy";
+import { CalculationBreakdown } from "../checkout/CalculationBreakdown";
 import { checkoutFailureMessage } from "../checkout/checkout-messages";
 import { requestExistingOrderPayment } from "../checkout/checkout-client";
 import { getSessionStorage, orderRecordKey, parseOrderRecord, releaseFailedOrder, settlePaidOrder } from "../checkout/checkout-storage";
@@ -132,7 +133,7 @@ export function OrderStatus({ orderId, variant, policy, navigate }: OrderStatusP
             </li>
           ))}
         </ul>
-        {merchantDiscountCentavos(order) > 0 ? (
+        {order.promotions.length > 0 || merchantDiscountCentavos(order) > 0 ? (
           <MerchantSavings order={order} />
         ) : (
           <p className="cm-cart__total">
@@ -149,6 +150,9 @@ export function OrderStatus({ orderId, variant, policy, navigate }: OrderStatusP
  * The deals this order received, named as the restaurant published them. They are the snapshot taken at
  * checkout, so a campaign changed afterwards does not change what is shown here. The amount due is left to
  * the statutory card when a claim exists, because that card carries the whole calculation.
+ *
+ * A deal the statutory benefit bettered is still listed, because the breakdown names it, but it is struck
+ * through and tagged rather than priced, so the listed amounts add up to the stated total.
  */
 function MerchantSavings({ order }: Readonly<{ order: PublicOrder }>) {
   const saved = merchantDiscountCentavos(order);
@@ -161,10 +165,13 @@ function MerchantSavings({ order }: Readonly<{ order: PublicOrder }>) {
         </dd>
       </div>
       {order.promotions.map((promotion, index) => (
-        <div key={`${index}:${promotion.name}`}>
-          <dt>{promotion.name}</dt>
+        <div key={`${index}:${promotion.name}`} className={promotion.granted ? undefined : "cm-order__deal--not-applied"}>
+          <dt>
+            {promotion.name}
+            {promotion.granted ? null : <span className="cm-order__tag"> Not applied</span>}
+          </dt>
           <dd>
-            -<Money centavos={promotion.discountCentavos} />
+            {promotion.granted ? <>-<Money centavos={promotion.discountCentavos} /></> : <s><Money centavos={promotion.discountCentavos} /></s>}
           </dd>
         </div>
       ))}
@@ -206,25 +213,19 @@ function StatutoryDiscountStatus({ order }: Readonly<{ order: PublicOrder }>) {
       : claim.status === "REJECTED"
         ? claim.rejectionReason ?? "The restaurant could not verify this claim."
         : "This order uses the regular price.";
-  const calculationLabel = calculation.provisional ? "Estimated price calculation" : "Final price calculation";
 
   return (
     <section className="cm-order__card" aria-labelledby="cm-discount-title">
       <h2 id="cm-discount-title" className="cm-order__subhead">{title}</h2>
       <p className="cm-order__body">{explanation}</p>
       <p className="cm-line__detail">Identification reference {claim.maskedIdReference}</p>
-      <div className="cm-order__calculation" role="region" aria-label={calculationLabel}>
-        <h3 className="cm-order__calc-title">{calculationLabel}</h3>
-        <dl className="cm-order__breakdown">
-          <div><dt>Menu subtotal</dt><dd><Money centavos={calculation.grossCentavos} /></dd></div>
-          {calculation.merchantDiscountCentavos > 0 ? (
-            <div><dt>Merchant savings</dt><dd>-<Money centavos={calculation.merchantDiscountCentavos} /></dd></div>
-          ) : null}
-          <div><dt>Eligible amount</dt><dd><Money centavos={calculation.eligibleBaseCentavos} /></dd></div>
-          <div><dt>VAT exemption</dt><dd>-<Money centavos={calculation.vatExemptCentavos} /></dd></div>
-          <div><dt>{label} discount</dt><dd>-<Money centavos={calculation.statutoryDiscountCentavos} /></dd></div>
-          <div className="cm-order__amount-due"><dt>Amount due</dt><dd><Money centavos={calculation.payableCentavos} /></dd></div>
-        </dl>
+      <div className="cm-order__calculation">
+        <CalculationBreakdown
+          calculation={{ ...calculation, discountCentavos: calculation.statutoryDiscountCentavos }}
+          claimType={claim.type}
+          selection={calculation.selection}
+          provisional={calculation.provisional}
+        />
       </div>
     </section>
   );
