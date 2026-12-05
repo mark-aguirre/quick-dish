@@ -2,6 +2,7 @@
 
 import { Button, Money } from "@quickdish/ui";
 import { CheckIcon } from "../../components/icons";
+import { statutoryClaimLabel } from "../order/order-model";
 import type { StatutoryClaimType } from "../order/order-model";
 import type { QuoteState } from "../promotions/use-cart-quote";
 import { CalculationBreakdown } from "./CalculationBreakdown";
@@ -39,6 +40,7 @@ export function PaymentSummary({ quoteState, fallbackSubtotalCentavos, authorita
   // A selection exists only once a claimed order has been priced, and only then does the breakdown have
   // something to explain. Every order without a claim keeps the rows below, unchanged.
   const explained = authoritativeCalculation !== undefined && selection !== null;
+  const benefit = claimType === null ? "Senior / PWD" : statutoryClaimLabel(claimType);
 
   return (
     <section className="cm-co-card cm-payment" aria-labelledby="cm-payment-title" aria-live="polite">
@@ -87,7 +89,20 @@ export function PaymentSummary({ quoteState, fallbackSubtotalCentavos, authorita
           </div>
         </dl>
       )}
-      {provisional ? <p className="cm-payment__provisional">This total may change after the restaurant reviews your discount.</p> : null}
+      {/*
+        While the claim is pending every amount above is conditional on verification, and a rejection grants
+        the restaurant deal instead — so the caption names what a rejection costs rather than only warning
+        that the total can move. The fallback payable is already in hand as the merchant candidate, so this
+        needs no extra call. Before the server has priced the claim there is no selection and no amount to
+        name, which is the one case that keeps the generic caption.
+      */}
+      {provisional ? (
+        <p className="cm-payment__provisional">
+          {selection !== null
+            ? <>This is the amount if your {benefit} ID is accepted. If it is not, today’s deal applies instead and you will pay <Money centavos={selection.merchantPayableCentavos} />.</>
+            : "This total may change after the restaurant reviews your discount."}
+        </p>
+      ) : null}
       {totalSavingsCentavos > 0 ? (
         <p className="cm-payment__saved" role="status">
           <span className="cm-payment__saved-icon" aria-hidden="true"><CheckIcon /></span>

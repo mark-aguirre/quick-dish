@@ -159,7 +159,9 @@ describe("CheckoutSummary", () => {
     expect(screen.queryByText("Restaurant discounts")).toBeNull();
     expect(screen.queryByText("Senior / PWD discount")).toBeNull();
     expect(screen.queryByText("Estimated total")).toBeNull();
-    expect(screen.getByText(/may change after the restaurant reviews your discount/i)).toBeInTheDocument();
+    // The provisional caption names the fallback payable, which is the merchant candidate of the selection.
+    expect(document.querySelector(".cm-payment__provisional"))
+      .toHaveTextContent("This is the amount if your PWD ID is accepted. If it is not, today’s deal applies instead and you will pay ₱900.00.");
   });
 
   it("shows no zero VAT exemption row when the deal gave the diner more", async () => {

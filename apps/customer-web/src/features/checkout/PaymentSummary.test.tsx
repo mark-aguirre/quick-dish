@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CartItem } from "../cart/cart-reducer";
 import { promotionQuoteSchema } from "../promotions/promotion-schema";
 import { useCartQuote } from "../promotions/use-cart-quote";
+import { selectionFixture } from "./checkout.fixture";
 import { PaymentSummary } from "./PaymentSummary";
 
 const SCENE = "Ab1_-".repeat(6) + "Ab";
@@ -151,6 +152,23 @@ describe("PaymentSummary authoritative checkout totals", () => {
     expect(screen.getByText("Estimated total")).toBeInTheDocument();
     expect(screen.getByText(/may change after the restaurant reviews your discount/i)).toBeInTheDocument();
     expect(screen.queryByText("Total to pay")).toBeNull();
+  });
+
+  it("states what a rejection will cost while the claim is pending", () => {
+    render(
+      <PaymentSummary
+        quoteState={{ kind: "idle" }}
+        fallbackSubtotalCentavos={100000}
+        authoritativeCalculation={{ grossCentavos: 100000, merchantDiscountCentavos: 0, eligibleBaseCentavos: 89286, vatExemptCentavos: 10714, discountCentavos: 17857, payableCentavos: 71429 }}
+        claimType="PWD"
+        selection={selectionFixture({ provisional: true })}
+        provisional
+        onRetry={vi.fn()}
+      />,
+    );
+    const caption = screen.getByText(/This is the amount if your PWD ID is accepted/);
+    expect(caption).toHaveTextContent("If it is not, today’s deal applies instead and you will pay ₱900.00.");
+    expect(screen.queryByText(/may change after the restaurant reviews your discount/i)).toBeNull();
   });
 
   it("replaces an older advisory quote with the checkout calculation", () => {

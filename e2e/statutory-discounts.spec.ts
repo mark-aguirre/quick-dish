@@ -165,7 +165,10 @@ test("the checkout panel explains which benefit applied on a promoted claimed or
     // The pre-change rows would have shown a zero VAT exemption and no explanation at all.
     await expect(breakdown).not.toContainText("₱0.00");
     await expect(page.getByText("Restaurant discounts")).toHaveCount(0);
-    await expect(page.getByText("This total may change after the restaurant reviews your discount.")).toBeVisible();
+    // The provisional caption names what a rejection costs, from the server's own merchant candidate.
+    await expect(page.locator(".cm-payment__provisional")).toContainText(
+      "This is the amount if your Senior Citizen ID is accepted. If it is not, today’s deal applies instead and you will pay ₱250.00.",
+    );
 
     const accessibility = await new AxeBuilder({ page }).analyze();
     expect(accessibility.violations.filter((finding) => finding.impact === "critical")).toEqual([]);
