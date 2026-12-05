@@ -22,6 +22,7 @@ export function PaymentSummary({ quoteState, fallbackSubtotalCentavos, authorita
   const totalCentavos = authoritativeCalculation?.payableCentavos ?? quote?.postPromotionSubtotalCentavos ?? fallbackSubtotalCentavos;
   const totalSavingsCentavos = merchantSavingsCentavos + vatExemptCentavos + statutoryDiscountCentavos;
   const showAdvisoryDetails = authoritativeCalculation === undefined && quote !== undefined;
+  const showMerchantSavingsRow = merchantSavingsCentavos > 0 && (!showAdvisoryDetails || (quote?.promotions.length ?? 0) === 0);
 
   return (
     <section className="cm-co-card cm-payment" aria-labelledby="cm-payment-title" aria-live="polite">
@@ -43,9 +44,9 @@ export function PaymentSummary({ quoteState, fallbackSubtotalCentavos, authorita
             <dd>−<Money centavos={promotion.discountCentavos} /></dd>
           </div>
         )) : null}
-        {merchantSavingsCentavos > 0 ? (
+        {showMerchantSavingsRow ? (
           <div className="cm-payment__discount cm-payment__savings-row">
-            <dt>{showAdvisoryDetails && (quote?.promotions.length ?? 0) > 0 ? "Merchant savings" : "Restaurant discounts"}</dt>
+            <dt>Restaurant discounts</dt>
             <dd>−<Money centavos={merchantSavingsCentavos} /></dd>
           </div>
         ) : null}

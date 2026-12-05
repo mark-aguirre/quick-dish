@@ -266,6 +266,7 @@ test.describe("merchant promotions", () => {
     expect(foreignScene.status()).toBe(409);
 
     await page.goto(`${customerUrl}/t/${tenantA.scene}`);
+    await page.getByPlaceholder("Search dishes and drinks").fill(rice.name);
     await page.getByRole("button", { name: `Add ${rice.name}` }).click();
     await page.goto(`${customerUrl}/t/${tenantA.scene}/checkout`);
     const promoTrigger = page.getByRole("button", { name: /add a promo code/i });
@@ -498,7 +499,8 @@ test.describe("merchant promotions", () => {
     expect(bundleAxe.violations.filter((finding) => finding.impact === "critical")).toEqual([]);
     await page.keyboard.press("Escape");
 
-    // Garlic Rice has no choice of its own, so one press puts the promoted dish in the order.
+    // Garlic Rice is in Sides, so search for it without depending on the active menu category.
+    await page.getByPlaceholder("Search dishes and drinks").fill(rice.name);
     await page.getByRole("button", { name: `Add ${rice.name}` }).click();
     await page.goto(`${customerUrl}/t/${tenantA.scene}/checkout`);
     await expect(page.getByRole("heading", { name: "Review and pay" })).toBeVisible();

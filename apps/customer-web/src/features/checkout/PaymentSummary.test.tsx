@@ -53,7 +53,7 @@ describe("PaymentSummary with the cart quote", () => {
     expect(await screen.findByText("Happy Hour")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Payment summary" })).toBeInTheDocument();
     expect(screen.getByText("Subtotal")).toBeInTheDocument();
-    expect(screen.getByText("Merchant savings")).toBeInTheDocument();
+    expect(screen.queryByText("Merchant savings")).toBeNull();
     expect(screen.getByText("Total to pay")).toBeInTheDocument();
     expect(screen.getByText("₱320.00")).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent("You’re saving ₱80.00 on this order.");

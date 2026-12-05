@@ -10,7 +10,6 @@ import { bundleItems } from "../cart/cart-reducer";
 import type { CartBundle } from "../cart/cart-reducer";
 import { PromoCodeField } from "../promotions/PromoCodeField";
 import { useCartQuote } from "../promotions/use-cart-quote";
-import { CalculationBreakdown } from "./CalculationBreakdown";
 import { CheckoutOrderSummary } from "./CheckoutOrderSummary";
 import { checkoutFailureMessage } from "./checkout-messages";
 import { MAX_CHECKOUT_LINES, buildCheckoutRequest, checkoutFingerprint, newClientRequestId } from "./checkout-request";
@@ -147,7 +146,6 @@ export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel
         {phase.kind === "awaiting-verification" ? (
           <div className="cm-notice-card cm-notice-card--warning" role="status">
             <p>Your order is waiting for restaurant verification. Payment has not started.</p>
-            <CalculationBreakdown calculation={phase.started.calculation} label={statutoryClaim?.type === "SENIOR_CITIZEN" ? "Senior Citizen" : "PWD"} provisional />
             <Link className="qd-button qd-button--primary qd-focusable cm-order__action" href={`/order/${phase.started.orderId}`}>View verification status</Link>
           </div>
         ) : null}

@@ -103,6 +103,7 @@ describe("CheckoutSummary", () => {
 
     const waitingMessage = await screen.findByText(/waiting for restaurant verification/i);
     expect(waitingMessage.closest("[role='status']")).toBeInTheDocument();
+    expect(screen.getAllByText("VAT exemption")).toHaveLength(1);
     expect(screen.getByRole("link", { name: /view verification status/i })).toHaveAttribute("href", `/order/${ORDER_ID}`);
     expect(navigate).not.toHaveBeenCalled();
     const sent = bodyOf(fetchMock) as ReturnType<typeof bodyOf> & { statutoryClaim: Record<string, string> };

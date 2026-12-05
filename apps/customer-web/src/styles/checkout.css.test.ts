@@ -24,6 +24,7 @@ describe("checkout and order status layout", () => {
   it("scrolls the checkout body inside the fixed shell and lets the order page scroll as a document", () => {
     expect(rule(".cm-co__body")).toMatch(/overflow-y:\s*auto/);
     expect(rule(".cm-co__body")).toMatch(/min-height:\s*0/);
+    expect(rule(".cm-co__body")).toMatch(/grid-auto-rows:\s*max-content/);
     expect(rule(".cm-order")).toMatch(/min-height:\s*100dvh/);
     expect(rule(".cm-order")).not.toMatch(/overflow:\s*hidden/);
   });

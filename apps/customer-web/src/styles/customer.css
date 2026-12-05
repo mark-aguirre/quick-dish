@@ -1317,6 +1317,7 @@
 .cm-co__body {
   display: grid;
   align-content: start;
+  grid-auto-rows: max-content;
   flex: 1 1 0;
   gap: var(--cm-block);
   min-height: 0;
