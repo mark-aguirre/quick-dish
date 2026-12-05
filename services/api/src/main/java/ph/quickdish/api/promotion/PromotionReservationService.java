@@ -6,6 +6,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -58,7 +59,9 @@ public class PromotionReservationService {
     /** Why capacity went back to the campaign. */
     public enum ReleaseReason {
         /** The hold lapsed and the payment side confirmed the order's checkout can no longer be paid. */
-        EXPIRED
+        EXPIRED,
+        /** The statutory benefit was selected instead, so this campaign's discount was never granted. */
+        SUPERSEDED
     }
 
     /**
@@ -159,6 +162,12 @@ public class PromotionReservationService {
             if (held.state() == State.REDEEMED) {
                 continue;
             }
+            if (held.state() == State.RELEASED && held.releaseReason() == ReleaseReason.SUPERSEDED) {
+                // The statutory benefit was selected instead, so this campaign's discount was never granted:
+                // counting it would overstate the campaign's redemptions, budget and analytics.
+                LOG.debug("A superseded promotion hold was not redeemed");
+                continue;
+            }
             lockCounters(tenant, held.promotionId());
             if (!settle(tenant, held, State.REDEEMED, null, now)) {
                 continue;
@@ -181,13 +190,28 @@ public class PromotionReservationService {
      */
     @Transactional
     public int release(TenantId tenant, UUID orderId, ReleaseReason reason, Instant now) {
+        return releaseApplications(tenant, orderId, null, reason, now);
+    }
+
+    /**
+     * Gives back the capacity of the named applications only, leaving every other hold of the order alone. This is
+     * what a statutory selection does to a merchant campaign it superseded: the discount was never granted, so the
+     * campaign must not be counted, charged against its budget or reported.
+     *
+     * @param applicationIds the applications to release, or null for every hold of the order
+     * @return how many holds this call released
+     */
+    @Transactional
+    public int releaseApplications(TenantId tenant, UUID orderId, Collection<UUID> applicationIds,
+            ReleaseReason reason, Instant now) {
         Objects.requireNonNull(tenant, "tenant");
         Objects.requireNonNull(orderId, "orderId");
         Objects.requireNonNull(reason, "reason");
         Objects.requireNonNull(now, "now");
+        Set<UUID> named = applicationIds == null ? null : Set.copyOf(applicationIds);
         int released = 0;
         for (Held held : heldBy(tenant, orderId)) {
-            if (held.state() != State.RESERVED) {
+            if (held.state() != State.RESERVED || (named != null && !named.contains(held.applicationId()))) {
                 continue;
             }
             lockCounters(tenant, held.promotionId());
@@ -371,7 +395,8 @@ public class PromotionReservationService {
     /** The holds of one order, in promotion-id order so every caller locks its campaigns in the same order. */
     private List<Held> heldBy(TenantId tenant, UUID orderId) {
         return jdbc.sql("""
-                select id, promotion_id, state, holds_capacity, redemptions, discount_centavos
+                select id, promotion_id, application_id, state, holds_capacity, redemptions,
+                       discount_centavos, release_reason
                   from promotion_reservations
                  where restaurant_id = :tenant and order_id = :orderId
                  order by promotion_id
@@ -379,9 +404,10 @@ public class PromotionReservationService {
                 .param("tenant", tenant.value())
                 .param("orderId", orderId)
                 .query((row, number) -> new Held(row.getObject("id", UUID.class),
-                        row.getObject("promotion_id", UUID.class), State.valueOf(row.getString("state")),
+                        row.getObject("promotion_id", UUID.class),
+                        row.getObject("application_id", UUID.class), State.valueOf(row.getString("state")),
                         row.getBoolean("holds_capacity"), row.getLong("redemptions"),
-                        row.getLong("discount_centavos")))
+                        row.getLong("discount_centavos"), nullableReason(row)))
                 .list();
     }
 
@@ -399,14 +425,19 @@ public class PromotionReservationService {
         return row.wasNull() ? null : value;
     }
 
+    private static ReleaseReason nullableReason(ResultSet row) throws SQLException {
+        String reason = row.getString("release_reason");
+        return reason == null ? null : ReleaseReason.valueOf(reason);
+    }
+
     private enum State {
         RESERVED,
         REDEEMED,
         RELEASED
     }
 
-    private record Held(UUID id, UUID promotionId, State state, boolean holdsCapacity, long redemptions,
-            long discountCentavos) {
+    private record Held(UUID id, UUID promotionId, UUID applicationId, State state, boolean holdsCapacity,
+            long redemptions, long discountCentavos, ReleaseReason releaseReason) {
     }
 
     private record Used(long reservedRedemptions, long reservedDiscountCentavos, long redeemedRedemptions,
