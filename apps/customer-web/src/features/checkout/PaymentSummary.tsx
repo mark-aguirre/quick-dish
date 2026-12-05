@@ -2,20 +2,31 @@
 
 import { Button, Money } from "@quickdish/ui";
 import { CheckIcon } from "../../components/icons";
+import type { StatutoryClaimType } from "../order/order-model";
 import type { QuoteState } from "../promotions/use-cart-quote";
+import { CalculationBreakdown } from "./CalculationBreakdown";
 import type { CalculationBreakdownValue } from "./CalculationBreakdown";
+import type { DiscountSelection } from "./checkout-client";
 
 interface PaymentSummaryProps {
   quoteState: QuoteState;
   fallbackSubtotalCentavos: number;
   authoritativeCalculation?: CalculationBreakdownValue;
+  /** The claim this page submitted, which is what names the benefit. Null on every order without one. */
+  claimType: StatutoryClaimType | null;
+  /** The recorded choice between the merchant and the statutory option. Null on every order without a claim. */
+  selection: DiscountSelection | null;
   /** True while restaurant review can still change a statutory discount. */
   provisional?: boolean;
   onRetry(): void;
 }
 
-/** Server-priced discounts and the amount due, with the cart total as a stable loading fallback. */
-export function PaymentSummary({ quoteState, fallbackSubtotalCentavos, authoritativeCalculation, provisional = false, onRetry }: PaymentSummaryProps) {
+/**
+ * Server-priced discounts and the amount due, with the cart total as a stable loading fallback. Once a
+ * claimed order has been priced, `CalculationBreakdown` supplies every row instead, because it is the one
+ * place that explains which of the two lawful options was selected and why.
+ */
+export function PaymentSummary({ quoteState, fallbackSubtotalCentavos, authoritativeCalculation, claimType, selection, provisional = false, onRetry }: PaymentSummaryProps) {
   const quote = quoteState.kind === "ready" ? quoteState.quote : undefined;
   const subtotalCentavos = authoritativeCalculation?.grossCentavos ?? quote?.grossCentavos ?? fallbackSubtotalCentavos;
   const merchantSavingsCentavos = authoritativeCalculation?.merchantDiscountCentavos ?? quote?.merchantDiscountCentavos ?? 0;
@@ -25,50 +36,57 @@ export function PaymentSummary({ quoteState, fallbackSubtotalCentavos, authorita
   const totalSavingsCentavos = merchantSavingsCentavos + vatExemptCentavos + statutoryDiscountCentavos;
   const showAdvisoryDetails = authoritativeCalculation === undefined && quote !== undefined;
   const showMerchantSavingsRow = merchantSavingsCentavos > 0 && (!showAdvisoryDetails || (quote?.promotions.length ?? 0) === 0);
+  // A selection exists only once a claimed order has been priced, and only then does the breakdown have
+  // something to explain. Every order without a claim keeps the rows below, unchanged.
+  const explained = authoritativeCalculation !== undefined && selection !== null;
 
   return (
     <section className="cm-co-card cm-payment" aria-labelledby="cm-payment-title" aria-live="polite">
       <h2 className="cm-co-card__title" id="cm-payment-title">Payment summary</h2>
-      <dl className="cm-payment__rows">
-        <div>
-          <dt>Subtotal</dt>
-          <dd><Money centavos={subtotalCentavos} /></dd>
-        </div>
-        {showAdvisoryDetails && quote ? quote.rewardLines.map((reward, index) => (
-          <div key={`reward:${index}:${reward.productId}`}>
-            <dt>{reward.quantity} × {reward.productName}</dt>
-            <dd><Money centavos={reward.quantity * reward.unitPriceCentavos} /></dd>
+      {explained && authoritativeCalculation ? (
+        <CalculationBreakdown calculation={authoritativeCalculation} claimType={claimType} selection={selection} provisional={provisional} />
+      ) : (
+        <dl className="cm-payment__rows">
+          <div>
+            <dt>Subtotal</dt>
+            <dd><Money centavos={subtotalCentavos} /></dd>
           </div>
-        )) : null}
-        {showAdvisoryDetails && quote ? quote.promotions.map((promotion, index) => (
-          <div className="cm-payment__discount" key={`${index}:${promotion.name}`}>
-            <dt>{promotion.name}</dt>
-            <dd>−<Money centavos={promotion.discountCentavos} /></dd>
+          {showAdvisoryDetails && quote ? quote.rewardLines.map((reward, index) => (
+            <div key={`reward:${index}:${reward.productId}`}>
+              <dt>{reward.quantity} × {reward.productName}</dt>
+              <dd><Money centavos={reward.quantity * reward.unitPriceCentavos} /></dd>
+            </div>
+          )) : null}
+          {showAdvisoryDetails && quote ? quote.promotions.map((promotion, index) => (
+            <div className="cm-payment__discount" key={`${index}:${promotion.name}`}>
+              <dt>{promotion.name}</dt>
+              <dd>−<Money centavos={promotion.discountCentavos} /></dd>
+            </div>
+          )) : null}
+          {showMerchantSavingsRow ? (
+            <div className="cm-payment__discount cm-payment__savings-row">
+              <dt>Restaurant discounts</dt>
+              <dd>−<Money centavos={merchantSavingsCentavos} /></dd>
+            </div>
+          ) : null}
+          {vatExemptCentavos > 0 ? (
+            <div className="cm-payment__discount">
+              <dt>VAT exemption</dt>
+              <dd>−<Money centavos={vatExemptCentavos} /></dd>
+            </div>
+          ) : null}
+          {statutoryDiscountCentavos > 0 ? (
+            <div className="cm-payment__discount">
+              <dt>Senior / PWD discount</dt>
+              <dd>−<Money centavos={statutoryDiscountCentavos} /></dd>
+            </div>
+          ) : null}
+          <div className="cm-payment__total">
+            <dt>{provisional ? "Estimated total" : "Total to pay"}</dt>
+            <dd><Money centavos={totalCentavos} /></dd>
           </div>
-        )) : null}
-        {showMerchantSavingsRow ? (
-          <div className="cm-payment__discount cm-payment__savings-row">
-            <dt>Restaurant discounts</dt>
-            <dd>−<Money centavos={merchantSavingsCentavos} /></dd>
-          </div>
-        ) : null}
-        {vatExemptCentavos > 0 ? (
-          <div className="cm-payment__discount">
-            <dt>VAT exemption</dt>
-            <dd>−<Money centavos={vatExemptCentavos} /></dd>
-          </div>
-        ) : null}
-        {statutoryDiscountCentavos > 0 ? (
-          <div className="cm-payment__discount">
-            <dt>Senior / PWD discount</dt>
-            <dd>−<Money centavos={statutoryDiscountCentavos} /></dd>
-          </div>
-        ) : null}
-        <div className="cm-payment__total">
-          <dt>{provisional ? "Estimated total" : "Total to pay"}</dt>
-          <dd><Money centavos={totalCentavos} /></dd>
-        </div>
-      </dl>
+        </dl>
+      )}
       {provisional ? <p className="cm-payment__provisional">This total may change after the restaurant reviews your discount.</p> : null}
       {totalSavingsCentavos > 0 ? (
         <p className="cm-payment__saved" role="status">

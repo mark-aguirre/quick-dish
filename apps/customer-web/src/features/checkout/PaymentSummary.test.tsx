@@ -28,7 +28,7 @@ const quote = (overrides: Record<string, unknown> = {}) => ({
 
 function Harness({ cart = items(), promoCode = null as string | null }: { cart?: CartItem[]; promoCode?: string | null }) {
   const { state, retry } = useCartQuote({ scene: SCENE, items: cart, promoCode });
-  return <PaymentSummary quoteState={state} fallbackSubtotalCentavos={40000} onRetry={retry} />;
+  return <PaymentSummary quoteState={state} fallbackSubtotalCentavos={40000} claimType={null} selection={null} onRetry={retry} />;
 }
 
 function stubQuote(...responses: Array<Response | Error>) {
@@ -142,6 +142,8 @@ describe("PaymentSummary authoritative checkout totals", () => {
         quoteState={{ kind: "ready", quote: promotionQuoteSchema.parse(quote()) }}
         fallbackSubtotalCentavos={40000}
         authoritativeCalculation={{ grossCentavos: 41000, merchantDiscountCentavos: 2000, eligibleBaseCentavos: 32000, vatExemptCentavos: 3000, discountCentavos: 4000, payableCentavos: 32000 }}
+        claimType={null}
+        selection={null}
         provisional
         onRetry={vi.fn()}
       />,
@@ -157,6 +159,8 @@ describe("PaymentSummary authoritative checkout totals", () => {
         quoteState={{ kind: "ready", quote: promotionQuoteSchema.parse(quote()) }}
         fallbackSubtotalCentavos={40000}
         authoritativeCalculation={{ grossCentavos: 41000, merchantDiscountCentavos: 2000, eligibleBaseCentavos: 32000, vatExemptCentavos: 3000, discountCentavos: 4000, payableCentavos: 32000 }}
+        claimType={null}
+        selection={null}
         onRetry={vi.fn()}
       />,
     );

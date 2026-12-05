@@ -116,6 +116,8 @@ export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel
               quoteState={quote.state}
               fallbackSubtotalCentavos={cart.totalCentavos}
               authoritativeCalculation={authoritativeCalculation}
+              claimType={statutoryClaim?.type ?? null}
+              selection={authoritativeCalculation?.selection ?? null}
               provisional={phase.kind === "awaiting-verification" || restoredPending !== undefined}
               onRetry={quote.retry}
             />
