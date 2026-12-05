@@ -2,10 +2,16 @@ package ph.quickdish.api.ordering;
 
 import java.util.UUID;
 import ph.quickdish.api.common.tenant.TenantId;
+import ph.quickdish.api.discount.RecordedDiscountSelection;
 import ph.quickdish.api.discount.StatutoryCalculation;
 import ph.quickdish.api.discount.StatutoryClaimStatus;
 
-/** Internal result of creating or replaying a checkout order. */
+/**
+ * Internal result of creating or replaying a checkout order.
+ *
+ * @param selection which of the two alternative benefits the order's claim was calculated with, or null when the
+ *        order carries no claim
+ */
 public record PendingCheckout(
         UUID orderId,
         TenantId tenantId,
@@ -17,6 +23,7 @@ public record PendingCheckout(
         boolean replayed,
         UUID calculationSnapshotId,
         StatutoryCalculation calculation,
+        RecordedDiscountSelection selection,
         StatutoryClaimStatus claimStatus) {
 
     public boolean awaitingVerification() {

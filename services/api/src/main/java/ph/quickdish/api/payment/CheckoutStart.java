@@ -1,6 +1,7 @@
 package ph.quickdish.api.payment;
 
 import java.util.UUID;
+import ph.quickdish.api.discount.RecordedDiscountSelection;
 import ph.quickdish.api.discount.StatutoryCalculation;
 
 /** Discriminated result of creating an order and, when allowed, its hosted payment session. */
@@ -20,31 +21,39 @@ public record CheckoutStart(
         ORDER_CONFIRMED
     }
 
-    public static CheckoutStart ready(UUID publicId, String token, String url, StatutoryCalculation calculation) {
+    public static CheckoutStart ready(UUID publicId, String token, String url, StatutoryCalculation calculation,
+            RecordedDiscountSelection selection) {
         return new CheckoutStart(State.READY_FOR_PAYMENT, publicId, token, url, calculation.payableCentavos(),
-                "PHP", Calculation.from(calculation));
+                "PHP", Calculation.from(calculation, selection));
     }
 
-    public static CheckoutStart awaitingVerification(UUID publicId, String token, StatutoryCalculation calculation) {
+    public static CheckoutStart awaitingVerification(UUID publicId, String token,
+            StatutoryCalculation calculation, RecordedDiscountSelection selection) {
         return new CheckoutStart(State.AWAITING_VERIFICATION, publicId, token, null,
-                calculation.payableCentavos(), "PHP", Calculation.from(calculation));
+                calculation.payableCentavos(), "PHP", Calculation.from(calculation, selection));
     }
 
     /** A zero-pay order: no provider session exists and none will be created. */
-    public static CheckoutStart confirmed(UUID publicId, String token, StatutoryCalculation calculation) {
+    public static CheckoutStart confirmed(UUID publicId, String token, StatutoryCalculation calculation,
+            RecordedDiscountSelection selection) {
         return new CheckoutStart(State.ORDER_CONFIRMED, publicId, token, null, calculation.payableCentavos(),
-                "PHP", Calculation.from(calculation));
+                "PHP", Calculation.from(calculation, selection));
     }
 
-    /** Public-safe calculation components; claim evidence is intentionally absent. */
+    /**
+     * Public-safe calculation components; claim evidence is intentionally absent.
+     *
+     * @param selection which of the two alternative benefits this calculation granted, or null when the order
+     *        carries no claim
+     */
     public record Calculation(long grossCentavos, long merchantDiscountCentavos, long postPromotionGrossCentavos,
             long eligibleGrossCentavos, long eligibleBaseCentavos, long vatExemptCentavos, long discountCentavos,
-            long nonEligibleCentavos, long payableCentavos) {
-        static Calculation from(StatutoryCalculation value) {
+            long nonEligibleCentavos, long payableCentavos, RecordedDiscountSelection selection) {
+        static Calculation from(StatutoryCalculation value, RecordedDiscountSelection selection) {
             return new Calculation(value.grossCentavos(), value.merchantDiscountCentavos(),
                     value.postPromotionGrossCentavos(), value.eligibleGrossCentavos(),
                     value.eligibleBaseCentavos(), value.vatExemptCentavos(), value.discountCentavos(),
-                    value.nonEligibleCentavos(), value.payableCentavos());
+                    value.nonEligibleCentavos(), value.payableCentavos(), selection);
         }
     }
 

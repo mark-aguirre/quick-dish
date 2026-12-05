@@ -90,7 +90,7 @@ public class PaymentCheckoutService {
         PendingCheckout pending = checkouts.start(command);
         if (pending.awaitingVerification()) {
             return new Started(CheckoutStart.awaitingVerification(pending.publicId(), pending.orderToken(),
-                    pending.calculation()), !pending.replayed());
+                    pending.calculation(), pending.selection()), !pending.replayed());
         }
         PayableOrder order = orders.freezeForPayment(pending.tenantId(), pending.orderId())
                 .orElseThrow(() -> new IllegalStateException("A just-created order cannot be read"));
@@ -119,7 +119,8 @@ public class PaymentCheckoutService {
             // A promotion covered the whole order. PayMongo is never called for it; the order is released on its
             // own frozen zero-pay calculation, and a repeat of this request finds it already confirmed.
             zeroPay.confirm(pending.tenantId(), order.orderId());
-            return CheckoutStart.confirmed(order.publicId(), pending.orderToken(), pending.calculation());
+            return CheckoutStart.confirmed(order.publicId(), pending.orderToken(), pending.calculation(),
+                    pending.selection());
         }
         if (order.status() != OrderStatus.AWAITING_PAYMENT) {
             LOG.info("Checkout refused: order is not awaiting payment orderNumber={} status={}",
@@ -132,7 +133,7 @@ public class PaymentCheckoutService {
         }
         HostedCheckoutSession session = obtainSession(pending.tenantId(), order);
         return CheckoutStart.ready(order.publicId(), pending.orderToken(), session.checkoutUrl(),
-                pending.calculation());
+                pending.calculation(), pending.selection());
     }
 
     private HostedCheckoutSession obtainSession(TenantId tenant, PayableOrder order) {

@@ -190,7 +190,7 @@ public class CheckoutService {
                 applied.promotions().size(), applied.codeOutcome(), payable, currentCalculation.claimStatus());
         return new PendingCheckout(order.getId(), tenant, order.getPublicId(), orderNumber, order.getStatus(),
                 payable, token, false, currentCalculation.snapshotId(), currentCalculation.calculation(),
-                currentCalculation.claimStatus());
+                currentCalculation.selection(), currentCalculation.claimStatus());
     }
 
     private PendingCheckout replay(Order earlier, byte[] fingerprint) {
@@ -205,7 +205,7 @@ public class CheckoutService {
                 earlier.getStatus(), current.claimStatus());
         return new PendingCheckout(earlier.getId(), earlier.tenantId(), earlier.getPublicId(),
                 earlier.getOrderNumber(), earlier.getStatus(), current.calculation().payableCentavos(), token, true,
-                current.snapshotId(), current.calculation(), current.claimStatus());
+                current.snapshotId(), current.calculation(), current.selection(), current.claimStatus());
     }
 
     private static CurrentCalculation legacyCalculation(Order order) {
@@ -225,7 +225,7 @@ public class CheckoutService {
                     .orElseGet(() -> legacyCalculation(order));
             return new PendingCheckout(orderId, tenant, order.getPublicId(), order.getOrderNumber(),
                     order.getStatus(), current.calculation().payableCentavos(), token, true,
-                    current.snapshotId(), current.calculation(), current.claimStatus());
+                    current.snapshotId(), current.calculation(), current.selection(), current.claimStatus());
         });
     }
 
