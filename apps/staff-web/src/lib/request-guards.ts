@@ -1,3 +1,4 @@
+import { clientAddressFromForwardedFor } from "@quickdish/api-client";
 import { NextResponse } from "next/server";
 
 const SAFE_REQUEST_ID = /^[A-Za-z0-9._-]{1,64}$/;
@@ -9,6 +10,15 @@ const MAX_RETRY_AFTER_SECONDS = 3600;
 export function safeRequestId(request: Request): string {
   const supplied = request.headers.get("x-request-id");
   return supplied !== null && SAFE_REQUEST_ID.test(supplied) ? supplied : crypto.randomUUID();
+}
+
+/**
+ * The staff member's own address, as the ingress put it on the request, or `undefined` when the header does
+ * not name exactly one. Forwarding it is what makes the API's limits and login throttle count this browser
+ * rather than this app's container. One spelling for every handler here.
+ */
+export function clientAddress(request: Request): string | undefined {
+  return clientAddressFromForwardedFor(request.headers.get("x-forwarded-for"));
 }
 
 /**

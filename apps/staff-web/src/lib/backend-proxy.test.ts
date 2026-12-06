@@ -133,7 +133,7 @@ describe("forwarding", () => {
     expect(upstreamCalls()[0].headers.get("X-Request-ID")).toMatch(/^[A-Za-z0-9._-]{1,64}$/);
   });
 
-  it("sends no browser header to the backend except the token and request id", async () => {
+  it("sends no browser header to the backend except the token, request id and forwarded address", async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({}));
     await proxyModule.backendProxy(
       get(sessionCookies(), {
@@ -148,7 +148,10 @@ describe("forwarding", () => {
     );
     const { headers } = upstreamCalls()[0];
     expect(headers.get("Authorization")).toBe(`Bearer ${ACCESS_TOKEN}`);
-    expect([...headers.keys()].sort()).toEqual(["accept", "authorization", "x-request-id"]);
+    // The one forwarded element is the single address on the request, which the ingress replaces with the
+    // real peer; the API trusts it only from a configured proxy CIDR. Every other browser header is dropped.
+    expect([...headers.keys()].sort()).toEqual(["accept", "authorization", "x-forwarded-for", "x-request-id"]);
+    expect(headers.get("X-Forwarded-For")).toBe("6.6.6.6");
   });
 
   it("never forwards cookies and never relays backend CORS or cookie headers", async () => {

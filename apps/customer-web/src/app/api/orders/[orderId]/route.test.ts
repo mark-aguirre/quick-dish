@@ -97,10 +97,12 @@ describe("GET /api/orders/[orderId]", () => {
   });
 
   it("does not echo the backend's problem text or the request URL in errors", async () => {
-    for (const status of [500, 503, 429]) {
+    // A 429 keeps its own status so the diner is told to wait rather than shown a misleading 502; every
+    // other upstream failure stays 502. Neither may carry the backend's text.
+    for (const [status, expected] of [[500, 502], [503, 502], [429, 429]] as const) {
       backendReplies(problem(status));
       const response = await call(ORDER_ID, COOKIE);
-      expect(response.status).toBe(502);
+      expect(response.status).toBe(expected);
       const text = await response.text();
       for (const secret of ["Secret backend title", ORDER_TOKEN, "api.test", COOKIE]) expect(text).not.toContain(secret);
       expect(response.headers.get("Set-Cookie")).toBeNull();

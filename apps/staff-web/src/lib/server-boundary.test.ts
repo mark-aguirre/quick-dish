@@ -37,7 +37,7 @@ describe("server-only code stays out of the browser bundle", () => {
 
   it("imports the generated API client only from server modules", () => {
     const importers = files.filter((file) => /import\s+(?!type\b)[\s\S]*?from\s+["']@quickdish\/api-client/.test(file.text)).map((file) => file.name);
-    expect(importers.sort()).toEqual(["lib/backend-proxy.ts", "lib/staff-auth.ts"]);
+    expect(importers.sort()).toEqual(["lib/backend-proxy.ts", "lib/request-guards.ts", "lib/staff-auth.ts"]);
   });
 
   it("exposes no secret through NEXT_PUBLIC_ variables", () => {

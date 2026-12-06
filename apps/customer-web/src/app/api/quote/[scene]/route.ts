@@ -1,3 +1,4 @@
+import { clientAddressFromForwardedFor } from "@quickdish/api-client";
 import { quoteRequestSchema } from "../../../../features/promotions/promotion-schema";
 import { quoteCart, sceneSchema } from "../../../../lib/customer-api";
 import type { QuoteResult } from "../../../../lib/customer-api";
@@ -27,7 +28,8 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
   if (!/^application\/json\b/i.test(request.headers.get("content-type") ?? "")) return problemResponse(415, "unsupported-media-type", "Send the order as JSON.", requestId);
   const parsed = quoteRequestSchema.safeParse(await readBody(request));
   if (!parsed.success) return problemResponse(400, "invalid-request", "The order could not be read.", requestId);
-  return respond(await quoteCart(scene, parsed.data, { requestId, signal: request.signal }), requestId);
+  const clientIp = clientAddressFromForwardedFor(request.headers.get("x-forwarded-for"));
+  return respond(await quoteCart(scene, parsed.data, { requestId, clientIp, signal: request.signal }), requestId);
 }
 
 async function readBody(request: Request): Promise<unknown> {

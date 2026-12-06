@@ -1,3 +1,4 @@
+import { clientAddressFromForwardedFor } from "@quickdish/api-client";
 import { checkoutRequestSchema } from "../../../../features/checkout/checkout-request";
 import { isApprovedCheckoutUrl, readCheckoutPolicy } from "../../../../lib/checkout-policy";
 import { sceneSchema, startCheckout } from "../../../../lib/customer-api";
@@ -31,7 +32,8 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
   const body = await readBody(request);
   const parsed = checkoutRequestSchema.safeParse(body);
   if (!parsed.success) return problemResponse(400, "invalid-request", "The order could not be read.", requestId);
-  const result = await startCheckout(scene, parsed.data, { requestId, signal: request.signal });
+  const clientIp = clientAddressFromForwardedFor(request.headers.get("x-forwarded-for"));
+  const result = await startCheckout(scene, parsed.data, { requestId, clientIp, signal: request.signal });
   return respond(result, requestId);
 }
 

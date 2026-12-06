@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { isSameOriginMutation, problemResponse, readBoundedBody, safeRequestId } from "../../../../lib/request-guards";
+import { clientAddress, isSameOriginMutation, problemResponse, readBoundedBody, safeRequestId } from "../../../../lib/request-guards";
 import { loginInputSchema, loginWithBackend, logoutWithBackend, normalizeSlug } from "../../../../lib/staff-auth";
 import { StaffConfigError, assertStaffConfig } from "../../../../lib/staff-env";
 import { setSessionCookies } from "../../../../lib/staff-session";
@@ -37,7 +37,8 @@ export async function POST(request: Request): Promise<Response> {
   if (!input.success) return problemResponse(400, "invalid-request", "Enter your restaurant code, email and password.", requestId);
 
   const restaurantSlug = normalizeSlug(input.data.restaurantSlug);
-  const outcome = await loginWithBackend({ ...input.data, restaurantSlug }, requestId);
+  const clientIp = clientAddress(request);
+  const outcome = await loginWithBackend({ ...input.data, restaurantSlug }, requestId, clientIp);
   switch (outcome.kind) {
     case "invalid-credentials":
       return problemResponse(401, "invalid-credentials", "The restaurant code, email or password is incorrect.", requestId);
@@ -48,7 +49,7 @@ export async function POST(request: Request): Promise<Response> {
     case "signed-in": {
       const { credentials } = outcome;
       if (credentials.profile.roles.length === 0) {
-        await logoutWithBackend(restaurantSlug, credentials.refreshToken, requestId);
+        await logoutWithBackend(restaurantSlug, credentials.refreshToken, requestId, clientIp);
         return problemResponse(403, "no-console-access", "This account can't use the staff console.", requestId);
       }
       const response = new NextResponse(null, { status: 204, headers: { "Cache-Control": "no-store", "X-Request-ID": requestId } });

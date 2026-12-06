@@ -1,3 +1,4 @@
+import { clientAddressFromForwardedFor } from "@quickdish/api-client";
 import { isApprovedCheckoutUrl, readCheckoutPolicy } from "../../../../../lib/checkout-policy";
 import { orderIdSchema, startExistingOrderPayment } from "../../../../../lib/customer-api";
 import type { CheckoutResult } from "../../../../../lib/customer-api";
@@ -14,7 +15,8 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
   if (!orderIdSchema.safeParse(orderId).success) return notFound(requestId);
   const token = readOrderToken(request.headers.get("cookie"), orderId.toLowerCase());
   if (!token) return notFound(requestId);
-  const result = await startExistingOrderPayment(orderId, token, { requestId, signal: request.signal });
+  const clientIp = clientAddressFromForwardedFor(request.headers.get("x-forwarded-for"));
+  const result = await startExistingOrderPayment(orderId, token, { requestId, clientIp, signal: request.signal });
   return respond(result, token);
 }
 

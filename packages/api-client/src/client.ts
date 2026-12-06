@@ -1,9 +1,11 @@
 import { ApiClientError, ApiHttpError, SAFE_REQUEST_ID, parseProblem } from "./errors";
+import { isClientAddress } from "./forwarded";
 import type { paths } from "./generated/schema";
 import { isAllowedOperation } from "./operations";
 import type { ClientPath, HttpMethod } from "./operations";
 
 const REQUEST_ID_HEADER = "X-Request-ID";
+const FORWARDED_FOR_HEADER = "X-Forwarded-For";
 const JSON_CONTENT_TYPE = /^application\/(?:[\w.+-]+\+)?json\b/i;
 const PROBLEM_CONTENT_TYPE = /^application\/problem\+json\b/i;
 const SAFE_TOKEN = /^[\x21-\x7E]+$/;
@@ -22,6 +24,7 @@ const RESERVED_HEADERS = new Set([
   "content-type",
   "transfer-encoding",
   "x-request-id",
+  "x-forwarded-for",
 ]);
 
 /** Returns the current bearer token, or nothing when the request should be sent anonymously. */
@@ -71,6 +74,11 @@ export type RequestOptions<Op> = PathPart<Op> &
   MultipartPart<Op> & {
     /** A well-formed id is forwarded as `X-Request-ID`; anything else is replaced by a generated one. */
     requestId?: string;
+    /**
+     * The address of the client this request is made for, sent as the only `X-Forwarded-For` element so the
+     * API can identify that client. A single IPv4 or IPv6 literal is forwarded; anything else is omitted.
+     */
+    clientIp?: string;
     signal?: AbortSignal;
   };
 
@@ -119,6 +127,7 @@ interface LooseOptions {
   body?: unknown;
   formData?: FormData;
   requestId?: string;
+  clientIp?: string;
   signal?: AbortSignal;
   accept?: string;
 }
@@ -143,6 +152,9 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
 
     const headers = new Headers({ Accept: accept, [REQUEST_ID_HEADER]: requestId });
     applyDeclaredHeaders(headers, options.headers, requestId);
+    // Set last, and only from a validated literal, so the header the API trusts holds exactly one address
+    // and no caller-supplied prefix. `x-forwarded-for` is reserved, so the typed headers cannot reach it.
+    if (options.clientIp !== undefined && isClientAddress(options.clientIp)) headers.set(FORWARDED_FOR_HEADER, options.clientIp);
     if (token) headers.set("Authorization", `Bearer ${token}`);
 
     let body: BodyInit | undefined;

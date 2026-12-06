@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { isSameOriginMutation, problemResponse, safeRequestId } from "../../../../lib/request-guards";
+import { clientAddress, isSameOriginMutation, problemResponse, safeRequestId } from "../../../../lib/request-guards";
 import { refreshSession, withValidSessionRefreshLease } from "../../../../lib/session-refresh";
 import { StaffConfigError, assertStaffConfig } from "../../../../lib/staff-env";
 import { REFRESH_COOKIE, clearSessionCookies, readCookie, readRequestSession, setSessionCookies } from "../../../../lib/staff-session";
@@ -26,7 +26,7 @@ export async function POST(request: Request): Promise<Response> {
   const refreshToken = readCookie(request, REFRESH_COOKIE);
   if (!session || !refreshToken) return ended(requestId);
 
-  const outcome = await refreshSession(session.restaurantSlug, refreshToken, requestId);
+  const outcome = await refreshSession(session.restaurantSlug, refreshToken, requestId, clientAddress(request));
   switch (outcome.kind) {
     case "logged-out":
     case "rejected":

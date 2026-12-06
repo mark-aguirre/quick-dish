@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { isSameOriginMutation, problemResponse, readBoundedBody, safeRequestId } from "../../../../lib/request-guards";
+import { clientAddress, isSameOriginMutation, problemResponse, readBoundedBody, safeRequestId } from "../../../../lib/request-guards";
 import { logoutWithBackend, normalizeSlug, signupBrowserInputSchema, signupWithBackend } from "../../../../lib/staff-auth";
 import { StaffConfigError, assertStaffConfig } from "../../../../lib/staff-env";
 import { setSessionCookies } from "../../../../lib/staff-session";
@@ -44,10 +44,12 @@ export async function POST(request: Request): Promise<Response> {
 
   const { idempotencyKey, ...signup } = input.data;
   const restaurantSlug = normalizeSlug(signup.restaurantSlug);
+  const clientIp = clientAddress(request);
   const outcome = await signupWithBackend(
     { ...signup, restaurantSlug },
     idempotencyKey,
     requestId,
+    clientIp,
   );
   switch (outcome.kind) {
     case "invalid-signup":
@@ -63,7 +65,7 @@ export async function POST(request: Request): Promise<Response> {
     case "signed-in": {
       const { credentials } = outcome;
       if (!credentials.profile.roles.includes("ADMIN")) {
-        await logoutWithBackend(restaurantSlug, credentials.refreshToken, requestId);
+        await logoutWithBackend(restaurantSlug, credentials.refreshToken, requestId, clientIp);
         return problemResponse(502, "staff-unavailable", "Signup is unavailable right now.", requestId);
       }
       const response = new NextResponse(null, {

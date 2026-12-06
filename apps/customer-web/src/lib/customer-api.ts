@@ -30,6 +30,11 @@ export interface MenuRequest {
   requestId?: string;
   /** A previously returned ETag. Anything that is not one is ignored. */
   ifNoneMatch?: string | null;
+  /**
+   * The diner's own address, as the ingress put it on the request. It is forwarded so the API's rate limits
+   * count this diner rather than this app's container. An absent or malformed value is not forwarded.
+   */
+  clientIp?: string;
   signal?: AbortSignal;
 }
 
@@ -72,6 +77,7 @@ export async function fetchPublicMenu(scene: string, request: MenuRequest = {}):
       pathParams: { scene },
       headers: isMenuEtag(request.ifNoneMatch) ? { "If-None-Match": request.ifNoneMatch } : undefined,
       requestId: request.requestId,
+      clientIp: request.clientIp,
       signal: request.signal,
     });
     const etag = result.headers.get("ETag");
@@ -115,7 +121,7 @@ export type ImageResult =
  * default). Only a 200 with a JPEG, PNG or WebP content type yields bytes; every other backend answer is
  * reduced to a kind and its body is discarded.
  */
-export async function fetchPublicProductImage(scene: string, imageId: string, request: Pick<MenuRequest, "requestId" | "signal"> = {}): Promise<ImageResult> {
+export async function fetchPublicProductImage(scene: string, imageId: string, request: Pick<MenuRequest, "requestId" | "clientIp" | "signal"> = {}): Promise<ImageResult> {
   if (!sceneSchema.safeParse(scene).success || !imageIdSchema.safeParse(imageId).success) return { kind: "not-found", requestId: undefined };
   try {
     const client = createApiClient({ baseUrl: apiBaseUrl(), fetchImpl: noStoreFetch });
@@ -123,6 +129,7 @@ export async function fetchPublicProductImage(scene: string, imageId: string, re
       pathParams: { scene, imageId },
       accept: "image/jpeg, image/png, image/webp",
       requestId: request.requestId,
+      clientIp: request.clientIp,
       signal: request.signal,
     });
     const contentType = result.headers.get("Content-Type")?.split(";")[0]?.trim().toLowerCase() ?? "";
@@ -222,7 +229,7 @@ export type StartCheckoutResult =
  * only. The body carries no price. A repeat with the same `clientRequestId` returns the same order, token and
  * checkout URL. Backend text is never passed on; failures are reduced to a kind.
  */
-export async function startCheckout(scene: string, body: CheckoutRequestBody, request: Pick<MenuRequest, "requestId" | "signal"> = {}): Promise<StartCheckoutResult> {
+export async function startCheckout(scene: string, body: CheckoutRequestBody, request: Pick<MenuRequest, "requestId" | "clientIp" | "signal"> = {}): Promise<StartCheckoutResult> {
   if (!sceneSchema.safeParse(scene).success) return { kind: "not-found", requestId: undefined };
   try {
     const client = createApiClient({ baseUrl: apiBaseUrl(), fetchImpl: noStoreFetch });
@@ -230,6 +237,7 @@ export async function startCheckout(scene: string, body: CheckoutRequestBody, re
       pathParams: { scene },
       body,
       requestId: request.requestId,
+      clientIp: request.clientIp,
       signal: request.signal,
     });
     const parsed = checkoutStartSchema.safeParse(result.data);
@@ -250,7 +258,7 @@ export async function startCheckout(scene: string, body: CheckoutRequestBody, re
 }
 
 export async function startExistingOrderPayment(orderId: string, token: string,
-  request: Pick<MenuRequest, "requestId" | "signal"> = {}): Promise<CheckoutResult> {
+  request: Pick<MenuRequest, "requestId" | "clientIp" | "signal"> = {}): Promise<CheckoutResult> {
   if (!orderIdSchema.safeParse(orderId).success || !ORDER_TOKEN_PATTERN.test(token)) {
     return { kind: "not-found", requestId: undefined };
   }
@@ -260,6 +268,7 @@ export async function startExistingOrderPayment(orderId: string, token: string,
       pathParams: { publicId: orderId.toLowerCase() },
       headers: { "X-Order-Token": token },
       requestId: request.requestId,
+      clientIp: request.clientIp,
       signal: request.signal,
     });
     const parsed = checkoutStartSchema.safeParse(result.data);
@@ -313,7 +322,7 @@ export type QuoteResult =
  * no deal, and never returns an order token. Backend text is never passed on; failures become a kind.
  */
 export async function quoteCart(scene: string, body: QuoteRequestBody,
-  request: Pick<MenuRequest, "requestId" | "signal"> = {}): Promise<QuoteResult> {
+  request: Pick<MenuRequest, "requestId" | "clientIp" | "signal"> = {}): Promise<QuoteResult> {
   if (!sceneSchema.safeParse(scene).success) return { kind: "not-found", requestId: undefined };
   try {
     const client = createApiClient({ baseUrl: apiBaseUrl(), fetchImpl: noStoreFetch });
@@ -321,6 +330,7 @@ export async function quoteCart(scene: string, body: QuoteRequestBody,
       pathParams: { scene },
       body,
       requestId: request.requestId,
+      clientIp: request.clientIp,
       signal: request.signal,
     });
     const parsed = promotionQuoteSchema.safeParse(result.data);
@@ -343,6 +353,7 @@ export async function quoteCart(scene: string, body: QuoteRequestBody,
 export type OrderResult =
   | { kind: "order"; order: PublicOrder; requestId: string }
   | { kind: "not-found"; requestId: string | undefined }
+  | { kind: "rate-limited"; retryAfterSeconds: number | undefined; requestId: string | undefined }
   | { kind: "unavailable"; requestId: string | undefined };
 
 /**
@@ -350,7 +361,7 @@ export type OrderResult =
  * out as the `X-Order-Token` header and nowhere else. The answer is cut down to the contract's public
  * fields; an unknown order and a wrong token are the same `not-found`.
  */
-export async function fetchPublicOrder(orderId: string, token: string, request: Pick<MenuRequest, "requestId" | "signal"> = {}): Promise<OrderResult> {
+export async function fetchPublicOrder(orderId: string, token: string, request: Pick<MenuRequest, "requestId" | "clientIp" | "signal"> = {}): Promise<OrderResult> {
   if (!orderIdSchema.safeParse(orderId).success || !ORDER_TOKEN_PATTERN.test(token)) return { kind: "not-found", requestId: undefined };
   try {
     const client = createApiClient({ baseUrl: apiBaseUrl(), fetchImpl: noStoreFetch });
@@ -358,6 +369,7 @@ export async function fetchPublicOrder(orderId: string, token: string, request: 
       pathParams: { publicId: orderId.toLowerCase() },
       headers: { "X-Order-Token": token },
       requestId: request.requestId,
+      clientIp: request.clientIp,
       signal: request.signal,
     });
     const parsed = publicOrderSchema.safeParse(result.data);
@@ -366,6 +378,7 @@ export async function fetchPublicOrder(orderId: string, token: string, request: 
   } catch (error) {
     if (error instanceof ApiHttpError) {
       if (error.status === 404) return { kind: "not-found", requestId: error.requestId };
+      if (error.status === 429) return { kind: "rate-limited", retryAfterSeconds: parseRetryAfter(error.headers.get("Retry-After")), requestId: error.requestId };
       return { kind: "unavailable", requestId: error.requestId };
     }
     if (error instanceof ApiClientError) return { kind: "unavailable", requestId: error.requestId };

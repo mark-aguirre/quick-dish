@@ -123,7 +123,7 @@ export function withValidSessionRefreshLease(lease: SessionRefreshLease, action:
  * answers are remembered: a backend that could not answer is retried by the next call. A refreshed outcome
  * carries a lease so logout can invalidate it until the caller atomically writes replacement cookies.
  */
-export async function refreshSession(restaurantSlug: string, refreshToken: string, requestId: string): Promise<SessionRefreshOutcome> {
+export async function refreshSession(restaurantSlug: string, refreshToken: string, requestId: string, clientIp?: string): Promise<SessionRefreshOutcome> {
   const key = sessionKey(restaurantSlug, refreshToken);
   forgetExpired(Date.now());
   if (isLoggedOut(key)) return { kind: "logged-out" };
@@ -140,7 +140,7 @@ export async function refreshSession(restaurantSlug: string, refreshToken: strin
       if (running) {
         attempt = running;
       } else {
-        attempt = refreshWithBackend(restaurantSlug, refreshToken, requestId)
+        attempt = refreshWithBackend(restaurantSlug, refreshToken, requestId, clientIp)
           .then((outcome) => {
             if (outcome.kind !== "unavailable" && !isLoggedOut(key)) {
               remembered.set(key, { outcome, forgetAt: Date.now() + REFRESH_REUSE_WINDOW_MS });
@@ -170,7 +170,7 @@ export async function refreshSession(restaurantSlug: string, refreshToken: strin
  * rotated refresh token is revoked too and every waiter or post-refresh proxy receives `logged-out` instead
  * of setting replacement cookies.
  */
-export async function logoutSession(restaurantSlug: string, refreshToken: string, requestId: string): Promise<void> {
+export async function logoutSession(restaurantSlug: string, refreshToken: string, requestId: string, clientIp?: string): Promise<void> {
   const key = sessionKey(restaurantSlug, refreshToken);
   const now = Date.now();
   forgetExpired(now);
@@ -191,8 +191,8 @@ export async function logoutSession(restaurantSlug: string, refreshToken: string
     remembered.delete(alias);
   }
 
-  const [, outcome] = await Promise.all([logoutWithBackend(restaurantSlug, refreshToken, requestId), pendingOutcome]);
+  const [, outcome] = await Promise.all([logoutWithBackend(restaurantSlug, refreshToken, requestId, clientIp), pendingOutcome]);
   if (outcome?.kind === "refreshed" && outcome.credentials.refreshToken !== refreshToken) {
-    await logoutWithBackend(restaurantSlug, outcome.credentials.refreshToken, requestId);
+    await logoutWithBackend(restaurantSlug, outcome.credentials.refreshToken, requestId, clientIp);
   }
 }

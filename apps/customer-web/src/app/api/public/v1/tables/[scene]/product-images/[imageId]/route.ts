@@ -1,3 +1,4 @@
+import { clientAddressFromForwardedFor } from "@quickdish/api-client";
 import { fetchPublicProductImage, imageIdSchema, sceneSchema } from "../../../../../../../../lib/customer-api";
 import type { ImageResult } from "../../../../../../../../lib/customer-api";
 
@@ -21,7 +22,8 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
   const { scene, imageId } = await context.params;
   const requestId = request.headers.get("x-request-id") ?? undefined;
   if (!sceneSchema.safeParse(scene).success || !imageIdSchema.safeParse(imageId).success) return problem(404, "image-not-found", "This image was not found.", requestId);
-  const result = await fetchPublicProductImage(scene, imageId, { requestId, signal: request.signal });
+  const clientIp = clientAddressFromForwardedFor(request.headers.get("x-forwarded-for"));
+  const result = await fetchPublicProductImage(scene, imageId, { requestId, clientIp, signal: request.signal });
   return respond(result);
 }
 

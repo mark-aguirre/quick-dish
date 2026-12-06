@@ -77,12 +77,14 @@ export async function signupWithBackend(
   input: StaffSignupRequest,
   idempotencyKey: string,
   requestId: string,
+  clientIp?: string,
 ): Promise<SignupOutcome> {
   try {
     const result = await client().request("post", "/api/staff/v1/auth/signup", {
       body: input,
       headers: { "Idempotency-Key": idempotencyKey },
       requestId,
+      clientIp,
       signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
     });
     const credentials = parseCredentials(result.data);
@@ -98,11 +100,12 @@ export async function signupWithBackend(
 }
 
 /** Signs in through the generated login operation. Backend text is reduced to a kind and dropped. */
-export async function loginWithBackend(input: StaffLoginRequest, requestId: string): Promise<LoginOutcome> {
+export async function loginWithBackend(input: StaffLoginRequest, requestId: string, clientIp?: string): Promise<LoginOutcome> {
   try {
     const result = await client().request("post", "/api/staff/v1/auth/login", {
       body: input,
       requestId,
+      clientIp,
       signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
     });
     const credentials = parseCredentials(result.data);
@@ -117,11 +120,12 @@ export async function loginWithBackend(input: StaffLoginRequest, requestId: stri
 }
 
 /** Exchanges a refresh token. The caller must serialize calls per session; see `session-refresh.ts`. */
-export async function refreshWithBackend(restaurantSlug: string, refreshToken: string, requestId: string): Promise<RefreshOutcome> {
+export async function refreshWithBackend(restaurantSlug: string, refreshToken: string, requestId: string, clientIp?: string): Promise<RefreshOutcome> {
   try {
     const result = await client().request("post", "/api/staff/v1/auth/refresh", {
       body: { restaurantSlug, refreshToken },
       requestId,
+      clientIp,
       signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
     });
     const credentials = parseCredentials(result.data);
@@ -133,11 +137,12 @@ export async function refreshWithBackend(restaurantSlug: string, refreshToken: s
 }
 
 /** Revokes a session family. Best effort: failures are swallowed because the caller clears cookies anyway. */
-export async function logoutWithBackend(restaurantSlug: string, refreshToken: string, requestId: string): Promise<void> {
+export async function logoutWithBackend(restaurantSlug: string, refreshToken: string, requestId: string, clientIp?: string): Promise<void> {
   try {
     await client().request("post", "/api/staff/v1/auth/logout", {
       body: { restaurantSlug, refreshToken },
       requestId,
+      clientIp,
       signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
     });
   } catch {

@@ -1,3 +1,4 @@
+import { clientAddressFromForwardedFor } from "@quickdish/api-client";
 import { fetchPublicMenu, sceneSchema } from "../../../../lib/customer-api";
 import type { MenuResult } from "../../../../lib/customer-api";
 
@@ -18,7 +19,12 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
   const requestId = request.headers.get("x-request-id") ?? undefined;
   if (!sceneSchema.safeParse(scene).success) return problem(404, "scene-not-found", "This table link is not valid.", requestId);
 
-  const result = await fetchPublicMenu(scene, { requestId, ifNoneMatch: request.headers.get("if-none-match"), signal: request.signal });
+  const result = await fetchPublicMenu(scene, {
+    requestId,
+    ifNoneMatch: request.headers.get("if-none-match"),
+    clientIp: clientAddressFromForwardedFor(request.headers.get("x-forwarded-for")),
+    signal: request.signal,
+  });
   return respond(result);
 }
 

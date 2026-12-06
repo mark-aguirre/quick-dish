@@ -1,7 +1,7 @@
 import { ApiClientError, ApiHttpError, createApiClient } from "@quickdish/api-client";
 import type { ApiRawResult, ClientPath, HttpMethod, paths } from "@quickdish/api-client";
 import { NextResponse } from "next/server";
-import { isSameOriginMutation, parseRetryAfter, problemResponse, readBoundedBody, safeRequestId } from "./request-guards";
+import { clientAddress, isSameOriginMutation, parseRetryAfter, problemResponse, readBoundedBody, safeRequestId } from "./request-guards";
 import { refreshSession, withValidSessionRefreshLease } from "./session-refresh";
 import type { SessionRefreshLease } from "./session-refresh";
 import type { StaffRole } from "./staff-access";
@@ -137,6 +137,7 @@ interface DynamicClient {
       body?: unknown;
       formData?: FormData;
       requestId: string;
+      clientIp?: string;
       signal: AbortSignal;
       accept: string;
     },
@@ -210,6 +211,7 @@ async function callUpstream(
   input: Extract<Input, { kind: "ready" }>,
   accessToken: string,
   requestId: string,
+  clientIp: string | undefined,
 ): Promise<Upstream> {
   const client = createApiClient({ baseUrl, fetchImpl: noStoreFetch, getAccessToken: () => accessToken }) as unknown as DynamicClient;
   const signal = spec.response === "stream" ? request.signal : AbortSignal.any([request.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]);
@@ -220,6 +222,7 @@ async function callUpstream(
       body: input.body,
       formData: input.formData,
       requestId,
+      clientIp,
       signal,
       accept: ACCEPT[spec.response],
     });
@@ -302,8 +305,9 @@ async function refreshOrStop(
   restaurantSlug: string,
   refreshToken: string,
   requestId: string,
+  clientIp: string | undefined,
 ): Promise<{ credentials: StaffCredentials; lease: SessionRefreshLease } | { stop: NextResponse }> {
-  const outcome = await refreshSession(restaurantSlug, refreshToken, requestId);
+  const outcome = await refreshSession(restaurantSlug, refreshToken, requestId, clientIp);
   if (outcome.kind === "rejected" || outcome.kind === "logged-out") return { stop: unauthorized(requestId) };
   if (outcome.kind === "unavailable") return { stop: unavailable(requestId) };
   return { credentials: outcome.credentials, lease: outcome.lease };
@@ -325,6 +329,8 @@ export async function backendProxy(request: Request, allowedOperation: StaffOper
 
   const requestId = safeRequestId(request);
   if (!isSameOriginMutation(request)) return problemResponse(403, "origin-not-allowed", "This request didn't come from the QuickDish console.", requestId);
+  // Read once and forward on every hop, so the API's limits count this staff member and not this container.
+  const clientIp = clientAddress(request);
 
   let session: ReturnType<typeof readRequestSession>;
   let baseUrl: string;
@@ -347,22 +353,22 @@ export async function backendProxy(request: Request, allowedOperation: StaffOper
   let refreshed: { credentials: StaffCredentials; lease: SessionRefreshLease } | undefined;
   let accessToken = readCookie(request, ACCESS_COOKIE);
   if (!accessToken) {
-    const outcome = await refreshOrStop(session.restaurantSlug, refreshToken, requestId);
+    const outcome = await refreshOrStop(session.restaurantSlug, refreshToken, requestId, clientIp);
     if ("stop" in outcome) return outcome.stop;
     refreshed = outcome;
     accessToken = refreshed.credentials.accessToken;
   }
 
-  let upstream = await callUpstream(baseUrl, spec, request, params, input, accessToken, requestId);
+  let upstream = await callUpstream(baseUrl, spec, request, params, input, accessToken, requestId, clientIp);
   if (upstream.kind === "failed" && upstream.error.status === 401) {
     if (refreshed) {
       withValidSessionRefreshLease(refreshed.lease, () => undefined);
       return unauthorized(requestId);
     }
-    const outcome = await refreshOrStop(session.restaurantSlug, refreshToken, requestId);
+    const outcome = await refreshOrStop(session.restaurantSlug, refreshToken, requestId, clientIp);
     if ("stop" in outcome) return outcome.stop;
     refreshed = outcome;
-    upstream = await callUpstream(baseUrl, spec, request, params, input, refreshed.credentials.accessToken, requestId);
+    upstream = await callUpstream(baseUrl, spec, request, params, input, refreshed.credentials.accessToken, requestId, clientIp);
     if (upstream.kind === "failed" && upstream.error.status === 401) {
       withValidSessionRefreshLease(refreshed.lease, () => undefined);
       return unauthorized(requestId);

@@ -1,5 +1,6 @@
+import { clientAddressFromForwardedFor } from "@quickdish/api-client";
 import { fetchPublicOrder, orderIdSchema, ORDER_TOKEN_PATTERN } from "../../../../lib/customer-api";
-import { problemResponse } from "../../../../lib/problem";
+import { problemResponse, retryAfterHeader } from "../../../../lib/problem";
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +19,8 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
   if (!orderIdSchema.safeParse(orderId).success) return notFound(requestId);
   const token = readOrderToken(request.headers.get("cookie"), orderId.toLowerCase());
   if (token === undefined) return notFound(requestId);
-  const result = await fetchPublicOrder(orderId, token, { requestId, signal: request.signal });
+  const clientIp = clientAddressFromForwardedFor(request.headers.get("x-forwarded-for"));
+  const result = await fetchPublicOrder(orderId, token, { requestId, clientIp, signal: request.signal });
   switch (result.kind) {
     case "order":
       return new Response(JSON.stringify(result.order), {
@@ -27,6 +29,8 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
       });
     case "not-found":
       return notFound(result.requestId);
+    case "rate-limited":
+      return problemResponse(429, "too-many-requests", "Too many attempts. Try again shortly.", result.requestId, retryAfterHeader(result.retryAfterSeconds));
     case "unavailable":
       return problemResponse(502, "order-unavailable", "The order status is unavailable right now.", result.requestId);
   }
