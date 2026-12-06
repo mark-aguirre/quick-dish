@@ -180,3 +180,69 @@ test("the checkout panel explains which benefit applied on a promoted claimed or
     await archiveAll(request, tenantA.token);
   }
 });
+
+/**
+ * Release 2: the diner is shown both lawful options before checkout and takes the statutory one even though
+ * today's deal looks cheaper. This is the layer that proves the whole path - the quote carries the claim
+ * intent, the comparison reaches the browser, the chosen preference travels with the claim, and the server
+ * records the diner's choice rather than the better amount.
+ */
+test("a diner chooses the statutory discount over a cheaper-looking deal", async ({ page, request, browserName }) => {
+  test.skip(browserName === "webkit", "The stateful financial flow runs once in Chromium; shared UI suites cover WebKit.");
+  const { tenantA } = fixture();
+  await archiveAll(request, tenantA.token);
+  // Chicken Adobo 25000 plus steamed rice 5000. The deal takes 40% of the dish alone, because it does not
+  // include add-ons, so it leaves 20000 to pay, while the benefit leaves 21429: the deal is the cheaper
+  // option and the recommendation, and keeping it is lawful. The diner chooses the benefit anyway.
+  await publishDeal(request, tenantA.token, "E2E Choice Deal", 4_000);
+  try {
+    await page.goto(`${customerUrl}/t/${tenantA.scene}`);
+    await page.getByRole("button", { name: /^Mains/ }).click();
+    await page.getByRole("button", { name: "Choose options for Chicken Adobo" }).click();
+    await page.getByLabel("Steamed rice").check();
+    await page.getByRole("button", { name: /Add to order/ }).click();
+    await page.getByRole("button", { name: "View order" }).click();
+    await page.getByRole("link", { name: /Checkout/ }).click();
+
+    await page.getByRole("button", { name: /Senior \/ PWD discount/ }).click();
+    await page.getByRole("radio", { name: "Senior Citizen" }).check();
+    await page.getByLabel("Full name on ID").fill("E2E Choosing Customer");
+    await page.getByLabel("Senior Citizen ID number").fill("TEST-00005678");
+    await page.getByRole("button", { name: "Add discount" }).click();
+
+    // Both options are priced before any order exists, which is what makes the choice informed.
+    const compare = page.locator(".cm-payment__compare");
+    await expect(compare).toContainText("With your Senior Citizen discount you pay ₱214.29.");
+    await expect(compare).toContainText("With today’s restaurant deal you pay ₱200.00.");
+    await expect(compare).toContainText("We will use today’s deal unless you choose your Senior Citizen discount.");
+
+    await page.getByRole("button", { name: /Senior \/ PWD discount/ }).click();
+    const choice = page.getByRole("radiogroup", { name: "Which discount to use" });
+    await expect(choice).toBeVisible();
+    await expect(choice.getByRole("radio", { name: /restaurant deal/ })).toBeChecked();
+    await expect(choice.getByRole("radio", { name: /restaurant deal/ })).toBeEnabled();
+
+    // V24: the choice control itself is covered by the accessibility run, while it is on screen.
+    const choiceAccessibility = await new AxeBuilder({ page }).analyze();
+    expect(choiceAccessibility.violations.filter((finding) => finding.impact === "critical")).toEqual([]);
+
+    await choice.getByRole("radio", { name: /Senior Citizen discount/ }).check();
+    await page.getByRole("button", { name: "Add discount" }).click();
+    await page.getByRole("button", { name: /Submit for verification/ }).click();
+
+    const breakdown = page.getByRole("region", { name: "Estimated price calculation" });
+    await expect(breakdown).toBeVisible();
+    await expect(breakdown).toContainText("You chose the Senior Citizen benefit (₱214.29) instead of today’s deal (₱200.00).");
+    await expect(breakdown).toContainText("Deal not applied");
+    await expect(breakdown).toContainText("₱100.00");
+    await expect(breakdown).toContainText("₱214.29");
+    await expect(page.locator(".cm-payment__provisional")).toContainText(
+      "This is the amount if your Senior Citizen ID is accepted. If it is not, today’s deal applies instead and you will pay ₱200.00.",
+    );
+
+    const accessibility = await new AxeBuilder({ page }).analyze();
+    expect(accessibility.violations.filter((finding) => finding.impact === "critical")).toEqual([]);
+  } finally {
+    await archiveAll(request, tenantA.token);
+  }
+});

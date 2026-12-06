@@ -193,6 +193,64 @@ describe("PaymentSummary authoritative checkout totals", () => {
   });
 });
 
+describe("the advisory comparison, before any order exists", () => {
+  const comparison = { merchantPayableCentavos: 20000, statutoryPayableCentavos: 21429, recommendedOption: "MERCHANT", merchantSelectable: true, excludedRewardLineCount: 0 };
+
+  function renderWithComparison(overrides: Record<string, unknown> = {}) {
+    render(
+      <PaymentSummary
+        quoteState={{ kind: "ready", quote: promotionQuoteSchema.parse(quote({ statutoryComparison: { ...comparison, ...overrides } })) }}
+        fallbackSubtotalCentavos={40000}
+        claimType="SENIOR_CITIZEN"
+        selection={null}
+        onRetry={vi.fn()}
+      />,
+    );
+    return screen.getByRole("region", { name: "Payment summary" });
+  }
+
+  it("prices both lawful options and names the one that will be used", () => {
+    const summary = renderWithComparison();
+    const compare = summary.querySelector(".cm-payment__compare");
+    expect(compare).toHaveTextContent("With your Senior Citizen discount you pay ₱214.29.");
+    expect(compare).toHaveTextContent("With today’s restaurant deal you pay ₱200.00.");
+    expect(compare).toHaveTextContent("We will use today’s deal unless you choose your Senior Citizen discount.");
+  });
+
+  it("names the benefit as the default when it is the recommended option", () => {
+    const compare = renderWithComparison({ recommendedOption: "STATUTORY", merchantSelectable: false }).querySelector(".cm-payment__compare");
+    expect(compare).toHaveTextContent("We will use your Senior Citizen discount unless you choose the deal.");
+  });
+
+  it("states how many items a deal has already priced", () => {
+    expect(renderWithComparison({ excludedRewardLineCount: 1 }).querySelector(".cm-payment__compare"))
+      .toHaveTextContent("1 item is already priced by a restaurant deal, so your Senior Citizen discount does not apply to it.");
+  });
+
+  it("says nothing about options on a cart the server made no comparison for", () => {
+    render(
+      <PaymentSummary quoteState={{ kind: "ready", quote: promotionQuoteSchema.parse(quote()) }} fallbackSubtotalCentavos={40000} claimType={null} selection={null} onRetry={vi.fn()} />,
+    );
+    expect(screen.getByRole("region", { name: "Payment summary" }).querySelector(".cm-payment__compare")).toBeNull();
+  });
+
+  it("drops the comparison once the server has priced the order itself", () => {
+    render(
+      <PaymentSummary
+        quoteState={{ kind: "ready", quote: promotionQuoteSchema.parse(quote({ statutoryComparison: comparison })) }}
+        fallbackSubtotalCentavos={40000}
+        authoritativeCalculation={{ grossCentavos: 40000, merchantDiscountCentavos: 0, eligibleBaseCentavos: 35714, vatExemptCentavos: 4286, discountCentavos: 7143, payableCentavos: 28571 }}
+        claimType="SENIOR_CITIZEN"
+        selection={selectionFixture({ reason: "CUSTOMER_SELECTED_STATUTORY", customerPreference: "STATUTORY" })}
+        onRetry={vi.fn()}
+      />,
+    );
+    const summary = screen.getByRole("region", { name: "Payment summary" });
+    expect(summary.querySelector(".cm-payment__compare")).toBeNull();
+    expect(summary.querySelector(".cm-calculation__why")).toHaveTextContent("You chose the Senior Citizen benefit");
+  });
+});
+
 describe("the quote response schema", () => {
   it("drops unknown fields and refuses impossible amounts", () => {
     const parsed = promotionQuoteSchema.safeParse({ ...quote(), orderAccessToken: "leaked" });

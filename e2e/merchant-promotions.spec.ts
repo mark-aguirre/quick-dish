@@ -417,7 +417,8 @@ test.describe("merchant promotions", () => {
       merchantDiscountForgoneCentavos: Math.round(tapa.priceCentavos * 0.2),
       excludedRewardLineCount: 0,
       provisional: true,
-      customerPreference: null,
+      // Release 2: a claimant who states no preference asks for the better of the two, which is recorded as BEST.
+      customerPreference: "BEST",
     });
     expect(order.calculation.payableCentavos).toBeLessThan(dealPayable);
     expect(order.calculation.merchantDiscountCentavos).toBe(0);

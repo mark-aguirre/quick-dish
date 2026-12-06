@@ -1,6 +1,10 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { comparisonFixture } from "./checkout.fixture";
 import { StatutoryClaimForm } from "./StatutoryClaimForm";
+
+/** The release-2 choice between the two lawful options, which the sheet only shows once it is priced. */
+const choiceGroup = () => screen.queryByRole("radiogroup", { name: "Which discount to use" });
 
 describe("StatutoryClaimForm", () => {
   it("opens a chair-specific discount sheet with the required evidence fields", () => {
@@ -52,6 +56,37 @@ describe("StatutoryClaimForm", () => {
 
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("offers the choice only once the server has priced the claim the diner saved", () => {
+    const saved = { type: "SENIOR_CITIZEN" as const, preference: "BEST" as const, customerName: "Juan", idType: "NCSC", idReference: "NCSC-1234" };
+    const { rerender } = render(<StatutoryClaimForm chairLabel="Chair 01" value={null} comparison={comparisonFixture()} onChange={vi.fn()} />);
+
+    fireEvent.click(screen.getByRole("button", { name: /senior \/ pwd discount/i }));
+    fireEvent.click(screen.getByRole("radio", { name: "Senior Citizen" }));
+    expect(choiceGroup()).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    rerender(<StatutoryClaimForm chairLabel="Chair 01" value={saved} comparison={null} onChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /senior \/ pwd discount/i }));
+    expect(choiceGroup()).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    rerender(<StatutoryClaimForm chairLabel="Chair 01" value={saved} comparison={comparisonFixture()} onChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /senior \/ pwd discount/i }));
+    expect(choiceGroup()).not.toBeNull();
+  });
+
+  it("carries the chosen discount into the saved claim", () => {
+    const onChange = vi.fn();
+    const saved = { type: "SENIOR_CITIZEN" as const, preference: "BEST" as const, customerName: "Juan", idType: "NCSC", idReference: "NCSC-1234" };
+    render(<StatutoryClaimForm chairLabel="Chair 01" value={saved} comparison={comparisonFixture()} onChange={onChange} />);
+
+    fireEvent.click(screen.getByRole("button", { name: /senior \/ pwd discount/i }));
+    fireEvent.click(within(choiceGroup()!).getByRole("radio", { name: /Senior Citizen discount/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Add discount" }));
+
+    expect(onChange).toHaveBeenLastCalledWith({ ...saved, preference: "STATUTORY" });
   });
 
   it("opens an existing claim for editing and removes it explicitly", () => {

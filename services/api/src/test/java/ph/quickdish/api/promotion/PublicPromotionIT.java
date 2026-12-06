@@ -323,16 +323,123 @@ class PublicPromotionIT {
                 .<Number>json("$.merchantDiscountCentavos").longValue()).isZero();
     }
 
+    // ------------------------------------------------------- the quote and the checkout are one rule
+
+    /**
+     * Design 9.8: the advisory adapter and the checkout selection are the same rule run on the same cart, so the
+     * recommendation a diner is shown before checkout is the selection their order records. A disagreement would
+     * mean a stale cart, which writes no selection row and lets the checkout answer win, so this asserts
+     * agreement on a cart that did not change between the two calls.
+     */
+    @Test
+    void theQuoteComparisonAgreesWithTheCheckoutSelectionForTheSameCart() {
+        publish(percentage("Merienda 40", 4_000));
+
+        Response quote = quote(casaScene, body(List.of(item(adobo, 1)), null, "SENIOR_CITIZEN"));
+        Response checkout = checkout(casaScene, List.of(item(adobo, 1)), claim(null));
+
+        // Adobo 15000 with a 40% deal: the deal pays 9000, the statutory benefit 10714, so the deal wins and
+        // may lawfully be kept.
+        assertThat(quote.<Number>json("$.statutoryComparison.merchantPayableCentavos").longValue())
+                .isEqualTo(9_000L);
+        assertThat(quote.<Number>json("$.statutoryComparison.statutoryPayableCentavos").longValue())
+                .isEqualTo(10_714L);
+        assertThat(quote.<String>json("$.statutoryComparison.recommendedOption")).isEqualTo("MERCHANT");
+        assertThat(quote.<Boolean>json("$.statutoryComparison.merchantSelectable")).isTrue();
+        assertThat(quote.<Number>json("$.statutoryComparison.excludedRewardLineCount").intValue()).isZero();
+
+        assertThat(checkout.status()).as(checkout.body()).isEqualTo(201);
+        assertThat(checkout.<String>json("$.state")).isEqualTo("AWAITING_VERIFICATION");
+        assertThat(checkout.<String>json("$.calculation.selection.selectedOption"))
+                .isEqualTo(quote.<String>json("$.statutoryComparison.recommendedOption"));
+        assertThat(checkout.<Number>json("$.calculation.selection.merchantPayableCentavos").longValue())
+                .isEqualTo(quote.<Number>json("$.statutoryComparison.merchantPayableCentavos").longValue());
+        assertThat(checkout.<Number>json("$.calculation.selection.statutoryPayableCentavos").longValue())
+                .isEqualTo(quote.<Number>json("$.statutoryComparison.statutoryPayableCentavos").longValue());
+        assertThat(checkout.<Number>json("$.calculation.selection.excludedRewardLineCount").intValue())
+                .isEqualTo(quote.<Number>json("$.statutoryComparison.excludedRewardLineCount").intValue());
+        assertThat(checkout.<String>json("$.calculation.selection.reason")).isEqualTo("MERCHANT_LOWER_PAYABLE");
+        assertThat(checkout.<String>json("$.calculation.selection.customerPreference")).isEqualTo("BEST");
+
+        // The quote itself stored nothing: the only selection row is the one the checkout wrote.
+        assertThat(count("select count(*) from order_discount_selections")).isEqualTo(1);
+        assertThat(quote(casaScene, body(List.of(item(adobo, 1)), null)).<Object>json("$.statutoryComparison"))
+                .as("a cart with no claim intent is still the merchant-only answer").isNull();
+    }
+
+    /**
+     * The release-2 preference, both ways round: the quote says the deal may not be kept when it costs more than
+     * the benefit, and the checkout refuses that preference with the {@code 422} the quote predicted, naming the
+     * statutory payable of the diner's own order. Asking for the statutory option instead succeeds and records
+     * whose choice it was.
+     */
+    @Test
+    void theQuoteSaysWhenTheDealMayNotBeKeptAndTheCheckoutRefusesThatPreference() {
+        publish(percentage("Merienda 10", 1_000));
+
+        Response quote = quote(casaScene, body(List.of(item(adobo, 1)), null, "SENIOR_CITIZEN"));
+
+        assertThat(quote.<Number>json("$.statutoryComparison.merchantPayableCentavos").longValue())
+                .isEqualTo(13_500L);
+        assertThat(quote.<Number>json("$.statutoryComparison.statutoryPayableCentavos").longValue())
+                .isEqualTo(10_714L);
+        assertThat(quote.<String>json("$.statutoryComparison.recommendedOption")).isEqualTo("STATUTORY");
+        assertThat(quote.<Boolean>json("$.statutoryComparison.merchantSelectable"))
+                .as("keeping the deal would cost the diner more, so the server would refuse it").isFalse();
+
+        Response refused = checkout(casaScene, List.of(item(adobo, 1)), claim("MERCHANT"));
+
+        assertThat(refused.status()).as(refused.body()).isEqualTo(422);
+        assertThat(refused.<String>json("$.detail")).contains("107.14");
+        assertThat(count("select count(*) from orders")).isZero();
+        assertThat(count("select count(*) from statutory_claims")).isZero();
+
+        Response chosen = checkout(casaScene, List.of(item(adobo, 1)), claim("STATUTORY"));
+
+        assertThat(chosen.status()).as(chosen.body()).isEqualTo(201);
+        assertThat(chosen.<Number>json("$.calculation.payableCentavos").longValue()).isEqualTo(10_714L);
+        assertThat(chosen.<String>json("$.calculation.selection.reason"))
+                .isEqualTo("CUSTOMER_SELECTED_STATUTORY");
+        assertThat(chosen.<String>json("$.calculation.selection.customerPreference")).isEqualTo("STATUTORY");
+        assertThat(jdbc.queryForObject("select customer_preference from order_discount_selections", String.class))
+                .isEqualTo("STATUTORY");
+    }
+
     // ---------------------------------------------------------------------------------------- helpers
 
     private Response quote(String scene, Object body) {
         return api.send("POST", "/api/public/v1/tables/" + scene + "/quote", null, body);
     }
 
+    private Response checkout(String scene, List<Map<String, Object>> items, Map<String, Object> claim) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("clientRequestId", UUID.randomUUID().toString());
+        body.put("items", items);
+        body.put("statutoryClaim", claim);
+        return api.send("POST", "/api/public/v1/tables/" + scene + "/checkout", null, body);
+    }
+
+    /** One Senior Citizen claim as the browser sends it, with the preference it asks for or none at all. */
+    private static Map<String, Object> claim(String preference) {
+        Map<String, Object> claim = new LinkedHashMap<>();
+        claim.put("type", "SENIOR_CITIZEN");
+        claim.put("preference", preference);
+        claim.put("customerName", "Juan Dela Cruz");
+        claim.put("idType", "NCSC");
+        claim.put("idReference", "NCSC-12345678");
+        return claim;
+    }
+
     private static Map<String, Object> body(List<Map<String, Object>> items, String promoCode) {
+        return body(items, promoCode, null);
+    }
+
+    private static Map<String, Object> body(List<Map<String, Object>> items, String promoCode,
+            String statutoryClaimIntent) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("items", items);
         body.put("promoCode", promoCode);
+        body.put("statutoryClaimIntent", statutoryClaimIntent);
         return body;
     }
 

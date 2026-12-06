@@ -306,6 +306,40 @@ class BestEligibleDiscountSelectorTest {
     }
 
     @Test
+    void aStatutoryPreferenceIsRecordedAsTheDinersChoiceEvenWhenItIsAlsoTheLowerPayable() {
+        DiscountSelection selection = selector.select(input(StatutoryClaimStatus.PENDING,
+                DiscountPreference.STATUTORY, List.of(line(0, 100_000, 10_000, true)),
+                List.of(application(CAMPAIGN, PromotionType.PERCENTAGE, 10_000)),
+                List.of(adjustment(CAMPAIGN, 0, 10_000))));
+
+        assertThat(selection.selectedOption()).isEqualTo(DiscountSelectionOption.STATUTORY);
+        assertThat(selection.reason()).as("rule 3 precedes the comparison, so the record says who decided")
+                .isEqualTo(DiscountSelectionReason.CUSTOMER_SELECTED_STATUTORY)
+                .isNotEqualTo(DiscountSelectionReason.STATUTORY_LOWER_PAYABLE);
+        assertThat(selection.selected().payableCentavos()).isEqualTo(71_429);
+        assertThat(selection.merchantDiscountForgoneCentavos()).isEqualTo(10_000);
+        assertThat(selection.supersededApplicationIds()).containsExactly(CAMPAIGN);
+    }
+
+    @Test
+    void aMerchantPreferenceOnATiedOrderIsTheDinersChoiceAndNotTheTieRule() {
+        DiscountSelection selection = selector.select(input(StatutoryClaimStatus.PENDING,
+                DiscountPreference.MERCHANT, List.of(line(0, 100_000, 28_571, true)),
+                List.of(application(CAMPAIGN, PromotionType.FIXED_AMOUNT, 28_571)),
+                List.of(adjustment(CAMPAIGN, 0, 28_571))));
+
+        assertThat(selection.merchantCandidate().payableCentavos())
+                .isEqualTo(selection.statutoryCandidate().payableCentavos()).isEqualTo(71_429);
+        assertThat(selection.selectedOption()).as("rule 4 accepts an equal payable, so nothing is refused")
+                .isEqualTo(DiscountSelectionOption.MERCHANT);
+        assertThat(selection.reason()).isEqualTo(DiscountSelectionReason.CUSTOMER_SELECTED_MERCHANT)
+                .isNotEqualTo(DiscountSelectionReason.EQUAL_PAYABLE_STATUTORY_PREFERRED);
+        assertThat(selection.statutoryBenefitForgoneCentavos()).isEqualTo(28_571);
+        assertThat(selection.merchantDiscountForgoneCentavos()).isZero();
+        assertThat(selection.supersededApplicationIds()).isEmpty();
+    }
+
+    @Test
     void equalPayablesSelectTheStatutoryBenefitDeterministically() {
         SelectionInput tie = verified(List.of(line(0, 100_000, 28_571, true)),
                 List.of(application(CAMPAIGN, PromotionType.FIXED_AMOUNT, 28_571)),

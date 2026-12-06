@@ -4,6 +4,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -13,6 +14,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.dao.DataAccessException;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.testcontainers.junit.jupiter.Container;
@@ -22,6 +24,7 @@ import org.testcontainers.utility.DockerImageName;
 import ph.quickdish.api.catalog.TaxTreatment;
 import ph.quickdish.api.common.crypto.CredentialCipherException;
 import ph.quickdish.api.common.tenant.TenantId;
+import ph.quickdish.api.common.web.ApiProblemException;
 import ph.quickdish.api.diningtable.TableResolution;
 import ph.quickdish.api.ordering.CheckoutItems;
 import ph.quickdish.api.ordering.CheckoutService;
@@ -48,6 +51,8 @@ class StatutoryDiscountPersistenceIT {
     private StatutoryDiscountService discounts;
     @Autowired
     private ClaimEvidenceCipher evidenceCipher;
+    @Autowired
+    private BestEligibleDiscountSelector selector;
 
     private UUID restaurantId;
     private UUID otherRestaurantId;
@@ -189,6 +194,101 @@ class StatutoryDiscountPersistenceIT {
         });
     }
 
+    /**
+     * Release 2: the claimant's own preference decides the outcome, and it decides it the same way on both
+     * writing paths. {@code decide} never takes it as a parameter - it reads the claim row it has locked - so
+     * asserting the final selection is what proves the stored claim is the only authoritative source.
+     */
+    @Test
+    void aStatutoryPreferenceIsStoredOnTheClaimAndHonouredOnBothPaths() {
+        StatutoryDiscountService.PendingClaim pending = discounts.createPending(
+                new TenantId(restaurantId), order.orderId(), evidence(DiscountPreference.STATUTORY));
+
+        assertThat(jdbc.queryForObject("select customer_preference from statutory_claims where id = ?",
+                String.class, pending.claimId())).isEqualTo("STATUTORY");
+        assertThat(pending.selection().customerPreference()).isEqualTo(DiscountPreference.STATUTORY);
+        assertThat(pending.selection().reason()).isEqualTo(DiscountSelectionReason.CUSTOMER_SELECTED_STATUTORY);
+        assertThat(pending.calculation().payableCentavos()).isEqualTo(80_000);
+
+        StatutoryDiscountService.ClaimView verified = discounts.verify(new TenantId(restaurantId),
+                pending.claimId(), 0, UUID.randomUUID());
+
+        assertThat(verified.selection().customerPreference()).isEqualTo(DiscountPreference.STATUTORY);
+        assertThat(verified.selection().reason()).isEqualTo(DiscountSelectionReason.CUSTOMER_SELECTED_STATUTORY);
+        assertThat(verified.calculation().payableCentavos()).isEqualTo(80_000);
+        List<Map<String, Object>> rows = jdbc.queryForList("select provisional, customer_preference, "
+                + "selection_reason from order_discount_selections where order_id = ? order by provisional desc",
+                order.orderId());
+        assertThat(rows).hasSize(2).allSatisfy(row -> {
+            assertThat(row.get("customer_preference")).isEqualTo("STATUTORY");
+            assertThat(row.get("selection_reason")).isEqualTo("CUSTOMER_SELECTED_STATUTORY");
+        });
+    }
+
+    /**
+     * The one lawful refusal of a claimant's request: keeping the merchant promotion while it costs them more
+     * than the statutory benefit. It carries both payables and writes nothing, so the diner can resubmit.
+     */
+    @Test
+    void aMerchantPreferenceThatCostsMoreIsRefusedByTypeAndWritesNothing() {
+        int snapshotsBefore = count("select count(*) from calculation_snapshots where order_id = ?",
+                order.orderId());
+
+        UnlawfulDiscountPreferenceException refused = (UnlawfulDiscountPreferenceException)
+                assertThatThrownBy(() -> discounts.createPending(new TenantId(restaurantId), order.orderId(),
+                        evidence(DiscountPreference.MERCHANT)))
+                        .isInstanceOf(UnlawfulDiscountPreferenceException.class)
+                        .isNotInstanceOf(IllegalArgumentException.class)
+                        .actual();
+
+        assertThat(refused.merchantPayableCentavos()).isEqualTo(112_000);
+        assertThat(refused.statutoryPayableCentavos()).isEqualTo(80_000);
+        assertThat(count("select count(*) from statutory_claims where order_id = ?", order.orderId())).isZero();
+        assertThat(count("select count(*) from order_discount_selections where order_id = ?",
+                order.orderId())).isZero();
+        assertThat(count("select count(*) from calculation_snapshots where order_id = ?", order.orderId()))
+                .isEqualTo(snapshotsBefore);
+    }
+
+    /**
+     * The other half of the status discrimination: a {@code CANCELLED} claim is a programming error for the
+     * selector, not a refusal a client can act on. Neither writing path can hand it one - the decision refuses a
+     * cancelled claim with a {@code 409} before the selector is reached and writes no row - and the selector's own
+     * precondition throws {@link IllegalArgumentException}, which nothing catches, so it answers {@code 500}
+     * rather than the {@code 422} the lawful refusal above answers.
+     */
+    @Test
+    void aCancelledClaimIsADefectForTheSelectorAndNoFinalSelectionIsEverWrittenForOne() {
+        StatutoryDiscountService.PendingClaim pending = discounts.createPending(
+                new TenantId(restaurantId), order.orderId(), evidence());
+        assertThat(discounts.cancelPendingClaim(new TenantId(restaurantId), order.orderId(), Instant.now()))
+                .isTrue();
+
+        ApiProblemException refused = (ApiProblemException) assertThatThrownBy(() -> discounts.verify(
+                new TenantId(restaurantId), pending.claimId(), 0, UUID.randomUUID()))
+                .isInstanceOf(ApiProblemException.class)
+                .actual();
+
+        assertThat(refused.status()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(count("select count(*) from order_discount_selections where order_id = ? and not provisional",
+                order.orderId())).isZero();
+        assertThat(count("""
+                select count(*)
+                  from order_discount_selections d
+                  join statutory_claims c
+                    on c.restaurant_id = d.restaurant_id and c.id = d.claim_id
+                 where c.status = 'CANCELLED' and not d.provisional
+                """)).isZero();
+        assertThatThrownBy(() -> selector.select(new SelectionInput(StatutoryClaimType.SENIOR_CITIZEN,
+                StatutoryClaimStatus.CANCELLED, DiscountPreference.BEST,
+                List.of(new SelectionInput.SelectionLine(0, 112_000, 0, TaxTreatment.VATABLE, true, false, false)),
+                List.of(), List.of())))
+                .as("a defect, not the lawful refusal, so it is never translated to a 422")
+                .isInstanceOf(IllegalArgumentException.class)
+                .isNotInstanceOf(UnlawfulDiscountPreferenceException.class)
+                .hasMessage("a cancelled claim has no selection");
+    }
+
     @Test
     void snapshotsAreAppendOnlyAndPreserveTheOriginalCalculation() {
         StatutoryDiscountService.PendingClaim pending = discounts.createPending(
@@ -276,6 +376,16 @@ class StatutoryDiscountPersistenceIT {
     private StatutoryDiscountService.ClaimEvidence evidence() {
         return new StatutoryDiscountService.ClaimEvidence(
                 StatutoryClaimType.SENIOR_CITIZEN, "Juan Dela Cruz", "NCSC", "NCSC-12345678");
+    }
+
+    /** The same claimant, stating what they want the selection to do. */
+    private StatutoryDiscountService.ClaimEvidence evidence(DiscountPreference preference) {
+        return new StatutoryDiscountService.ClaimEvidence(StatutoryClaimType.SENIOR_CITIZEN, preference,
+                "Juan Dela Cruz", "NCSC", "NCSC-12345678");
+    }
+
+    private int count(String sql, Object... args) {
+        return jdbc.queryForObject(sql, Integer.class, args);
     }
 
     private UUID restaurant(String slug, String name) {

@@ -51,6 +51,7 @@ import ph.quickdish.api.common.security.JwtService;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.common.web.ApiProblemException;
 import ph.quickdish.api.diningtable.TableResolution;
+import ph.quickdish.api.discount.DiscountPreference;
 import ph.quickdish.api.discount.StatutoryClaimType;
 import ph.quickdish.api.discount.StatutoryDiscountService;
 import ph.quickdish.api.ordering.CheckoutItems.Line;
@@ -247,6 +248,53 @@ class CheckoutIT {
         assertThat(view.<Number>json("$.calculation.statutoryDiscountCentavos").longValue()).isZero();
         assertThat(view.<Number>json("$.calculation.payableCentavos").longValue()).isEqualTo(15_000L);
         assertThat(view.body()).doesNotContain("Maria Santos").doesNotContain("PWD-87654321");
+    }
+
+    /**
+     * Release 2: the one lawful refusal of a checkout. The diner asked to keep today's deal while it costs them
+     * more than the discount their own order qualifies for, so the refusal names that amount - the statutory
+     * payable of this order, not a fixed figure - and the whole checkout rolls back.
+     */
+    @Test
+    void aMerchantPreferenceThatCostsMoreIsRefusedWithA422NamingTheStatutoryPayable() {
+        StartCheckoutCommand.StatutoryClaim keepTheDeal = new StartCheckoutCommand.StatutoryClaim(
+                StatutoryClaimType.SENIOR_CITIZEN, DiscountPreference.MERCHANT, "Juan Dela Cruz", "NCSC",
+                "NCSC-12345678");
+
+        ApiProblemException refused = rejection(() -> checkout.start(new StartCheckoutCommand(casaTable,
+                key("preference-unlawful"), new CheckoutItems(List.of(new Line(adobo, 1, null, List.of()))),
+                keepTheDeal)));
+
+        assertThat(refused.status()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+        // One Adobo at 15000: the statutory candidate pays 10714, which is what the detail must name.
+        assertThat(refused.getMessage()).contains("107.14").doesNotContain("150.00");
+        assertNothingStored();
+        assertThat(count("select count(*) from statutory_claims")).isZero();
+        assertThat(count("select count(*) from calculation_snapshots")).isZero();
+        assertThat(count("select count(*) from order_discount_selections")).isZero();
+    }
+
+    /**
+     * The status discrimination of design 17: the two selector failures must not collapse onto one HTTP code.
+     * {@code start} catches {@code UnlawfulDiscountPreferenceException} and nothing wider, so every other failure
+     * of the same call - the {@code CANCELLED} precondition of the selector, {@code requireOrder} and the evidence
+     * checks, all of which throw {@link IllegalArgumentException} - escapes uncaught, which the global handler
+     * answers with a {@code 500} rather than a {@code 422} naming an amount that was never computed.
+     */
+    @Test
+    void aDefectInsideTheSameCallIsNotCollapsedOntoTheLawfulRefusal() {
+        StartCheckoutCommand.StatutoryClaim blankEvidence = new StartCheckoutCommand.StatutoryClaim(
+                StatutoryClaimType.SENIOR_CITIZEN, DiscountPreference.BEST, "   ", "NCSC", "NCSC-12345678");
+
+        assertThatThrownBy(() -> checkout.start(new StartCheckoutCommand(casaTable, key("preference-defect"),
+                new CheckoutItems(List.of(new Line(adobo, 1, null, List.of()))), blankEvidence)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .isNotInstanceOf(ApiProblemException.class)
+                .hasMessageContaining("customerName");
+
+        assertNothingStored();
+        assertThat(count("select count(*) from statutory_claims")).isZero();
+        assertThat(count("select count(*) from order_discount_selections")).isZero();
     }
 
     @Test

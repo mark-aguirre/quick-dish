@@ -1,4 +1,5 @@
 import type { CartItem } from "../cart/cart-reducer";
+import type { StatutoryComparison } from "../promotions/promotion-schema";
 import type { DiscountSelection } from "./checkout-client";
 
 export const SCENE = "Ab1_-".repeat(6) + "Ab";
@@ -113,6 +114,22 @@ export function selectionFixture(overrides: Partial<DiscountSelection> = {}): Di
     excludedRewardLineCount: 0,
     provisional: false,
     customerPreference: null,
+    ...overrides,
+  };
+}
+
+/**
+ * What each of the two lawful options would cost the quoted cart, as the advisory comparison carries it.
+ * The default is the release-2 case the choice control exists for: today's deal pays less, so it is the
+ * recommendation and the diner may lawfully keep it.
+ */
+export function comparisonFixture(overrides: Partial<StatutoryComparison> = {}): StatutoryComparison {
+  return {
+    merchantPayableCentavos: 20000,
+    statutoryPayableCentavos: 21429,
+    recommendedOption: "MERCHANT",
+    merchantSelectable: true,
+    excludedRewardLineCount: 0,
     ...overrides,
   };
 }
