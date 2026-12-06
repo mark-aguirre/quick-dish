@@ -98,7 +98,9 @@ Five failure modes the spec implies that no implementation task's own build chec
 - `contracts/openapi/quickdish.yaml`, `packages/api-client/src/generated/schema.d.ts` (regenerated, never hand-edited).
 
 ### Customer web
-- `features/checkout/CalculationBreakdown.tsx` (the single breakdown for both surfaces), `PaymentSummary.tsx`, `CheckoutSummary.tsx`, `checkout-client.ts`, `lib/customer-api.ts`, `features/order/OrderStatus.tsx`, `order-schema.ts`, `order-model.ts`. Release 2 also `features/checkout/DiscountChoice.tsx` (new), `StatutoryClaimForm.tsx`, `checkout-request.ts`, `features/promotions/use-cart-quote.ts`, `PromotionQuote.tsx`, `promotion-schema.ts`. No route handler changes in either release: all three forward the whole object they received.
+- `features/checkout/CalculationBreakdown.tsx` (the single breakdown for both surfaces), `PaymentSummary.tsx`, `CheckoutSummary.tsx`, `checkout-client.ts`, `lib/customer-api.ts`, `features/order/OrderStatus.tsx`, `order-schema.ts`, `order-model.ts`. Release 2 also `features/checkout/DiscountChoice.tsx` (new), `StatutoryClaimForm.tsx`, `checkout-request.ts`, `features/promotions/use-cart-quote.ts`, `promotion-schema.ts`, and the advisory block of `features/checkout/PaymentSummary.tsx`. No route handler changes in either release: all three forward the whole object they received.
+
+**Recorded deviation (release 2, as built).** This map first named `features/promotions/PromotionQuote.tsx` as the release-2 surface for the advisory comparison. That file does not exist in the tree. The advisory cart-quote rows live in `features/checkout/PaymentSummary.tsx`, the single consumer of `use-cart-quote`'s `QuoteState`, so the comparison, the recommendation and the reward/bundle split were surfaced there and no second quote component was created.
 
 ### Staff web
 - `features/discounts/DiscountClaimReviewPanel.tsx`, `VerifyClaimDialog.tsx`, `RejectClaimDialog.tsx`, `discount-view.ts`, `features/shared/admin-schemas.ts`.
@@ -840,8 +842,10 @@ git commit -m "feat(promotion): compare both discount options on the pre-checkou
 
 - [ ] **Step 4: Verify**
 
-Run: `pnpm generate:api`, then `pnpm check:api`, then `pnpm typecheck`
-Expected: all green; the preference and the comparison appear in `schema.d.ts`.
+Run: `pnpm generate:api`, then `pnpm check:api`
+Expected: both green; the preference and the comparison appear in `schema.d.ts`.
+
+**Recorded deviation (as built).** This step first also expected `pnpm typecheck` green at this commit, which is unsatisfiable: the regenerated required-nullable `statutoryComparison` and the defaulted `preference` are only satisfied once Task 22 edits `promotion-schema.ts` and `checkout-request.ts`. `pnpm typecheck` was therefore recorded green at Tasks 22 and 23 and on the final tree.
 
 - [ ] **Step 5: Commit**
 
@@ -859,7 +863,7 @@ git commit -m "feat(contract): publish the discount preference and the quote com
 - Modify: `apps/customer-web/src/features/checkout/StatutoryClaimForm.tsx`
 - Modify: `apps/customer-web/src/features/checkout/checkout-request.ts`
 - Modify: `apps/customer-web/src/features/promotions/use-cart-quote.ts`
-- Modify: `apps/customer-web/src/features/promotions/PromotionQuote.tsx`
+- Modify: `apps/customer-web/src/features/checkout/PaymentSummary.tsx` (as built; this step first named `features/promotions/PromotionQuote.tsx`, which does not exist - see the file map's recorded deviation)
 - Modify: `apps/customer-web/src/features/promotions/promotion-schema.ts`
 
 **Interfaces:**
@@ -870,7 +874,7 @@ git commit -m "feat(contract): publish the discount preference and the quote com
 
 - [ ] **Step 2: Write `DiscountChoice.tsx`** as a labelled `radiogroup` showing both options with their amounts, marking the recommended one and defaulting to `BEST`. The statutory option is always selectable. The merchant option is **disabled, with a visible reason,** when it pays more than the statutory option, so the component never sends an option the server would refuse.
 
-- [ ] **Step 3: Pass the claim intent from `StatutoryClaimForm.tsx` into the quote** through `use-cart-quote.ts`, and surface the comparison, the recommendation and the reward/bundle split in `PromotionQuote.tsx`, so all three are visible **before** checkout rather than after it.
+- [ ] **Step 3: Pass the claim intent from `StatutoryClaimForm.tsx` into the quote** through `use-cart-quote.ts`, and surface the comparison, the recommendation and the reward/bundle split in the advisory block of `PaymentSummary.tsx` (as built, in place of the non-existent `PromotionQuote.tsx`), so all three are visible **before** checkout rather than after it.
 
 - [ ] **Step 4: Carry the preference from `StatutoryClaimForm.tsx` into `buildCheckoutRequest`** in `checkout-request.ts`, and into the claim fingerprint.
 
@@ -929,6 +933,8 @@ git commit -m "feat(staff): show whether the diner chose their discount or took 
 - [ ] **Step 2: The `422`,** asserting the detail names the statutory payable of the diner's own order.
 
 - [ ] **Step 3: The status-discrimination test.** A `MERCHANT` preference that pays more answers `422`; a `CANCELLED` claim status reaching the selector answers `500` and writes nothing. This is what proves `CheckoutService.start` catches `UnlawfulDiscountPreferenceException` and **not** `IllegalArgumentException`, and that the two selector failures do not collapse onto one HTTP code.
+
+  **Recorded substitution (as built).** The `CANCELLED` half is not an HTTP `500` case, because the status is structurally unreachable through both writing paths: `createPending` builds its input from a claim it has just saved as `PENDING`, and `decide` refuses a non-`PENDING` status with `409` before the selector runs. Asserted instead: the selector's `IllegalArgumentException` on a `CANCELLED` input plus design 17's V14 cancelled-claim query at `0` (`StatutoryDiscountPersistenceIT`), and a different `IllegalArgumentException` from the same `createPending` call site escaping uncaught as a `500` with nothing stored (`CheckoutIT`). No production code was changed and no test-only seam was added to make the status reachable. The same substitution is recorded against the design 17 release-2 row.
 
 - [ ] **Step 4: Preference honoured on both paths** — checkout and the claim decision — including the release-2 `NO_STATUTORY_BENEFIT`-with-`STATUTORY`-preference copy of design 11.1, asserted as a component case.
 
