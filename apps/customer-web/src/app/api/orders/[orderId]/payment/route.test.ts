@@ -27,6 +27,24 @@ describe("POST /api/orders/[orderId]/payment", () => {
     expect(JSON.stringify(body)).not.toContain(ORDER_TOKEN);
   });
 
+  it.each([
+    ["one literal", "203.0.113.7", "203.0.113.7"],
+    ["a proxy chain", "203.0.113.7, 198.51.100.1", null],
+    ["no header at all", undefined, null],
+  ])("forwards the diner's address to the backend for %s", async (_label, inbound, expected) => {
+    const fetchMock = vi.fn().mockResolvedValue(Response.json(checkoutStart(), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const headers: Record<string, string> = { Cookie: `qd_order_${ORDER_ID}=${ORDER_TOKEN}` };
+    if (inbound !== undefined) headers["X-Forwarded-For"] = inbound;
+
+    await POST(new Request(`http://customer.test/api/orders/${ORDER_ID}/payment`, { method: "POST", headers }), {
+      params: Promise.resolve({ orderId: ORDER_ID }),
+    });
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(new Headers(init.headers).get("X-Forwarded-For")).toBe(expected);
+  });
+
   it("returns a non-disclosing 404 without a valid order cookie", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);

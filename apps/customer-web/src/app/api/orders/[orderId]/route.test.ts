@@ -111,6 +111,44 @@ describe("GET /api/orders/[orderId]", () => {
     expect((await call(ORDER_ID, COOKIE)).status).toBe(502);
   });
 
+  it.each([
+    ["one literal", "203.0.113.7", "203.0.113.7"],
+    ["a proxy chain", "203.0.113.7, 198.51.100.1", null],
+    ["no header at all", undefined, null],
+  ])("forwards the diner's address to the backend for %s", async (_label, inbound, expected) => {
+    const fetchMock = backendReplies(Response.json(publicOrder("NEW")));
+
+    await call(ORDER_ID, COOKIE, inbound === undefined ? {} : { "X-Forwarded-For": inbound });
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(new Headers(init.headers).get("X-Forwarded-For")).toBe(expected);
+  });
+
+  it("turns a throttled backend into a 429 the diner can retry, with a bounded Retry-After", async () => {
+    backendReplies(new Response(JSON.stringify({ type: "urn:quickdish:problem:x", title: "Secret backend title", status: 429, requestId: "backend-id" }), {
+      status: 429,
+      headers: { "Content-Type": "application/problem+json", "Retry-After": "12" },
+    }));
+
+    const response = await call(ORDER_ID, COOKIE);
+
+    expect(response.status).toBe(429);
+    expect(response.headers.get("Retry-After")).toBe("12");
+    expect(response.headers.get("Content-Type")).toBe("application/problem+json");
+    const body = (await response.json()) as Record<string, unknown>;
+    expect(body.type).toBe("urn:quickdish:problem:too-many-requests");
+    expect(JSON.stringify(body)).not.toContain("Secret backend title");
+  });
+
+  it("answers 429 without a Retry-After when the backend sends none", async () => {
+    backendReplies(problem(429));
+
+    const response = await call(ORDER_ID, COOKIE);
+
+    expect(response.status).toBe(429);
+    expect(response.headers.get("Retry-After")).toBeNull();
+  });
+
   it("answers 502 for a body that does not match the contract", async () => {
     backendReplies(Response.json({ id: ORDER_ID, status: "TELEPORTED" }));
     expect((await call(ORDER_ID, COOKIE)).status).toBe(502);

@@ -87,6 +87,19 @@ describe("GET /api/public/v1/tables/[scene]/product-images/[imageId]", () => {
     expect(init.credentials).toBe("omit");
   });
 
+  it.each([
+    ["one literal", "203.0.113.7", "203.0.113.7"],
+    ["a proxy chain", "203.0.113.7, 198.51.100.1", null],
+    ["no header at all", undefined, null],
+  ])("forwards the diner's address to the backend for %s", async (_label, inbound, expected) => {
+    const fetchMock = backendReplies(imageResponse());
+
+    await call(SCENE, IMAGE_ID, inbound === undefined ? {} : { "X-Forwarded-For": inbound });
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(new Headers(init.headers).get("X-Forwarded-For")).toBe(expected);
+  });
+
   it.each(["image/jpeg", "image/webp"])("passes %s through", async (type) => {
     backendReplies(imageResponse(type));
     const response = await call();

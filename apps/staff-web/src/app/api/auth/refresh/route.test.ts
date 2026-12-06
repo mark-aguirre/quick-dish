@@ -52,6 +52,18 @@ describe("POST /api/auth/refresh", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["one literal", "203.0.113.7", "203.0.113.7"],
+    ["a proxy chain", "203.0.113.7, 198.51.100.1", null],
+    ["no header at all", undefined, null],
+  ])("forwards the staff member's address to the backend for %s", async (_label, inbound, expected) => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(backendSession()));
+
+    await route.POST(refreshRequest(sessionCookies(), inbound === undefined ? {} : { "x-forwarded-for": inbound }));
+
+    expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get("X-Forwarded-For")).toBe(expected);
+  });
+
   it("clears the cookies when the backend rejects the refresh token", async () => {
     fetchMock.mockResolvedValueOnce(backendProblem(401, "Token reuse detected for family f-123"));
     const response = await route.POST(refreshRequest());

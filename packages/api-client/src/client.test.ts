@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiClientError, ApiHttpError, createApiClient } from "./index";
+import { ApiClientError, ApiHttpError, clientAddressFromForwardedFor, createApiClient } from "./index";
 
 const BASE_URL = "https://api.quickdish.test";
 const TOKEN = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJzdGFmZi0xIn0.c2lnbmF0dXJlLXZhbHVl";
@@ -207,6 +207,63 @@ describe("bearer token", () => {
       headers: { "X-Order-Token": "t".repeat(43) },
     });
     expect(lastRequest(fetchMock).headers.get("X-Order-Token")).toBe("t".repeat(43));
+  });
+});
+
+describe("client address", () => {
+  it("sends a valid client address as the only X-Forwarded-For element", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse({}));
+
+    await clientWith(fetchMock).request("get", "/api/staff/v1/tables", { clientIp: "203.0.113.7" });
+
+    expect(lastRequest(fetchMock).headers.get("X-Forwarded-For")).toBe("203.0.113.7");
+  });
+
+  it("sends an IPv6 client address unchanged", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse({}));
+
+    await clientWith(fetchMock).request("get", "/api/staff/v1/tables", { clientIp: "2001:db8::1" });
+
+    expect(lastRequest(fetchMock).headers.get("X-Forwarded-For")).toBe("2001:db8::1");
+  });
+
+  it.each([
+    ["a proxy chain", "203.0.113.7, 198.51.100.1"],
+    ["a port", "203.0.113.7:443"],
+    ["brackets", "[2001:db8::1]"],
+    ["a hostname", "proxy.internal"],
+    ["an out-of-range octet", "256.0.0.1"],
+    ["an empty value", ""],
+    ["whitespace", "   "],
+    ["a header injection attempt", "203.0.113.7\r\nX-Evil: 1"],
+  ])("omits the header for %s rather than forwarding it", async (_label, clientIp) => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse({}));
+
+    await clientWith(fetchMock).request("get", "/api/staff/v1/tables", { clientIp });
+
+    expect(lastRequest(fetchMock).headers.has("X-Forwarded-For")).toBe(false);
+  });
+
+  it("refuses an x-forwarded-for passed through the typed headers option", async () => {
+    const fetchMock = vi.fn<typeof fetch>();
+
+    for (const name of ["x-forwarded-for", "X-Forwarded-For"]) {
+      await expect(
+        clientWith(fetchMock).request("get", "/api/public/v1/orders/{publicId}", {
+          pathParams: { publicId: "ord_12345678" },
+          headers: { "X-Order-Token": "t".repeat(43), [name]: "6.6.6.6" },
+        }),
+      ).rejects.toMatchObject({ name: "ApiClientError", code: "invalid_header" });
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("reads one address from an inbound X-Forwarded-For and nothing else", () => {
+    expect(clientAddressFromForwardedFor("203.0.113.7")).toBe("203.0.113.7");
+    expect(clientAddressFromForwardedFor(" 2001:db8::1 ")).toBe("2001:db8::1");
+    for (const value of ["203.0.113.7, 198.51.100.1", "203.0.113.7,", "", "   ", "proxy.internal", null]) {
+      expect(clientAddressFromForwardedFor(value), JSON.stringify(value)).toBeUndefined();
+    }
   });
 });
 

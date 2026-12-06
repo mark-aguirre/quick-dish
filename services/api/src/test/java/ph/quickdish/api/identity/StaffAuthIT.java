@@ -39,6 +39,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -58,6 +59,10 @@ import ph.quickdish.api.common.tenant.TenantId;
 @Testcontainers
 @ExtendWith(OutputCaptureExtension.class)
 @Import(StaffAuthIT.ProbeController.class)
+// Every request in this class comes from the loopback address, so the whole class looks like one client to
+// RateLimitFilter and makes far more sign-in attempts per minute than the auth budget allows. The failure
+// budgets this class does assert are LoginThrottle and SignupThrottle; RateLimitIT asserts the request budget.
+@TestPropertySource(properties = "quickdish.rate-limit.enabled=false")
 class StaffAuthIT {
     static final String OPERATOR_KEY = "it-operator-key-0123456789abcdef-0123456789";
     private static final String PASSWORD = "correct horse battery staple";

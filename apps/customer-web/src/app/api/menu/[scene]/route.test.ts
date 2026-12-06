@@ -75,6 +75,20 @@ describe("GET /api/menu/[scene]", () => {
     expect(new Headers(init.headers).has("If-None-Match")).toBe(false);
   });
 
+  it.each([
+    ["one literal", "203.0.113.7", "203.0.113.7"],
+    ["a proxy chain", "203.0.113.7, 198.51.100.1", null],
+    ["a hostname", "proxy.internal", null],
+    ["no header at all", undefined, null],
+  ])("forwards the diner's address to the backend for %s", async (_label, inbound, expected) => {
+    const fetchMock = backendReplies(Response.json(menu, { headers: { ETag: ETAG } }));
+
+    await call(SCENE, inbound === undefined ? {} : { "X-Forwarded-For": inbound });
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(new Headers(init.headers).get("X-Forwarded-For")).toBe(expected);
+  });
+
   it("maps a backend 404 to the same safe 404", async () => {
     backendReplies(problem(404));
     const response = await call(SCENE);

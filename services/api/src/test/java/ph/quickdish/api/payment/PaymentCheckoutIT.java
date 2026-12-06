@@ -45,6 +45,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.TestPropertySource;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -69,6 +70,10 @@ import ph.quickdish.api.tenant.StorePaymentCredentialsCommand;
 @ActiveProfiles("test")
 @Testcontainers
 @ExtendWith(OutputCaptureExtension.class)
+// Every request in this class comes from the loopback address, so the whole class looks like one diner to
+// RateLimitFilter and starts more checkouts per minute than the public-write budget allows. A real diner is
+// keyed on their own address, so the budget is not what this class is about; RateLimitIT asserts it instead.
+@TestPropertySource(properties = "quickdish.rate-limit.enabled=false")
 class PaymentCheckoutIT {
 
     private static final String PATH = "/v2/checkout_sessions";

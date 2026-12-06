@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { customerUrl, fixture, secretCanaries, staffUrl } from "./fixtures";
+import { expect, test, type APIRequestContext, type APIResponse, type Page } from "@playwright/test";
+import { apiUrl, customerUrl, fixture, secretCanaries, staffUrl } from "./fixtures";
 
 async function signIn(page: Page) {
   const { tenantA } = fixture();
@@ -143,6 +143,69 @@ test("promotions never cross a tenant, never take a client amount, and never exp
   expect(cookies.filter((cookie) => !cookie.httpOnly).map((cookie) => cookie.name)).not.toContain("qd_order");
 });
 
+test("a flooded public route answers 429 with retry information and never spends another client's budget", async ({ request }) => {
+  const { tenantA } = fixture();
+  const product = await plainProduct(request, apiUrl, tenantA.scene);
+  const cart = { items: [{ productId: product, quantity: 1 }] };
+  // Each run claims its own client addresses, so spending a whole budget here cannot shed the diner traffic
+  // of the other specs. The API honours the header only because the compose network is a trusted proxy CIDR,
+  // which is the identification this case exercises end to end.
+  const [flooding, bystander] = clientAddresses();
+  const quote = (client: string, body: unknown): Promise<APIResponse> =>
+    request.post(`${apiUrl}/api/public/v1/tables/${tenantA.scene}/quote`, {
+      headers: { "X-Forwarded-For": client },
+      data: body,
+    });
+
+  const served = await quote(flooding, cart);
+  expect(served.status(), await served.text()).toBe(200);
+
+  // Spend the rest of the budget with carts the API refuses outright, then read the limit off the refusal
+  // so the case holds whatever the configured default is.
+  let refused: APIResponse | undefined;
+  let admitted = 1;
+  for (let attempt = 0; attempt < 400 && refused === undefined; attempt += 1) {
+    const response = await quote(flooding, { items: [] });
+    if (response.status() === 429) refused = response;
+    else {
+      expect(response.status(), "answered by the application, not the limiter").toBe(400);
+      admitted += 1;
+    }
+  }
+  expect(refused, "the public write budget was never crossed").toBeDefined();
+  const headers = refused!.headers();
+  // Tokens accrue while the loop runs, so a client that keeps asking is served its whole budget and a little
+  // more; what must hold is that the budget was honoured in full before anything was shed.
+  expect(admitted).toBeGreaterThanOrEqual(Number(headers["ratelimit-limit"]));
+  expect(headers["ratelimit-remaining"]).toBe("0");
+  expect(headers["cache-control"]).toContain("no-store");
+  expect(headers["content-type"]).toContain("application/problem+json");
+  const retryAfter = Number(headers["retry-after"]);
+  expect(Number.isInteger(retryAfter)).toBe(true);
+  expect(retryAfter).toBeGreaterThan(0);
+  expect(Number(headers["ratelimit-reset"])).toBe(retryAfter);
+  const problem = await refused!.json() as { type: string; status: number; detail: string; instance: string };
+  expect(problem.type).toBe("urn:quickdish:problem:too-many-requests");
+  expect(problem.status).toBe(429);
+  // The refusal echoes the caller's own path, as every problem document does, and nothing else: no client
+  // address, no tenant, nothing about who else is spending a budget.
+  expect(problem.instance).toBe(`/api/public/v1/tables/${tenantA.scene}/quote`);
+  assertAbsent(JSON.stringify(problem), [flooding, bystander, tenantA.restaurantId]);
+
+  // A second client behind the same proxy is untouched.
+  const unaffected = await quote(bystander, cart);
+  expect(unaffected.status(), await unaffected.text()).toBe(200);
+
+  // Through the ingress the browser cannot claim to be the flooding client: Caddy replaces X-Forwarded-For
+  // with the real peer before the BFF forwards it, so the diner keeps their own budget.
+  const diner = await request.post(`${customerUrl}/api/quote/${tenantA.scene}`, {
+    ignoreHTTPSErrors: true,
+    headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin", "X-Forwarded-For": flooding },
+    data: cart,
+  });
+  expect(diner.status(), await diner.text()).toBe(200);
+});
+
 test("mobile and tablet menu flows remain keyboard operable", async ({ page }) => {
   const { tenantA } = fixture();
   for (const viewport of [{ width: 390, height: 844 }, { width: 820, height: 1180 }]) {
@@ -209,4 +272,10 @@ function sameProblem(body: string, id: string): Record<string, unknown> {
 
 function assertAbsent(text: string, values: string[]) {
   for (const value of values.filter(Boolean)) expect(text).not.toContain(value);
+}
+
+/** Two distinct documentation-range client addresses no other run or project in this suite is using. */
+function clientAddresses(): [string, string] {
+  const last = 2 + Math.floor(Math.random() * 200);
+  return [`198.51.100.${last}`, `198.51.100.${last + 1}`];
 }

@@ -154,6 +154,24 @@ describe("forwarding", () => {
     expect(headers.get("X-Forwarded-For")).toBe("6.6.6.6");
   });
 
+  it.each([
+    ["a proxy chain", "6.6.6.6, 198.51.100.1"],
+    ["a hostname", "proxy.internal"],
+    ["an empty header", ""],
+    ["no header at all", undefined],
+  ])("forwards no address at all for %s, rather than a value the API could not trust", async (_label, inbound) => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({}));
+
+    await proxyModule.backendProxy(
+      get(sessionCookies(), inbound === undefined ? {} : { "x-forwarded-for": inbound }),
+      "listCategories",
+    );
+
+    const { headers } = upstreamCalls()[0];
+    expect(headers.has("x-forwarded-for")).toBe(false);
+    expect([...headers.keys()].sort()).toEqual(["accept", "authorization", "x-request-id"]);
+  });
+
   it("never forwards cookies and never relays backend CORS or cookie headers", async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({}, 200, { "Access-Control-Allow-Origin": "*", "Set-Cookie": "backend=1", "Access-Control-Allow-Credentials": "true" }));
     const response = await proxyModule.backendProxy(get(), "listCategories");

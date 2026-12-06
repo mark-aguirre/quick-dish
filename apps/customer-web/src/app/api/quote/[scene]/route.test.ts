@@ -88,6 +88,19 @@ describe("POST /api/quote/[scene]", () => {
     });
   });
 
+  it.each([
+    ["one literal", "203.0.113.7", "203.0.113.7"],
+    ["a proxy chain", "203.0.113.7, 198.51.100.1", null],
+    ["no header at all", undefined, null],
+  ])("forwards the diner's address to the backend for %s", async (_label, inbound, expected) => {
+    const fetchMock = backendReplies(Response.json(quote));
+
+    await call(SCENE, cart(), inbound === undefined ? {} : { "X-Forwarded-For": inbound });
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(new Headers(init.headers).get("X-Forwarded-For")).toBe(expected);
+  });
+
   it("refuses every body that names a price, a total or an unknown field", async () => {
     const fetchMock = backendReplies(Response.json(quote));
     const bodies = [

@@ -83,6 +83,18 @@ describe("POST /api/auth/signup", () => {
   });
 
   it.each([
+    ["one literal", "203.0.113.7", "203.0.113.7"],
+    ["a proxy chain", "203.0.113.7, 198.51.100.1", null],
+    ["no header at all", undefined, null],
+  ])("forwards the applicant's address to the backend for %s", async (_label, inbound, expected) => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(backendSession()));
+
+    await POST(signupRequest(signup, inbound === undefined ? {} : { "x-forwarded-for": inbound }));
+
+    expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get("X-Forwarded-For")).toBe(expected);
+  });
+
+  it.each([
     [400, "invalid-signup", "Check the details and try again."],
     [409, "restaurant-code-unavailable", "That restaurant code is already in use."],
   ])("maps backend %i details to a fixed safe problem", async (status, type, title) => {
