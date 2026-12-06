@@ -12,7 +12,7 @@ import { PromoCodeField } from "../promotions/PromoCodeField";
 import { useCartQuote } from "../promotions/use-cart-quote";
 import { CheckoutOrderSummary } from "./CheckoutOrderSummary";
 import { checkoutFailureMessage } from "./checkout-messages";
-import { MAX_CHECKOUT_LINES, buildCheckoutRequest, checkoutFingerprint, newClientRequestId } from "./checkout-request";
+import { DEFAULT_DISCOUNT_PREFERENCE, MAX_CHECKOUT_LINES, buildCheckoutRequest, checkoutFingerprint, newClientRequestId } from "./checkout-request";
 import type { StatutoryClaimInput } from "./checkout-request";
 import { getClientRequestId, getSessionStorage, loadPendingClaimPointer } from "./checkout-storage";
 import { PaymentRedirect } from "./PaymentRedirect";
@@ -64,6 +64,14 @@ export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel
   const quotedDueCentavos = quote.state.kind === "ready" ? quote.state.quote.postPromotionSubtotalCentavos : cart.totalCentavos;
   const codeOutcome = quote.state.kind === "ready" ? quote.state.quote.promoCode.outcome : "NOT_ENTERED";
   const statutoryComparison = quote.state.kind === "ready" ? quote.state.quote.statutoryComparison : null;
+  // A choice stays recorded while the cart does not, so one made when the deal was cheaper can stop being
+  // lawful on this page: removing an applied promo code is enough. The server refuses that preference, so the
+  // request carries BEST instead of failing, and the payment summary says why the choice changed.
+  const preferenceClamped = statutoryClaim?.preference === "MERCHANT" && statutoryComparison !== null
+    && !statutoryComparison.merchantSelectable;
+  const claimToSend = preferenceClamped && statutoryClaim
+    ? { ...statutoryClaim, preference: DEFAULT_DISCOUNT_PREFERENCE }
+    : statutoryClaim;
   const authoritativeCalculation = phase.kind === "confirm-total" || phase.kind === "awaiting-verification" || phase.kind === "order-confirmed"
     ? phase.started.calculation
     : undefined;
@@ -72,15 +80,15 @@ export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel
   function pay() {
     if (empty || tooMany || !claimValid) return;
     const storage = getSessionStorage();
-    const fingerprint = checkoutFingerprint(cart.items, statutoryClaim, promoCode, cart.bundles);
+    const fingerprint = checkoutFingerprint(cart.items, claimToSend, promoCode, cart.bundles);
     let clientRequestId: string;
-    if (statutoryClaim) {
+    if (claimToSend) {
       if (claimRequest.current?.fingerprint !== fingerprint) claimRequest.current = { fingerprint, clientRequestId: newClientRequestId() };
       clientRequestId = claimRequest.current.clientRequestId;
     } else {
       clientRequestId = storage ? getClientRequestId(storage, scene, fingerprint) : newClientRequestId();
     }
-    void start(buildCheckoutRequest(cart.items, clientRequestId, statutoryClaim, promoCode, cart.bundles), quotedDueCentavos);
+    void start(buildCheckoutRequest(cart.items, clientRequestId, claimToSend, promoCode, cart.bundles), quotedDueCentavos);
   }
 
   return (
@@ -121,6 +129,8 @@ export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel
               authoritativeCalculation={authoritativeCalculation}
               claimType={statutoryClaim?.type ?? null}
               selection={authoritativeCalculation?.selection ?? null}
+              preference={statutoryClaim?.preference ?? null}
+              preferenceClamped={preferenceClamped}
               provisional={phase.kind === "awaiting-verification" || restoredPending !== undefined}
               onRetry={quote.retry}
             />
@@ -135,7 +145,7 @@ export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel
         ) : null}
         {busy ? <p className="cm-notice-card" role="status">Starting payment…</p> : null}
         {phase.kind === "failed" ? (
-          <p className="cm-notice-card cm-notice-card--danger" role="alert">{checkoutFailureMessage(phase.failure, { retryAfterSeconds: phase.retryAfterSeconds })}</p>
+          <p className="cm-notice-card cm-notice-card--danger" role="alert">{checkoutFailureMessage(phase.failure, { retryAfterSeconds: phase.retryAfterSeconds, claimType: statutoryClaim?.type ?? null })}</p>
         ) : null}
         {phase.kind === "confirm-total" ? (
           <div className="cm-notice-card cm-notice-card--warning" role="alert">

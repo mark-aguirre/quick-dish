@@ -1,7 +1,7 @@
 import { checkoutRequestSchema } from "../../../../features/checkout/checkout-request";
 import { isApprovedCheckoutUrl, readCheckoutPolicy } from "../../../../lib/checkout-policy";
 import { sceneSchema, startCheckout } from "../../../../lib/customer-api";
-import type { CheckoutResult } from "../../../../lib/customer-api";
+import type { StartCheckoutResult } from "../../../../lib/customer-api";
 import { problemResponse, retryAfterHeader } from "../../../../lib/problem";
 
 export const dynamic = "force-dynamic";
@@ -45,10 +45,15 @@ async function readBody(request: Request): Promise<unknown> {
   }
 }
 
-function respond(result: CheckoutResult, requestId: string | undefined): Response {
+function respond(result: StartCheckoutResult, requestId: string | undefined): Response {
   switch (result.kind) {
     case "started":
       return started(result, requestId);
+    // The refused discount preference keeps the 422 the API answered, under its own code: no order was
+    // created and the same request will be refused again, so the browser must not read it as a payment
+    // that might work in a moment.
+    case "discount-choice-refused":
+      return problemResponse(422, "discount-choice-refused", "Today's deal cannot be kept with this discount.", result.requestId);
     case "invalid-request":
       return problemResponse(400, "invalid-request", "The order could not be read.", result.requestId);
     case "not-found":
@@ -66,7 +71,7 @@ function respond(result: CheckoutResult, requestId: string | undefined): Respons
   }
 }
 
-function started(result: Extract<CheckoutResult, { kind: "started" }>, requestId: string | undefined): Response {
+function started(result: Extract<StartCheckoutResult, { kind: "started" }>, requestId: string | undefined): Response {
   const { checkout } = result;
   if (checkout.state === "READY_FOR_PAYMENT") {
     if (!checkout.checkoutUrl || !isApprovedCheckoutUrl(checkout.checkoutUrl, readCheckoutPolicy(process.env))) {

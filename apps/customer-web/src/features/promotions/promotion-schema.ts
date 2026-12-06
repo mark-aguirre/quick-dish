@@ -21,6 +21,18 @@ export type StatutoryComparison = NonNullable<PromotionQuote["statutoryCompariso
 /** The claim type a diner says they hold, which is all a quote is ever told about their claim. */
 export type StatutoryClaimIntent = NonNullable<QuoteRequest["statutoryClaimIntent"]>;
 
+/**
+ * Whether this cart can carry no statutory benefit at all, because every eligible line is already priced by
+ * a deal. The selector decides that before it reads any preference, so asking for the benefit cannot change
+ * the outcome and the surfaces that offer the choice must say so. The shape is exact: nothing comparable is
+ * dropped, so both options cost the same and the deal is the recommendation, while a genuine tie between two
+ * real options recommends the statutory one instead.
+ */
+export function noStatutoryBenefit(comparison: StatutoryComparison): boolean {
+  return comparison.statutoryPayableCentavos === comparison.merchantPayableCentavos
+    && comparison.recommendedOption === "MERCHANT";
+}
+
 export { MAX_PROMO_CODE_LENGTH };
 
 const MAX_REWARD_LINES = 50;

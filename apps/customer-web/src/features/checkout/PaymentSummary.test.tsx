@@ -222,6 +222,80 @@ describe("the advisory comparison, before any order exists", () => {
     expect(compare).toHaveTextContent("We will use your Senior Citizen discount unless you choose the deal.");
   });
 
+  it("states the option the diner chose, not the default they did not take", () => {
+    // The last statement about which discount applies before paying. The server honours the preference, so a
+    // diner who chose the benefit while the deal is recommended must not read that the deal will be used.
+    render(
+      <PaymentSummary
+        quoteState={{ kind: "ready", quote: promotionQuoteSchema.parse(quote({ statutoryComparison: comparison })) }}
+        fallbackSubtotalCentavos={40000}
+        claimType="SENIOR_CITIZEN"
+        selection={null}
+        preference="STATUTORY"
+        onRetry={vi.fn()}
+      />,
+    );
+    const compare = screen.getByRole("region", { name: "Payment summary" }).querySelector(".cm-payment__compare");
+    expect(compare).toHaveTextContent("You chose your Senior Citizen discount, so we will use it.");
+    expect(compare).not.toHaveTextContent("unless you choose");
+  });
+
+  it("states a chosen deal the same way round", () => {
+    render(
+      <PaymentSummary
+        quoteState={{ kind: "ready", quote: promotionQuoteSchema.parse(quote({ statutoryComparison: comparison })) }}
+        fallbackSubtotalCentavos={40000}
+        claimType="PWD"
+        selection={null}
+        preference="MERCHANT"
+        onRetry={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("region", { name: "Payment summary" }).querySelector(".cm-payment__compare"))
+      .toHaveTextContent("You chose today’s deal, so we will use it.");
+  });
+
+  it("keeps the default wording for a diner who has not chosen", () => {
+    render(
+      <PaymentSummary
+        quoteState={{ kind: "ready", quote: promotionQuoteSchema.parse(quote({ statutoryComparison: comparison })) }}
+        fallbackSubtotalCentavos={40000}
+        claimType="SENIOR_CITIZEN"
+        selection={null}
+        preference="BEST"
+        onRetry={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("region", { name: "Payment summary" }).querySelector(".cm-payment__compare"))
+      .toHaveTextContent("We will use today’s deal unless you choose your Senior Citizen discount.");
+  });
+
+  it("explains a choice that stopped being lawful, and states the option it changed to", () => {
+    render(
+      <PaymentSummary
+        quoteState={{ kind: "ready", quote: promotionQuoteSchema.parse(quote({ statutoryComparison: { ...comparison, merchantPayableCentavos: 25000, recommendedOption: "STATUTORY", merchantSelectable: false } })) }}
+        fallbackSubtotalCentavos={40000}
+        claimType="SENIOR_CITIZEN"
+        selection={null}
+        preference="MERCHANT"
+        preferenceClamped
+        onRetry={vi.fn()}
+      />,
+    );
+    const compare = screen.getByRole("region", { name: "Payment summary" }).querySelector(".cm-payment__compare");
+    expect(compare).toHaveTextContent("We will use your Senior Citizen discount.");
+    expect(compare).toHaveTextContent("Today’s deal now costs more than your Senior Citizen discount, so it can’t be kept on this order.");
+    expect(compare).not.toHaveTextContent("You chose today’s deal");
+  });
+
+  it("says when no item qualifies, instead of naming a choice that cannot change the amount", () => {
+    const compare = renderWithComparison({ statutoryPayableCentavos: 20000, excludedRewardLineCount: 2 })
+      .querySelector(".cm-payment__compare");
+    expect(compare).toHaveTextContent("No items on this order qualify for your Senior Citizen discount, so today’s deal will be used.");
+    expect(compare).not.toHaveTextContent("unless you choose");
+    expect(compare).not.toHaveTextContent("already priced");
+  });
+
   it("states how many items a deal has already priced", () => {
     expect(renderWithComparison({ excludedRewardLineCount: 1 }).querySelector(".cm-payment__compare"))
       .toHaveTextContent("1 item is already priced by a restaurant deal, so your Senior Citizen discount does not apply to it.");

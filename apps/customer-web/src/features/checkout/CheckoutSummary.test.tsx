@@ -371,6 +371,22 @@ describe("CheckoutSummary", () => {
       expect(payButton()).not.toHaveAttribute("aria-busy", "true");
     });
 
+    it("names the choice to change when the server refuses the discount preference", async () => {
+      // The one 422 the checkout operation raises. Nothing was created and the same request will be refused
+      // again, so the diner must not read that their order is saved and to try again in a moment.
+      stubFetch(bffProblem(422, "discount-choice-refused"));
+      const { navigate } = renderCheckout();
+      await submitPwdClaim();
+
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent("Today’s deal costs more than your PWD discount, so it can’t be used on this order.");
+      expect(alert).toHaveTextContent("Edit your discount details and choose your discount, or let us pick the better one.");
+      expect(alert).toHaveTextContent("Your order hasn’t been placed.");
+      expect(alert).not.toHaveTextContent(/your order is saved|try again in a moment/i);
+      expect(navigate).not.toHaveBeenCalled();
+      expect(loadCart(window.sessionStorage, SCENE, MENU_VERSION)).toEqual({ items: cartItems(), bundles: [] });
+    });
+
     it("never shows backend or internal text", async () => {
       stubFetch(new Response(JSON.stringify({ type: "urn:quickdish:problem:payment-unavailable", title: "sk_test_SECRET stack trace", status: 422, requestId: "r" }), { status: 422, headers: { "Content-Type": "application/problem+json" } }));
       renderCheckout();
@@ -395,6 +411,100 @@ describe("CheckoutSummary", () => {
       await tap(payButton());
       expect(await screen.findByRole("alert")).toBeInTheDocument();
       expect(navigate).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("a recorded choice that stops being lawful", () => {
+    const dealCheaper = { merchantPayableCentavos: 35000, statutoryPayableCentavos: 35714, recommendedOption: "MERCHANT" as const, merchantSelectable: true, excludedRewardLineCount: 0 };
+    const dealRefused = { merchantPayableCentavos: 40000, statutoryPayableCentavos: 35714, recommendedOption: "STATUTORY" as const, merchantSelectable: false, excludedRewardLineCount: 0 };
+
+    /**
+     * The quote answers from the cart it is given: today's deal beats the benefit only while the promo code
+     * is applied. Removing the code is what makes a recorded `MERCHANT` choice unlawful on this page.
+     */
+    function stubQuoteByCode(checkoutResponse: Response) {
+      const checkoutMock = vi.fn().mockImplementation(() => Promise.resolve(checkoutResponse.clone()));
+      vi.stubGlobal("fetch", vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+        if (String(url) !== QUOTE_PATH) return checkoutMock(url, init);
+        const code = (JSON.parse(String(init?.body)) as { promoCode?: string | null }).promoCode ?? null;
+        return Promise.resolve(bffQuote({
+          merchantDiscountCentavos: code ? 5000 : 0,
+          promoCode: code ? { outcome: "APPLIED", code } : { outcome: "NOT_ENTERED", code: null },
+          statutoryComparison: code ? dealCheaper : dealRefused,
+        }).clone());
+      }));
+      return checkoutMock;
+    }
+
+    /** The code can only be entered once the cart has a price, so this waits for the first quote. */
+    async function applyCode() {
+      fireEvent.click(screen.getByRole("button", { name: /add a promo code/i }));
+      fireEvent.change(screen.getByLabelText(/enter a promo code/i), { target: { value: "SAVE50" } });
+      await waitFor(() => expect(screen.getByRole("button", { name: "Apply" })).toBeEnabled());
+      await tap(screen.getByRole("button", { name: "Apply" }));
+      await screen.findByText(/code SAVE50 applied/i);
+    }
+
+    async function addSeniorClaim() {
+      fireEvent.click(screen.getByRole("button", { name: /senior \/ pwd discount/i }));
+      fireEvent.click(screen.getByRole("radio", { name: "Senior Citizen" }));
+      fireEvent.change(screen.getByLabelText("Full name on ID"), { target: { value: "Maria Santos" } });
+      fireEvent.change(screen.getByLabelText("Senior Citizen ID number"), { target: { value: "NCSC-12345678" } });
+      await tap(screen.getByRole("button", { name: "Add discount" }));
+    }
+
+    /**
+     * The choice appears once the server has priced the saved claim type, so this waits for that quote. The
+     * benefit is picked first because `BEST` already shows the recommended deal as selected, so a diner
+     * records the deal explicitly by moving off it and back.
+     */
+    async function chooseTodaysDeal() {
+      fireEvent.click(screen.getByRole("button", { name: /senior \/ pwd discount/i }));
+      await tap(await screen.findByRole("radio", { name: /Senior Citizen discount/ }));
+      await tap(screen.getByRole("radio", { name: /restaurant deal/i }));
+      await tap(screen.getByRole("button", { name: "Add discount" }));
+    }
+
+    it("sends BEST rather than the refused choice, and says why the choice changed", async () => {
+      const checkoutMock = stubQuoteByCode(bffStarted({ state: "AWAITING_VERIFICATION", checkoutUrl: null, amountCentavos: 35714 }));
+      renderCheckout();
+      await applyCode();
+      await addSeniorClaim();
+      await chooseTodaysDeal();
+
+      // The deal was the cheaper option when it was chosen. Removing the code makes the benefit cheaper, so
+      // the server would now refuse that preference.
+      await tap(screen.getByRole("button", { name: /remove code/i }));
+      await waitFor(() => expect(document.querySelector(".cm-payment__compare")).toHaveTextContent("now costs more"));
+
+      const compare = document.querySelector(".cm-payment__compare");
+      expect(compare).toHaveTextContent("Today’s deal now costs more than your Senior Citizen discount, so it can’t be kept on this order.");
+      expect(compare).toHaveTextContent("We will use your Senior Citizen discount.");
+      expect(compare).not.toHaveTextContent("You chose today’s deal");
+
+      await tap(screen.getByRole("button", { name: /submit for verification/i }));
+
+      const sent = bodyOf(checkoutMock) as ReturnType<typeof bodyOf> & { statutoryClaim: Record<string, string> };
+      expect(sent.statutoryClaim.preference).toBe("BEST");
+      expect(sent.statutoryClaim.type).toBe("SENIOR_CITIZEN");
+      expect(await screen.findByText(/waiting for restaurant verification/i)).toBeInTheDocument();
+    });
+
+    it("sends the choice unchanged while the server would still accept it", async () => {
+      const checkoutMock = stubQuoteByCode(bffStarted({ state: "AWAITING_VERIFICATION", checkoutUrl: null, amountCentavos: 35000 }));
+      renderCheckout();
+      await applyCode();
+      await addSeniorClaim();
+      await chooseTodaysDeal();
+
+      const compare = document.querySelector(".cm-payment__compare");
+      expect(compare).toHaveTextContent("You chose today’s deal, so we will use it.");
+      expect(compare).not.toHaveTextContent("now costs more");
+
+      await tap(screen.getByRole("button", { name: /submit for verification/i }));
+
+      const sent = bodyOf(checkoutMock) as ReturnType<typeof bodyOf> & { statutoryClaim: Record<string, string> };
+      expect(sent.statutoryClaim.preference).toBe("MERCHANT");
     });
   });
 

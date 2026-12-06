@@ -51,7 +51,7 @@ const startedSchema = z.discriminatedUnion("state", [
 ]);
 
 export type StartedCheckout = z.infer<typeof startedSchema>;
-export type CheckoutFailure = "invalid" | "not-found" | "conflict" | "payment-unavailable" | "rate-limited" | "busy" | "unavailable" | "network" | "unsafe-url";
+export type CheckoutFailure = "invalid" | "not-found" | "conflict" | "discount-choice-refused" | "payment-unavailable" | "rate-limited" | "busy" | "unavailable" | "network" | "unsafe-url";
 export type CheckoutOutcome = { ok: true; started: StartedCheckout } | { ok: false; failure: CheckoutFailure; retryAfterSeconds?: number };
 
 const FAILURE_BY_STATUS: Readonly<Record<number, CheckoutFailure>> = {
@@ -76,7 +76,24 @@ export async function requestCheckout(scene: string, request: CheckoutRequest): 
     return { ok: false, failure: "unavailable" };
   }
   const retryAfterSeconds = parseRetryAfter(response.headers.get("Retry-After"));
-  return { ok: false, failure: FAILURE_BY_STATUS[response.status] ?? "unavailable", ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }) };
+  const failure = response.status === 422
+    ? await unprocessableFailure(response)
+    : FAILURE_BY_STATUS[response.status] ?? "unavailable";
+  return { ok: false, failure, ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }) };
+}
+
+/**
+ * Which of the two `422`s this is. The refused discount preference is the diner's to act on and names the
+ * choice to change; anything else keeps the generic payment outcome, so an unreadable body is never read as
+ * a refusal.
+ */
+async function unprocessableFailure(response: Response): Promise<CheckoutFailure> {
+  try {
+    const problem = (await response.json()) as { type?: unknown };
+    return problem.type === "urn:quickdish:problem:discount-choice-refused" ? "discount-choice-refused" : "payment-unavailable";
+  } catch {
+    return "payment-unavailable";
+  }
 }
 
 export async function requestExistingOrderPayment(orderId: string): Promise<CheckoutOutcome> {

@@ -209,11 +209,20 @@ export type CheckoutResult =
   | { kind: "unavailable"; requestId: string | undefined };
 
 /**
+ * What starting a checkout can answer. It carries one outcome a payment start cannot: the diner asked to keep
+ * today's deal while it costs more than the statutory discount they qualify for, which is the only `422` the
+ * checkout operation raises (design 18). A payment start takes no preference, so it keeps `CheckoutResult`.
+ */
+export type StartCheckoutResult =
+  | CheckoutResult
+  | { kind: "discount-choice-refused"; requestId: string | undefined };
+
+/**
  * Places the payment-pending order and opens its hosted checkout, through the generated checkout operation
  * only. The body carries no price. A repeat with the same `clientRequestId` returns the same order, token and
  * checkout URL. Backend text is never passed on; failures are reduced to a kind.
  */
-export async function startCheckout(scene: string, body: CheckoutRequestBody, request: Pick<MenuRequest, "requestId" | "signal"> = {}): Promise<CheckoutResult> {
+export async function startCheckout(scene: string, body: CheckoutRequestBody, request: Pick<MenuRequest, "requestId" | "signal"> = {}): Promise<StartCheckoutResult> {
   if (!sceneSchema.safeParse(scene).success) return { kind: "not-found", requestId: undefined };
   try {
     const client = createApiClient({ baseUrl: apiBaseUrl(), fetchImpl: noStoreFetch });
@@ -227,6 +236,12 @@ export async function startCheckout(scene: string, body: CheckoutRequestBody, re
     if (!parsed.success) return { kind: "unavailable", requestId: result.requestId };
     return { kind: "started", checkout: parsed.data, requestId: result.requestId };
   } catch (error) {
+    // The checkout operation raises exactly one 422: the diner asked to keep today's deal while it costs
+    // more than the statutory discount they qualify for (design 18). It is theirs to act on, so it does not
+    // become the generic payment-unavailable outcome of every other status.
+    if (error instanceof ApiHttpError && error.status === 422) {
+      return { kind: "discount-choice-refused", requestId: error.requestId };
+    }
     if (error instanceof ApiHttpError) return checkoutFailure(error);
     if (error instanceof ApiClientError) return { kind: "unavailable", requestId: error.requestId };
     if (error instanceof Error && error.name === "AbortError") throw error;

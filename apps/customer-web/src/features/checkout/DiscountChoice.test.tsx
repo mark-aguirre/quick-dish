@@ -61,6 +61,19 @@ describe("DiscountChoice", () => {
     expect(merchantOption()).toHaveAttribute("aria-describedby", reason.getAttribute("id"));
   });
 
+  it("says when no item qualifies, so an offered benefit is not read as changeable", () => {
+    // Selector rule 2 decides this cart before any preference is read: every eligible line is already priced
+    // by a deal, so both options cost the same, the deal is recommended, and asking for the benefit cannot
+    // change the outcome. Both options stay selectable, as design 11.2 requires.
+    const dealLocked = comparisonFixture({ statutoryPayableCentavos: 20000, excludedRewardLineCount: 2 });
+    render(<DiscountChoice comparison={dealLocked} claimType="SENIOR_CITIZEN" preference="STATUTORY" onChange={vi.fn()} />);
+
+    expect(group()).toHaveTextContent("No items on this order qualify for your Senior Citizen discount, so today’s deal will be used either way.");
+    expect(group()).not.toHaveTextContent("already priced");
+    expect(statutoryOption()).toBeEnabled();
+    expect(merchantOption()).toBeEnabled();
+  });
+
   it("names the items a deal has already priced, so the choice is not read as applying to them", () => {
     const { rerender } = render(
       <DiscountChoice comparison={comparisonFixture({ excludedRewardLineCount: 1 })} claimType="SENIOR_CITIZEN" preference="BEST" onChange={vi.fn()} />,

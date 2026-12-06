@@ -228,6 +228,11 @@ test("a diner chooses the statutory discount over a cheaper-looking deal", async
 
     await choice.getByRole("radio", { name: /Senior Citizen discount/ }).check();
     await page.getByRole("button", { name: "Add discount" }).click();
+
+    // The last statement about which discount applies before paying names the diner's own choice, not the
+    // default they declined.
+    await expect(compare).toContainText("You chose your Senior Citizen discount, so we will use it.");
+
     await page.getByRole("button", { name: /Submit for verification/ }).click();
 
     const breakdown = page.getByRole("region", { name: "Estimated price calculation" });

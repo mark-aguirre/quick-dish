@@ -4,10 +4,12 @@ import { Button, Money } from "@quickdish/ui";
 import { CheckIcon } from "../../components/icons";
 import { statutoryClaimLabel } from "../order/order-model";
 import type { StatutoryClaimType } from "../order/order-model";
+import { noStatutoryBenefit } from "../promotions/promotion-schema";
 import type { QuoteState } from "../promotions/use-cart-quote";
 import { CalculationBreakdown } from "./CalculationBreakdown";
 import type { CalculationBreakdownValue } from "./CalculationBreakdown";
 import type { DiscountSelection } from "./checkout-client";
+import type { DiscountPreference } from "./checkout-request";
 
 interface PaymentSummaryProps {
   quoteState: QuoteState;
@@ -17,6 +19,14 @@ interface PaymentSummaryProps {
   claimType: StatutoryClaimType | null;
   /** The recorded choice between the merchant and the statutory option. Null on every order without a claim. */
   selection: DiscountSelection | null;
+  /**
+   * Which discount the diner asked for on the claim this page holds: `BEST` while they have not chosen, and
+   * null on every order without a claim. The comparison block states the option this value makes effective,
+   * so a diner who has chosen is never told the other one will be used.
+   */
+  preference?: DiscountPreference | null;
+  /** True when the recorded `MERCHANT` choice stopped being lawful, so this checkout sends `BEST` instead. */
+  preferenceClamped?: boolean;
   /** True while restaurant review can still change a statutory discount. */
   provisional?: boolean;
   onRetry(): void;
@@ -27,7 +37,7 @@ interface PaymentSummaryProps {
  * claimed order has been priced, `CalculationBreakdown` supplies every row instead, because it is the one
  * place that explains which of the two lawful options was selected and why.
  */
-export function PaymentSummary({ quoteState, fallbackSubtotalCentavos, authoritativeCalculation, claimType, selection, provisional = false, onRetry }: PaymentSummaryProps) {
+export function PaymentSummary({ quoteState, fallbackSubtotalCentavos, authoritativeCalculation, claimType, selection, preference = null, preferenceClamped = false, provisional = false, onRetry }: PaymentSummaryProps) {
   const quote = quoteState.kind === "ready" ? quoteState.quote : undefined;
   const subtotalCentavos = authoritativeCalculation?.grossCentavos ?? quote?.grossCentavos ?? fallbackSubtotalCentavos;
   const merchantSavingsCentavos = authoritativeCalculation?.merchantDiscountCentavos ?? quote?.merchantDiscountCentavos ?? 0;
@@ -99,11 +109,26 @@ export function PaymentSummary({ quoteState, fallbackSubtotalCentavos, authorita
           <p>
             With your {benefit} discount you pay <Money centavos={comparison.statutoryPayableCentavos} />. With today’s
             restaurant deal you pay <Money centavos={comparison.merchantPayableCentavos} />.{" "}
-            {comparison.recommendedOption === "STATUTORY"
-              ? <>We will use your {benefit} discount unless you choose the deal.</>
-              : <>We will use today’s deal unless you choose your {benefit} discount.</>}
+            {noStatutoryBenefit(comparison)
+              ? <>No items on this order qualify for your {benefit} discount, so today’s deal will be used.</>
+              : preferenceClamped
+                ? <>We will use your {benefit} discount.</>
+                : preference === "STATUTORY"
+                  ? <>You chose your {benefit} discount, so we will use it.</>
+                  : preference === "MERCHANT"
+                    ? <>You chose today’s deal, so we will use it.</>
+                    : comparison.recommendedOption === "STATUTORY"
+                      ? <>We will use your {benefit} discount unless you choose the deal.</>
+                      : <>We will use today’s deal unless you choose your {benefit} discount.</>}
           </p>
-          {comparison.excludedRewardLineCount > 0 ? (
+          {/*
+            The clamp line explains why the recorded choice changed; the sentence above is the only statement
+            of which discount will be used, so the two never read as two competing claims.
+          */}
+          {preferenceClamped ? (
+            <p>Today’s deal now costs more than your {benefit} discount, so it can’t be kept on this order.</p>
+          ) : null}
+          {comparison.excludedRewardLineCount > 0 && !noStatutoryBenefit(comparison) ? (
             <p>
               {comparison.excludedRewardLineCount === 1
                 ? <>1 item is already priced by a restaurant deal, so your {benefit} discount does not apply to it.</>

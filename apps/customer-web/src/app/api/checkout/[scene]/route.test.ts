@@ -182,7 +182,9 @@ describe("POST /api/checkout/[scene]", () => {
       [400, 400, "invalid-request"],
       [404, 404, "scene-not-found"],
       [409, 409, "checkout-conflict"],
-      [422, 422, "payment-unavailable"],
+      // The checkout operation raises one 422 only: the refused discount preference (design 18). It keeps its
+      // own code, because no order exists and the same request will be refused again.
+      [422, 422, "discount-choice-refused"],
     ])("maps %i to a fixed %i problem without backend text or a cookie", async (backendStatus, status, code) => {
       backendReplies(problem(backendStatus));
       const result = await expectSafeProblem(await call(SCENE), status);

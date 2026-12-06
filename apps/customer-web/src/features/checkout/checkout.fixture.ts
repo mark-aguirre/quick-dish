@@ -230,7 +230,7 @@ export function bffStarted(overrides: CheckoutStartOverrides & { orderId?: strin
 
 /** What the same-origin quote route answers while the diner is on the checkout page. */
 export function bffQuote(
-  overrides: Partial<{ merchantDiscountCentavos: number; promotions: { name: string; type: string; activation: string; offer: string; discountCentavos: number }[]; promoCode: { outcome: string; code: string | null } }> = {},
+  overrides: Partial<{ merchantDiscountCentavos: number; promotions: { name: string; type: string; activation: string; offer: string; discountCentavos: number }[]; promoCode: { outcome: string; code: string | null }; statutoryComparison: StatutoryComparison | null }> = {},
 ): Response {
   const discount = overrides.merchantDiscountCentavos ?? 0;
   return Response.json({
@@ -245,7 +245,7 @@ export function bffQuote(
     promotions: overrides.promotions ?? [],
     rewardLines: [],
     promoCode: overrides.promoCode ?? { outcome: "NOT_ENTERED", code: null },
-    statutoryComparison: null,
+    statutoryComparison: overrides.statutoryComparison ?? null,
   });
 }
 

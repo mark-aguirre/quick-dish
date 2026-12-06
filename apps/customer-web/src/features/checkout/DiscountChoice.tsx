@@ -4,6 +4,7 @@ import { useId } from "react";
 import { Money } from "@quickdish/ui";
 import { statutoryClaimLabel } from "../order/order-model";
 import type { StatutoryClaimType } from "../order/order-model";
+import { noStatutoryBenefit } from "../promotions/promotion-schema";
 import type { StatutoryComparison } from "../promotions/promotion-schema";
 import type { DiscountPreference } from "./checkout-request";
 
@@ -34,6 +35,7 @@ export function DiscountChoice({ comparison, claimType, preference, onChange }: 
   // selected. Picking either row records that explicit choice, which is what staff later see.
   const effective = preference === "BEST" ? comparison.recommendedOption : preference;
   const merchantBlocked = !comparison.merchantSelectable;
+  const noBenefitPossible = noStatutoryBenefit(comparison);
 
   return (
     <fieldset className="cm-choice" role="radiogroup" aria-labelledby={titleId}>
@@ -75,7 +77,16 @@ export function DiscountChoice({ comparison, claimType, preference, onChange }: 
           Today’s deal costs more than your {benefit} discount, so it cannot be used instead.
         </p>
       ) : null}
-      {comparison.excludedRewardLineCount > 0 ? (
+      {/*
+        When a deal has priced every eligible line there is no benefit left to grant, so asking for it cannot
+        change what this order costs. Both options stay selectable, as design 11.2 requires, and this says
+        plainly what the two equal amounts would otherwise imply a choice about.
+      */}
+      {noBenefitPossible ? (
+        <p className="cm-choice__note">
+          No items on this order qualify for your {benefit} discount, so today’s deal will be used either way.
+        </p>
+      ) : comparison.excludedRewardLineCount > 0 ? (
         <p className="cm-choice__note">
           {comparison.excludedRewardLineCount === 1
             ? "1 item is already priced by a restaurant deal, so your discount does not apply to it."
