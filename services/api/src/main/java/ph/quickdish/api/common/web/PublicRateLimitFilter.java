@@ -12,7 +12,6 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.HexFormat;
 import java.util.Optional;
-import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -57,7 +56,6 @@ public class PublicRateLimitFilter extends OncePerRequestFilter {
     static final int MAX_FAILURES_PER_CLIENT = 30;
     private static final Duration WINDOW = Duration.ofMinutes(5);
     private static final int MAX_KEYS = 10_000;
-    private static final Pattern SAFE_PATH = Pattern.compile("/[A-Za-z0-9/_.-]{0,200}");
     private static final String DETAIL = "Too many attempts. Try again later.";
     private final ClientIpResolver clientIps;
     private final FailureLimiter tokenLimiter;
@@ -185,18 +183,12 @@ public class PublicRateLimitFilter extends OncePerRequestFilter {
         }
     }
 
+    /**
+     * Publishes no budget: the limit here counts failed guesses, and stating how many are left would help an
+     * attacker pace them.
+     */
     private static void writeTooManyRequests(HttpServletRequest request, HttpServletResponse response,
             long retryAfterSeconds) throws IOException {
-        String requestId = ApiProblemHandler.safeRequestId(request.getHeader(ApiProblemHandler.REQUEST_ID_HEADER));
-        String uri = request.getRequestURI();
-        response.setStatus(429);
-        response.setHeader("Retry-After", Long.toString(retryAfterSeconds));
-        response.setHeader("Cache-Control", "no-store");
-        response.setHeader(ApiProblemHandler.REQUEST_ID_HEADER, requestId);
-        response.setContentType("application/problem+json");
-        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-        response.getWriter().write(("{\"type\":\"urn:quickdish:problem:too-many-requests\","
-                + "\"title\":\"Too Many Requests\",\"status\":429,\"detail\":\"%s\",\"instance\":\"%s\","
-                + "\"requestId\":\"%s\"}").formatted(DETAIL, SAFE_PATH.matcher(uri).matches() ? uri : "/", requestId));
+        TooManyRequestsResponse.write(request, response, retryAfterSeconds, DETAIL, null);
     }
 }

@@ -3,6 +3,7 @@ package ph.quickdish.api.common.security;
 import java.time.Clock;
 import java.util.Collection;
 import java.util.List;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
@@ -18,6 +19,9 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.SecurityFilterChain;
+import ph.quickdish.api.common.observability.QuickDishMetrics;
+import ph.quickdish.api.common.web.RateLimitFilter;
+import ph.quickdish.api.common.web.RateLimitProperties;
 
 /**
  * Stateless API security. Staff requests carry {@code Authorization: Bearer <access token>}, verified
@@ -31,6 +35,7 @@ import org.springframework.security.web.SecurityFilterChain;
  */
 @Configuration(proxyBeanMethods = false)
 @EnableMethodSecurity
+@EnableConfigurationProperties(RateLimitProperties.class)
 class SecurityConfiguration {
     private static final String ROLE_PREFIX = "ROLE_";
 
@@ -45,7 +50,9 @@ class SecurityConfiguration {
     }
 
     @Bean
-    SecurityFilterChain apiSecurity(HttpSecurity http, JwtDecoder jwtDecoder, Environment environment) throws Exception {
+    SecurityFilterChain apiSecurity(HttpSecurity http, JwtDecoder jwtDecoder, Environment environment,
+            RateLimitProperties rateLimitProperties, ClientIpResolver clientIps, Clock clock,
+            QuickDishMetrics metrics) throws Exception {
         ProblemAuthenticationHandlers problems = new ProblemAuthenticationHandlers();
         http
                 .csrf(AbstractHttpConfigurer::disable)
@@ -111,7 +118,11 @@ class SecurityConfiguration {
                         .authenticationEntryPoint(problems)
                         .accessDeniedHandler(problems)
                         .jwt(jwt -> jwt.decoder(jwtDecoder).jwtAuthenticationConverter(authenticationConverter())))
-                .addFilterAfter(new TenantContextFilter(), BearerTokenAuthenticationFilter.class);
+                .addFilterAfter(new TenantContextFilter(), BearerTokenAuthenticationFilter.class)
+                // After the bearer filter so the staff budget can key on the verified token's claims, and still
+                // before authorization so a request that would be refused is counted too.
+                .addFilterAfter(new RateLimitFilter(rateLimitProperties, clientIps, clock, metrics),
+                        BearerTokenAuthenticationFilter.class);
         return http.build();
     }
 

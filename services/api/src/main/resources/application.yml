@@ -57,6 +57,38 @@ quickdish:
       audience: quickdish-staff
     # Comma-separated IPs/CIDRs of reverse proxies whose X-Forwarded-For is trusted. Empty: use the socket address.
     trusted-proxy-cidrs: ${QUICKDISH_TRUSTED_PROXY_CIDRS:}
+  # Request-rate budgets. Each category below has its own budget and its own key table, so a flood of one kind of
+  # request cannot spend another kind's allowance. A budget is 'limit' requests per 'window', refilled continuously,
+  # and the limit is also the burst a client may spend at once. /actuator, /api/internal, /api/webhooks and
+  # /api/test are never limited: probes, operator calls, PayMongo deliveries and local fixtures are not client-paced,
+  # and refusing a webhook would cost a payment confirmation; each is guarded by something stronger instead. The key
+  # is the trusted client address (see security.trusted-proxy-cidrs), except for an authenticated staff request,
+  # which keys on the restaurant and the staff member from its verified token. Refusals answer 429 with Retry-After.
+  # The counters live in this JVM's memory, bounded by max-keys-per-category and lost on restart, which is correct
+  # for the V1 deployment of ONE API replica; more replicas need a shared store first.
+  rate-limit:
+    enabled: ${QUICKDISH_RATE_LIMIT_ENABLED:true}
+    max-keys-per-category: ${QUICKDISH_RATE_LIMIT_MAX_KEYS:10000}
+    # A diner reading a table menu or a product image: one menu page fetches many images, so this is the widest.
+    public-read:
+      limit: ${QUICKDISH_RATE_LIMIT_PUBLIC_READ:600}
+      window: 1m
+    # A diner's quote, checkout or payment start.
+    public-write:
+      limit: ${QUICKDISH_RATE_LIMIT_PUBLIC_WRITE:60}
+      window: 1m
+    # Staff sign-in, sign-up, refresh and sign-out: the credential-guessing routes, so the tightest budget.
+    auth:
+      limit: ${QUICKDISH_RATE_LIMIT_AUTH:20}
+      window: 1m
+    # An authenticated staff, kitchen or admin request: the console polls, so it needs room.
+    staff:
+      limit: ${QUICKDISH_RATE_LIMIT_STAFF:300}
+      window: 1m
+    # Everything else, including an unauthenticated request to a staff path.
+    other:
+      limit: ${QUICKDISH_RATE_LIMIT_OTHER:60}
+      window: 1m
   # S3-compatible object storage for product images (the compose 'minio' service locally). Credentials are required;
   # startup fails when they are missing. Outside local use, give the API its own access key, not the storage root login.
   storage:
