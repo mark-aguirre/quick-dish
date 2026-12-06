@@ -405,6 +405,46 @@ class PublicPromotionIT {
                 .isEqualTo("STATUTORY");
     }
 
+    /**
+     * Design 9.8's riskiest mapping, on the cart shape that exercises it: a campaign that adds a reward line.
+     * The adapter reads that line from {@code evaluation.rewardLines()} and its tax treatment and eligibility
+     * from {@code context.rewardProducts()}, while the checkout reader reads the stored {@code source} column of
+     * the line the order actually carries — two different sources for one classification, which is why 9.8 calls
+     * the parity testable rather than aspirational. So the excluded-line count must be the same positive number
+     * on both sides, and the benefit must still be granted on the purchased line (design E4).
+     */
+    @Test
+    void theQuoteAndTheCheckoutCountTheSameRewardLineOutOfTheBenefitsReach() {
+        publish(freeItem("Free Iced Tea", icedTea, 1, 10_000));
+
+        Response quote = quote(casaScene, body(List.of(item(adobo, 1)), null, "SENIOR_CITIZEN"));
+        Response checkout = checkout(casaScene, List.of(item(adobo, 1)), claim(null));
+
+        // Adobo 15000 plus a free Iced Tea 5000: the free line keeps its deal on both candidates, so the deal
+        // pays 15000 and the benefit on the purchased line alone pays 10714.
+        assertThat(quote.<Number>json("$.statutoryComparison.excludedRewardLineCount").intValue())
+                .as("the free line is priced by a deal, so the benefit cannot reach it").isOne();
+        assertThat(quote.<Number>json("$.statutoryComparison.merchantPayableCentavos").longValue())
+                .isEqualTo(15_000L);
+        assertThat(quote.<Number>json("$.statutoryComparison.statutoryPayableCentavos").longValue())
+                .isEqualTo(10_714L);
+        assertThat(quote.<String>json("$.statutoryComparison.recommendedOption")).isEqualTo("STATUTORY");
+        assertThat(quote.<Boolean>json("$.statutoryComparison.merchantSelectable")).isFalse();
+
+        assertThat(checkout.status()).as(checkout.body()).isEqualTo(201);
+        assertThat(checkout.<Number>json("$.calculation.selection.excludedRewardLineCount").intValue())
+                .as("the stored line classification agrees with the adapter's")
+                .isEqualTo(quote.<Number>json("$.statutoryComparison.excludedRewardLineCount").intValue());
+        assertThat(checkout.<String>json("$.calculation.selection.selectedOption"))
+                .isEqualTo(quote.<String>json("$.statutoryComparison.recommendedOption"));
+        assertThat(checkout.<Number>json("$.calculation.selection.merchantPayableCentavos").longValue())
+                .isEqualTo(quote.<Number>json("$.statutoryComparison.merchantPayableCentavos").longValue());
+        assertThat(checkout.<Number>json("$.calculation.selection.statutoryPayableCentavos").longValue())
+                .isEqualTo(quote.<Number>json("$.statutoryComparison.statutoryPayableCentavos").longValue());
+        assertThat(checkout.<String>json("$.calculation.selection.reason")).isEqualTo("STATUTORY_LOWER_PAYABLE");
+        assertThat(checkout.<Number>json("$.calculation.payableCentavos").longValue()).isEqualTo(10_714L);
+    }
+
     // ---------------------------------------------------------------------------------------- helpers
 
     private Response quote(String scene, Object body) {
@@ -510,6 +550,20 @@ class PublicPromotionIT {
         reward.put("maximumDiscountCentavos", null);
         body.put("reward", reward);
         body.put("type", "FIXED_AMOUNT");
+        return body;
+    }
+
+    /** An automatic campaign that adds a reward line of its own once the cart reaches the minimum spend. */
+    private static Map<String, Object> freeItem(String name, UUID rewardProductId, int quantity,
+            long minimumSpend) {
+        Map<String, Object> body = draft(name, NOW.minusSeconds(3_600), NOW.plusSeconds(86_400));
+        body.put("type", "FREE_ITEM");
+        body.put("minimumSpendCentavos", minimumSpend);
+        body.put("targets", List.of());
+        Map<String, Object> reward = new LinkedHashMap<>();
+        reward.put("rewardProductId", rewardProductId.toString());
+        reward.put("rewardQuantity", quantity);
+        body.put("reward", reward);
         return body;
     }
 

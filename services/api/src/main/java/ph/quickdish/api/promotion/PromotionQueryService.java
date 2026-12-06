@@ -200,7 +200,10 @@ public class PromotionQueryService {
             return new StatutoryComparisonView(merchantPayable, statutoryPayable, selection.selectedOption(),
                     merchantPayable <= statutoryPayable, selection.excludedRewardLineCount());
         } catch (RuntimeException failure) {
-            LOG.warn("Advisory discount comparison skipped reason={}", failure.getMessage());
+            // The class names the defect without naming the campaign, the cart or the claimant, so a
+            // NullPointerException is diagnosable here rather than logging "reason=null" and nothing else.
+            LOG.warn("Advisory discount comparison skipped type={} reason={}",
+                    failure.getClass().getSimpleName(), failure.getMessage());
             return null;
         }
     }
