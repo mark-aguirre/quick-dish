@@ -96,7 +96,15 @@ Do not use product classification to change the statutory rate or permit Senior/
 1. Open **Discount claims**.
 2. Select the pending customer.
 3. Compare the customer name, masked reference, order items, and calculation with the presented accepted ID.
-4. Read the **Discount comparison** block: both candidate amounts, the selected option, its reason, and the deal-priced eligible line count. That is what verifying will grant. **Customer preference** reads `Not recorded` on every order in this release, because nothing stores a preference yet.
+4. Read the **Discount comparison** block: both candidate amounts, the selected option, its reason, and the deal-priced eligible line count. That is what verifying will grant. **Customer preference** is what the diner asked for at checkout, stored once on the claim and never changed:
+
+   | Customer preference | What the diner did |
+   |---|---|
+   | `Best available` | Made no explicit choice, so the lower payable is selected. This is also what a cart no restaurant deal applies to records, because there is no second option to offer. |
+   | `Statutory benefit` | Asked for the Senior/PWD benefit, which is selected even where the restaurant deal leaves less to pay |
+   | `Restaurant deal` | Asked to keep the deal, which checkout accepts only where it does not cost more than the benefit |
+   | `Not recorded` | The order was created before this release stored preferences |
+
 5. Do not photograph or upload the ID.
 6. Select **Verify claim** when the evidence is accepted. The dialog states the amount the decision produces.
 7. Select **Reject claim** and enter a specific reason when it cannot be accepted. **Rejecting restores the restaurant promotion in full**, with no diner action and no capacity release; every amount on that path is unchanged.
@@ -195,7 +203,7 @@ The PostgreSQL and browser tests are authoritative. Static checks are necessary 
 - Shared platters, table-level allocations, and split bills are not included.
 - Merchant promotions are compared against the statutory benefit and the lower payable is selected; they are never stacked on it. Vouchers, loyalty, employee, manager, and complimentary adjustments are not included.
 - A claimant whose eligible lines are all priced by a Buy X Get Y, free-item or bundle campaign receives no statutory benefit in release 1. See the reward and bundle split above; closing it is a named follow-on pending legal escalation.
-- The diner cannot choose between the two options yet. Release 1 always selects the lower payable, which is why `customer_preference` is always null.
+- The diner is offered the choice between the two options only when a restaurant deal applies to their cart. On a deal-free cart no choice is shown and `customer_preference` is recorded as `BEST`, which selects the statutory outcome anyway, so no amount differs. The choice is also bounded: a diner cannot keep a deal that costs them more than the statutory benefit, and the preference cannot be changed once checkout stores it. An order created before this release has no preference at all and reads `Not recorded`.
 - On a claim the restaurant deal wins, the staff claim-review calculation block still lists Eligible amount, VAT exemption and the benefit discount as `₱0.00`, because the three statutory values are zero by construction when the merchant option is selected. The customer breakdown omits those rows; applying the same suppression to the reviewer's screen is an accepted follow-on, not a defect in the stored amounts. Read the Discount comparison block below them for what verifying will grant.
 - Refund and void reversal workflows are not included.
 - QuickDish does not validate IDs against a government registry.
@@ -220,3 +228,4 @@ The PostgreSQL and browser tests are authoritative. Static checks are necessary 
 |---|---|---|---|
 | 2026-11-30 | 1.0 | QuickDish team | Initial statutory-discount launch runbook |
 | 2026-12-05 | 2.0 | QuickDish team | The selection rule replaces promotion-then-statutory stacking: both candidates recorded, superseded capacity, the reward and bundle split, the 30-minute review window, the authoritative-reader table, and the API-before-frontend deploy order |
+| 2026-12-06 | 2.1 | QuickDish team | The diner's discount preference ships with the same release: what each **Customer preference** value means for the reviewer, and what the choice is bounded by |
