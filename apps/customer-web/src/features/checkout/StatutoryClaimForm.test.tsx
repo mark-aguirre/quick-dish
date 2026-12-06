@@ -72,15 +72,25 @@ describe("StatutoryClaimForm", () => {
     expect(choiceGroup()).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
-    rerender(<StatutoryClaimForm chairLabel="Chair 01" value={saved} comparison={comparisonFixture()} onChange={vi.fn()} />);
+    rerender(<StatutoryClaimForm chairLabel="Chair 01" value={saved} comparison={comparisonFixture()} merchantDealApplies onChange={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: /senior \/ pwd discount/i }));
     expect(choiceGroup()).not.toBeNull();
+  });
+
+  it("offers no choice when no deal applies to the cart", () => {
+    const saved = { type: "SENIOR_CITIZEN" as const, preference: "BEST" as const, customerName: "Juan", idType: "NCSC", idReference: "NCSC-1234" };
+    const noDeal = comparisonFixture({ merchantPayableCentavos: 50000, recommendedOption: "STATUTORY" as const, merchantSelectable: false });
+    render(<StatutoryClaimForm chairLabel="Chair 01" value={saved} comparison={noDeal} onChange={vi.fn()} />);
+
+    fireEvent.click(screen.getByRole("button", { name: /senior \/ pwd discount/i }));
+    expect(choiceGroup()).toBeNull();
+    expect(screen.queryByText(/restaurant deal/)).toBeNull();
   });
 
   it("carries the chosen discount into the saved claim", () => {
     const onChange = vi.fn();
     const saved = { type: "SENIOR_CITIZEN" as const, preference: "BEST" as const, customerName: "Juan", idType: "NCSC", idReference: "NCSC-1234" };
-    render(<StatutoryClaimForm chairLabel="Chair 01" value={saved} comparison={comparisonFixture()} onChange={onChange} />);
+    render(<StatutoryClaimForm chairLabel="Chair 01" value={saved} comparison={comparisonFixture()} merchantDealApplies onChange={onChange} />);
 
     fireEvent.click(screen.getByRole("button", { name: /senior \/ pwd discount/i }));
     fireEvent.click(within(choiceGroup()!).getByRole("radio", { name: /Senior Citizen discount/ }));

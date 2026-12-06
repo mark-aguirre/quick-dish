@@ -33,6 +33,18 @@ export function noStatutoryBenefit(comparison: StatutoryComparison): boolean {
     && comparison.recommendedOption === "MERCHANT";
 }
 
+/**
+ * Whether today's deals priced this cart at all. The comparison is built from the stated claim intent alone,
+ * so a cart no live campaign applies to still carries a merchant candidate — the cart at catalog price — and
+ * nothing may be said, named or offered about a deal for that cart, because there is none. The quote's own
+ * merchant discount is that candidate's discount: the engine reconciles
+ * `grossCentavos - merchantDiscountCentavos = postPromotionSubtotalCentavos`, and the selector's merchant
+ * candidate is the same sum over the same evaluation (design 9.3), so this needs no second amount.
+ */
+export function merchantDealApplies(quote: PromotionQuote): boolean {
+  return quote.merchantDiscountCentavos > 0;
+}
+
 export { MAX_PROMO_CODE_LENGTH };
 
 const MAX_REWARD_LINES = 50;

@@ -9,6 +9,7 @@ import { useCart } from "../cart/CartProvider";
 import { bundleItems } from "../cart/cart-reducer";
 import type { CartBundle } from "../cart/cart-reducer";
 import { PromoCodeField } from "../promotions/PromoCodeField";
+import { merchantDealApplies } from "../promotions/promotion-schema";
 import { useCartQuote } from "../promotions/use-cart-quote";
 import { CheckoutOrderSummary } from "./CheckoutOrderSummary";
 import { checkoutFailureMessage } from "./checkout-messages";
@@ -64,11 +65,16 @@ export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel
   const quotedDueCentavos = quote.state.kind === "ready" ? quote.state.quote.postPromotionSubtotalCentavos : cart.totalCentavos;
   const codeOutcome = quote.state.kind === "ready" ? quote.state.quote.promoCode.outcome : "NOT_ENTERED";
   const statutoryComparison = quote.state.kind === "ready" ? quote.state.quote.statutoryComparison : null;
+  // Whether today's deals priced this cart at all. The comparison is built from the claim intent alone, so a
+  // cart no campaign applies to still carries a merchant candidate, and there is no deal to choose.
+  const dealApplies = quote.state.kind === "ready" && merchantDealApplies(quote.state.quote);
   // A choice stays recorded while the cart does not, so one made when the deal was cheaper can stop being
   // lawful on this page: removing an applied promo code is enough. The server refuses that preference, so the
-  // request carries BEST instead of failing, and the payment summary says why the choice changed.
-  const preferenceClamped = statutoryClaim?.preference === "MERCHANT" && statutoryComparison !== null
-    && !statutoryComparison.merchantSelectable;
+  // request carries BEST instead of failing, and the payment summary says why the choice changed. With no
+  // comparison in hand — a degraded or still-loading quote — nothing supports the choice and no control is
+  // shown to clear it, so it is clamped too and the server picks the better option.
+  const preferenceClamped = statutoryClaim?.preference === "MERCHANT"
+    && (statutoryComparison === null || !statutoryComparison.merchantSelectable);
   const claimToSend = preferenceClamped && statutoryClaim
     ? { ...statutoryClaim, preference: DEFAULT_DISCOUNT_PREFERENCE }
     : statutoryClaim;
@@ -119,7 +125,7 @@ export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel
                   onApply={setPromoCode}
                   onRemove={() => setPromoCode(null)}
                 />
-                <StatutoryClaimForm chairLabel={chairLabel} value={statutoryClaim} comparison={statutoryComparison} onChange={setStatutoryClaim} />
+                <StatutoryClaimForm chairLabel={chairLabel} value={statutoryClaim} comparison={statutoryComparison} merchantDealApplies={dealApplies} onChange={setStatutoryClaim} />
               </>
             )}
             {!claimValid ? <p className="cm-notice-card cm-notice-card--danger" role="alert">Enter the customer name and identification details to request this discount.</p> : null}

@@ -416,11 +416,12 @@ describe("CheckoutSummary", () => {
 
   describe("a recorded choice that stops being lawful", () => {
     const dealCheaper = { merchantPayableCentavos: 35000, statutoryPayableCentavos: 35714, recommendedOption: "MERCHANT" as const, merchantSelectable: true, excludedRewardLineCount: 0 };
-    const dealRefused = { merchantPayableCentavos: 40000, statutoryPayableCentavos: 35714, recommendedOption: "STATUTORY" as const, merchantSelectable: false, excludedRewardLineCount: 0 };
+    const dealRefused = { merchantPayableCentavos: 39000, statutoryPayableCentavos: 35714, recommendedOption: "STATUTORY" as const, merchantSelectable: false, excludedRewardLineCount: 0 };
 
     /**
-     * The quote answers from the cart it is given: today's deal beats the benefit only while the promo code
-     * is applied. Removing the code is what makes a recorded `MERCHANT` choice unlawful on this page.
+     * The quote answers from the cart it is given: the code deal beats the benefit, and the automatic deal
+     * left behind when the code is removed does not. Removing the code is what makes a recorded `MERCHANT`
+     * choice unlawful on this page, and a deal is still running either way, so the copy may name one.
      */
     function stubQuoteByCode(checkoutResponse: Response) {
       const checkoutMock = vi.fn().mockImplementation(() => Promise.resolve(checkoutResponse.clone()));
@@ -428,7 +429,10 @@ describe("CheckoutSummary", () => {
         if (String(url) !== QUOTE_PATH) return checkoutMock(url, init);
         const code = (JSON.parse(String(init?.body)) as { promoCode?: string | null }).promoCode ?? null;
         return Promise.resolve(bffQuote({
-          merchantDiscountCentavos: code ? 5000 : 0,
+          merchantDiscountCentavos: code ? 5000 : 1000,
+          promotions: [code
+            ? { name: "Code deal", type: "FIXED_AMOUNT", activation: "PROMO_CODE", offer: "₱50 off", discountCentavos: 5000 }
+            : { name: "Merienda 10", type: "FIXED_AMOUNT", activation: "AUTOMATIC", offer: "₱10 off", discountCentavos: 1000 }],
           promoCode: code ? { outcome: "APPLIED", code } : { outcome: "NOT_ENTERED", code: null },
           statutoryComparison: code ? dealCheaper : dealRefused,
         }).clone());
@@ -505,6 +509,41 @@ describe("CheckoutSummary", () => {
 
       const sent = bodyOf(checkoutMock) as ReturnType<typeof bodyOf> & { statutoryClaim: Record<string, string> };
       expect(sent.statutoryClaim.preference).toBe("MERCHANT");
+    });
+  });
+
+  describe("a claimed cart at a restaurant with no deal running", () => {
+    /**
+     * The comparison is priced from the claim intent alone, so this cart still carries a merchant candidate
+     * — itself, at catalog price. No deal exists to be priced, named or offered.
+     */
+    function stubQuoteWithoutDeal() {
+      vi.stubGlobal("fetch", vi.fn().mockImplementation((url: string) => {
+        if (String(url) !== QUOTE_PATH) return Promise.resolve(bffStarted().clone());
+        return Promise.resolve(bffQuote({
+          merchantDiscountCentavos: 0,
+          statutoryComparison: { merchantPayableCentavos: LOCAL_TOTAL, statutoryPayableCentavos: 35714, recommendedOption: "STATUTORY", merchantSelectable: false, excludedRewardLineCount: 0 },
+        }).clone());
+      }));
+    }
+
+    it("states the benefit alone and offers no choice", async () => {
+      stubQuoteWithoutDeal();
+      renderCheckout();
+      fireEvent.click(screen.getByRole("button", { name: /senior \/ pwd discount/i }));
+      fireEvent.click(screen.getByRole("radio", { name: "Senior Citizen" }));
+      fireEvent.change(screen.getByLabelText("Full name on ID"), { target: { value: "Maria Santos" } });
+      fireEvent.change(screen.getByLabelText("Senior Citizen ID number"), { target: { value: "NCSC-12345678" } });
+      await tap(screen.getByRole("button", { name: "Add discount" }));
+
+      await waitFor(() => expect(document.querySelector(".cm-payment__compare")).toHaveTextContent("With your Senior Citizen discount you pay ₱357.14."));
+      const compare = document.querySelector(".cm-payment__compare");
+      expect(compare).toHaveTextContent("We will use it.");
+      expect(compare).not.toHaveTextContent(/deal/i);
+      expect(compare).not.toHaveTextContent("₱400.00");
+
+      fireEvent.click(screen.getByRole("button", { name: /senior \/ pwd discount/i }));
+      expect(screen.queryByRole("radiogroup", { name: "Which discount to use" })).toBeNull();
     });
   });
 

@@ -288,12 +288,71 @@ describe("the advisory comparison, before any order exists", () => {
     expect(compare).not.toHaveTextContent("You chose today’s deal");
   });
 
-  it("says when no item qualifies, instead of naming a choice that cannot change the amount", () => {
+  it("explains a deal-locked cart the way the breakdown after payment does", () => {
+    // A deal has priced every eligible line, so no benefit can be granted. Those items do qualify, which is
+    // why design 11.1 gives this shape its own sentence and the breakdown after payment prints the same one.
     const compare = renderWithComparison({ statutoryPayableCentavos: 20000, excludedRewardLineCount: 2 })
       .querySelector(".cm-payment__compare");
-    expect(compare).toHaveTextContent("No items on this order qualify for your Senior Citizen discount, so today’s deal will be used.");
+    expect(compare).toHaveTextContent("Items priced by a deal keep that deal. The Senior Citizen discount cannot also be applied to them, so no Senior Citizen discount applies to this order.");
+    expect(compare).not.toHaveTextContent("No items on this order qualify");
     expect(compare).not.toHaveTextContent("unless you choose");
     expect(compare).not.toHaveTextContent("already priced");
+  });
+
+  it("says when no item qualifies, instead of naming a choice that cannot change the amount", () => {
+    const compare = renderWithComparison({ statutoryPayableCentavos: 20000 }).querySelector(".cm-payment__compare");
+    expect(compare).toHaveTextContent("No items on this order qualify for your Senior Citizen discount, so today’s deal will be used.");
+    expect(compare).not.toHaveTextContent("unless you choose");
+    expect(compare).not.toHaveTextContent("keep that deal");
+  });
+
+  it("states the benefit alone on a cart no deal applies to, naming no deal that does not exist", () => {
+    // The comparison is priced from the claim intent alone, so a restaurant with no applicable campaign
+    // still gets a merchant candidate: the cart at catalog price. Its amount must not be shown as a deal.
+    render(
+      <PaymentSummary
+        quoteState={{ kind: "ready", quote: promotionQuoteSchema.parse(quote({
+          merchantDiscountCentavos: 0,
+          postPromotionSubtotalCentavos: 40000,
+          promotions: [],
+          lines: [{ position: 0, grossCentavos: 40000, merchantDiscountCentavos: 0, netCentavos: 40000 }],
+          statutoryComparison: { ...comparison, merchantPayableCentavos: 40000, statutoryPayableCentavos: 35714, recommendedOption: "STATUTORY", merchantSelectable: false },
+        })) }}
+        fallbackSubtotalCentavos={40000}
+        claimType="SENIOR_CITIZEN"
+        selection={null}
+        preference="MERCHANT"
+        preferenceClamped
+        onRetry={vi.fn()}
+      />,
+    );
+    const compare = screen.getByRole("region", { name: "Payment summary" }).querySelector(".cm-payment__compare");
+    expect(compare).toHaveTextContent("Your Senior Citizen discount");
+    expect(compare).toHaveTextContent("With your Senior Citizen discount you pay ₱357.14. We will use it.");
+    expect(compare).not.toHaveTextContent(/deal/i);
+    expect(compare).not.toHaveTextContent("₱400.00");
+  });
+
+  it("says only that nothing qualifies when neither a deal nor the benefit can give anything", () => {
+    render(
+      <PaymentSummary
+        quoteState={{ kind: "ready", quote: promotionQuoteSchema.parse(quote({
+          merchantDiscountCentavos: 0,
+          postPromotionSubtotalCentavos: 40000,
+          promotions: [],
+          lines: [{ position: 0, grossCentavos: 40000, merchantDiscountCentavos: 0, netCentavos: 40000 }],
+          statutoryComparison: { ...comparison, merchantPayableCentavos: 40000, statutoryPayableCentavos: 40000, recommendedOption: "MERCHANT", merchantSelectable: true },
+        })) }}
+        fallbackSubtotalCentavos={40000}
+        claimType="PWD"
+        selection={null}
+        preference="BEST"
+        onRetry={vi.fn()}
+      />,
+    );
+    const compare = screen.getByRole("region", { name: "Payment summary" }).querySelector(".cm-payment__compare");
+    expect(compare).toHaveTextContent("No items on this order qualify for your PWD discount.");
+    expect(compare).not.toHaveTextContent(/deal/i);
   });
 
   it("states how many items a deal has already priced", () => {

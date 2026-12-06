@@ -16,6 +16,8 @@ interface StatutoryClaimFormProps {
    * the diner chose. Null until then, and on a cart the comparison does not apply to.
    */
   comparison?: StatutoryComparison | null;
+  /** Whether today's deals priced this cart at all; with no deal there is no second option to choose. */
+  merchantDealApplies?: boolean;
   onChange: (claim: StatutoryClaimInput | null) => void;
 }
 
@@ -27,7 +29,7 @@ function isComplete(claim: StatutoryClaimInput | null): claim is StatutoryClaimI
 }
 
 /** Collects one chair-scoped Senior Citizen or PWD claim without retaining unfinished evidence. */
-export function StatutoryClaimForm({ chairLabel, value, comparison = null, onChange }: Readonly<StatutoryClaimFormProps>) {
+export function StatutoryClaimForm({ chairLabel, value, comparison = null, merchantDealApplies = false, onChange }: Readonly<StatutoryClaimFormProps>) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<StatutoryClaimInput | null>(null);
   const titleId = useId();
@@ -142,7 +144,7 @@ export function StatutoryClaimForm({ chairLabel, value, comparison = null, onCha
               their details first and the choice appears with the amounts it is about.
             */}
             {draft && comparison && value?.type === draft.type ? (
-              <DiscountChoice comparison={comparison} claimType={draft.type} preference={draft.preference} onChange={choose} />
+              <DiscountChoice comparison={comparison} merchantDealApplies={merchantDealApplies} claimType={draft.type} preference={draft.preference} onChange={choose} />
             ) : null}
             <div className="cm-claim__notice">
               <InformationIcon aria-hidden="true" />

@@ -11,6 +11,11 @@ import type { DiscountPreference } from "./checkout-request";
 interface DiscountChoiceProps {
   /** What each option would cost this cart, as the server priced it. */
   comparison: StatutoryComparison;
+  /**
+   * Whether today's deals priced this cart at all. False means there is no second option to choose, so
+   * nothing is offered: the comparison would otherwise price and name a deal the restaurant is not running.
+   */
+  merchantDealApplies: boolean;
   /** The claim the diner is making, which is what names their benefit. */
   claimType: StatutoryClaimType;
   /** The preference recorded so far. `BEST` means they have not chosen, so the recommendation is shown. */
@@ -25,17 +30,24 @@ interface DiscountChoiceProps {
  *
  * <p>The statutory benefit is always selectable. The restaurant's deal is disabled, with the reason shown,
  * whenever it costs more than the benefit: the law does not allow it and the server refuses it, so the
- * control never offers an option the diner would be refused for.
+ * control never offers an option the diner would be refused for. On a cart no deal applies to there is no
+ * second option at all, so no choice is offered and the payment summary states the benefit on its own.
  */
-export function DiscountChoice({ comparison, claimType, preference, onChange }: Readonly<DiscountChoiceProps>) {
+export function DiscountChoice({ comparison, merchantDealApplies, claimType, preference, onChange }: Readonly<DiscountChoiceProps>) {
   const titleId = useId();
   const reasonId = useId();
   const benefit = statutoryClaimLabel(claimType);
-  // BEST is "no choice yet", so the recommendation is what the diner is about to get and what is shown as
-  // selected. Picking either row records that explicit choice, which is what staff later see.
-  const effective = preference === "BEST" ? comparison.recommendedOption : preference;
   const merchantBlocked = !comparison.merchantSelectable;
+  // BEST is "no choice yet", so the recommendation is what the diner is about to get and what is shown as
+  // selected. Picking either row records that explicit choice, which is what staff later see. A recorded
+  // deal the server would now refuse is shown the same way, because checkout sends the recommendation in
+  // its place, and the control must not present as selected the option the order will not use.
+  const effective = preference === "BEST" || (preference === "MERCHANT" && merchantBlocked)
+    ? comparison.recommendedOption
+    : preference;
   const noBenefitPossible = noStatutoryBenefit(comparison);
+
+  if (!merchantDealApplies) return null;
 
   return (
     <fieldset className="cm-choice" role="radiogroup" aria-labelledby={titleId}>
@@ -78,11 +90,17 @@ export function DiscountChoice({ comparison, claimType, preference, onChange }: 
         </p>
       ) : null}
       {/*
-        When a deal has priced every eligible line there is no benefit left to grant, so asking for it cannot
-        change what this order costs. Both options stay selectable, as design 11.2 requires, and this says
-        plainly what the two equal amounts would otherwise imply a choice about.
+        When no benefit can be granted, asking for it cannot change what this order costs, so this says
+        plainly what the two equal amounts would otherwise imply a choice about. Both options stay
+        selectable, as design 11.2 requires. Which sentence is true depends on why nothing can be granted:
+        a deal has priced the eligible lines, or the order has no eligible line at all. Design 11.1 splits
+        them the same way, so the breakdown after payment explains this cart the way this does before it.
       */}
-      {noBenefitPossible ? (
+      {noBenefitPossible && comparison.excludedRewardLineCount > 0 ? (
+        <p className="cm-choice__note">
+          Items priced by a deal keep that deal. The {benefit} discount cannot also be applied to them, so no {benefit} discount applies to this order.
+        </p>
+      ) : noBenefitPossible ? (
         <p className="cm-choice__note">
           No items on this order qualify for your {benefit} discount, so today’s deal will be used either way.
         </p>

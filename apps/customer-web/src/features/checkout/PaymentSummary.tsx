@@ -4,7 +4,7 @@ import { Button, Money } from "@quickdish/ui";
 import { CheckIcon } from "../../components/icons";
 import { statutoryClaimLabel } from "../order/order-model";
 import type { StatutoryClaimType } from "../order/order-model";
-import { noStatutoryBenefit } from "../promotions/promotion-schema";
+import { merchantDealApplies, noStatutoryBenefit } from "../promotions/promotion-schema";
 import type { QuoteState } from "../promotions/use-cart-quote";
 import { CalculationBreakdown } from "./CalculationBreakdown";
 import type { CalculationBreakdownValue } from "./CalculationBreakdown";
@@ -55,6 +55,14 @@ export function PaymentSummary({ quoteState, fallbackSubtotalCentavos, authorita
   // type. Showing it here is what makes the comparison, the recommendation and the lines a deal has already
   // priced visible BEFORE checkout rather than only on the breakdown afterwards.
   const comparison = showAdvisoryDetails ? quote?.statutoryComparison ?? null : null;
+  // The comparison is priced from the claim intent alone, so a cart at a restaurant with no applicable
+  // campaign still carries a merchant candidate: the cart at catalog price. Nothing about a deal is stated
+  // for that cart. The benefit estimate is, because this block is the only place it appears before payment.
+  const dealApplies = quote !== undefined && merchantDealApplies(quote);
+  // No benefit can be granted on this cart, and whether a deal priced the eligible lines is what decides
+  // which explanation of that is true (design 11.1).
+  const noBenefit = comparison !== null && noStatutoryBenefit(comparison);
+  const dealLocked = comparison !== null && comparison.excludedRewardLineCount > 0;
 
   return (
     <section className="cm-co-card cm-payment" aria-labelledby="cm-payment-title" aria-live="polite">
@@ -105,30 +113,47 @@ export function PaymentSummary({ quoteState, fallbackSubtotalCentavos, authorita
       )}
       {comparison ? (
         <div className="cm-payment__compare">
-          <p className="cm-payment__compare-title">Your discount options</p>
-          <p>
-            With your {benefit} discount you pay <Money centavos={comparison.statutoryPayableCentavos} />. With today’s
-            restaurant deal you pay <Money centavos={comparison.merchantPayableCentavos} />.{" "}
-            {noStatutoryBenefit(comparison)
-              ? <>No items on this order qualify for your {benefit} discount, so today’s deal will be used.</>
-              : preferenceClamped
-                ? <>We will use your {benefit} discount.</>
-                : preference === "STATUTORY"
-                  ? <>You chose your {benefit} discount, so we will use it.</>
-                  : preference === "MERCHANT"
-                    ? <>You chose today’s deal, so we will use it.</>
-                    : comparison.recommendedOption === "STATUTORY"
-                      ? <>We will use your {benefit} discount unless you choose the deal.</>
-                      : <>We will use today’s deal unless you choose your {benefit} discount.</>}
-          </p>
+          <p className="cm-payment__compare-title">{dealApplies ? "Your discount options" : `Your ${benefit} discount`}</p>
+          {dealApplies ? (
+            <p>
+              With your {benefit} discount you pay <Money centavos={comparison.statutoryPayableCentavos} />. With today’s
+              restaurant deal you pay <Money centavos={comparison.merchantPayableCentavos} />.{" "}
+              {/*
+                A cart a deal has priced every eligible line of is explained by the split sentence below, in
+                the words design 11.1 gives the breakdown after payment. Nothing here may say that no item
+                qualifies, because those items do qualify: a deal priced them.
+              */}
+              {noBenefit
+                ? dealLocked ? null : <>No items on this order qualify for your {benefit} discount, so today’s deal will be used.</>
+                : preferenceClamped
+                  ? <>We will use your {benefit} discount.</>
+                  : preference === "STATUTORY"
+                    ? <>You chose your {benefit} discount, so we will use it.</>
+                    : preference === "MERCHANT"
+                      ? <>You chose today’s deal, so we will use it.</>
+                      : comparison.recommendedOption === "STATUTORY"
+                        ? <>We will use your {benefit} discount unless you choose the deal.</>
+                        : <>We will use today’s deal unless you choose your {benefit} discount.</>}
+            </p>
+          ) : (
+            <p>
+              {noBenefit
+                ? <>No items on this order qualify for your {benefit} discount.</>
+                : <>With your {benefit} discount you pay <Money centavos={comparison.statutoryPayableCentavos} />. We will use it.</>}
+            </p>
+          )}
           {/*
             The clamp line explains why the recorded choice changed; the sentence above is the only statement
-            of which discount will be used, so the two never read as two competing claims.
+            of which discount will be used, so the two never read as two competing claims. With no deal on
+            the cart there is nothing that could have become the dearer option, and the sentence above
+            already states the one discount that will be used, so the line is not shown.
           */}
-          {preferenceClamped ? (
+          {dealApplies && preferenceClamped ? (
             <p>Today’s deal now costs more than your {benefit} discount, so it can’t be kept on this order.</p>
           ) : null}
-          {comparison.excludedRewardLineCount > 0 && !noStatutoryBenefit(comparison) ? (
+          {noBenefit && dealLocked ? (
+            <p>Items priced by a deal keep that deal. The {benefit} discount cannot also be applied to them, so no {benefit} discount applies to this order.</p>
+          ) : dealLocked ? (
             <p>
               {comparison.excludedRewardLineCount === 1
                 ? <>1 item is already priced by a restaurant deal, so your {benefit} discount does not apply to it.</>
