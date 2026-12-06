@@ -13,10 +13,16 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 
 export type CheckoutRequest = components["schemas"]["CheckoutRequest"];
 export type StatutoryClaimInput = NonNullable<CheckoutRequest["statutoryClaim"]>;
+/** Which discount the claimant asks for: the cheaper of the two, or the one they want to keep. */
+export type DiscountPreference = StatutoryClaimInput["preference"];
+
+/** What a claimant who states nothing asks for: the cheaper of the merchant and statutory options. */
+export const DEFAULT_DISCOUNT_PREFERENCE: DiscountPreference = "BEST";
 
 const evidence = (max: number) => z.string().trim().min(1).max(max).refine((value) => !/[\u0000-\u001f\u007f]/.test(value));
 const statutoryClaimSchema = z.strictObject({
   type: z.enum(["SENIOR_CITIZEN", "PWD"]),
+  preference: z.enum(["BEST", "STATUTORY", "MERCHANT"]),
   customerName: evidence(120),
   idType: evidence(40),
   idReference: evidence(100),

@@ -228,6 +228,7 @@ export function bffQuote(
     promotions: overrides.promotions ?? [],
     rewardLines: [],
     promoCode: overrides.promoCode ?? { outcome: "NOT_ENTERED", code: null },
+    statutoryComparison: null,
   });
 }
 

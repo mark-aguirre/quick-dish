@@ -16,6 +16,10 @@ export type QuoteRequest = components["schemas"]["PromotionQuoteRequest"];
 export type QuotePromotion = components["schemas"]["PromotionQuotePromotion"];
 export type PromotionCodeOutcome = components["schemas"]["PromotionCodeOutcome"];
 export type PublicPromotion = components["schemas"]["PublicPromotion"];
+/** What each of the two lawful options would cost the quoted cart. Advisory: checkout decides again. */
+export type StatutoryComparison = NonNullable<PromotionQuote["statutoryComparison"]>;
+/** The claim type a diner says they hold, which is all a quote is ever told about their claim. */
+export type StatutoryClaimIntent = NonNullable<QuoteRequest["statutoryClaimIntent"]>;
 
 export { MAX_PROMO_CODE_LENGTH };
 
@@ -48,6 +52,7 @@ export const quoteRequestSchema: z.ZodType<QuoteRequest> = z
     items: z.array(checkoutItemSchema).max(MAX_CHECKOUT_LINES),
     promoCode: promoCode.optional(),
     bundles: z.array(checkoutBundleSchema).max(MAX_CHECKOUT_BUNDLES).optional(),
+    statutoryClaimIntent: z.enum(["SENIOR_CITIZEN", "PWD"]).nullish(),
   })
   .refine((body) => body.items.length > 0 || (body.bundles?.length ?? 0) > 0);
 
@@ -94,18 +99,30 @@ export const promotionQuoteSchema: z.ZodType<PromotionQuote> = z.object({
     outcome: z.enum(["NOT_ENTERED", "APPLIED", "UNAVAILABLE", "BETTER_AUTOMATIC_DEAL"]),
     code: z.string().max(MAX_PROMO_CODE_LENGTH).nullable(),
   }),
+  statutoryComparison: z
+    .object({
+      merchantPayableCentavos: centavos,
+      statutoryPayableCentavos: centavos,
+      recommendedOption: z.enum(["MERCHANT", "STATUTORY"]),
+      merchantSelectable: z.boolean(),
+      excludedRewardLineCount: z.number().int().min(0).max(MAX_CHECKOUT_LINES + MAX_REWARD_LINES),
+    })
+    .nullable(),
 });
 
 /**
  * Builds the quote body from the cart: the same product ids, quantities, notes and option ids checkout
- * sends, plus at most one normalized code. No price, discount or total is ever sent.
+ * sends, plus at most one normalized code and, when the diner has stated one, the statutory claim type
+ * they intend to present. No price, discount or total is ever sent, and the intent carries no name and no
+ * ID: it only asks what each of the two lawful options would cost.
  */
 export function buildQuoteRequest(items: readonly CartItem[], code: string | null,
-  bundles: readonly CartBundle[] = []): QuoteRequest {
+  bundles: readonly CartBundle[] = [], statutoryClaimIntent: StatutoryClaimIntent | null = null): QuoteRequest {
   const normalized = code === null ? "" : normalizePromoCode(code);
   return {
     items: toRequestItems(items),
     ...(normalized === "" ? {} : { promoCode: normalized }),
     ...(bundles.length === 0 ? {} : { bundles: toRequestBundles(bundles) }),
+    ...(statutoryClaimIntent === null ? {} : { statutoryClaimIntent }),
   };
 }

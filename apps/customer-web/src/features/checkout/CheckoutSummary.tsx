@@ -45,7 +45,9 @@ export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel
   const [promoCode, setPromoCode] = useState<string | null>(null);
   const claimRequest = useRef<{ fingerprint: string; clientRequestId: string } | undefined>(undefined);
   const { phase, start, confirm } = useCheckoutStart({ scene, menuVersion, policy });
-  const quote = useCartQuote({ scene, items: cart.items, promoCode, bundles: cart.bundles });
+  // The quote is told the claim TYPE only, so it can price both lawful options before checkout. No name and
+  // no ID number is sent to it, and it creates no claim.
+  const quote = useCartQuote({ scene, items: cart.items, promoCode, bundles: cart.bundles, statutoryClaimIntent: statutoryClaim?.type ?? null });
   const cartFingerprint = checkoutFingerprint(cart.items, null, null, cart.bundles);
   const restoredPendingOrderId = useSyncExternalStore(noSubscription, () => {
     const storage = getSessionStorage();
@@ -61,6 +63,7 @@ export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel
     || phase.kind === "order-confirmed" || restoredPending !== undefined;
   const quotedDueCentavos = quote.state.kind === "ready" ? quote.state.quote.postPromotionSubtotalCentavos : cart.totalCentavos;
   const codeOutcome = quote.state.kind === "ready" ? quote.state.quote.promoCode.outcome : "NOT_ENTERED";
+  const statutoryComparison = quote.state.kind === "ready" ? quote.state.quote.statutoryComparison : null;
   const authoritativeCalculation = phase.kind === "confirm-total" || phase.kind === "awaiting-verification" || phase.kind === "order-confirmed"
     ? phase.started.calculation
     : undefined;
@@ -108,7 +111,7 @@ export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel
                   onApply={setPromoCode}
                   onRemove={() => setPromoCode(null)}
                 />
-                <StatutoryClaimForm chairLabel={chairLabel} value={statutoryClaim} onChange={setStatutoryClaim} />
+                <StatutoryClaimForm chairLabel={chairLabel} value={statutoryClaim} comparison={statutoryComparison} onChange={setStatutoryClaim} />
               </>
             )}
             {!claimValid ? <p className="cm-notice-card cm-notice-card--danger" role="alert">Enter the customer name and identification details to request this discount.</p> : null}

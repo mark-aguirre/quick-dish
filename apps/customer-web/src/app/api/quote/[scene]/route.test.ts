@@ -15,6 +15,7 @@ const quote = {
   promotions: [{ name: "Happy Hour", type: "PERCENTAGE", activation: "AUTOMATIC", offer: "20% off", discountCentavos: 8000 }],
   rewardLines: [],
   promoCode: { outcome: "NOT_ENTERED", code: null },
+  statutoryComparison: null,
 };
 
 function call(scene: string, body: unknown, headers: Record<string, string> = {}) {

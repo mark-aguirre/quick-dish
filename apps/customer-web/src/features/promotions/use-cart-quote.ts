@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { CartBundle, CartItem } from "../cart/cart-reducer";
 import { buildQuoteRequest, promotionQuoteSchema } from "./promotion-schema";
-import type { PromotionQuote } from "./promotion-schema";
+import type { PromotionQuote, StatutoryClaimIntent } from "./promotion-schema";
 
 export type QuoteState =
   /** Nothing to price yet. */
@@ -19,6 +19,12 @@ interface Options {
   promoCode: string | null;
   /** The bundles the diner filled; the server prices each one from the revision it names. */
   bundles?: readonly CartBundle[];
+  /**
+   * The statutory claim type the diner says they hold, which makes the answer carry the comparison between
+   * the two lawful options. Type only: no name and no ID number are ever sent to a quote, and no claim is
+   * created. Null asks for the merchant price alone, exactly as before.
+   */
+  statutoryClaimIntent?: StatutoryClaimIntent | null;
 }
 
 /**
@@ -26,15 +32,15 @@ interface Options {
  * most one code; every amount in the answer is the server's. A quote holds no deal and creates no order, so
  * it is only what the diner is shown before paying: checkout prices and evaluates again.
  */
-export function useCartQuote({ scene, items, promoCode, bundles = [] }: Options) {
+export function useCartQuote({ scene, items, promoCode, bundles = [], statutoryClaimIntent = null }: Options) {
   const [attempt, setAttempt] = useState(0);
   const [answer, setAnswer] = useState<{ request: string; state: QuoteState } | null>(null);
   const body = useMemo(
-    () => (items.length === 0 && bundles.length === 0 ? null : JSON.stringify(buildQuoteRequest(items, promoCode, bundles))),
-    [items, promoCode, bundles],
+    () => (items.length === 0 && bundles.length === 0 ? null : JSON.stringify(buildQuoteRequest(items, promoCode, bundles, statutoryClaimIntent))),
+    [items, promoCode, bundles, statutoryClaimIntent],
   );
-  // One request is identified by the cart, the code, the table and the attempt, so an answer that arrives
-  // after the diner changed any of them is simply not the current one and is never shown.
+  // One request is identified by the cart, the code, the claim intent, the table and the attempt, so an
+  // answer that arrives after the diner changed any of them is not the current one and is never shown.
   const request = body === null ? "" : JSON.stringify([attempt, scene, body]);
   const state: QuoteState = body === null ? { kind: "idle" } : answer?.request === request ? answer.state : { kind: "loading" };
 

@@ -1623,6 +1623,85 @@
   cursor: pointer;
   touch-action: manipulation;
 }
+.cm-choice {
+  display: grid;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  gap: var(--cm-row);
+  border: 0;
+}
+.cm-choice__legend {
+  margin-bottom: var(--cm-row);
+  padding: 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+.cm-choice__options {
+  display: grid;
+  gap: var(--cm-block);
+}
+.cm-choice__option {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  min-height: var(--qd-target-min);
+  gap: var(--cm-block);
+  padding: var(--cm-row) var(--cm-block);
+  border: 1px solid var(--qd-border-control);
+  border-radius: var(--qd-radius-control);
+  background: var(--qd-surface);
+  color: var(--qd-ink);
+  font-size: 15px;
+  line-height: 1.2;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.cm-choice__option[data-selected="true"] {
+  border-color: var(--qd-green);
+  background: var(--qd-success-bg);
+  color: var(--qd-success-fg);
+}
+.cm-choice__option[data-disabled="true"] {
+  color: var(--qd-muted);
+  cursor: not-allowed;
+}
+.cm-choice__option input {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  accent-color: var(--qd-green);
+}
+.cm-choice__copy {
+  display: grid;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 2px;
+}
+.cm-choice__title {
+  font-weight: 700;
+}
+.cm-choice__amount {
+  font-size: 14px;
+  font-weight: 600;
+}
+.cm-choice__tag {
+  flex: none;
+  padding: 2px var(--cm-snug);
+  border-radius: var(--qd-radius-control);
+  background: var(--qd-success-bg);
+  color: var(--qd-success-fg);
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+.cm-choice__reason,
+.cm-choice__note {
+  margin: 0;
+  color: var(--qd-muted);
+  font-size: 14px;
+}
 .cm-calculation {
   padding: var(--cm-row);
   border: 1px solid currentColor;
@@ -1706,6 +1785,22 @@
   color: var(--qd-ink);
   font-size: 19px;
   font-weight: 800;
+}
+.cm-payment__compare {
+  display: grid;
+  gap: var(--cm-snug);
+  margin-top: var(--cm-row);
+  padding: var(--cm-row);
+  border: 1px solid var(--qd-border-control);
+  border-radius: var(--qd-radius-control);
+  font-size: 14px;
+}
+.cm-payment__compare p {
+  margin: 0;
+}
+.cm-payment__compare-title {
+  font-size: 15px;
+  font-weight: 700;
 }
 .cm-payment__provisional {
   margin: var(--cm-row) 0 0;

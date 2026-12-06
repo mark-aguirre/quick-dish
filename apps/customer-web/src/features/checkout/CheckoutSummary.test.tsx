@@ -120,7 +120,7 @@ describe("CheckoutSummary", () => {
     expect(screen.getByRole("link", { name: /view verification status/i })).toHaveAttribute("href", `/order/${ORDER_ID}`);
     expect(navigate).not.toHaveBeenCalled();
     const sent = bodyOf(fetchMock) as ReturnType<typeof bodyOf> & { statutoryClaim: Record<string, string> };
-    expect(sent.statutoryClaim).toEqual({ type: "PWD", customerName: "Maria Santos", idType: "PWD_ID", idReference: "PWD-12345678" });
+    expect(sent.statutoryClaim).toEqual({ type: "PWD", preference: "BEST", customerName: "Maria Santos", idType: "PWD_ID", idReference: "PWD-12345678" });
     expect(JSON.stringify(sent)).not.toMatch(/discountCentavos|vatExemptCentavos|amountCentavos/);
     const stored = loadOrderRecord(window.sessionStorage, ORDER_ID);
     expect(stored?.request.statutoryClaim).toBeUndefined();

@@ -38,7 +38,7 @@ describe("StatutoryClaimForm", () => {
     fireEvent.change(screen.getByLabelText("PWD ID number"), { target: { value: " PWD-12345678 " } });
     fireEvent.click(screen.getByRole("button", { name: "Add discount" }));
 
-    expect(onChange).toHaveBeenLastCalledWith({ type: "PWD", customerName: "  Maria Santos  ", idType: "PWD_ID", idReference: " PWD-12345678 " });
+    expect(onChange).toHaveBeenLastCalledWith({ type: "PWD", preference: "BEST", customerName: "  Maria Santos  ", idType: "PWD_ID", idReference: " PWD-12345678 " });
   });
 
   it("discards an unfinished claim when the diner cancels", () => {
@@ -56,7 +56,7 @@ describe("StatutoryClaimForm", () => {
 
   it("opens an existing claim for editing and removes it explicitly", () => {
     const onChange = vi.fn();
-    const value = { type: "PWD" as const, customerName: "Maria", idType: "PWD_ID", idReference: "1234" };
+    const value = { type: "PWD" as const, preference: "BEST" as const, customerName: "Maria", idType: "PWD_ID", idReference: "1234" };
     render(<StatutoryClaimForm chairLabel="Chair 01" value={value} onChange={onChange} />);
 
     fireEvent.click(screen.getByRole("button", { name: /senior \/ pwd discount/i }));

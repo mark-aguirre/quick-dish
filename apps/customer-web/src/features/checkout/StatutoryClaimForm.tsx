@@ -4,11 +4,18 @@ import { useId, useState } from "react";
 import { Button } from "@quickdish/ui";
 import { IdentificationIcon, InformationIcon } from "../../components/icons";
 import { Sheet } from "../../components/Sheet";
-import type { StatutoryClaimInput } from "./checkout-request";
+import type { StatutoryComparison } from "../promotions/promotion-schema";
+import { DEFAULT_DISCOUNT_PREFERENCE, type DiscountPreference, type StatutoryClaimInput } from "./checkout-request";
+import { DiscountChoice } from "./DiscountChoice";
 
 interface StatutoryClaimFormProps {
   chairLabel: string;
   value: StatutoryClaimInput | null;
+  /**
+   * What each of the two lawful options would cost this cart, once the server has priced the claim type
+   * the diner chose. Null until then, and on a cart the comparison does not apply to.
+   */
+  comparison?: StatutoryComparison | null;
   onChange: (claim: StatutoryClaimInput | null) => void;
 }
 
@@ -20,7 +27,7 @@ function isComplete(claim: StatutoryClaimInput | null): claim is StatutoryClaimI
 }
 
 /** Collects one chair-scoped Senior Citizen or PWD claim without retaining unfinished evidence. */
-export function StatutoryClaimForm({ chairLabel, value, onChange }: Readonly<StatutoryClaimFormProps>) {
+export function StatutoryClaimForm({ chairLabel, value, comparison = null, onChange }: Readonly<StatutoryClaimFormProps>) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<StatutoryClaimInput | null>(null);
   const titleId = useId();
@@ -41,6 +48,8 @@ export function StatutoryClaimForm({ chairLabel, value, onChange }: Readonly<Sta
   function select(type: StatutoryClaimInput["type"]) {
     setDraft((current) => ({
       type,
+      // A diner who has not chosen asks for the better of the two, which is what BEST means.
+      preference: current?.preference ?? DEFAULT_DISCOUNT_PREFERENCE,
       customerName: current?.customerName ?? "",
       idType: defaultIdType(type),
       idReference: current?.idReference ?? "",
@@ -49,6 +58,10 @@ export function StatutoryClaimForm({ chairLabel, value, onChange }: Readonly<Sta
 
   function update(patch: Partial<Pick<StatutoryClaimInput, "customerName" | "idReference">>) {
     setDraft((current) => current ? { ...current, ...patch } : current);
+  }
+
+  function choose(preference: DiscountPreference) {
+    setDraft((current) => current ? { ...current, preference } : current);
   }
 
   function save() {
@@ -122,6 +135,14 @@ export function StatutoryClaimForm({ chairLabel, value, onChange }: Readonly<Sta
                 </div>
                 {value ? <Button variant="secondary" className="cm-claim__remove" onClick={remove}>Remove discount</Button> : null}
               </div>
+            ) : null}
+            {/*
+              The choice can only be offered once the server has priced this claim type, because the two
+              amounts come from it. A draft of a different type has no comparison yet, so the diner adds
+              their details first and the choice appears with the amounts it is about.
+            */}
+            {draft && comparison && value?.type === draft.type ? (
+              <DiscountChoice comparison={comparison} claimType={draft.type} preference={draft.preference} onChange={choose} />
             ) : null}
             <div className="cm-claim__notice">
               <InformationIcon aria-hidden="true" />

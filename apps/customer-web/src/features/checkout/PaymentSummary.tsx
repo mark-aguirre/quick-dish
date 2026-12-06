@@ -41,6 +41,10 @@ export function PaymentSummary({ quoteState, fallbackSubtotalCentavos, authorita
   // something to explain. Every order without a claim keeps the rows below, unchanged.
   const explained = authoritativeCalculation !== undefined && selection !== null;
   const benefit = claimType === null ? "Senior / PWD" : statutoryClaimLabel(claimType);
+  // Before any order exists, the quote already prices both lawful options for a diner who stated a claim
+  // type. Showing it here is what makes the comparison, the recommendation and the lines a deal has already
+  // priced visible BEFORE checkout rather than only on the breakdown afterwards.
+  const comparison = showAdvisoryDetails ? quote?.statutoryComparison ?? null : null;
 
   return (
     <section className="cm-co-card cm-payment" aria-labelledby="cm-payment-title" aria-live="polite">
@@ -89,6 +93,25 @@ export function PaymentSummary({ quoteState, fallbackSubtotalCentavos, authorita
           </div>
         </dl>
       )}
+      {comparison ? (
+        <div className="cm-payment__compare">
+          <p className="cm-payment__compare-title">Your discount options</p>
+          <p>
+            With your {benefit} discount you pay <Money centavos={comparison.statutoryPayableCentavos} />. With today’s
+            restaurant deal you pay <Money centavos={comparison.merchantPayableCentavos} />.{" "}
+            {comparison.recommendedOption === "STATUTORY"
+              ? <>We will use your {benefit} discount unless you choose the deal.</>
+              : <>We will use today’s deal unless you choose your {benefit} discount.</>}
+          </p>
+          {comparison.excludedRewardLineCount > 0 ? (
+            <p>
+              {comparison.excludedRewardLineCount === 1
+                ? <>1 item is already priced by a restaurant deal, so your {benefit} discount does not apply to it.</>
+                : <>{comparison.excludedRewardLineCount} items are already priced by a restaurant deal, so your {benefit} discount does not apply to them.</>}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
       {/*
         While the claim is pending every amount above is conditional on verification, and a rejection grants
         the restaurant deal instead — so the caption names what a rejection costs rather than only warning
