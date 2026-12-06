@@ -32,7 +32,10 @@ export function DiscountClaimReviewPanel({ claim, busy, onBack, onVerify, onReje
 /**
  * What verifying will grant, before the reviewer verifies. The restaurant deal and the statutory benefit are
  * alternatives on the same eligible amount, so both candidate amounts are shown beside the one that was
- * selected. A claim with no selection row predates the selection rule and has nothing to compare.
+ * selected. The customer's preference sits next to that selection, so a reviewer can tell a default outcome
+ * from the diner's own choice without reading the reason first. A claim with no selection row predates the
+ * selection rule and has nothing to compare; a selection with no preference predates the preference and
+ * reads "Not recorded" rather than inventing a default.
  */
 function SelectionSummary({ selection }: Readonly<{ selection: Detail["calculation"]["selection"] }>) {
   if (!selection) return null;
@@ -40,8 +43,8 @@ function SelectionSummary({ selection }: Readonly<{ selection: Detail["calculati
     <div><dt>Restaurant deal pays</dt><dd><Money centavos={selection.merchantPayableCentavos} /></dd></div>
     <div><dt>Statutory benefit pays</dt><dd><Money centavos={selection.statutoryPayableCentavos} /></dd></div>
     <div><dt>Selected</dt><dd>{selectedOptionLabel(selection.selectedOption)}</dd></div>
+    <div><dt>Customer preference</dt><dd>{claimPreferenceLabel(selection.customerPreference)}</dd></div>
     <div><dt>Reason</dt><dd>{selectionReasonLabel(selection.reason)}</dd></div>
     <div><dt>Deal-priced eligible lines</dt><dd>{selection.excludedRewardLineCount}</dd></div>
-    <div><dt>Customer preference</dt><dd>{claimPreferenceLabel(selection.customerPreference)}</dd></div>
   </dl></section>;
 }
