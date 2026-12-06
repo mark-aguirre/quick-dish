@@ -274,7 +274,8 @@ class OpenApiContractTest {
         assertThat(status).isNotNull();
         assertThat(at(status, "operationId")).isEqualTo("getPublicOrderStatus");
         assertThat(at(status, "security")).isEqualTo(List.of());
-        assertThat(map(at(status, "responses")).keySet()).containsExactlyInAnyOrder("200", "404");
+        // 429 is the shared rate-limit outcome every public and staff operation now declares.
+        assertThat(map(at(status, "responses")).keySet()).containsExactlyInAnyOrder("200", "404", "429");
         assertThat(at(status, "responses", "200", "headers", "Cache-Control", "schema", "const")).isEqualTo("no-store");
         assertThat(at(document, "components", "responses", "OrderNotFound", "description").toString())
                 .contains("same");
@@ -423,7 +424,7 @@ class OpenApiContractTest {
         assertThat(at(operation, "operationId")).isEqualTo("startExistingOrderPayment");
         assertThat(at(operation, "security")).isEqualTo(List.of());
         assertThat(map(at(operation, "responses")).keySet())
-                .containsExactlyInAnyOrder("200", "404", "409", "422", "503");
+                .containsExactlyInAnyOrder("200", "404", "409", "422", "429", "503");
         assertThat(at(operation, "responses", "200", "content", "application/json", "schema", "$ref"))
                 .isEqualTo("#/components/schemas/CheckoutStart");
         assertThat(at(document, "paths", "/api/public/v1/orders/{publicId}/payment", "parameters").toString())

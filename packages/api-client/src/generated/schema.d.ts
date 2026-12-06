@@ -3061,6 +3061,33 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
+        /**
+         * @description The caller used up its request budget for this operation's rate-limit category. The categories are
+         *     `public-read` (safe reads under `/api/public/**`), `public-write` (every other method under `/api/public/**`),
+         *     `auth` (`/api/staff/v1/auth/**`), `staff` (an authenticated request under `/api/staff/**`) and `other`
+         *     (anything else the limiter covers, including an unauthenticated staff request). Each category has its own
+         *     budget, so exhausting one never blocks another.
+         *
+         *     The body is the same for every caller and every category: it says only that the request budget is used up,
+         *     never which category applied, how much of it is left, who else is calling, or whether another caller exists.
+         *     Nothing was stored or changed, so the request is safe to repeat after `Retry-After` seconds.
+         */
+        RateLimited: {
+            headers: {
+                /** @description Seconds to wait before repeating the request. Always at least 1. */
+                "Retry-After"?: number;
+                /** @description The category's request budget for one window. */
+                "RateLimit-Limit"?: number;
+                /** @description Requests left in the current window. Always 0 on this response. */
+                "RateLimit-Remaining"?: number;
+                /** @description Seconds until the budget allows one more request. The same value as `Retry-After`. */
+                "RateLimit-Reset"?: number;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
         /** @description The bearer access token is missing, malformed, expired or not accepted. */
         StaffUnauthorized: {
             headers: {
@@ -3425,6 +3452,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            429: components["responses"]["RateLimited"];
         };
     };
     staffLogout: {
@@ -3449,6 +3477,7 @@ export interface operations {
                 content?: never;
             };
             400: components["responses"]["BadRequest"];
+            429: components["responses"]["RateLimited"];
         };
     };
     listCategories: {
@@ -3477,6 +3506,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["StaffUnauthorized"];
             403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
         };
     };
     createCategory: {
@@ -3506,6 +3536,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["StaffUnauthorized"];
             403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
         };
     };
     getCategory: {
@@ -3531,6 +3562,7 @@ export interface operations {
             401: components["responses"]["StaffUnauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["CatalogNotFound"];
+            429: components["responses"]["RateLimited"];
         };
     };
     updateCategory: {
@@ -3561,6 +3593,7 @@ export interface operations {
             401: components["responses"]["StaffUnauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["CatalogNotFound"];
+            429: components["responses"]["RateLimited"];
         };
     };
     deleteCategory: {
@@ -3585,6 +3618,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["CatalogNotFound"];
             409: components["responses"]["CatalogConflict"];
+            429: components["responses"]["RateLimited"];
         };
     };
     listProducts: {
@@ -3615,6 +3649,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["StaffUnauthorized"];
             403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
         };
     };
     createProduct: {
@@ -3645,6 +3680,7 @@ export interface operations {
             401: components["responses"]["StaffUnauthorized"];
             403: components["responses"]["Forbidden"];
             409: components["responses"]["CatalogConflict"];
+            429: components["responses"]["RateLimited"];
         };
     };
     getProduct: {
@@ -3670,6 +3706,7 @@ export interface operations {
             401: components["responses"]["StaffUnauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["CatalogNotFound"];
+            429: components["responses"]["RateLimited"];
         };
     };
     updateProduct: {
@@ -3701,6 +3738,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["CatalogNotFound"];
             409: components["responses"]["CatalogConflict"];
+            429: components["responses"]["RateLimited"];
         };
     };
     deleteProduct: {
@@ -3724,6 +3762,7 @@ export interface operations {
             401: components["responses"]["StaffUnauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["CatalogNotFound"];
+            429: components["responses"]["RateLimited"];
         };
     };
     setProductAvailability: {
@@ -3754,6 +3793,7 @@ export interface operations {
             401: components["responses"]["StaffUnauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["CatalogNotFound"];
+            429: components["responses"]["RateLimited"];
         };
     };
     uploadProductImage: {
@@ -3806,6 +3846,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            429: components["responses"]["RateLimited"];
             /** @description The image store is unavailable. Nothing was saved; retry later. */
             503: {
                 headers: {
@@ -3843,6 +3884,7 @@ export interface operations {
             401: components["responses"]["StaffUnauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["CatalogNotFound"];
+            429: components["responses"]["RateLimited"];
             /** @description The image store is unavailable. Nothing was saved; retry later. */
             503: {
                 headers: {
@@ -3880,6 +3922,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["StaffUnauthorized"];
             403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
         };
     };
     createTable: {
@@ -3911,6 +3954,7 @@ export interface operations {
             401: components["responses"]["StaffUnauthorized"];
             403: components["responses"]["Forbidden"];
             409: components["responses"]["TableConflict"];
+            429: components["responses"]["RateLimited"];
         };
     };
     updateTable: {
@@ -3942,6 +3986,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["TableNotFound"];
             409: components["responses"]["TableConflict"];
+            429: components["responses"]["RateLimited"];
         };
     };
     listTableChairs: {
@@ -3967,6 +4012,7 @@ export interface operations {
             401: components["responses"]["StaffUnauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["TableNotFound"];
+            429: components["responses"]["RateLimited"];
         };
     };
     addTableChair: {
@@ -3998,6 +4044,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["TableNotFound"];
             409: components["responses"]["TableConflict"];
+            429: components["responses"]["RateLimited"];
         };
     };
     updateTableChair: {
@@ -4030,6 +4077,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["TableNotFound"];
             409: components["responses"]["TableConflict"];
+            429: components["responses"]["RateLimited"];
         };
     };
     reorderTableChairs: {
@@ -4060,6 +4108,7 @@ export interface operations {
             401: components["responses"]["StaffUnauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["TableNotFound"];
+            429: components["responses"]["RateLimited"];
         };
     };
     archiveTableChairs: {
@@ -4091,6 +4140,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["TableNotFound"];
             409: components["responses"]["TableConflict"];
+            429: components["responses"]["RateLimited"];
         };
     };
     regenerateChairToken: {
@@ -4122,6 +4172,7 @@ export interface operations {
             401: components["responses"]["StaffUnauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["TableNotFound"];
+            429: components["responses"]["RateLimited"];
         };
     };
     downloadChairQr: {
@@ -4148,6 +4199,7 @@ export interface operations {
             401: components["responses"]["StaffUnauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["TableNotFound"];
+            429: components["responses"]["RateLimited"];
         };
     };
     getChairOrderingLink: {
@@ -4174,6 +4226,7 @@ export interface operations {
             401: components["responses"]["StaffUnauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["TableNotFound"];
+            429: components["responses"]["RateLimited"];
         };
     };
     regenerateTableToken: {
@@ -4205,6 +4258,7 @@ export interface operations {
             401: components["responses"]["StaffUnauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["TableNotFound"];
+            429: components["responses"]["RateLimited"];
         };
     };
     downloadTableQr: {
@@ -4234,6 +4288,7 @@ export interface operations {
             401: components["responses"]["StaffUnauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["TableNotFound"];
+            429: components["responses"]["RateLimited"];
         };
     };
     getPublicMenu: {
@@ -4437,6 +4492,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["OrderNotFound"];
+            429: components["responses"]["RateLimited"];
         };
     };
     startExistingOrderPayment: {
@@ -4466,6 +4522,7 @@ export interface operations {
             404: components["responses"]["OrderNotFound"];
             409: components["responses"]["CheckoutConflict"];
             422: components["responses"]["CheckoutUnprocessable"];
+            429: components["responses"]["RateLimited"];
             503: components["responses"]["CheckoutUnavailable"];
         };
     };
@@ -4540,6 +4597,7 @@ export interface operations {
             };
             401: components["responses"]["StaffUnauthorized"];
             403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
         };
     };
     transitionKitchenOrder: {
@@ -4573,6 +4631,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["StaffOrderNotFound"];
             409: components["responses"]["KitchenTransitionConflict"];
+            429: components["responses"]["RateLimited"];
         };
     };
     streamKitchenEvents: {
@@ -4635,6 +4694,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["StaffUnauthorized"];
             403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
         };
     };
     getStaffOrder: {
@@ -4662,6 +4722,7 @@ export interface operations {
             401: components["responses"]["StaffUnauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["StaffOrderNotFound"];
+            429: components["responses"]["RateLimited"];
         };
     };
     listPromotions: {
@@ -4693,6 +4754,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["StaffUnauthorized"];
             403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
         };
     };
     createPromotion: {
@@ -4723,6 +4785,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            429: components["responses"]["RateLimited"];
         };
     };
     getPromotion: {
@@ -4748,6 +4811,7 @@ export interface operations {
             401: components["responses"]["StaffUnauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
         };
     };
     updatePromotion: {
@@ -4779,6 +4843,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            429: components["responses"]["RateLimited"];
         };
     };
     publishPromotion: {
@@ -4810,6 +4875,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            429: components["responses"]["RateLimited"];
         };
     };
     pausePromotion: {
@@ -4841,6 +4907,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            429: components["responses"]["RateLimited"];
         };
     };
     resumePromotion: {
@@ -4872,6 +4939,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            429: components["responses"]["RateLimited"];
         };
     };
     archivePromotion: {
@@ -4903,6 +4971,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            429: components["responses"]["RateLimited"];
         };
     };
     getPromotionAnalytics: {
@@ -4934,6 +5003,7 @@ export interface operations {
             401: components["responses"]["StaffUnauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
         };
     };
     listDiscountClaims: {
@@ -4964,6 +5034,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["StaffUnauthorized"];
             403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
         };
     };
     getDiscountClaim: {
@@ -4990,6 +5061,7 @@ export interface operations {
             401: components["responses"]["StaffUnauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
         };
     };
     verifyDiscountClaim: {
@@ -5022,6 +5094,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            429: components["responses"]["RateLimited"];
         };
     };
     rejectDiscountClaim: {
@@ -5054,6 +5127,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            429: components["responses"]["RateLimited"];
         };
     };
     listStaffPayments: {
@@ -5093,6 +5167,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["StaffUnauthorized"];
             403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
         };
     };
 }

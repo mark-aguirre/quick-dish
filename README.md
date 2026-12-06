@@ -29,6 +29,7 @@ Each restaurant is paid directly into its own PayMongo account. QuickDish never 
 - **Shared-schema multi-tenancy.** Every query is scoped by restaurant; tenant isolation is enforced in the API and covered by integration tests.
 - **Encrypted payment credentials.** Each restaurant's PayMongo keys are stored under AES-GCM with a versioned master key, so rotation does not require re-entry.
 - **Webhook-authoritative payments.** Signatures are verified, events land in an inbox, and a worker plus a reconciliation job make confirmation durable across restarts and provider retries.
+- **Server-side rate limiting.** Public, authentication and staff API traffic is budgeted in the API itself, keyed on the real diner or staff member rather than the proxy, and refused with a standards-compatible `429` carrying `Retry-After` and the `RateLimit-*` headers. Operational and provider routes are deliberately exempt; see [the rate-limiting runbook](docs/runbooks/rate-limiting.md).
 - **Contract-first API.** `contracts/openapi/quickdish.yaml` is the source of truth; TypeScript types are generated from it and checked in.
 - **Deterministic E2E environment.** One Compose profile brings up the API, PostgreSQL, object storage, both web apps and Caddy with real TLS, plus a fake payment gateway for tests.
 - **Secret hygiene in CI.** `pnpm scan:secrets` fails the build on credential-shaped strings.
@@ -116,7 +117,7 @@ Payments track their own states (`CREATING`, `PENDING`, `PAID`, `FAILED`, `EXPIR
 - `packages/api-client`: checked-in generated TypeScript types
 - `packages/ui`: shared accessible UI
 - `infra/caddy`: public TLS and ingress policy
-- `docs/runbooks`: operating procedures
+- `docs/runbooks`: operating procedures, including [rate limiting](docs/runbooks/rate-limiting.md)
 
 ## Development
 

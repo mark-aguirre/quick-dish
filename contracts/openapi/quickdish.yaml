@@ -40,6 +40,19 @@ info:
     process's memory. **Staff Orders** (`ADMIN` or `KITCHEN`) and **Staff Payments** (`ADMIN`) are paged, tenant-scoped
     lists with bounded page size and allowlisted filters; provider identifiers are masked and no secret, token or
     provider payload is ever returned.
+
+    **Rate limiting.** The server sheds load in five categories, each with its own per-window budget and its own
+    key: `public-read` (600 requests per minute, safe reads under `/api/public/**`), `public-write` (60 per minute,
+    every other method under `/api/public/**`), `auth` (20 per minute, `/api/staff/v1/auth/**`), `staff` (300 per
+    minute, an authenticated request under `/api/staff/**`) and `other` (60 per minute, everything else the limiter
+    covers, including an unauthenticated staff request). The key is the trusted client address, except for
+    authenticated staff requests, which key on the verified restaurant and subject taken from the access token, so
+    one restaurant's staff can never spend another's budget. Only addresses forwarded by a proxy inside
+    `QUICKDISH_TRUSTED_PROXY_CIDRS` are believed. The prefixes `/actuator`, `/api/internal/**`, `/api/webhooks/**`
+    and `/api/test/**` are never limited here, so operational checks and PayMongo delivery are unaffected. An
+    exhausted budget is `429` with `Retry-After` plus `RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset`,
+    and a body that reveals nothing about other callers. The counters live in one API process's memory, so V1 runs a
+    single API replica; a second replica needs a shared store first.
 servers:
   - url: http://localhost:8080
     description: Local development
@@ -282,6 +295,7 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+        '429': { $ref: '#/components/responses/RateLimited' }
   /api/staff/v1/auth/logout:
     post:
       tags: [Staff Auth]
@@ -308,6 +322,7 @@ paths:
                 const: no-store
         '400':
           $ref: '#/components/responses/BadRequest'
+        '429': { $ref: '#/components/responses/RateLimited' }
   /api/staff/v1/categories:
     get:
       tags: [Catalog]
@@ -335,6 +350,7 @@ paths:
           $ref: '#/components/responses/StaffUnauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '429': { $ref: '#/components/responses/RateLimited' }
     post:
       tags: [Catalog]
       operationId: createCategory
@@ -367,6 +383,7 @@ paths:
           $ref: '#/components/responses/StaffUnauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '429': { $ref: '#/components/responses/RateLimited' }
   /api/staff/v1/categories/{categoryId}:
     parameters:
       - name: categoryId
@@ -396,6 +413,7 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/CatalogNotFound'
+        '429': { $ref: '#/components/responses/RateLimited' }
     put:
       tags: [Catalog]
       operationId: updateCategory
@@ -426,6 +444,7 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/CatalogNotFound'
+        '429': { $ref: '#/components/responses/RateLimited' }
     delete:
       tags: [Catalog]
       operationId: deleteCategory
@@ -446,6 +465,7 @@ paths:
           $ref: '#/components/responses/CatalogNotFound'
         '409':
           $ref: '#/components/responses/CatalogConflict'
+        '429': { $ref: '#/components/responses/RateLimited' }
   /api/staff/v1/products:
     get:
       tags: [Catalog]
@@ -479,6 +499,7 @@ paths:
           $ref: '#/components/responses/StaffUnauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '429': { $ref: '#/components/responses/RateLimited' }
     post:
       tags: [Catalog]
       operationId: createProduct
@@ -515,6 +536,7 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '409':
           $ref: '#/components/responses/CatalogConflict'
+        '429': { $ref: '#/components/responses/RateLimited' }
   /api/staff/v1/products/{productId}:
     parameters:
       - name: productId
@@ -544,6 +566,7 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/CatalogNotFound'
+        '429': { $ref: '#/components/responses/RateLimited' }
     put:
       tags: [Catalog]
       operationId: updateProduct
@@ -579,6 +602,7 @@ paths:
           $ref: '#/components/responses/CatalogNotFound'
         '409':
           $ref: '#/components/responses/CatalogConflict'
+        '429': { $ref: '#/components/responses/RateLimited' }
     delete:
       tags: [Catalog]
       operationId: deleteProduct
@@ -598,6 +622,7 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/CatalogNotFound'
+        '429': { $ref: '#/components/responses/RateLimited' }
   /api/staff/v1/products/{productId}/availability:
     patch:
       tags: [Catalog]
@@ -635,6 +660,7 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/CatalogNotFound'
+        '429': { $ref: '#/components/responses/RateLimited' }
   /api/staff/v1/product-images:
     post:
       tags: [Catalog]
@@ -697,6 +723,7 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+        '429': { $ref: '#/components/responses/RateLimited' }
         '503':
           description: The image store is unavailable. Nothing was saved; retry later.
           content:
@@ -744,6 +771,7 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/CatalogNotFound'
+        '429': { $ref: '#/components/responses/RateLimited' }
         '503':
           description: The image store is unavailable. Nothing was saved; retry later.
           content:
@@ -778,6 +806,7 @@ paths:
           $ref: '#/components/responses/StaffUnauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '429': { $ref: '#/components/responses/RateLimited' }
     post:
       tags: [Tables]
       operationId: createTable
@@ -818,6 +847,7 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '409':
           $ref: '#/components/responses/TableConflict'
+        '429': { $ref: '#/components/responses/RateLimited' }
   /api/staff/v1/tables/{tableId}:
     parameters:
       - name: tableId
@@ -859,6 +889,7 @@ paths:
           $ref: '#/components/responses/TableNotFound'
         '409':
           $ref: '#/components/responses/TableConflict'
+        '429': { $ref: '#/components/responses/RateLimited' }
   /api/staff/v1/tables/{tableId}/chairs:
     parameters:
       - name: tableId
@@ -881,6 +912,7 @@ paths:
         '401': { $ref: '#/components/responses/StaffUnauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/TableNotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
     post:
       tags: [Tables]
       operationId: addTableChair
@@ -902,6 +934,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/TableNotFound' }
         '409': { $ref: '#/components/responses/TableConflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /api/staff/v1/tables/{tableId}/chairs/{chairId}:
     parameters:
       - name: tableId
@@ -933,6 +966,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/TableNotFound' }
         '409': { $ref: '#/components/responses/TableConflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /api/staff/v1/tables/{tableId}/chairs/reorder:
     parameters:
       - name: tableId
@@ -961,6 +995,7 @@ paths:
         '401': { $ref: '#/components/responses/StaffUnauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/TableNotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /api/staff/v1/tables/{tableId}/chairs/archive:
     parameters:
       - name: tableId
@@ -991,6 +1026,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/TableNotFound' }
         '409': { $ref: '#/components/responses/TableConflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /api/staff/v1/tables/{tableId}/chairs/{chairId}/regenerate-token:
     parameters:
       - name: tableId
@@ -1021,6 +1057,7 @@ paths:
         '401': { $ref: '#/components/responses/StaffUnauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/TableNotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /api/staff/v1/tables/{tableId}/chairs/{chairId}/qr.svg:
     parameters:
       - name: tableId
@@ -1045,6 +1082,7 @@ paths:
         '401': { $ref: '#/components/responses/StaffUnauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/TableNotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /api/staff/v1/tables/{tableId}/chairs/{chairId}/ordering-link:
     parameters:
       - name: tableId
@@ -1069,6 +1107,7 @@ paths:
         '401': { $ref: '#/components/responses/StaffUnauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/TableNotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /api/staff/v1/tables/{tableId}/regenerate-token:
     parameters:
       - name: tableId
@@ -1114,6 +1153,7 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/TableNotFound'
+        '429': { $ref: '#/components/responses/RateLimited' }
   /api/staff/v1/tables/{tableId}/qr.svg:
     parameters:
       - name: tableId
@@ -1158,6 +1198,7 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/TableNotFound'
+        '429': { $ref: '#/components/responses/RateLimited' }
   /api/public/v1/tables/{scene}/menu:
     parameters:
       - name: scene
@@ -1480,6 +1521,7 @@ paths:
                 $ref: '#/components/schemas/PublicOrder'
         '404':
           $ref: '#/components/responses/OrderNotFound'
+        '429': { $ref: '#/components/responses/RateLimited' }
   /api/public/v1/orders/{publicId}/payment:
     parameters:
       - name: publicId
@@ -1511,6 +1553,7 @@ paths:
         '404': { $ref: '#/components/responses/OrderNotFound' }
         '409': { $ref: '#/components/responses/CheckoutConflict' }
         '422': { $ref: '#/components/responses/CheckoutUnprocessable' }
+        '429': { $ref: '#/components/responses/RateLimited' }
         '503': { $ref: '#/components/responses/CheckoutUnavailable' }
   /api/webhooks/paymongo/test:
     post:
@@ -1623,6 +1666,7 @@ paths:
           $ref: '#/components/responses/StaffUnauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '429': { $ref: '#/components/responses/RateLimited' }
   /api/staff/v1/kitchen/orders/{orderId}/transitions:
     parameters:
       - name: orderId
@@ -1680,6 +1724,7 @@ paths:
           $ref: '#/components/responses/StaffOrderNotFound'
         '409':
           $ref: '#/components/responses/KitchenTransitionConflict'
+        '429': { $ref: '#/components/responses/RateLimited' }
   /api/staff/v1/kitchen/events:
     get:
       tags: [Kitchen]
@@ -1805,6 +1850,7 @@ paths:
           $ref: '#/components/responses/StaffUnauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '429': { $ref: '#/components/responses/RateLimited' }
   /api/staff/v1/orders/{orderId}:
     parameters:
       - name: orderId
@@ -1843,6 +1889,7 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/StaffOrderNotFound'
+        '429': { $ref: '#/components/responses/RateLimited' }
   /api/staff/v1/promotions:
     get:
       tags: [Promotions]
@@ -1871,6 +1918,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/StaffUnauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
     post:
       tags: [Promotions]
       operationId: createPromotion
@@ -1896,6 +1944,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /api/staff/v1/promotions/{promotionId}:
     parameters:
       - name: promotionId
@@ -1917,6 +1966,7 @@ paths:
         '401': { $ref: '#/components/responses/StaffUnauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
     put:
       tags: [Promotions]
       operationId: updatePromotion
@@ -1939,6 +1989,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /api/staff/v1/promotions/{promotionId}/publish:
     parameters:
       - name: promotionId
@@ -1963,6 +2014,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /api/staff/v1/promotions/{promotionId}/pause:
     parameters:
       - name: promotionId
@@ -1987,6 +2039,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /api/staff/v1/promotions/{promotionId}/resume:
     parameters:
       - name: promotionId
@@ -2011,6 +2064,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /api/staff/v1/promotions/{promotionId}/archive:
     parameters:
       - name: promotionId
@@ -2035,6 +2089,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /api/staff/v1/promotions/{promotionId}/analytics:
     parameters:
       - name: promotionId
@@ -2066,6 +2121,7 @@ paths:
         '401': { $ref: '#/components/responses/StaffUnauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /api/staff/v1/discount-claims:
     get:
       tags: [Staff Discounts]
@@ -2095,6 +2151,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/StaffUnauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /api/staff/v1/discount-claims/{claimId}:
     parameters:
       - name: claimId
@@ -2120,6 +2177,7 @@ paths:
         '401': { $ref: '#/components/responses/StaffUnauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /api/staff/v1/discount-claims/{claimId}/verify:
     parameters:
       - name: claimId
@@ -2152,6 +2210,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /api/staff/v1/discount-claims/{claimId}/reject:
     parameters:
       - name: claimId
@@ -2186,6 +2245,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /api/staff/v1/payments:
     get:
       tags: [Staff Payments]
@@ -2242,6 +2302,7 @@ paths:
           $ref: '#/components/responses/StaffUnauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '429': { $ref: '#/components/responses/RateLimited' }
 components:
   securitySchemes:
     OperatorKey:
@@ -2404,6 +2465,42 @@ components:
       headers:
         Retry-After:
           description: Seconds to wait before trying again.
+          schema:
+            type: integer
+            minimum: 1
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    RateLimited:
+      description: |
+        The caller used up its request budget for this operation's rate-limit category. The categories are
+        `public-read` (safe reads under `/api/public/**`), `public-write` (every other method under `/api/public/**`),
+        `auth` (`/api/staff/v1/auth/**`), `staff` (an authenticated request under `/api/staff/**`) and `other`
+        (anything else the limiter covers, including an unauthenticated staff request). Each category has its own
+        budget, so exhausting one never blocks another.
+
+        The body is the same for every caller and every category: it says only that the request budget is used up,
+        never which category applied, how much of it is left, who else is calling, or whether another caller exists.
+        Nothing was stored or changed, so the request is safe to repeat after `Retry-After` seconds.
+      headers:
+        Retry-After:
+          description: Seconds to wait before repeating the request. Always at least 1.
+          schema:
+            type: integer
+            minimum: 1
+        RateLimit-Limit:
+          description: The category's request budget for one window.
+          schema:
+            type: integer
+            minimum: 1
+        RateLimit-Remaining:
+          description: Requests left in the current window. Always 0 on this response.
+          schema:
+            type: integer
+            minimum: 0
+        RateLimit-Reset:
+          description: Seconds until the budget allows one more request. The same value as `Retry-After`.
           schema:
             type: integer
             minimum: 1
