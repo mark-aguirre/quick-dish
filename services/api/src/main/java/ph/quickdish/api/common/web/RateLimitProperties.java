@@ -46,7 +46,7 @@ public record RateLimitProperties(
                     "quickdish.rate-limit.max-keys-per-category must be " + MIN_KEYS + "-" + MAX_KEYS);
         }
         publicRead = validated(publicRead, 600, "public-read");
-        publicWrite = validated(publicWrite, 60, "public-write");
+        publicWrite = validated(publicWrite, 300, "public-write");
         auth = validated(auth, 20, "auth");
         staff = validated(staff, 300, "staff");
         other = validated(other, 60, "other");
@@ -55,13 +55,25 @@ public record RateLimitProperties(
     /**
      * One category's budget: {@code limit} requests per {@code window}. The window is also the burst size, because a
      * bucket that has been idle for a whole window is back at {@code limit} tokens.
+     *
+     * <p>{@code limit} has no default of its own on purpose. A block that names only the window would otherwise be
+     * bound with that shared default and silently tighten the category it belongs to; left null it is filled in by
+     * {@link #validated} with the category's own documented default instead.
+     *
+     * @param limit requests per window, or null to take the category's own default
+     * @param window the period the limit applies to, 1m unless the block names another
      */
-    public record Rule(@DefaultValue("60") int limit, @DefaultValue("1m") Duration window) {
+    public record Rule(Integer limit, @DefaultValue("1m") Duration window) {
     }
 
-    /** Applies the category's own default when the block is absent, then validates it naming the full property. */
+    /**
+     * Applies the category's own default to an absent block and to a block that does not name a limit, then
+     * validates the result naming the full property.
+     */
     private static Rule validated(Rule rule, int defaultLimit, String category) {
-        Rule effective = rule != null ? rule : new Rule(defaultLimit, MINUTE);
+        Rule effective = rule == null
+                ? new Rule(defaultLimit, MINUTE)
+                : new Rule(rule.limit() == null ? defaultLimit : rule.limit(), rule.window());
         String property = "quickdish.rate-limit." + category;
         if (effective.limit() < MIN_LIMIT || effective.limit() > MAX_LIMIT) {
             throw new IllegalArgumentException(property + ".limit must be " + MIN_LIMIT + "-" + MAX_LIMIT);

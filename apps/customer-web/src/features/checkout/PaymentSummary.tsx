@@ -185,12 +185,22 @@ export function PaymentSummary({ quoteState, fallbackSubtotalCentavos, authorita
       {authoritativeCalculation === undefined && quoteState.kind === "loading" ? <p className="cm-payment__status" role="status">Checking today’s deals…</p> : null}
       {authoritativeCalculation === undefined && quoteState.kind === "failed" ? (
         <div className={`cm-payment__status cm-notice-card cm-notice-card--${quoteState.reason === "stale-cart" ? "danger" : "warning"}`} role="alert">
-          <p>{quoteState.reason === "stale-cart"
-            ? "Something on the menu changed. Go back to the menu to review your order."
-            : "We couldn’t check today’s deals just now. Your order is still priced when you pay."}</p>
+          <p>{quoteFailureMessage(quoteState.reason, quoteState.retryAfterSeconds)}</p>
           <Button variant="secondary" onClick={onRetry}>Try again</Button>
         </div>
       ) : null}
     </section>
   );
+}
+
+/** What the diner reads when the price could not be checked: what happened, that the order is safe, and what to do. */
+function quoteFailureMessage(reason: "stale-cart" | "rate-limited" | "unavailable", retryAfterSeconds: number | undefined): string {
+  switch (reason) {
+    case "stale-cart":
+      return "Something on the menu changed. Go back to the menu to review your order.";
+    case "rate-limited":
+      return `Too many attempts. Try again ${retryAfterSeconds === undefined ? "in a moment" : `in ${retryAfterSeconds} ${retryAfterSeconds === 1 ? "second" : "seconds"}`}. Your order is still priced when you pay.`;
+    case "unavailable":
+      return "We couldn’t check today’s deals just now. Your order is still priced when you pay.";
+  }
 }

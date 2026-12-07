@@ -42,7 +42,7 @@ info:
     provider payload is ever returned.
 
     **Rate limiting.** The server sheds load in five categories, each with its own per-window budget and its own
-    key: `public-read` (600 requests per minute, safe reads under `/api/public/**`), `public-write` (60 per minute,
+    key: `public-read` (600 requests per minute, safe reads under `/api/public/**`), `public-write` (300 per minute,
     every other method under `/api/public/**`), `auth` (20 per minute, `/api/staff/v1/auth/**`), `staff` (300 per
     minute, an authenticated request under `/api/staff/**`) and `other` (60 per minute, everything else the limiter
     covers, including an unauthenticated staff request). The key is the trusted client address, except for

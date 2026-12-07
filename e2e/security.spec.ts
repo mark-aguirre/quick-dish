@@ -164,7 +164,10 @@ test("a flooded public route answers 429 with retry information and never spends
   // so the case holds whatever the configured default is.
   let refused: APIResponse | undefined;
   let admitted = 1;
-  for (let attempt = 0; attempt < 400 && refused === undefined; attempt += 1) {
+  // The cap is several times the configured budget because tokens accrue while the loop runs: at 300 a minute
+  // the bucket refills five a second, so the crossing point is the budget divided by the share of the request
+  // rate the refill does not cover. 2000 holds even if a round trip takes 150ms.
+  for (let attempt = 0; attempt < 2000 && refused === undefined; attempt += 1) {
     const response = await quote(flooding, { items: [] });
     if (response.status() === 429) refused = response;
     else {

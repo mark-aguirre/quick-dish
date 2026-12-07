@@ -73,9 +73,10 @@ quickdish:
     public-read:
       limit: ${QUICKDISH_RATE_LIMIT_PUBLIC_READ:600}
       window: 1m
-    # A diner's quote, checkout or payment start.
+    # A diner's quote, checkout or payment start. Keyed on the address like the reads, so this budget must
+    # also hold a whole room of diners behind one venue address, each repricing a cart as they edit it.
     public-write:
-      limit: ${QUICKDISH_RATE_LIMIT_PUBLIC_WRITE:60}
+      limit: ${QUICKDISH_RATE_LIMIT_PUBLIC_WRITE:300}
       window: 1m
     # Staff sign-in, sign-up, refresh and sign-out: the credential-guessing routes, so the tightest budget.
     auth:

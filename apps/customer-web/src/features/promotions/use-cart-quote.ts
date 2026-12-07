@@ -10,7 +10,8 @@ export type QuoteState =
   | { kind: "idle" }
   | { kind: "loading" }
   | { kind: "ready"; quote: PromotionQuote }
-  | { kind: "failed"; reason: "stale-cart" | "unavailable" };
+  /** `retryAfterSeconds` is the server's own wait, present only when it sent one with a refusal. */
+  | { kind: "failed"; reason: "stale-cart" | "rate-limited" | "unavailable"; retryAfterSeconds?: number };
 
 interface Options {
   scene: string;
@@ -84,5 +85,18 @@ async function requestQuote(scene: string, body: string, signal: AbortSignal): P
     }
     return { kind: "failed", reason: "unavailable" };
   }
+  // A refused quote is the one failure the diner can clear by waiting, so it keeps its own reason and the
+  // server's wait rather than reading as a generic pricing outage.
+  if (response.status === 429) {
+    const retryAfterSeconds = parseRetryAfter(response.headers.get("Retry-After"));
+    return { kind: "failed", reason: "rate-limited", ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }) };
+  }
   return { kind: "failed", reason: response.status === 409 ? "stale-cart" : "unavailable" };
+}
+
+/** Whole seconds from a `Retry-After` the route passed on, or nothing when it is absent or not a plain delay. */
+function parseRetryAfter(value: string | null): number | undefined {
+  if (value === null || !/^\d{1,5}$/.test(value)) return undefined;
+  const seconds = Number(value);
+  return seconds >= 1 ? seconds : undefined;
 }

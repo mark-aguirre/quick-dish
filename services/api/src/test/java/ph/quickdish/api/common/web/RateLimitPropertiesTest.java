@@ -34,7 +34,7 @@ class RateLimitPropertiesTest {
         assertThat(properties.enabled()).isTrue();
         assertThat(properties.maxKeysPerCategory()).isEqualTo(10_000);
         assertThat(properties.publicRead()).isEqualTo(new Rule(600, MINUTE));
-        assertThat(properties.publicWrite()).isEqualTo(new Rule(60, MINUTE));
+        assertThat(properties.publicWrite()).isEqualTo(new Rule(300, MINUTE));
         assertThat(properties.auth()).isEqualTo(new Rule(20, MINUTE));
         assertThat(properties.staff()).isEqualTo(new Rule(300, MINUTE));
         assertThat(properties.other()).isEqualTo(new Rule(60, MINUTE));
@@ -56,15 +56,21 @@ class RateLimitPropertiesTest {
     }
 
     @Test
-    void aCategoryBlockThatNamesOnlyTheWindowTakesTheRulesOwnDefaultLimit() {
-        // A category's wider default (public-read's 600) belongs to the whole block: naming any key in the block
-        // makes the binder construct the rule, and the unnamed limit then comes from Rule's own @DefaultValue.
-        // application.yml always writes both keys for all five categories, so the shipped defaults are unaffected.
+    void aCategoryBlockThatNamesOnlyTheWindowKeepsThatCategorysOwnLimit() {
+        // Naming any key in a block makes the binder construct the rule, so an unnamed limit must not fall back to
+        // a shared default: that would silently tighten public-read from 600 to it while the boot still succeeded.
         RateLimitProperties properties = bind(Map.of("quickdish.rate-limit.public-read.window", "30s"));
 
-        assertThat(properties.publicRead()).isEqualTo(new Rule(60, Duration.ofSeconds(30)));
+        assertThat(properties.publicRead()).isEqualTo(new Rule(600, Duration.ofSeconds(30)));
         assertThat(properties.publicWrite()).as("an untouched category keeps its own default")
-                .isEqualTo(new Rule(60, MINUTE));
+                .isEqualTo(new Rule(300, MINUTE));
+    }
+
+    @Test
+    void aCategoryBlockThatNamesOnlyTheLimitKeepsTheMinuteWindow() {
+        RateLimitProperties properties = bind(Map.of("quickdish.rate-limit.staff.limit", "120"));
+
+        assertThat(properties.staff()).isEqualTo(new Rule(120, MINUTE));
     }
 
     @Test
@@ -72,7 +78,7 @@ class RateLimitPropertiesTest {
         RateLimitProperties properties = new RateLimitProperties(true, 10_000, null, null, null, null, null);
 
         assertThat(properties.publicRead().limit()).isEqualTo(600);
-        assertThat(properties.publicWrite().limit()).isEqualTo(60);
+        assertThat(properties.publicWrite().limit()).isEqualTo(300);
         assertThat(properties.auth().limit()).isEqualTo(20);
         assertThat(properties.staff().limit()).isEqualTo(300);
         assertThat(properties.other().limit()).isEqualTo(60);

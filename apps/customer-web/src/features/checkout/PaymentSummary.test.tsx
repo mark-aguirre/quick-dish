@@ -91,6 +91,21 @@ describe("PaymentSummary with the cart quote", () => {
     expect(screen.getByText("Total to pay")).toBeInTheDocument();
   });
 
+  it("tells the diner to wait when the quote was throttled, naming the server's own delay", async () => {
+    stubQuote(new Response("", { status: 429, headers: { "Retry-After": "4" } }));
+    render(<Harness />);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/too many attempts\. try again in 4 seconds/i);
+    expect(alert).toHaveTextContent(/still priced when you pay/i);
+    expect(screen.getByRole("button", { name: /try again/i })).toBeInTheDocument();
+  });
+
+  it("still tells the diner to wait when a throttled quote carries no delay", async () => {
+    stubQuote(new Response("", { status: 429 }));
+    render(<Harness />);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/too many attempts\. try again in a moment/i);
+  });
+
   it("treats an unreadable or tampered answer as a failure", async () => {
     stubQuote(Response.json({ ...quote(), merchantDiscountCentavos: -1 }));
     render(<Harness />);

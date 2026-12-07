@@ -6,7 +6,7 @@
 | Category | Default | Covers | Key | Why this number |
 | --- | --- | --- | --- | --- |
 | `public-read` | 600/min | `GET` and `HEAD` under `/api/public/**` | client address | One menu page fetches many dish photos, and a whole venue can sit behind one NAT address, so this budget must hold every diner in the room at once. Photos are served `public,max-age=31536000,immutable`, so a browser fetches each one once and a returning diner spends almost nothing. |
-| `public-write` | 60/min | every other method under `/api/public/**` | client address | Quote, checkout and payment start. A diner edits a cart a handful of times; a hundred writes a minute from one address is not a diner. |
+| `public-write` | 300/min | every other method under `/api/public/**` | client address | Quote, checkout and payment start. Keyed on the address exactly like `public-read`, so it is sized the same way: one NAT address is a whole venue, and a diner repricing a cart while they edit it spends ten or more of these in a busy minute, so the budget has to hold a room of them ordering at once. It stays well under the read budget because each of these does real work, and a sustained 300 writes a minute from one address is no longer a room of diners. |
 | `auth` | 20/min | `/api/staff/v1/auth/**` | client address | The credential-guessing routes, so the tightest budget. Sign-in, sign-up, refresh and sign-out all count here, including an authenticated refresh. |
 | `staff` | 300/min | an authenticated request under `/api/staff/**` | restaurant + staff subject | The console polls the kitchen board, so it needs room. Keying on the verified token means one restaurant's staff can never spend another's budget. |
 | `other` | 60/min | everything else the filter sees, including an unauthenticated request to a staff path | client address | A catch-all for probing. |
@@ -29,13 +29,15 @@ Every variable below is read in `services/api/src/main/resources/application.yml
 | `QUICKDISH_RATE_LIMIT_ENABLED` | `true` | `false` removes the filter from the chain entirely. The existing failure budgets below keep working. |
 | `QUICKDISH_RATE_LIMIT_MAX_KEYS` | `10000` | Keys tracked per category, so the memory ceiling is five times this. Bounded 100..1000000. |
 | `QUICKDISH_RATE_LIMIT_PUBLIC_READ` | `600` | `public-read` requests per minute. |
-| `QUICKDISH_RATE_LIMIT_PUBLIC_WRITE` | `60` | `public-write` requests per minute. |
+| `QUICKDISH_RATE_LIMIT_PUBLIC_WRITE` | `300` | `public-write` requests per minute. |
 | `QUICKDISH_RATE_LIMIT_AUTH` | `20` | `auth` requests per minute. |
 | `QUICKDISH_RATE_LIMIT_STAFF` | `300` | `staff` requests per minute. |
 | `QUICKDISH_RATE_LIMIT_OTHER` | `60` | `other` requests per minute. |
 | `QUICKDISH_TRUSTED_PROXY_CIDRS` | `172.16.0.0/12` in Compose, empty in `.env.example` | Proxies whose `X-Forwarded-For` is believed. Empty means use the socket address. |
 
 Each limit is bounded 1..1000000 and each window 1s..1h. The windows are fixed at `1m` in `application.yml` and are not exposed as variables.
+
+A window can still be changed by editing the category's block in `application.yml` or by passing `quickdish.rate-limit.<category>.window` directly. A block does not have to name both keys: an unnamed `limit` keeps that category's own default from the table above, and an unnamed `window` stays `1m`. Changing only the window therefore changes the rate — `public-read.window: 30s` leaves the limit at 600 and so halves the per-minute budget. Decide both numbers together.
 
 ## How a client is identified
 A diner's request reaches the API through four hops, and each one has a job:
