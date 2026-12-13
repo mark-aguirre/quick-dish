@@ -500,6 +500,119 @@ class OpenApiContractTest {
     }
 
     @Test
+    void documentsTheRestaurantSettingsOperationsForAdminsOnly() {
+        Map<String, String> operations = Map.of(
+                "get /api/staff/v1/settings", "getRestaurantSettings",
+                "put /api/staff/v1/settings", "updateRestaurantSettings",
+                "post /api/staff/v1/settings/ordering/pause", "pauseOrdering",
+                "post /api/staff/v1/settings/ordering/resume", "resumeOrdering");
+
+        operations.forEach((route, operationId) -> {
+            String[] parts = route.split(" ");
+            Object operation = at(document, "paths", parts[1], parts[0]);
+            assertThat(operation).as(route).isNotNull();
+            assertThat(at(operation, "operationId")).as(route).isEqualTo(operationId);
+            assertThat(at(operation, "security")).as(route).isEqualTo(List.of(Map.of("StaffBearer", List.of())));
+            assertThat(String.valueOf(at(operation, "description"))).as(route).contains("ADMIN");
+            assertThat(map(at(operation, "responses")).keySet()).as(route).contains("401", "403", "404", "429");
+            assertThat(at(operation, "responses", "200", "headers", "Cache-Control", "schema", "const")).as(route)
+                    .isEqualTo("no-store");
+            assertThat(at(operation, "tags")).as(route).isEqualTo(List.of("Restaurant Settings"));
+        });
+        assertThat(map(at(document, "paths", "/api/staff/v1/settings", "put", "responses")).keySet())
+                .contains("200", "400", "409");
+        assertThat(at(document, "paths", "/api/staff/v1/settings", "put", "requestBody", "content",
+                "application/json", "schema", "$ref")).isEqualTo("#/components/schemas/RestaurantSettingsRequest");
+        // The switch has its own operations, so a stale settings form can never resume ordering by being saved.
+        assertThat(map(at(document, "components", "schemas", "RestaurantSettingsRequest", "properties")).keySet())
+                .doesNotContain("acceptingOrders", "ordering", "slug");
+        assertThat(String.valueOf(at(document, "tags").toString())).contains("Restaurant Settings");
+    }
+
+    @Test
+    void settingsSchemasAreStrictAndCarryNoSecretOrInternalIdentity() {
+        Map<String, Object> schemas = map(at(document, "components", "schemas"));
+        for (String name : List.of("RestaurantSettingsRequest", "OpeningHourRequest", "PauseOrderingRequest")) {
+            assertThat(at(schemas, name, "additionalProperties")).as(name).isEqualTo(false);
+        }
+        assertThat(at(schemas, "RestaurantSettingsRequest", "required")).isEqualTo(List.of("name", "openingHours"));
+        assertThat(at(schemas, "RestaurantSettingsRequest", "properties", "openingHours", "maxItems"))
+                .isEqualTo(14);
+        assertThat(at(schemas, "PauseOrderingRequest", "properties", "note", "maxLength")).isEqualTo(140);
+        assertThat(at(schemas, "OpeningHourRequest", "required"))
+                .isEqualTo(List.of("dayOfWeek", "opensAt", "closesAt"));
+        String closes = String.valueOf(at(schemas, "OpeningHourRequest", "properties", "closesAt", "pattern"));
+        assertThat("24:00").matches(closes);
+        assertThat(List.of("24:01", "25:00", "9:00", "11:60")).noneMatch(text -> text.matches(closes));
+        assertThat("23:59").matches(String.valueOf(at(schemas, "OpeningHourRequest", "properties", "opensAt",
+                "pattern")));
+        assertThat("24:00").doesNotMatch(String.valueOf(at(schemas, "OpeningHourRequest", "properties", "opensAt",
+                "pattern")));
+        assertThat(at(schemas, "RestaurantSettings", "required")).isEqualTo(List.of("name", "slug", "logoImageId",
+                "openingHours", "timeZone", "openNow", "paymentMethods", "ordering", "updatedAt"));
+        assertThat(map(at(schemas, "RestaurantSettings", "properties")).keySet())
+                .containsExactlyInAnyOrder("name", "slug", "logoImageId", "openingHours", "timeZone", "openNow",
+                        "paymentMethods", "ordering", "updatedAt")
+                .noneMatch(property -> property.toLowerCase()
+                        .matches(".*(key|bucket|secret|credential|hash|token|restaurantid|tenant).*"));
+        assertThat(at(schemas, "RestaurantSettings", "properties", "timeZone", "const")).isEqualTo("Asia/Manila");
+        assertThat(at(schemas, "OrderingState", "required"))
+                .isEqualTo(List.of("acceptingOrders", "pausedAt", "note", "updatedAt"));
+        assertThat(at(schemas, "PaymentMethodSettings", "required"))
+                .isEqualTo(List.of("supported", "selected", "effective"));
+        assertThat(at(schemas, "PaymentMethodName", "enum")).isEqualTo(List.of("card", "gcash", "paymaya", "qrph"));
+    }
+
+    @Test
+    void theDinersMenuPublishesTheOrderingSwitchTheLogoAndTodaysHoursOnly() {
+        Map<String, Object> schemas = map(at(document, "components", "schemas"));
+        assertThat(at(schemas, "PublicOrdering", "required")).isEqualTo(List.of("acceptingOrders", "message"));
+        assertThat(at(schemas, "PublicHours", "required")).isEqualTo(List.of("timeZone", "openNow", "today"));
+        assertThat(at(schemas, "PublicHours", "properties", "timeZone", "const")).isEqualTo("Asia/Manila");
+        assertThat(at(schemas, "PublicHours", "properties", "today", "maxItems")).as("today, not the week")
+                .isEqualTo(2);
+        assertThat(at(schemas, "OpeningWindow", "required")).isEqualTo(List.of("opensAt", "closesAt"));
+        assertThat(map(at(schemas, "OpeningWindow", "properties")).keySet())
+                .as("a diner needs no weekday for today's hours").containsExactly("opensAt", "closesAt");
+        String logoPattern = String.valueOf(at(schemas, "PublicRestaurant", "properties", "logoUrl", "pattern"));
+        assertThat(logoPattern).startsWith("^/api/public/v1/tables/");
+        assertThat("/api/public/v1/tables/" + "a".repeat(32)
+                + "/product-images/0b7e4a52-3c1d-4f6a-9d0e-5a8c2b1f7e90").matches(logoPattern);
+        assertThat(List.of("/api/public/v1/product-images/0b7e4a52-3c1d-4f6a-9d0e-5a8c2b1f7e90",
+                "https://cdn.example/logo.png")).noneMatch(url -> url.matches(logoPattern));
+        assertThat(String.valueOf(at(schemas, "PublicHours", "description")))
+                .as("the contract says hours never stop ordering").contains("pauses");
+    }
+
+    @Test
+    void thePausedRefusalIsDeclaredOnTheThreeRoutesThatAdvanceTheMoneyPathAndNowhereElse() {
+        for (String route : List.of("/api/public/v1/tables/{scene}/checkout", "/api/public/v1/tables/{scene}/quote",
+                "/api/public/v1/orders/{publicId}/payment")) {
+            Object responses = at(document, "paths", route, "post", "responses");
+            assertThat(map(responses).keySet()).as(route).contains("423");
+            assertThat(String.valueOf(at(responses, "423", "$ref"))).as(route)
+                    .isEqualTo("#/components/responses/OrderingPaused");
+        }
+        // The menu's own 423 means this chair's ordering switch is off, which is a different failure.
+        assertThat(at(document, "paths", "/api/public/v1/tables/{scene}/menu", "get", "responses", "423", "$ref"))
+                .isNotEqualTo("#/components/responses/OrderingPaused");
+        assertThat(map(at(document, "paths", "/api/public/v1/orders/{publicId}", "get", "responses")).keySet())
+                .as("reading an order's status is never refused by a pause").doesNotContain("423");
+        for (String webhook : List.of("/api/webhooks/paymongo/test", "/api/webhooks/paymongo/live")) {
+            assertThat(map(at(document, "paths", webhook, "post", "responses")).keySet()).as(webhook)
+                    .doesNotContain("423");
+        }
+        String description = String.valueOf(at(document, "components", "responses", "OrderingPaused",
+                "description"));
+        assertThat(description).contains("urn:quickdish:problem:ordering-paused").contains("menu is still readable")
+                .contains("nothing was created");
+        assertThat(at(document, "components", "responses", "OrderingPaused", "content",
+                "application/problem+json", "schema", "$ref")).isEqualTo("#/components/schemas/Problem");
+        assertThat(String.valueOf(at(document, "components", "schemas", "Problem", "properties", "type",
+                "description"))).contains("ordering-paused");
+    }
+
+    @Test
     void everyLocalReferenceResolves() throws IOException {
         List<String> unresolved = new ArrayList<>();
         for (String line : Files.readAllLines(CONTRACT)) {

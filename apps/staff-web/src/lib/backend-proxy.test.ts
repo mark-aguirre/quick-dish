@@ -103,6 +103,18 @@ describe("operation table", () => {
     expect(operations.streamKitchenEvents.roles).toEqual(["ADMIN", "KITCHEN"]);
   });
 
+  it("keeps the restaurant's own settings and its ordering switch to administrators", () => {
+    const { STAFF_OPERATIONS: operations } = proxyModule;
+    for (const name of ["getRestaurantSettings", "updateRestaurantSettings", "pauseOrdering", "resumeOrdering"] as const) {
+      expect(operations[name].roles, name).toEqual(["ADMIN"]);
+      expect(operations[name].response, name).toBe("json");
+    }
+    expect(operations.getRestaurantSettings.path).toBe("/api/staff/v1/settings");
+    expect(operations.updateRestaurantSettings.method).toBe("put");
+    expect(operations.pauseOrdering.path).toBe("/api/staff/v1/settings/ordering/pause");
+    expect(operations.resumeOrdering.body).toBe("none");
+  });
+
   it("throws for an operation that is not in the table", async () => {
     await expect(proxyModule.backendProxy(get(), "dropEverything" as never)).rejects.toThrow(/not an allowed staff operation/i);
     expect(fetchMock).not.toHaveBeenCalled();

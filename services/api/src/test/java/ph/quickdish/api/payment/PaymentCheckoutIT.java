@@ -322,6 +322,46 @@ class PaymentCheckoutIT {
         assertThat(azul.body()).doesNotContain(KEY_CASA);
     }
 
+    // --------------------------------------------------------------------- the restaurant's chosen methods
+
+    @Test
+    void theProviderIsOfferedTheRestaurantsOwnChoiceNarrowedToWhatItsSetupSupports() {
+        selectMethods(casaId, "gcash", "card");
+
+        Response response = checkout(casaScene, "req-1", item(adobo, 1, null));
+
+        assertThat(response.status()).as(response.body()).isEqualTo(201);
+        assertThat(JsonPath.<List<String>>read(onlyProviderRequest().getBodyAsString(),
+                "$.data.attributes.payment_method_types"))
+                .as("the stored credentials stay the ceiling, in their own order").containsExactly("card", "gcash");
+    }
+
+    @Test
+    void aChoiceWithNothingInCommonWithTheSetupIsIgnoredWithAWarningSoCheckoutStillWorks(CapturedOutput output) {
+        // Casa's PayMongo setup has no 'paymaya'-only overlap problem, so the narrower tenant is used here:
+        // Azul's credentials enable gcash and qrph, and it has chosen card alone.
+        selectMethods(azulId, "card");
+
+        Response response = checkout(azulScene, "req-1", item(azulDish, 1, null));
+
+        assertThat(response.status()).as(response.body()).isEqualTo(201);
+        assertThat(JsonPath.<List<String>>read(onlyProviderRequest().getBodyAsString(),
+                "$.data.attributes.payment_method_types"))
+                .as("an empty intersection would make the provider reject the session outright")
+                .containsExactly("gcash", "qrph");
+        assertThat(output.getAll()).contains("Restaurant payment-method selection ignored")
+                .contains("selected=[card]").contains("supported=[gcash, qrph]");
+        assertThat(output.getAll()).doesNotContain(KEY_AZUL);
+    }
+
+    @Test
+    void aRestaurantThatChoseNothingIsOfferedEverythingItsSetupSupports() {
+        Response response = checkout(azulScene, "req-1", item(azulDish, 1, null));
+
+        assertThat(JsonPath.<List<String>>read(onlyProviderRequest().getBodyAsString(),
+                "$.data.attributes.payment_method_types")).containsExactly("gcash", "qrph");
+    }
+
     // ----------------------------------------------------------------------------- retries and idempotency
 
     @Test
@@ -812,6 +852,12 @@ class PaymentCheckoutIT {
 
     private UUID orderId(String publicId) {
         return jdbc.queryForObject("select id from orders where public_id = ?::uuid", UUID.class, publicId);
+    }
+
+    /** The restaurant's own choice of payment methods, as its settings screen stores it. */
+    private void selectMethods(UUID restaurantId, String... methods) {
+        jdbc.update("update restaurants set enabled_payment_methods = ?::text[] where id = ?",
+                "{" + String.join(",", methods) + "}", restaurantId);
     }
 
     private Map<String, Object> onlyPayment() {

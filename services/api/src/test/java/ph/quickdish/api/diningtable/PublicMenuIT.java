@@ -51,6 +51,7 @@ import ph.quickdish.api.kitchen.KitchenFixtures;
 class PublicMenuIT {
 
     private static final String TABLES = "/api/staff/v1/tables";
+    private static final String SETTINGS = "/api/staff/v1/settings";
     private static final String CATEGORIES = "/api/staff/v1/categories";
     private static final String PRODUCTS = "/api/staff/v1/products";
     private static final String CACHE_IMMUTABLE = "public,max-age=31536000,immutable";
@@ -276,6 +277,118 @@ class PublicMenuIT {
         assertThat(renamed.<Number>json("$.menuVersion").longValue())
                 .isEqualTo(before.<Number>json("$.menuVersion").longValue());
         assertThat(renamed.header("ETag")).isNotEqualTo(before.header("ETag"));
+    }
+
+    // ------------------------------------------------------------------- the restaurant's own settings on the menu
+
+    @Test
+    void theRestaurantBlockCarriesItsLogoOnThisSceneAndTodaysPublishedHours() {
+        Seeded casa = seedCasaMenu();
+        UUID logo = seedImage(casaId);
+        saveSettings(casaAdmin, "Casa Verde", logo, window(today(), "00:00", "24:00"));
+
+        Response menu = api.get(menuPath(casa.scene));
+
+        assertThat(menu.status()).as(menu.body()).isEqualTo(200);
+        assertThat(menu.<String>json("$.restaurant.logoUrl"))
+                .isEqualTo("/api/public/v1/tables/" + casa.scene + "/product-images/" + logo);
+        assertThat(menu.<String>json("$.hours.timeZone")).isEqualTo("Asia/Manila");
+        assertThat(menu.<Boolean>json("$.hours.openNow")).isTrue();
+        assertThat(menu.<List<String>>json("$.hours.today[*].opensAt")).containsExactly("00:00");
+        assertThat(menu.<List<String>>json("$.hours.today[*].closesAt")).containsExactly("24:00");
+        assertThat(menu.<Boolean>json("$.ordering.acceptingOrders")).isTrue();
+        assertThat((Object) menu.json("$.ordering.message")).isNull();
+
+        Response image = api.get(imagePath(casa.scene, logo.toString()));
+        assertThat(image.status()).as("the logo is served by the route the diner already uses").isEqualTo(200);
+        assertThat(image.bytes()).isEqualTo(PNG_BYTES);
+        assertThat(menu.body()).doesNotContain("restaurants/").doesNotContain(casaId.toString());
+    }
+
+    @Test
+    void aRestaurantWithoutALogoOrHoursPublishesNeitherAndIsStillOrderable() {
+        Seeded casa = seedCasaMenu();
+
+        Response menu = api.get(menuPath(casa.scene));
+
+        assertThat((Object) menu.json("$.restaurant.logoUrl")).isNull();
+        assertThat(menu.<Boolean>json("$.hours.openNow")).isFalse();
+        assertThat(menu.<List<Object>>json("$.hours.today")).isEmpty();
+        assertThat(menu.<Boolean>json("$.ordering.acceptingOrders"))
+                .as("hours are informational; they never stop ordering").isTrue();
+    }
+
+    @Test
+    void onlyTodaysWindowsAreEverPublishedToADiner() {
+        Seeded casa = seedCasaMenu();
+        int tomorrow = today() % 7 + 1;
+        saveSettings(casaAdmin, "Casa Verde", null,
+                window(today(), "11:00", "14:00") + "," + window(tomorrow, "08:00", "10:00"));
+
+        Response menu = api.get(menuPath(casa.scene));
+
+        assertThat(menu.<List<String>>json("$.hours.today[*].opensAt")).containsExactly("11:00");
+        assertThat(menu.body()).doesNotContain("08:00").doesNotContain("dayOfWeek");
+    }
+
+    @Test
+    void pausingOrderingIsPublishedOnTheMenuAndChangesTheEtagWithoutTouchingTheMenuVersion() {
+        Seeded casa = seedCasaMenu();
+        Response before = api.get(menuPath(casa.scene));
+
+        assertThat(api.staff("POST", SETTINGS + "/ordering/pause", casaAdmin,
+                Map.of("note", "We're catching up on orders.")).status()).isEqualTo(200);
+        Response paused = api.get(menuPath(casa.scene), Map.of("If-None-Match", before.header("ETag")));
+
+        assertThat(paused.status()).as("a cached menu must never hide a pause").isEqualTo(200);
+        assertThat(paused.header("ETag")).isNotEqualTo(before.header("ETag"));
+        assertThat(paused.<Number>json("$.menuVersion").longValue())
+                .isEqualTo(before.<Number>json("$.menuVersion").longValue());
+        assertThat(paused.<Boolean>json("$.ordering.acceptingOrders")).isFalse();
+        assertThat(paused.<String>json("$.ordering.message")).isEqualTo("We're catching up on orders.");
+        assertThat(paused.<List<String>>json("$.categories[0].products[*].name"))
+                .as("the menu itself stays fully readable").containsExactly("Sisig", "Adobo");
+
+        api.staff("POST", SETTINGS + "/ordering/pause", casaAdmin, Map.of("note", "Back at 9pm."));
+        Response reworded = api.get(menuPath(casa.scene), Map.of("If-None-Match", paused.header("ETag")));
+        assertThat(reworded.status()).as("a reworded message is a new menu too").isEqualTo(200);
+        assertThat(reworded.<String>json("$.ordering.message")).isEqualTo("Back at 9pm.");
+
+        api.staff("POST", SETTINGS + "/ordering/resume", casaAdmin, null);
+        Response resumed = api.get(menuPath(casa.scene));
+        assertThat(resumed.<Boolean>json("$.ordering.acceptingOrders")).isTrue();
+        assertThat(resumed.header("ETag")).isEqualTo(before.header("ETag"));
+    }
+
+    @Test
+    void theLogoAndTodaysHoursArePartOfTheMenusIdentity() {
+        Seeded casa = seedCasaMenu();
+        UUID logo = seedImage(casaId);
+        String plain = api.get(menuPath(casa.scene)).header("ETag");
+
+        saveSettings(casaAdmin, "Casa Verde", logo, "");
+        String withLogo = api.get(menuPath(casa.scene)).header("ETag");
+        saveSettings(casaAdmin, "Casa Verde", logo, window(today(), "11:00", "14:00"));
+        String withHours = api.get(menuPath(casa.scene)).header("ETag");
+        saveSettings(casaAdmin, "Casa Verde", logo, window(today(), "11:00", "15:00"));
+        String laterClose = api.get(menuPath(casa.scene)).header("ETag");
+
+        assertThat(List.of(plain, withLogo, withHours, laterClose)).doesNotHaveDuplicates();
+        assertThat(api.get(menuPath(casa.scene), Map.of("If-None-Match", laterClose)).status())
+                .as("nothing changed since that ETag").isEqualTo(304);
+    }
+
+    @Test
+    void renamingTheRestaurantFromItsOwnSettingsReachesTheDiner() {
+        Seeded casa = seedCasaMenu();
+        Response before = api.get(menuPath(casa.scene));
+
+        saveSettings(casaAdmin, "Casa Verde Kitchen", null, "");
+
+        Response renamed = api.get(menuPath(casa.scene), Map.of("If-None-Match", before.header("ETag")));
+        assertThat(renamed.status()).isEqualTo(200);
+        assertThat(renamed.<String>json("$.restaurant.name")).isEqualTo("Casa Verde Kitchen");
+        assertThat(renamed.<String>json("$.restaurant.slug")).as("the slug never moves").isEqualTo("casa-verde");
     }
 
     @Test
@@ -712,6 +825,23 @@ class PublicMenuIT {
         UUID id = UUID.randomUUID();
         jdbc.update("insert into restaurants (id, slug, name, active) values (?, ?, ?, true)", id, slug, name);
         return id;
+    }
+
+    /** Today's ISO weekday in the one business zone, which is the day a diner's menu publishes. */
+    private static int today() {
+        return LocalDate.now(ZoneId.of("Asia/Manila")).getDayOfWeek().getValue();
+    }
+
+    private static String window(int dayOfWeek, String opensAt, String closesAt) {
+        return "{\"dayOfWeek\":%d,\"opensAt\":\"%s\",\"closesAt\":\"%s\"}".formatted(dayOfWeek, opensAt, closesAt);
+    }
+
+    /** A whole-document save through the restaurant's own settings route, as an administrator would. */
+    private void saveSettings(String token, String name, UUID logoImageId, String openingHours) {
+        Response response = api.staff("PUT", SETTINGS, token,
+                "{\"name\":\"%s\",\"logoImageId\":%s,\"openingHours\":[%s],\"paymentMethods\":null}".formatted(
+                        name, logoImageId == null ? "null" : "\"" + logoImageId + "\"", openingHours));
+        assertThat(response.status()).as(response.body()).isEqualTo(200);
     }
 
     private String token(UUID restaurantId, String... roles) {

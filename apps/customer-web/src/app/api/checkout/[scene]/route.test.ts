@@ -30,6 +30,20 @@ function problem(status: number, extra: Record<string, string> = {}) {
   });
 }
 
+/** The one 423 the money path answers while a restaurant has paused new orders. */
+function pausedProblem(detail: string | null) {
+  return new Response(
+    JSON.stringify({
+      type: "urn:quickdish:problem:ordering-paused",
+      title: "Locked",
+      status: 423,
+      detail: detail ?? undefined,
+      requestId: "backend-id",
+    }),
+    { status: 423, headers: { "Content-Type": "application/problem+json" } },
+  );
+}
+
 async function expectSafeProblem(response: Response, status: number) {
   expect(response.status).toBe(status);
   expect(response.headers.get("Content-Type")).toBe("application/problem+json");
@@ -202,6 +216,34 @@ describe("POST /api/checkout/[scene]", () => {
       backendReplies(problem(backendStatus));
       const result = await expectSafeProblem(await call(SCENE), status);
       expect(String(result.type)).toBe(`urn:quickdish:problem:${code}`);
+    });
+
+    it("passes a paused restaurant's refusal on as its own 423 with the restaurant's message", async () => {
+      backendReplies(pausedProblem("We're catching up on orders."));
+
+      const response = await call(SCENE);
+      const result = await expectSafeProblem(response, 423);
+
+      expect(String(result.type)).toBe("urn:quickdish:problem:ordering-paused");
+      expect(result.title).toBe("Ordering is paused.");
+      expect(result.detail).toBe("We're catching up on orders.");
+      expect(response.headers.get("Set-Cookie")).toBeNull();
+    });
+
+    it("shows the fixed sentence when the restaurant left no message of its own", async () => {
+      backendReplies(pausedProblem(null));
+
+      const result = await expectSafeProblem(await call(SCENE), 423);
+
+      expect(result.detail).toBe("The restaurant has paused new orders. Please ask a staff member for help.");
+    });
+
+    it("treats a 423 that is not the paused refusal as an outage, never as a pause", async () => {
+      backendReplies(problem(423));
+
+      const result = await expectSafeProblem(await call(SCENE), 502);
+
+      expect(String(result.type)).not.toContain("ordering-paused");
     });
 
     it("passes a bounded Retry-After on 429 and 503", async () => {

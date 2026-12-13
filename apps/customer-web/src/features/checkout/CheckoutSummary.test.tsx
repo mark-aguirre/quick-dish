@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CartProvider } from "../cart/CartProvider";
 import { cartStorageKey, loadCart, saveCart } from "../cart/cart-storage";
+import type { OrderingNotice } from "../menu/menu-model";
 import { CheckoutSummary } from "./CheckoutSummary";
 import { orderRecordKey, parseOrderRecord } from "./checkout-storage";
 import { CHECKOUT_URL, LOCAL_TOTAL, MENU_VERSION, ORDER_ID, SCENE, SISIG_IMAGE_URL, bffProblem, bffQuote, bffStarted, cartItems, selectionFixture } from "./checkout.fixture";
@@ -11,12 +12,12 @@ const POLICY = { fakeCheckoutBase: null };
 const QUOTE_PATH = `/api/quote/${SCENE}`;
 const loadOrderRecord = (storage: Storage, id: string) => parseOrderRecord(storage.getItem(orderRecordKey(id)));
 
-function renderCheckout(items = cartItems(), { strict = false } = {}) {
+function renderCheckout(items = cartItems(), { strict = false, ordering }: { strict?: boolean; ordering?: OrderingNotice } = {}) {
   if (items.length > 0) saveCart(window.sessionStorage, SCENE, MENU_VERSION, items);
   const navigate = vi.fn();
   const tree = (
     <CartProvider scene={SCENE} menuVersion={MENU_VERSION}>
-      <CheckoutSummary scene={SCENE} menuVersion={MENU_VERSION} restaurantName="Mang Tomas Grill" tableLabel="Table 12" chairLabel="Chair 03" policy={POLICY} navigate={navigate} />
+      <CheckoutSummary scene={SCENE} menuVersion={MENU_VERSION} restaurantName="Mang Tomas Grill" tableLabel="Table 12" chairLabel="Chair 03" ordering={ordering} policy={POLICY} navigate={navigate} />
     </CartProvider>
   );
   const view = render(strict ? <StrictMode>{tree}</StrictMode> : tree);
@@ -592,5 +593,69 @@ describe("CheckoutSummary", () => {
       await tap(payButton());
       expect(fetchMock).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe("CheckoutSummary while ordering is paused", () => {
+  const PAUSED: OrderingNotice = { acceptingOrders: false, message: "We are catching up on orders." };
+
+  it("says so at the top, keeps the order, and turns the pay button off instead of hiding it", () => {
+    stubFetch(bffStarted());
+
+    renderCheckout(cartItems(), { ordering: PAUSED });
+
+    const notice = screen.getAllByRole("status").map((node) => node.textContent ?? "").join(" ");
+    expect(notice).toContain("Ordering is paused");
+    expect(notice).toContain("We are catching up on orders.");
+    expect(notice).toContain("Your order is kept.");
+    expect(screen.getByRole("button", { name: "Ordering paused" })).toBeDisabled();
+    expect(screen.getByText("Ask a staff member when the restaurant will take orders again.")).toBeInTheDocument();
+    expect(loadCart(window.sessionStorage, SCENE, MENU_VERSION).items).toHaveLength(cartItems().length);
+  });
+
+  it("never starts a checkout from a paused page", async () => {
+    const fetchMock = stubFetch(bffStarted());
+    renderCheckout(cartItems(), { ordering: PAUSED });
+
+    await tap(screen.getByRole("button", { name: "Ordering paused" }));
+
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("shows the paused refusal of a checkout that was started before the pause, and keeps the cart", async () => {
+    stubFetch(
+      new Response(
+        JSON.stringify({ type: "urn:quickdish:problem:ordering-paused", title: "Ordering is paused.", status: 423, detail: "We are catching up on orders.", requestId: "r1" }),
+        { status: 423, headers: { "Content-Type": "application/problem+json" } },
+      ),
+    );
+    renderCheckout();
+
+    await tap(payButton());
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("We are catching up on orders.");
+    expect(loadCart(window.sessionStorage, SCENE, MENU_VERSION).items).toHaveLength(cartItems().length);
+    expect(loadOrderRecord(window.sessionStorage, ORDER_ID)).toBeNull();
+  });
+
+  it("offers no retry for a price it cannot check while the restaurant is paused", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string) => {
+        if (String(url) === QUOTE_PATH) {
+          return Promise.resolve(new Response(
+            JSON.stringify({ type: "urn:quickdish:problem:ordering-paused", title: "Ordering is paused.", status: 423, detail: "We are catching up on orders.", requestId: "r1" }),
+            { status: 423, headers: { "Content-Type": "application/problem+json" } },
+          ));
+        }
+        return Promise.resolve(bffStarted().clone());
+      }),
+    );
+
+    renderCheckout(cartItems(), { ordering: PAUSED });
+
+    await waitFor(() => expect(screen.getAllByRole("status").length).toBeGreaterThan(0));
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Ordering paused" })).toBeDisabled();
   });
 });

@@ -333,3 +333,93 @@ describe("MenuScreen accessibility structure", () => {
     expect(document.querySelector("img[src*='evil']")).toBeNull();
   });
 });
+
+describe("MenuScreen while ordering is paused", () => {
+  const PAUSED_MESSAGE = "We're catching up on orders.";
+
+  function pausedMenu(message: string | null = PAUSED_MESSAGE): PublicMenu {
+    return { ...menu, ordering: { acceptingOrders: false, message } };
+  }
+
+  it("shows the notice in the scrolling menu, with the restaurant's own message", () => {
+    renderMenu(pausedMenu());
+
+    const notice = screen.getByRole("status");
+    expect(notice).toHaveTextContent("Ordering is paused");
+    expect(notice).toHaveTextContent(PAUSED_MESSAGE);
+    // The fixed shell stays as it is: the notice belongs to the menu column, not between header and dock.
+    expect(notice.closest(".cm-menu")).not.toBeNull();
+    expect(screen.getByRole("heading", { level: 2, name: "Best sellers" })).toBeInTheDocument();
+  });
+
+  it("shows the fixed sentence when the restaurant left no message", () => {
+    renderMenu(pausedMenu(null));
+
+    expect(screen.getByRole("status")).toHaveTextContent("The restaurant has paused new orders. Please ask a staff member for help.");
+  });
+
+  it("keeps the whole menu readable but lets nothing be added", () => {
+    renderMenu(pausedMenu());
+
+    expect(screen.getByRole("button", { name: "Pork sisig" })).toBeEnabled();
+    expect(screen.getByLabelText("Ordering is paused, so Garlic fried rice can't be added")).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Add Garlic fried rice" })).not.toBeInTheDocument();
+  });
+
+  it("keeps a cart the diner already filled and says why the way out is closed", () => {
+    const open = renderMenu();
+    fireEvent.click(screen.getByRole("button", { name: "Add Garlic fried rice" }));
+    expect(dock()).toHaveTextContent("1 item");
+    open.unmount();
+
+    renderMenu(pausedMenu());
+
+    expect(dock()).toHaveTextContent("1 item");
+    expect(within(dock()).getByRole("button", { name: "Ordering paused" })).toBeDisabled();
+    expect(window.sessionStorage.getItem(cartStorageKey(SCENE, 7))).not.toBeNull();
+  });
+
+  it("lets a dish sheet be read, with its add control off", () => {
+    renderMenu(pausedMenu());
+
+    fireEvent.click(screen.getByRole("button", { name: "Pork sisig" }));
+
+    const sheet = screen.getByRole("dialog");
+    expect(within(sheet).getByRole("button", { name: "Ordering paused" })).toBeDisabled();
+    expect(within(sheet).getByText("Ordering is paused, so this dish can’t be added.")).toBeInTheDocument();
+  });
+
+  it("offers nothing to tap while the restaurant takes orders", () => {
+    renderMenu();
+
+    expect(screen.queryByText("Ordering is paused")).not.toBeInTheDocument();
+    expect(within(dock()).getByRole("button", { name: /View order/ })).toBeInTheDocument();
+  });
+});
+
+describe("MenuScreen restaurant identity", () => {
+  const logoUrl = `/api/public/v1/tables/${SCENE}/product-images/0b7e4a52-3c1d-4f6a-9d0e-5a8c2b1f7e90`;
+
+  it("shows the logo beside the name and today's hours under it", () => {
+    renderMenu({ ...menu, restaurant: { ...menu.restaurant, logoUrl } });
+
+    const logo = document.querySelector<HTMLImageElement>("img.cm-header__logo");
+    expect(logo?.getAttribute("src")).toBe(logoUrl);
+    expect(logo?.getAttribute("alt")).toBe("");
+    expect(screen.getByText("Dine-in menu · Open until 10:00 PM")).toBeInTheDocument();
+  });
+
+  it("shows neither when the restaurant published neither", () => {
+    renderMenu({ ...menu, hours: { timeZone: "Asia/Manila", openNow: false, today: [] } });
+
+    expect(document.querySelector("img.cm-header__logo")).toBeNull();
+    expect(screen.getByText("Dine-in menu")).toBeInTheDocument();
+  });
+
+  it("never loads a logo from anywhere but this scene's image route", () => {
+    renderMenu({ ...menu, restaurant: { ...menu.restaurant, logoUrl: "https://evil.example/logo.png" } });
+
+    expect(document.querySelector("img[src*='evil']")).toBeNull();
+    expect(document.querySelector("img.cm-header__logo")).toBeNull();
+  });
+});

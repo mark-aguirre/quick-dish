@@ -60,6 +60,32 @@ describe("POST /api/orders/[orderId]/payment", () => {
     expect(await response.text()).not.toContain(ORDER_TOKEN);
   });
 
+  it("passes a paused restaurant's refusal on as its own 423, with the restaurant's message", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      type: "urn:quickdish:problem:ordering-paused", title: "Locked", status: 423,
+      detail: "We're catching up on orders.", requestId: "backend-id",
+    }), { status: 423, headers: { "Content-Type": "application/problem+json" } })));
+
+    const response = await call();
+    const body = (await response.json()) as Record<string, unknown>;
+
+    expect(response.status).toBe(423);
+    expect(body.type).toBe("urn:quickdish:problem:ordering-paused");
+    expect(body.detail).toBe("We're catching up on orders.");
+    expect(JSON.stringify(body)).not.toContain(ORDER_TOKEN);
+  });
+
+  it("answers an order that already has a session the usual way, even while ordering is paused", async () => {
+    // The API refuses this route only when there is no session to hand back, so a diner who is already
+    // paying is never stranded: the BFF has nothing special to do.
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(checkoutStart(), { status: 200 })));
+
+    const response = await call();
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ checkoutUrl: CHECKOUT_URL });
+  });
+
   it("maps pending and closed-order conflicts without backend text", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ title: "Secret", status: 409 }), { status: 409 })));
     const response = await call();

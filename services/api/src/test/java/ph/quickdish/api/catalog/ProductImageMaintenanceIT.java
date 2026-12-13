@@ -136,6 +136,27 @@ class ProductImageMaintenanceIT {
         verify(storage, org.mockito.Mockito.times(2)).delete(keyA);
     }
 
+    @Test
+    void anImageARestaurantUsesAsItsLogoSurvivesTheSweepUntilTheLogoIsCleared() {
+        UUID tenant = restaurant("logo-a");
+        UUID logo = UUID.randomUUID();
+        UUID unattached = UUID.randomUUID();
+        image(tenant, logo, 2, NOW.minus(Duration.ofHours(72)));
+        image(tenant, unattached, 2, NOW.minus(Duration.ofHours(72)));
+        jdbc.update("update restaurants set logo_image_id = ? where id = ?", logo, tenant);
+        ProductImageMaintenanceJob sweep = new ProductImageMaintenanceJob(
+                jdbc, Clock.fixed(NOW, ZoneOffset.UTC), 10, Duration.ofHours(24));
+
+        assertThat(sweep.sweepOnce()).as("only the image nothing refers to").isEqualTo(1);
+        assertThat(imageIds()).containsExactly(logo);
+
+        jdbc.update("update restaurants set logo_image_id = null where id = ?", tenant);
+
+        assertThat(sweep.sweepOnce()).as("a released logo is collectable like any other upload").isEqualTo(1);
+        assertThat(imageIds()).isEmpty();
+        assertThat(jdbc.queryForObject("select count(*) from object_deletion_jobs", Integer.class)).isEqualTo(2);
+    }
+
     private boolean attemptUpload(TransactionTemplate transactions, ProductImageQuota quota, UUID tenant,
             CountDownLatch ready, CountDownLatch start) throws InterruptedException {
         ready.countDown();

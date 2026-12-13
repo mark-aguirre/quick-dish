@@ -43,6 +43,20 @@ function problem(status: number, extra: Record<string, string> = {}) {
   );
 }
 
+/** The one 423 the money path answers while a restaurant has paused new orders. */
+function pausedProblem(detail: string | null) {
+  return new Response(
+    JSON.stringify({
+      type: "urn:quickdish:problem:ordering-paused",
+      title: "Locked",
+      status: 423,
+      detail: detail ?? undefined,
+      requestId: "backend-id",
+    }),
+    { status: 423, headers: { "Content-Type": "application/problem+json" } },
+  );
+}
+
 const cart = (overrides: Record<string, unknown> = {}) => ({
   items: [{ productId: PRODUCT, quantity: 2, note: "No onions", modifierOptionIds: [OPTION] }],
   ...overrides,
@@ -163,6 +177,31 @@ describe("POST /api/quote/[scene]", () => {
       expect(body.type).toBe(`urn:quickdish:problem:${code}`);
       expect(JSON.stringify(body)).not.toMatch(/Secret backend title|stack trace/);
     }
+  });
+
+  it("passes a paused restaurant's refusal on as its own 423 and prices nothing", async () => {
+    backendReplies(pausedProblem("We're catching up on orders."));
+
+    const response = await call(SCENE, cart());
+    const body = (await response.json()) as Record<string, unknown>;
+
+    expect(response.status).toBe(423);
+    expect(response.headers.get("Content-Type")).toBe("application/problem+json");
+    expect(body.type).toBe("urn:quickdish:problem:ordering-paused");
+    expect(body.title).toBe("Ordering is paused.");
+    expect(body.detail).toBe("We're catching up on orders.");
+    expect(JSON.stringify(body)).not.toMatch(/grossCentavos|Secret backend title/);
+  });
+
+  it("shows the fixed sentence when the restaurant left no message, and ignores any other 423", async () => {
+    backendReplies(pausedProblem(null));
+    const withoutNote = (await (await call(SCENE, cart())).json()) as Record<string, unknown>;
+    expect(withoutNote.detail).toBe("The restaurant has paused new orders. Please ask a staff member for help.");
+
+    backendReplies(problem(423));
+    const other = await call(SCENE, cart());
+    expect(other.status).toBe(502);
+    expect(String(((await other.json()) as Record<string, unknown>).type)).not.toContain("ordering-paused");
   });
 
   it("never returns an order token, an order id or a cookie", async () => {

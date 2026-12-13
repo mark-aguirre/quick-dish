@@ -99,8 +99,52 @@ class ApiProblemHandlerTest {
         assertThat(body).doesNotContain("row 42");
     }
 
+    @Test
+    void aDeliberateFailureWithAProblemCodeRendersThatCodeAsTheType() throws Exception {
+        mvc.perform(get("/probe/paused"))
+                .andExpect(status().isLocked())
+                .andExpect(header().string("Content-Type", "application/problem+json"))
+                .andExpect(jsonPath("$.type").value("urn:quickdish:problem:ordering-paused"))
+                .andExpect(jsonPath("$.status").value(423))
+                .andExpect(jsonPath("$.detail").value("We're catching up on orders."))
+                .andExpect(jsonPath("$.requestId").exists());
+    }
+
+    @Test
+    void aDeliberateFailureWithoutACodeStillRendersTheSlugOfItsStatus() throws Exception {
+        mvc.perform(get("/probe/locked"))
+                .andExpect(status().isLocked())
+                .andExpect(jsonPath("$.type").value("urn:quickdish:problem:locked"))
+                .andExpect(jsonPath("$.detail").value("Ordering is unavailable for this chair."));
+    }
+
+    @Test
+    void aProblemCodeMustBeAStableLowercaseSlug() {
+        for (String code : java.util.List.of("", "Ordering-Paused", "ordering paused", "ordering--paused",
+                "-ordering", "ordering_paused")) {
+            assertThat(code).isNotNull();
+            org.assertj.core.api.Assertions
+                    .assertThatThrownBy(() -> new ApiProblemException(HttpStatus.LOCKED, "nope", code))
+                    .as(code)
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+        assertThat(new ApiProblemException(HttpStatus.LOCKED, "ok", "ordering-paused").problemCode())
+                .isEqualTo("ordering-paused");
+        assertThat(new ApiProblemException(HttpStatus.LOCKED, "ok").problemCode()).isNull();
+    }
+
     @RestController
     static class ProbeController {
+        @GetMapping("/probe/paused")
+        String paused() {
+            throw new ApiProblemException(HttpStatus.LOCKED, "We're catching up on orders.", "ordering-paused");
+        }
+
+        @GetMapping("/probe/locked")
+        String locked() {
+            throw new ApiProblemException(HttpStatus.LOCKED, "Ordering is unavailable for this chair.");
+        }
+
         @GetMapping("/probe/boom")
         String boom() {
             throw new RuntimeException("jdbc:postgresql://db/quickdish failed", new IllegalStateException("x"));
