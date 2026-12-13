@@ -19,6 +19,8 @@ const PRESENTATIONS: Record<string, { text: string; tone: StatusTone }> = {
   HIDDEN: { text: "Hidden", tone: "warning" },
   ACTIVE: { text: "Active", tone: "success" },
   INACTIVE: { text: "Inactive", tone: "neutral" },
+  INVITED: { text: "Invited", tone: "warning" },
+  DEACTIVATED: { text: "Deactivated", tone: "neutral" },
 };
 
 function fallbackPresentation(status: string) {

@@ -35,6 +35,25 @@ export const loginInputSchema = z.strictObject({
   password: z.string().min(1).max(512),
 });
 
+/** Exactly 32 random bytes as unpadded Base64url, the shape the contract gives a credential link's token. */
+const CREDENTIAL_TOKEN = /^[A-Za-z0-9_-]{43}$/;
+
+/** Accepting an invitation. Bounds mirror `StaffInvitationAcceptRequest` in the contract. */
+export const invitationAcceptInputSchema = z.strictObject({
+  restaurantSlug: z.string().trim().min(1).max(100).regex(SLUG_CHARACTERS),
+  token: z.string().regex(CREDENTIAL_TOKEN),
+  password: z.string().min(12).max(128),
+});
+
+/** Asking for a reset link. Bounds mirror `StaffPasswordResetRequest` in the contract. */
+export const passwordResetInputSchema = z.strictObject({
+  restaurantSlug: z.string().trim().min(1).max(100).regex(SLUG_CHARACTERS),
+  email: z.string().trim().min(1).max(300),
+});
+
+/** Completing a reset. Bounds mirror `StaffPasswordResetConfirmRequest` in the contract. */
+export const passwordResetConfirmInputSchema = invitationAcceptInputSchema;
+
 /** The slug exactly as the backend normalizes it (trim, lowercase). */
 export function normalizeSlug(slug: string): string {
   return slug.trim().toLowerCase();
@@ -133,6 +152,86 @@ export async function refreshWithBackend(restaurantSlug: string, refreshToken: s
   } catch (error) {
     if (error instanceof ApiHttpError && (error.status === 401 || error.status === 400)) return { kind: "rejected" };
     return { kind: "unavailable" };
+  }
+}
+
+/**
+ * What a credential route can answer. `invalid-link` covers every unusable link, because the backend answers one
+ * `401` for all of them and the page must not invent a distinction the API refuses to make.
+ */
+export type CredentialOutcome =
+  | { kind: "done" }
+  | { kind: "invalid-link" }
+  | { kind: "invalid-password" }
+  | { kind: "rate-limited"; retryAfterSeconds: number | undefined }
+  | { kind: "unavailable" };
+
+function credentialOutcome(error: unknown): CredentialOutcome {
+  if (error instanceof ApiHttpError) {
+    if (error.status === 401) return { kind: "invalid-link" };
+    if (error.status === 400) return { kind: "invalid-password" };
+    if (error.status === 429) return { kind: "rate-limited", retryAfterSeconds: parseRetryAfter(error.headers.get("Retry-After")) };
+  }
+  return { kind: "unavailable" };
+}
+
+/** Sets an invited member's first password. Returns no token and starts no session. */
+export async function acceptInvitationWithBackend(
+  input: z.infer<typeof invitationAcceptInputSchema>,
+  requestId: string,
+  clientIp?: string,
+): Promise<CredentialOutcome> {
+  try {
+    await client().request("post", "/api/staff/v1/auth/invitation/accept", {
+      body: input,
+      requestId,
+      clientIp,
+      signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
+    });
+    return { kind: "done" };
+  } catch (error) {
+    return credentialOutcome(error);
+  }
+}
+
+/**
+ * Asks for a reset link. The backend answers `202` whatever the restaurant code and email are, so this returns
+ * `done` for an account that does not exist as well: the page must say the same thing either way.
+ */
+export async function requestPasswordResetWithBackend(
+  input: z.infer<typeof passwordResetInputSchema>,
+  requestId: string,
+  clientIp?: string,
+): Promise<CredentialOutcome> {
+  try {
+    await client().request("post", "/api/staff/v1/auth/password-reset", {
+      body: input,
+      requestId,
+      clientIp,
+      signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
+    });
+    return { kind: "done" };
+  } catch (error) {
+    return credentialOutcome(error);
+  }
+}
+
+/** Sets a new password from a reset link. The backend ends every earlier session of that account. */
+export async function confirmPasswordResetWithBackend(
+  input: z.infer<typeof passwordResetConfirmInputSchema>,
+  requestId: string,
+  clientIp?: string,
+): Promise<CredentialOutcome> {
+  try {
+    await client().request("post", "/api/staff/v1/auth/password-reset/confirm", {
+      body: input,
+      requestId,
+      clientIp,
+      signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
+    });
+    return { kind: "done" };
+  } catch (error) {
+    return credentialOutcome(error);
   }
 }
 

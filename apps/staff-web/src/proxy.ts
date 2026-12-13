@@ -8,9 +8,19 @@ import { REFRESH_COOKIE, SESSION_COOKIE } from "./lib/staff-cookie-names";
  * only checks that the cookies exist. The protected layout and pages verify the signed profile and its
  * expiry, and the BFF verifies it again on every call, so a forged cookie gets no further than this check.
  */
+const PUBLIC_PATHS: ReadonlySet<string> = new Set([
+  "/login",
+  "/signup",
+  "/invite",
+  "/forgot-password",
+  "/reset-password",
+]);
+
 export function proxy(request: NextRequest): NextResponse {
   const { pathname } = request.nextUrl;
-  if (pathname === "/login" || pathname === "/signup" || pathname.startsWith("/api/auth/")) return NextResponse.next();
+  // The pages a person can reach without a session: signing in, creating a restaurant, and the three
+  // credential pages a mailed link opens. /api/auth/** is their BFF and is passed through too.
+  if (PUBLIC_PATHS.has(pathname) || pathname.startsWith("/api/auth/")) return NextResponse.next();
   if (request.cookies.get(SESSION_COOKIE)?.value && request.cookies.get(REFRESH_COOKIE)?.value) return NextResponse.next();
 
   if (pathname.startsWith("/api/")) {

@@ -76,11 +76,11 @@ function renderShell(profile = ADMIN_PROFILE) {
 }
 
 describe("AppShell", () => {
-  it("offers an administrator the nine areas in order and marks the current one", () => {
+  it("offers an administrator the ten areas in order and marks the current one", () => {
     renderShell();
     const links = within(screen.getByRole("navigation", { name: "Primary" })).getAllByRole("link");
-    expect(links.map((link) => link.textContent)).toEqual(["Menu", "Categories", "Tables & QR", "Orders", "Discount claims", "Promotions", "Payments", "Kitchen", "Settings"]);
-    expect(links.map((link) => link.getAttribute("href"))).toEqual(["/menu", "/categories", "/tables", "/orders", "/discounts", "/promotions", "/payments", "/kitchen", "/settings"]);
+    expect(links.map((link) => link.textContent)).toEqual(["Menu", "Categories", "Tables & QR", "Orders", "Discount claims", "Promotions", "Payments", "Kitchen", "Staff", "Settings"]);
+    expect(links.map((link) => link.getAttribute("href"))).toEqual(["/menu", "/categories", "/tables", "/orders", "/discounts", "/promotions", "/payments", "/kitchen", "/staff", "/settings"]);
     expect(screen.getByRole("link", { name: "Orders" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("link", { name: "Menu" })).not.toHaveAttribute("aria-current");
   });
@@ -127,9 +127,10 @@ describe("AppShell", () => {
       "Promotions",
       "Payments",
       "Kitchen",
+      "Staff",
       "Settings",
     ]);
-    expect(container.querySelectorAll(".qs-nav__icon svg[aria-hidden='true']")).toHaveLength(9);
+    expect(container.querySelectorAll(".qs-nav__icon svg[aria-hidden='true']")).toHaveLength(10);
     expect(within(navigationLandmark).queryAllByRole("img")).toHaveLength(0);
   });
   it("shows actionable navigation counts and refreshes them from live events", async () => {

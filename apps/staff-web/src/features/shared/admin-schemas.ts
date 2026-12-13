@@ -28,6 +28,10 @@ export const orderingStateSchema: z.ZodType<components["schemas"]["OrderingState
 const paymentMethodSettingsSchema: z.ZodType<components["schemas"]["PaymentMethodSettings"]> = z.object({ supported: z.array(paymentMethodName), selected: z.array(paymentMethodName).nullable(), effective: z.array(paymentMethodName) });
 export const restaurantSettingsSchema: z.ZodType<components["schemas"]["RestaurantSettings"]> = z.object({ name: z.string(), slug: z.string(), logoImageId: uuid.nullable(), openingHours: z.array(openingHourSchema), timeZone: z.literal("Asia/Manila"), openNow: z.boolean(), paymentMethods: paymentMethodSettingsSchema, ordering: orderingStateSchema, updatedAt: z.string() });
 
+const staffRoleName = z.enum(["ADMIN", "KITCHEN"]);
+export const staffMemberSchema: z.ZodType<components["schemas"]["StaffMember"]> = z.object({ id: uuid, email: z.string(), displayName: z.string(), roles: z.array(staffRoleName), status: z.enum(["INVITED", "ACTIVE", "DEACTIVATED"]), inviteExpiresAt: z.string().nullable(), createdAt: z.string(), updatedAt: z.string() });
+export const staffMemberPageSchema: z.ZodType<components["schemas"]["StaffMemberPage"]> = z.object({ items: z.array(staffMemberSchema), ...pageFields });
+
 const claimStatus = z.enum(["PENDING", "VERIFIED", "REJECTED", "CANCELLED"]);
 const claimType = z.enum(["SENIOR_CITIZEN", "PWD"]);
 export const discountClaimSummarySchema = z.object({ id: uuid, orderId: uuid, orderNumber: z.string(), tableNumber: z.string(), chairNumber: z.string().nullable(), type: claimType, status: claimStatus, version: z.number().int().min(0), customerName: z.string(), idType: z.string(), idReferenceMasked: z.string(), submittedAt: z.string(), payableCentavos: z.number().int().min(0), currency: z.literal("PHP") });

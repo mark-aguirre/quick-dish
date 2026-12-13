@@ -42,7 +42,7 @@ describe("protected layout", () => {
     setRequestCookies(sessionCookies(ADMIN_PROFILE));
     render(await ProtectedLayout({ children: <p>Page body</p> }));
     expect(screen.getByRole("banner")).toHaveTextContent("QuickDish");
-    expect(within(screen.getByRole("navigation", { name: "Primary" })).getAllByRole("link")).toHaveLength(9);
+    expect(within(screen.getByRole("navigation", { name: "Primary" })).getAllByRole("link")).toHaveLength(10);
     expect(screen.getByRole("main")).toHaveTextContent("Page body");
   });
 

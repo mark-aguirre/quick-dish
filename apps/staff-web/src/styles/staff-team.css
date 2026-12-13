@@ -1,0 +1,234 @@
+/*
+ * The Staff screen ("qsm-" classes): one flat white list on the console's cool paper, hairline separators and
+ * no resting shadow. Colours, radii, the 44px target and the 16px input size come from the @quickdish/ui
+ * tokens. Status uses the shared StatusBadge tones only, so this screen adds no colour of its own; inviting is
+ * the single primary action, and a destructive confirmation leans on the dialog frame rather than on red.
+ *
+ * "staff.css" already belongs to the console shell, hence the distinct name.
+ */
+.qsm-page,
+.qsm-workspace {
+  width: 100%;
+  min-width: 0;
+}
+.qsm-workspace {
+  display: grid;
+  gap: var(--qd-space-4);
+}
+.qsm-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--qd-space-4);
+  flex-wrap: wrap;
+}
+.qsm-header h1 {
+  margin: 0;
+  color: var(--qd-green);
+  font-size: clamp(2rem, 3vw, 2.45rem);
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+}
+.qsm-header p {
+  margin: var(--qd-space-1) 0 0;
+  max-width: 52ch;
+  color: var(--qd-muted);
+}
+
+.qsm-button {
+  min-height: var(--qd-target-min);
+  padding: var(--qd-space-2) var(--qd-space-4);
+  border: 1px solid var(--qd-line);
+  border-radius: var(--qd-radius-control);
+  background: var(--qd-surface);
+  color: var(--qd-ink);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.qsm-button--primary {
+  border-color: var(--qd-green);
+  background: var(--qd-green);
+  color: var(--qd-surface);
+}
+.qsm-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+.qsm-button:focus-visible,
+.qsm-workspace input:focus-visible,
+.qsm-workspace label:focus-visible {
+  outline: 3px solid var(--qd-focus);
+  outline-offset: 2px;
+}
+
+.qsm-state {
+  margin: 0;
+  padding: var(--qd-space-4);
+  border: 1px solid var(--qd-line);
+  border-radius: var(--qd-radius-card);
+  background: var(--qd-surface);
+  color: var(--qd-muted);
+}
+.qsm-state h2 {
+  margin: 0 0 var(--qd-space-2);
+  font-size: 1.1rem;
+  color: var(--qd-ink);
+}
+.qsm-notice-area {
+  margin: 0;
+  min-height: 1.5rem;
+}
+.qsm-notice {
+  display: inline-block;
+  padding: var(--qd-space-2) var(--qd-space-3);
+  border-radius: var(--qd-radius-control);
+  font-weight: 600;
+}
+.qsm-notice--status {
+  background: var(--qd-success-bg);
+  color: var(--qd-success-fg);
+}
+.qsm-notice--alert {
+  background: var(--qd-danger-bg);
+  color: var(--qd-danger-fg);
+}
+.qsm-hint {
+  margin: 0;
+  color: var(--qd-muted);
+  font-size: 0.875rem;
+}
+.qsm-error {
+  margin: 0;
+  color: var(--qd-danger-fg);
+  font-size: 0.875rem;
+  font-weight: 700;
+}
+.qsm-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The list: cards on a phone. */
+.qsm-list {
+  display: grid;
+  gap: var(--qd-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.qsm-list__head {
+  display: none;
+}
+.qsm-row {
+  display: grid;
+  gap: var(--qd-space-3);
+  padding: var(--qd-space-4);
+  border: 1px solid var(--qd-line);
+  border-radius: var(--qd-radius-card);
+  background: var(--qd-surface);
+}
+.qsm-row__name {
+  margin: 0;
+  font-weight: 700;
+}
+.qsm-row__email,
+.qsm-row__detail,
+.qsm-row__blocked {
+  margin: var(--qd-space-1) 0 0;
+  color: var(--qd-muted);
+  font-size: 0.875rem;
+}
+.qsm-row__roles {
+  display: flex;
+  gap: var(--qd-space-2);
+  flex-wrap: wrap;
+}
+.qsm-chip {
+  padding: 2px var(--qd-space-2);
+  border: 1px solid var(--qd-line);
+  border-radius: 999px;
+  font-size: 0.8125rem;
+}
+.qsm-row__actions {
+  display: flex;
+  gap: var(--qd-space-2);
+  flex-wrap: wrap;
+}
+
+/* From the tablet breakpoint up the same markup reads as one table. */
+@media (min-width: 48rem) {
+  .qsm-list {
+    gap: 0;
+    border: 1px solid var(--qd-line);
+    border-radius: var(--qd-radius-card);
+    background: var(--qd-surface);
+    overflow: hidden;
+  }
+  .qsm-list__head,
+  .qsm-row {
+    display: grid;
+    grid-template-columns: minmax(16rem, 2fr) minmax(10rem, 1fr) 9rem minmax(14rem, 1fr);
+    align-items: start;
+    gap: var(--qd-space-3);
+    border: 0;
+    border-radius: 0;
+    padding: var(--qd-space-3) var(--qd-space-4);
+  }
+  .qsm-list__head {
+    display: grid;
+    color: var(--qd-muted);
+    font-size: 0.8125rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  .qsm-row + .qsm-row,
+  .qsm-list__head + .qsm-row {
+    border-top: 1px solid var(--qd-line);
+  }
+}
+
+/* Dialogs reuse the shared AccessibleDialog frame. */
+.qsm-field {
+  display: grid;
+  gap: var(--qd-space-1);
+}
+.qsm-field label {
+  font-weight: 600;
+}
+.qsm-field input {
+  min-height: var(--qd-target-min);
+  padding: var(--qd-space-2) var(--qd-space-3);
+  border: 1px solid var(--qd-line);
+  border-radius: var(--qd-radius-control);
+  font: inherit;
+  font-size: 1rem;
+}
+.qsm-roles {
+  display: grid;
+  gap: var(--qd-space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.qsm-roles legend {
+  padding: 0;
+  font-weight: 600;
+}
+.qsm-roles__option {
+  display: flex;
+  align-items: center;
+  gap: var(--qd-space-2);
+  min-height: var(--qd-target-min);
+}
+.qsm-dialog__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--qd-space-2);
+  flex-wrap: wrap;
+}

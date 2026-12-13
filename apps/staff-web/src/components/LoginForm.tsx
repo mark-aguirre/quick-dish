@@ -1,6 +1,7 @@
 "use client";
 
 import { Button, Field } from "@quickdish/ui";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
@@ -36,8 +37,10 @@ function messageFor(status: number): string {
  * empty `204` whose cookies the browser keeps out of reach of scripts. Credentials are never stored in browser
  * storage; a server-rendered local E2E environment may supply test-only initial values.
  */
-export function LoginForm({ sessionEnded = false, initialValues }: Readonly<{
+export function LoginForm({ sessionEnded = false, confirmation, initialValues }: Readonly<{
   sessionEnded?: boolean;
+  /** A message from the page a mailed link finished on: a password was set, or changed. */
+  confirmation?: string;
   initialValues?: Record<FieldName, string>;
 }>) {
   const router = useRouter();
@@ -88,11 +91,19 @@ export function LoginForm({ sessionEnded = false, initialValues }: Readonly<{
     }
   }
 
+  const typedCode = values.restaurantSlug.trim();
+  const forgotHref = typedCode === "" ? "/forgot-password" : `/forgot-password?code=${encodeURIComponent(typedCode)}`;
+
   return (
     <form className="qs-form" method="post" noValidate onSubmit={submit}>
       {sessionEnded ? (
         <p className="qs-notice" role="status">
           Your session ended. Sign in again to continue.
+        </p>
+      ) : null}
+      {confirmation ? (
+        <p className="qs-notice" role="status">
+          {confirmation}
         </p>
       ) : null}
       {failure ? (
@@ -147,6 +158,10 @@ export function LoginForm({ sessionEnded = false, initialValues }: Readonly<{
       <Button type="submit" loading={submitting}>
         {submitting ? "Signing in" : "Sign in"}
       </Button>
+      <p className="qs-auth-switch">
+        {/* The code the person has already typed carries over, so they do not type it twice. */}
+        <Link className="qs-link" href={forgotHref}>Forgot your password?</Link>
+      </p>
     </form>
   );
 }

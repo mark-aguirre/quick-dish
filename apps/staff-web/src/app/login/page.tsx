@@ -13,7 +13,17 @@ export default async function LoginPage({ searchParams }: Readonly<{ searchParam
   const home = session ? homePathFor(session.profile.roles) : null;
   if (home) redirect(home);
 
-  const { session: reason } = await searchParams;
+  const { session: reason, code, welcome, reset } = await searchParams;
+  const defaults = staffLoginDefaults();
+  const prefilledCode = typeof code === "string" ? code : undefined;
+  const initialValues = prefilledCode
+    ? { restaurantSlug: prefilledCode, email: defaults?.email ?? "", password: defaults?.password ?? "" }
+    : defaults;
+  const confirmation = welcome === "1"
+    ? "Your password is set. Sign in to continue."
+    : reset === "1"
+      ? "Your password has changed. Sign in with your new password."
+      : undefined;
   return (
     <main className="qs-login">
       <div className="qs-login__panel">
@@ -26,7 +36,7 @@ export default async function LoginPage({ searchParams }: Readonly<{ searchParam
           <span className="qs-brand__product">Staff</span>
         </p>
         <h1 className="qs-login__title">Sign in to QuickDish Staff</h1>
-        <LoginForm sessionEnded={reason === "ended"} initialValues={staffLoginDefaults()} />
+        <LoginForm sessionEnded={reason === "ended"} confirmation={confirmation} initialValues={initialValues} />
         <p className="qs-auth-switch">
           New to QuickDish? <Link className="qs-link" href="/signup">Create a restaurant account</Link>
         </p>
