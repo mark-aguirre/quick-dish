@@ -120,6 +120,12 @@ export interface ApiClient {
   ): Promise<ApiRawResult>;
 }
 
+/** What the implementation below is written against: one shape for every operation. */
+interface LooseClient {
+  request(method: HttpMethod, path: string, options?: LooseOptions): Promise<ApiResult<unknown>>;
+  requestRaw(method: HttpMethod, path: string, options?: LooseOptions): Promise<ApiRawResult>;
+}
+
 interface LooseOptions {
   pathParams?: Record<string, string | number>;
   query?: Record<string, unknown>;
@@ -185,23 +191,27 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
     throw await toHttpError(response, answeredId, token ? [token] : []);
   }
 
-  return {
-    async request(method, path, ...args) {
-      const options = (args[0] ?? {}) as LooseOptions;
+  // The two methods are implemented against the loose shapes `send` actually uses, then presented as the
+  // precise `ApiClient`. Resolving the per-operation option and response types inside the implementation
+  // would make the compiler enumerate every path and method of the contract at once, which it refuses to do
+  // once the contract is this large. Callers still get the exact types: the interface is unchanged, and
+  // `isAllowedOperation` checks the method and path again at run time.
+  const client: LooseClient = {
+    async request(method, path, options = {}) {
       const { response, requestId } = await send(method, path, options, "application/json, application/problem+json");
       return {
         status: response.status,
         data: await readJson(response, requestId),
         requestId,
         headers: response.headers,
-      } as never;
+      };
     },
-    async requestRaw(method, path, ...args) {
-      const options = (args[0] ?? {}) as LooseOptions;
+    async requestRaw(method, path, options = {}) {
       const { response, requestId } = await send(method, path, options, options.accept ?? "*/*");
       return { status: response.status, response, requestId, headers: response.headers };
     },
   };
+  return client as unknown as ApiClient;
 }
 
 function parseBaseUrl(raw: string): URL {

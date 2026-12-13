@@ -24,6 +24,9 @@ export const ALLOWED_OPERATIONS = {
   "/api/staff/v1/auth/login": { post: true },
   "/api/staff/v1/auth/refresh": { post: true },
   "/api/staff/v1/auth/logout": { post: true },
+  "/api/staff/v1/auth/invitation/accept": { post: true },
+  "/api/staff/v1/auth/password-reset": { post: true },
+  "/api/staff/v1/auth/password-reset/confirm": { post: true },
   "/api/staff/v1/categories": { get: true, post: true },
   "/api/staff/v1/categories/{categoryId}": { get: true, put: true, delete: true },
   "/api/staff/v1/products": { get: true, post: true },
@@ -68,6 +71,13 @@ export const ALLOWED_OPERATIONS = {
   "/api/staff/v1/settings": { get: true, put: true },
   "/api/staff/v1/settings/ordering/pause": { post: true },
   "/api/staff/v1/settings/ordering/resume": { post: true },
+  "/api/staff/v1/staff": { get: true, post: true },
+  "/api/staff/v1/staff/{staffId}": { get: true },
+  "/api/staff/v1/staff/{staffId}/invitation": { post: true },
+  "/api/staff/v1/staff/{staffId}/roles": { put: true },
+  "/api/staff/v1/staff/{staffId}/deactivate": { post: true },
+  "/api/staff/v1/staff/{staffId}/reactivate": { post: true },
+  "/api/staff/v1/staff/{staffId}/password-reset": { post: true },
 } satisfies OperationAllowlist;
 
 const allowlist: Readonly<Record<string, Readonly<Partial<Record<HttpMethod, true>>>>> = ALLOWED_OPERATIONS;
