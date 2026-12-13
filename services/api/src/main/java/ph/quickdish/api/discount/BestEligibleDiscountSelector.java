@@ -17,6 +17,12 @@ import ph.quickdish.api.promotion.PromotionDefinition.PromotionType;
  * are never stacked, so the selector derives both candidates from the order's stored rows, compares their payables
  * and returns the lower one with the reason it was chosen.
  *
+ * <p>The work is split into three steps so that a refund can hold the eligibility rules still while the amounts
+ * move: {@link #classification(SelectionFacts)} decides which lines the statutory benefit may reach and which
+ * comparable applications it forgoes, {@link #candidates(SelectionFacts, StatutoryClaimType, Classification)}
+ * prices both outcomes under a classification the caller fixes, and the private decision rules pick one.
+ * {@link #select(SelectionInput)} runs all three on the order as it was sold, which is what it always did.
+ *
  * <p>It is pure: it performs no I/O, holds no mutable state and does all its arithmetic in whole centavos with
  * {@link Math#addExact(long, long)} and {@link Math#subtractExact(long, long)}. The statutory arithmetic itself is
  * delegated to the unmodified {@link StatutoryDiscountCalculator}, which it holds the way
@@ -40,34 +46,99 @@ public final class BestEligibleDiscountSelector {
             throw new IllegalArgumentException("a cancelled claim has no selection");
         }
 
-        Map<UUID, Map<Integer, Long>> footprints = footprints(input);
-        Map<Integer, Long> retainedByLine = retainedByLine(input, footprints);
-        Lines classified = classify(input, retainedByLine);
-        Dropped dropped = dropped(input, footprints, classified.eligiblePositions());
+        SelectionFacts facts = new SelectionFacts(input.lines(), input.applications(), input.adjustments());
+        Classification classification = classification(facts);
+        Candidates candidates = candidates(facts, input.claimType(), classification);
 
-        StatutoryCalculation merchantCandidate = merchantCandidate(input);
-        Candidate statutory = statutoryCandidate(input, classified.eligiblePositions(), retainedByLine,
-                dropped.keptByLine());
-        StatutoryCalculation statutoryCandidate = statutory.calculation();
-
-        long merchantPayable = merchantCandidate.payableCentavos();
-        long statutoryPayable = statutoryCandidate.payableCentavos();
-        long statutoryBenefit = Math.addExact(statutoryCandidate.vatExemptCentavos(),
-                statutoryCandidate.discountCentavos());
+        long merchantPayable = candidates.merchant().payableCentavos();
+        long statutoryPayable = candidates.statutory().payableCentavos();
+        long statutoryBenefit = candidates.statutoryBenefitCentavos();
         Decision decision = decide(input, merchantPayable, statutoryPayable, statutoryBenefit);
 
         boolean statutorySelected = decision.selectedOption() == DiscountSelectionOption.STATUTORY;
-        return new DiscountSelection(decision.selectedOption(), decision.reason(), merchantCandidate,
-                statutoryCandidate, statutorySelected ? dropped.applicationIds() : Set.of(),
-                statutorySelected ? dropped.discountCentavos() : 0,
+        return new DiscountSelection(decision.selectedOption(), decision.reason(), candidates.merchant(),
+                candidates.statutory(),
+                statutorySelected ? classification.supersededApplicationIds() : Set.of(),
+                statutorySelected ? classification.supersededDiscountCentavos() : 0,
                 statutorySelected ? 0 : statutoryBenefit,
-                classified.excludedRewardLineCount(), statutory.keptMerchantDiscountCentavos());
+                classification.excludedRewardLineCount(), candidates.keptMerchantDiscountCentavos());
+    }
+
+    /**
+     * Which lines the statutory benefit may reach, and which comparable applications it forgoes. Pure.
+     *
+     * <p>A refund computes this once, from the facts of the order as it was charged, and passes the same value
+     * into every scaled evaluation: the eligible set and the superseded set are what the diner was charged under
+     * and never move as lines are refunded.
+     */
+    public Classification classification(SelectionFacts facts) {
+        Objects.requireNonNull(facts, "facts");
+        Map<UUID, Map<Integer, Long>> footprints = footprints(facts);
+        Lines classified = classify(facts, retainedByLine(facts, footprints));
+        Superseded superseded = superseded(facts, footprints, classified.eligiblePositions());
+        return new Classification(classified.eligiblePositions(), superseded.applicationIds(),
+                superseded.discountCentavos(), classified.excludedRewardLineCount());
+    }
+
+    /**
+     * Both candidates for one input, evaluated under a classification the caller fixes. Pure.
+     *
+     * <p>Every amount is recomputed from {@code facts}: the footprints, the retained discounts and the discounts
+     * the kept comparable applications took off each line. Only the frozen sets and counts come from
+     * {@code classification}, and no amount is ever read from it. A frozen <em>amount</em> would price a fully
+     * refunded line at a negative gross, while a recomputed partition would hand back a merchant discount the
+     * sale forgot (D44).
+     *
+     * @param claimType null for an order with no claim at all, which is priced by the merchant candidate
+     */
+    public Candidates candidates(SelectionFacts facts, StatutoryClaimType claimType,
+            Classification classification) {
+        Objects.requireNonNull(facts, "facts");
+        Objects.requireNonNull(classification, "classification");
+        Map<UUID, Map<Integer, Long>> footprints = footprints(facts);
+        Map<Integer, Long> retainedByLine = retainedByLine(facts, footprints);
+        Map<Integer, Long> keptByLine = keptByLine(facts, footprints,
+                classification.supersededApplicationIds());
+
+        StatutoryCalculation merchantCandidate = merchantCandidate(facts);
+        Candidate statutory = statutoryCandidate(facts, claimType, classification.eligiblePositions(),
+                retainedByLine, keptByLine);
+        long statutoryBenefit = Math.addExact(statutory.calculation().vatExemptCentavos(),
+                statutory.calculation().discountCentavos());
+        return new Candidates(merchantCandidate, statutory.calculation(), statutoryBenefit,
+                statutory.keptMerchantDiscountCentavos());
+    }
+
+    /**
+     * The frozen half of one order's pricing: which lines the statutory benefit may reach, and which comparable
+     * applications it replaces.
+     *
+     * @param supersededDiscountCentavos what the superseded applications took off the order, carried for
+     *        {@code select}'s own return value and never used in the arithmetic
+     */
+    public record Classification(Set<Integer> eligiblePositions, Set<UUID> supersededApplicationIds,
+            long supersededDiscountCentavos, int excludedRewardLineCount) {
+
+        public Classification {
+            eligiblePositions = Set.copyOf(eligiblePositions);
+            supersededApplicationIds = Set.copyOf(supersededApplicationIds);
+        }
+    }
+
+    /** Both lawful prices of one input, with neither chosen. */
+    public record Candidates(StatutoryCalculation merchant, StatutoryCalculation statutory,
+            long statutoryBenefitCentavos, long keptMerchantDiscountCentavos) {
+
+        public Candidates {
+            Objects.requireNonNull(merchant, "merchant");
+            Objects.requireNonNull(statutory, "statutory");
+        }
     }
 
     /** What each application took off each line. */
-    private static Map<UUID, Map<Integer, Long>> footprints(SelectionInput input) {
+    private static Map<UUID, Map<Integer, Long>> footprints(SelectionFacts facts) {
         Map<UUID, Map<Integer, Long>> footprints = new HashMap<>();
-        for (SelectionInput.SelectionAdjustment adjustment : input.adjustments()) {
+        for (SelectionInput.SelectionAdjustment adjustment : facts.adjustments()) {
             footprints.computeIfAbsent(adjustment.applicationId(), id -> new HashMap<>())
                     .merge(adjustment.linePosition(), adjustment.discountCentavos(), Math::addExact);
         }
@@ -78,10 +149,10 @@ public final class BestEligibleDiscountSelector {
      * What the retained campaigns took off each line. A Buy X Get Y, free-item or bundle campaign is never
      * superseded, so its discount stays in both candidates and the line it priced is locked.
      */
-    private static Map<Integer, Long> retainedByLine(SelectionInput input,
+    private static Map<Integer, Long> retainedByLine(SelectionFacts facts,
             Map<UUID, Map<Integer, Long>> footprints) {
         Map<Integer, Long> retained = new HashMap<>();
-        for (SelectionInput.SelectionApplication application : input.applications()) {
+        for (SelectionInput.SelectionApplication application : facts.applications()) {
             if (comparable(application)) {
                 continue;
             }
@@ -96,10 +167,10 @@ public final class BestEligibleDiscountSelector {
      * reach. A line is promotion-locked when a retained campaign discounted it, a campaign added it, or it belongs
      * to a bundle instance.
      */
-    private static Lines classify(SelectionInput input, Map<Integer, Long> retainedByLine) {
+    private static Lines classify(SelectionFacts facts, Map<Integer, Long> retainedByLine) {
         Set<Integer> eligible = new LinkedHashSet<>();
         int excludedRewardLineCount = 0;
-        for (SelectionInput.SelectionLine line : input.lines()) {
+        for (SelectionInput.SelectionLine line : facts.lines()) {
             boolean promotionLocked = retainedByLine.getOrDefault(line.position(), 0L) > 0
                     || line.promotionRewardLine() || line.bundleLine();
             if (!line.statutoryDiscountEligible()) {
@@ -115,41 +186,54 @@ public final class BestEligibleDiscountSelector {
     }
 
     /**
-     * The comparable applications the statutory candidate forgoes, and what the ones it keeps took off each line.
-     * The footprint is measured over the candidate eligible set, not over the raw eligibility flag: a campaign
-     * whose discount landed only on lines the statutory benefit cannot reach competes with nothing, so it is kept.
+     * The comparable applications the statutory candidate forgoes, and what they took off the order. The footprint
+     * is measured over the candidate eligible set, not over the raw eligibility flag: a campaign whose discount
+     * landed only on lines the statutory benefit cannot reach competes with nothing, so it is kept.
      */
-    private static Dropped dropped(SelectionInput input, Map<UUID, Map<Integer, Long>> footprints,
+    private static Superseded superseded(SelectionFacts facts, Map<UUID, Map<Integer, Long>> footprints,
             Set<Integer> eligiblePositions) {
-        Set<UUID> droppedIds = new LinkedHashSet<>();
-        Map<Integer, Long> keptByLine = new HashMap<>();
-        long droppedDiscount = 0;
-        for (SelectionInput.SelectionApplication application : input.applications()) {
+        Set<UUID> supersededIds = new LinkedHashSet<>();
+        long supersededDiscount = 0;
+        for (SelectionInput.SelectionApplication application : facts.applications()) {
             if (!comparable(application)) {
                 continue;
             }
-            Map<Integer, Long> footprint = footprint(footprints, application);
             long eligibleFootprint = 0;
-            for (Map.Entry<Integer, Long> line : footprint.entrySet()) {
+            for (Map.Entry<Integer, Long> line : footprint(footprints, application).entrySet()) {
                 if (eligiblePositions.contains(line.getKey())) {
                     eligibleFootprint = Math.addExact(eligibleFootprint, line.getValue());
                 }
             }
             if (eligibleFootprint > 0) {
-                droppedIds.add(application.applicationId());
-                droppedDiscount = Math.addExact(droppedDiscount, application.discountCentavos());
-            } else {
-                footprint.forEach((position, discount) -> keptByLine.merge(position, discount, Math::addExact));
+                supersededIds.add(application.applicationId());
+                supersededDiscount = Math.addExact(supersededDiscount, application.discountCentavos());
             }
         }
-        return new Dropped(droppedIds, keptByLine, droppedDiscount);
+        return new Superseded(supersededIds, supersededDiscount);
+    }
+
+    /**
+     * What the comparable applications the statutory candidate keeps took off each line, measured over the facts
+     * handed in and partitioned by the frozen superseded set.
+     */
+    private static Map<Integer, Long> keptByLine(SelectionFacts facts, Map<UUID, Map<Integer, Long>> footprints,
+            Set<UUID> supersededApplicationIds) {
+        Map<Integer, Long> kept = new HashMap<>();
+        for (SelectionInput.SelectionApplication application : facts.applications()) {
+            if (!comparable(application) || supersededApplicationIds.contains(application.applicationId())) {
+                continue;
+            }
+            footprint(footprints, application)
+                    .forEach((position, discount) -> kept.merge(position, discount, Math::addExact));
+        }
+        return kept;
     }
 
     /** The order as it was sold: every merchant promotion granted and no statutory benefit at all. */
-    private StatutoryCalculation merchantCandidate(SelectionInput input) {
-        List<StatutoryCalculationInput.Line> lines = new ArrayList<>(input.lines().size());
+    private StatutoryCalculation merchantCandidate(SelectionFacts facts) {
+        List<StatutoryCalculationInput.Line> lines = new ArrayList<>(facts.lines().size());
         long merchantDiscount = 0;
-        for (SelectionInput.SelectionLine line : input.lines()) {
+        for (SelectionInput.SelectionLine line : facts.lines()) {
             merchantDiscount = Math.addExact(merchantDiscount, line.merchantDiscountCentavos());
             lines.add(new StatutoryCalculationInput.Line(
                     Math.subtractExact(line.lineTotalCentavos(), line.merchantDiscountCentavos()),
@@ -161,13 +245,13 @@ public final class BestEligibleDiscountSelector {
 
     /**
      * The statutory benefit on the undiscounted eligible amount, keeping the retained and kept merchant discounts
-     * and forgoing the dropped ones. Every centavo it keeps sits on a line outside the eligible set.
+     * and forgoing the superseded ones. Every centavo it keeps sits on a line outside the eligible set.
      */
-    private Candidate statutoryCandidate(SelectionInput input, Set<Integer> eligiblePositions,
-            Map<Integer, Long> retainedByLine, Map<Integer, Long> keptByLine) {
-        List<StatutoryCalculationInput.Line> lines = new ArrayList<>(input.lines().size());
+    private Candidate statutoryCandidate(SelectionFacts facts, StatutoryClaimType claimType,
+            Set<Integer> eligiblePositions, Map<Integer, Long> retainedByLine, Map<Integer, Long> keptByLine) {
+        List<StatutoryCalculationInput.Line> lines = new ArrayList<>(facts.lines().size());
         long keptMerchantDiscount = 0;
-        for (SelectionInput.SelectionLine line : input.lines()) {
+        for (SelectionInput.SelectionLine line : facts.lines()) {
             long kept = Math.addExact(retainedByLine.getOrDefault(line.position(), 0L),
                     keptByLine.getOrDefault(line.position(), 0L));
             keptMerchantDiscount = Math.addExact(keptMerchantDiscount, kept);
@@ -175,8 +259,7 @@ public final class BestEligibleDiscountSelector {
                     Math.subtractExact(line.lineTotalCentavos(), kept), line.taxTreatment(),
                     eligiblePositions.contains(line.position())));
         }
-        StatutoryCalculation calculation = calculator.calculate(
-                        new StatutoryCalculationInput(input.claimType(), lines))
+        StatutoryCalculation calculation = calculator.calculate(new StatutoryCalculationInput(claimType, lines))
                 .withMerchantDiscount(keptMerchantDiscount);
         return new Candidate(calculation, keptMerchantDiscount);
     }
@@ -225,8 +308,8 @@ public final class BestEligibleDiscountSelector {
     private record Lines(Set<Integer> eligiblePositions, int excludedRewardLineCount) {
     }
 
-    /** The comparable applications the statutory candidate forgoes, and what the kept ones took off each line. */
-    private record Dropped(Set<UUID> applicationIds, Map<Integer, Long> keptByLine, long discountCentavos) {
+    /** The comparable applications the statutory candidate forgoes, and what they took off the order. */
+    private record Superseded(Set<UUID> applicationIds, long discountCentavos) {
     }
 
     /** One candidate calculation and the merchant discount it keeps. */

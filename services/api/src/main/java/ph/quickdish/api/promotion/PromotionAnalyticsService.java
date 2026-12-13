@@ -55,6 +55,10 @@ public class PromotionAnalyticsService {
      * promotion_reservations_order_promotion_key}). The statutory layer stays separate from the merchant layer, so
      * the stored identity {@code payable = gross - merchant_discount - vat_exempt - discount} reconciles across
      * every total below.
+     *
+     * <p>A redemption a refund later reversed is still attributed, because this report answers what the deal
+     * sold. Dropping a reversed order would make a merchant watch history shrink with no explanation; netting
+     * refunds off revenue is the sales report's question, and the refund rows carry every component it needs.
      */
     private static final String ATTRIBUTED = """
             with attributed as (
@@ -79,7 +83,7 @@ public class PromotionAnalyticsService {
                     on c.restaurant_id = o.restaurant_id and c.id = o.frozen_calculation_snapshot_id
                  where r.restaurant_id = :tenant
                    and r.promotion_id = :promotionId
-                   and r.state = 'REDEEMED'
+                   and r.state in ('REDEEMED', 'REVERSED')
                    and (cast(:from as timestamptz) is null or r.settled_at >= cast(:from as timestamptz))
                    and (cast(:until as timestamptz) is null or r.settled_at < cast(:until as timestamptz))
             )

@@ -61,7 +61,11 @@ public class PromotionReservationService {
         /** The hold lapsed and the payment side confirmed the order's checkout can no longer be paid. */
         EXPIRED,
         /** The statutory benefit was selected instead, so this campaign's discount was never granted. */
-        SUPERSEDED
+        SUPERSEDED,
+        /** A member of staff cancelled the order before it was ever paid. */
+        CANCELLED,
+        /** The order was refunded in full, so the deal it received was annulled. */
+        REFUNDED
     }
 
     /**
@@ -140,7 +144,7 @@ public class PromotionReservationService {
             }
             insertReservation(tenant, orderId, promotion, capacity.limited(), now);
             if (capacity.limited()) {
-                moveCapacity(tenant, promotion.promotionId(), 1, promotion.discountCentavos(), 0, 0, now);
+                moveCapacity(tenant, promotion.promotionId(), 1, promotion.discountCentavos(), 0, 0, 0, 0, now);
             }
         }
     }
@@ -174,7 +178,8 @@ public class PromotionReservationService {
             }
             boolean heldCapacity = held.state() == State.RESERVED && held.holdsCapacity();
             moveCapacity(tenant, held.promotionId(), heldCapacity ? -held.redemptions() : 0,
-                    heldCapacity ? -held.discountCentavos() : 0, held.redemptions(), held.discountCentavos(), now);
+                    heldCapacity ? -held.discountCentavos() : 0, held.redemptions(), held.discountCentavos(),
+                    0, 0, now);
             if (held.state() == State.RELEASED) {
                 LOG.warn("A released promotion hold was redeemed because the order was paid after all");
             }
@@ -219,7 +224,8 @@ public class PromotionReservationService {
                 continue;
             }
             if (held.holdsCapacity()) {
-                moveCapacity(tenant, held.promotionId(), -held.redemptions(), -held.discountCentavos(), 0, 0, now);
+                moveCapacity(tenant, held.promotionId(), -held.redemptions(), -held.discountCentavos(),
+                        0, 0, 0, 0, now);
             }
             released++;
         }
@@ -227,6 +233,42 @@ public class PromotionReservationService {
             LOG.info("Promotion capacity released holds={} reason={}", released, reason);
         }
         return released;
+    }
+
+    /**
+     * Annuls this order's redemptions because the order was refunded in full. Every {@code REDEEMED} hold becomes
+     * {@code REVERSED} with reason {@code REFUNDED}, which takes it out of {@code redeemed_*} and into
+     * {@code reversed_*} in the same breath: the capacity rule stays {@code reserved + redeemed < maximum}, so the
+     * campaign admits exactly one more order per reversal and {@code reversed_*} is a reporting counter and
+     * nothing more.
+     *
+     * <p>It must run inside the transaction that wrote the refund: the counter-reconciliation trigger proves all
+     * six counters against the rows at that transaction's commit, so a reversal that could start its own
+     * transaction would make the refund and the reversal separable. The row's {@code settled_at} is deliberately
+     * left at the redemption time, so a reversal cannot move a sale into a different date window and rewrite a
+     * closed campaign report.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void reverse(TenantId tenant, UUID orderId, Instant now) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(orderId, "orderId");
+        Objects.requireNonNull(now, "now");
+        int reversed = 0;
+        for (Held held : heldBy(tenant, orderId)) {
+            if (held.state() != State.REDEEMED) {
+                continue;
+            }
+            lockCounters(tenant, held.promotionId());
+            if (!reverseRedemption(tenant, held, now)) {
+                continue;
+            }
+            moveCapacity(tenant, held.promotionId(), 0, 0, -held.redemptions(), -held.discountCentavos(),
+                    held.redemptions(), held.discountCentavos(), now);
+            reversed++;
+        }
+        if (reversed > 0) {
+            LOG.info("Promotion capacity reversed redemptions={}", reversed);
+        }
     }
 
     /**
@@ -371,14 +413,36 @@ public class PromotionReservationService {
                 .update() == 1;
     }
 
+    /**
+     * Moves this order's redemption to {@code REVERSED} without touching {@code settled_at}, which the shared
+     * {@code settle(...)} rewrites.
+     *
+     * @return false when another transaction reversed this redemption first; it is then left exactly as it is
+     */
+    private boolean reverseRedemption(TenantId tenant, Held held, Instant now) {
+        return jdbc.sql("""
+                update promotion_reservations
+                   set state = 'REVERSED', release_reason = :reason, updated_at = :now
+                 where restaurant_id = :tenant and id = :id and state = 'REDEEMED'
+                """)
+                .param("reason", ReleaseReason.REFUNDED.name())
+                .param("now", databaseTime(now))
+                .param("tenant", tenant.value())
+                .param("id", held.id())
+                .update() == 1;
+    }
+
     private void moveCapacity(TenantId tenant, UUID promotionId, long reservedRedemptions,
-            long reservedDiscountCentavos, long redeemedRedemptions, long redeemedDiscountCentavos, Instant now) {
+            long reservedDiscountCentavos, long redeemedRedemptions, long redeemedDiscountCentavos,
+            long reversedRedemptions, long reversedDiscountCentavos, Instant now) {
         jdbc.sql("""
                 update promotion_usage_counters
                    set reserved_redemptions = reserved_redemptions + :reservedCount,
                        reserved_discount_centavos = reserved_discount_centavos + :reservedDiscount,
                        redeemed_redemptions = redeemed_redemptions + :redeemedCount,
                        redeemed_discount_centavos = redeemed_discount_centavos + :redeemedDiscount,
+                       reversed_redemptions = reversed_redemptions + :reversedCount,
+                       reversed_discount_centavos = reversed_discount_centavos + :reversedDiscount,
                        updated_at = :now
                  where restaurant_id = :tenant and promotion_id = :promotionId
                 """)
@@ -386,6 +450,8 @@ public class PromotionReservationService {
                 .param("reservedDiscount", reservedDiscountCentavos)
                 .param("redeemedCount", redeemedRedemptions)
                 .param("redeemedDiscount", redeemedDiscountCentavos)
+                .param("reversedCount", reversedRedemptions)
+                .param("reversedDiscount", reversedDiscountCentavos)
                 .param("now", databaseTime(now))
                 .param("tenant", tenant.value())
                 .param("promotionId", promotionId)
@@ -433,7 +499,8 @@ public class PromotionReservationService {
     private enum State {
         RESERVED,
         REDEEMED,
-        RELEASED
+        RELEASED,
+        REVERSED
     }
 
     private record Held(UUID id, UUID promotionId, UUID applicationId, State state, boolean holdsCapacity,

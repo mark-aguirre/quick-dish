@@ -22,8 +22,18 @@ public class CalculationSnapshot implements TenantScoped {
      */
     public static final String CALCULATION_VERSION = "QUICKDISH_CALCULATION_3.0";
 
+    /** Which question one snapshot answers: what the order was charged, or what it owes after a refund. */
+    public enum Kind {
+        CHARGE,
+        REFUND_REMAINDER
+    }
+
     @Id
     private UUID id;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "kind", nullable = false, updatable = false)
+    private Kind kind;
 
     @Column(name = "restaurant_id", nullable = false, updatable = false)
     private UUID restaurantId;
@@ -87,13 +97,38 @@ public class CalculationSnapshot implements TenantScoped {
     static CalculationSnapshot create(TenantId tenant, UUID orderId, UUID claimId,
             StatutoryClaimType claimType, StatutoryClaimStatus claimStatus, boolean provisional,
             String promotionPolicyVersion, StatutoryCalculation calculation, Instant now) {
+        return row(Kind.CHARGE, tenant, orderId, claimId, claimType, claimStatus, provisional,
+                promotionPolicyVersion, CALCULATION_VERSION, StatutoryPolicy.VERSION, calculation, now);
+    }
+
+    /**
+     * What one order still owes after a refund. It is an ordinary snapshot row of the same order, and the order's
+     * own frozen snapshot is never touched: what was charged is history.
+     *
+     * @param calculationVersion the previous snapshot's own version, copied rather than read from the constant
+     * @param policyVersion the previous snapshot's own statutory policy version, copied for the same reason: the
+     *        refund calculator proves it reproduced the charged amounts under these two labels before this row is
+     *        written, so a remainder row names the policy that really priced it
+     */
+    static CalculationSnapshot refundRemainder(TenantId tenant, UUID orderId, UUID claimId,
+            StatutoryClaimType claimType, StatutoryClaimStatus claimStatus, String promotionPolicyVersion,
+            String calculationVersion, String policyVersion, StatutoryCalculation calculation, Instant now) {
+        return row(Kind.REFUND_REMAINDER, tenant, orderId, claimId, claimType, claimStatus, false,
+                promotionPolicyVersion, calculationVersion, policyVersion, calculation, now);
+    }
+
+    private static CalculationSnapshot row(Kind kind, TenantId tenant, UUID orderId, UUID claimId,
+            StatutoryClaimType claimType, StatutoryClaimStatus claimStatus, boolean provisional,
+            String promotionPolicyVersion, String calculationVersion, String policyVersion,
+            StatutoryCalculation calculation, Instant now) {
         CalculationSnapshot snapshot = new CalculationSnapshot();
         snapshot.id = UUID.randomUUID();
+        snapshot.kind = kind;
         snapshot.restaurantId = tenant.value();
         snapshot.orderId = orderId;
         snapshot.claimId = claimId;
-        snapshot.calculationVersion = CALCULATION_VERSION;
-        snapshot.policyVersion = StatutoryPolicy.VERSION;
+        snapshot.calculationVersion = calculationVersion;
+        snapshot.policyVersion = policyVersion;
         snapshot.promotionPolicyVersion = promotionPolicyVersion;
         snapshot.claimType = claimType;
         snapshot.claimStatus = claimStatus;
@@ -117,6 +152,11 @@ public class CalculationSnapshot implements TenantScoped {
 
     public UUID getId() {
         return id;
+    }
+
+    /** Which question this snapshot answers. */
+    public Kind getKind() {
+        return kind;
     }
 
     public UUID getOrderId() {

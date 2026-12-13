@@ -12,9 +12,12 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ph.quickdish.api.catalog.TaxTreatment;
 import ph.quickdish.api.common.tenant.TenantId;
@@ -32,12 +35,15 @@ public class StatutoryDiscountService {
     /** The {@code order_items.source} value of a line a merchant campaign added. */
     private static final String REWARD_SOURCE = "PROMOTION_REWARD";
 
+    private static final Logger LOG = LoggerFactory.getLogger(StatutoryDiscountService.class);
+
     private final StatutoryClaimRepository claims;
     private final CalculationSnapshotRepository snapshots;
     private final OrderDiscountSelectionRepository selections;
     private final ClaimEvidenceCipher evidenceCipher;
     private final StatutoryDiscountCalculator calculator;
     private final BestEligibleDiscountSelector selector;
+    private final RefundCalculator refundCalculator;
     private final PromotionReservationService reservations;
     private final EntityManager entityManager;
     private final JdbcClient jdbc;
@@ -53,6 +59,7 @@ public class StatutoryDiscountService {
         this.evidenceCipher = evidenceCipher;
         this.calculator = new StatutoryDiscountCalculator();
         this.selector = selector;
+        this.refundCalculator = new RefundCalculator(selector);
         this.reservations = reservations;
         this.entityManager = entityManager;
         this.jdbc = jdbc;
@@ -262,6 +269,109 @@ public class StatutoryDiscountService {
         });
     }
 
+    /**
+     * Prices what this order still owes after one refund, writes it as a {@code REFUND_REMAINDER} snapshot of the
+     * order, and returns it together with the refund's own components. Runs in the caller's transaction
+     * ({@code MANDATORY}), writes no {@code order_discount_selections} row and never moves the order's frozen or
+     * current snapshot pointer: what was charged is history.
+     *
+     * @param previousSnapshotId the chain head: the resulting snapshot of the newest refund of this payment that
+     *        is not {@code FAILED}, or the order's frozen snapshot when it has none
+     * @param remaining units left per {@code order_items.id} after this refund, every line of the order present
+     *        (line mode); null in amount mode and for a full refund
+     * @param amountCentavos the staff-named amount (amount mode); null in line mode. A full refund passes the
+     *        previous remainder's payable here, which is taken exactly, so the remainder is all zeros
+     * @throws ApiProblemException {@code 409 refund-calculation-unavailable} when the order's stored discount
+     *         selection is missing, or a stored line total cannot be divided into units, so the charged price
+     *         cannot be reproduced and an operator has to look at it
+     * @throws IllegalStateException when the starting-point self-check, a component bound or a remainder identity
+     *         fails: no row is written and no provider may be called
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public RefundRemainder recordRefundRemainder(TenantId tenant, UUID orderId, UUID previousSnapshotId,
+            Map<UUID, Integer> remaining, Long amountCentavos, Instant now) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(orderId, "orderId");
+        Objects.requireNonNull(previousSnapshotId, "previousSnapshotId");
+        Objects.requireNonNull(now, "now");
+        if ((remaining == null) == (amountCentavos == null)) {
+            throw new IllegalArgumentException("A refund is priced either by its remaining lines or by its amount");
+        }
+
+        RefundedOrder order = refundedOrder(tenant, orderId);
+        CalculationSnapshot previous = snapshot(tenant, previousSnapshotId);
+        if (!previous.getOrderId().equals(orderId)) {
+            throw new IllegalArgumentException("The previous snapshot belongs to another order");
+        }
+        CalculationSnapshot charged = snapshot(tenant, order.chargedSnapshotId());
+        DiscountSelectionOption selectedOption = chargedOption(tenant, order, charged);
+
+        RefundCalculator.RefundComponents refund;
+        try {
+            refund = refundCalculator.price(orderFacts(tenant, orderId), charged.calculation(),
+                    previous.calculation(), previous.getClaimType(), selectedOption, remaining, amountCentavos);
+        } catch (ApiProblemException unavailable) {
+            LOG.error("A refund cannot be priced order={} problem={}", order.orderNumber(),
+                    unavailable.problemCode());
+            throw unavailable;
+        } catch (IllegalStateException broken) {
+            LOG.error("A refund calculation failed its own check order={} assertion={}", order.orderNumber(),
+                    broken.getMessage());
+            throw broken;
+        }
+
+        CalculationSnapshot remainder = snapshots.saveAndFlush(CalculationSnapshot.refundRemainder(tenant, orderId,
+                previous.getClaimId(), previous.getClaimType(), previous.getClaimStatus(),
+                previous.getPromotionPolicyVersion(), previous.getCalculationVersion(),
+                previous.getPolicyVersion(), refund.remainder(), now));
+        return new RefundRemainder(remainder.getId(), refund.amountCentavos(), refund.grossCentavos(),
+                refund.merchantDiscountCentavos(), refund.vatExemptCentavos(),
+                refund.statutoryDiscountCentavos());
+    }
+
+    /**
+     * The option the order was charged under, which a refund reproduces and never re-decides. An order with no
+     * claim was priced by the merchant candidate; a claimed order whose selection row is missing cannot be priced
+     * at all, because the only honest statement is that we cannot tell which of two lawful prices the diner paid.
+     */
+    private DiscountSelectionOption chargedOption(TenantId tenant, RefundedOrder order,
+            CalculationSnapshot charged) {
+        if (charged.getClaimId() == null) {
+            return DiscountSelectionOption.MERCHANT;
+        }
+        RecordedDiscountSelection stored = storedSelection(tenant, charged.getId());
+        if (stored == null) {
+            LOG.error("A claimed order has no stored discount selection, so it cannot be refunded order={}",
+                    order.orderNumber());
+            throw RefundCalculator.calculationUnavailable();
+        }
+        return stored.selectedOption();
+    }
+
+    private CalculationSnapshot snapshot(TenantId tenant, UUID snapshotId) {
+        return snapshots.findByIdAndRestaurantId(snapshotId, tenant.value())
+                .orElseThrow(() -> new IllegalStateException("A calculation snapshot of the order is missing"));
+    }
+
+    /** The order being refunded, with the snapshot it was charged under. */
+    private RefundedOrder refundedOrder(TenantId tenant, UUID orderId) {
+        RefundedOrder order = jdbc.sql("""
+                select o.order_number, o.frozen_calculation_snapshot_id
+                  from orders o
+                 where o.restaurant_id = :tenant and o.id = :orderId
+                """)
+                .param("tenant", tenant.value())
+                .param("orderId", orderId)
+                .query((row, number) -> new RefundedOrder(row.getString("order_number"),
+                        row.getObject("frozen_calculation_snapshot_id", UUID.class)))
+                .optional()
+                .orElseThrow(() -> new IllegalArgumentException("The order does not belong to this restaurant"));
+        if (order.chargedSnapshotId() == null) {
+            throw new IllegalStateException("A refunded order has no charged calculation snapshot");
+        }
+        return order;
+    }
+
     private void requireOrder(TenantId tenant, UUID orderId) {
         boolean present = jdbc.sql("select exists(select 1 from orders where restaurant_id = :tenant and id = :id)")
                 .param("tenant", tenant.value())
@@ -334,13 +444,27 @@ public class StatutoryDiscountService {
     }
 
     /**
-     * Everything the selection is a function of, read from the order's immutable rows: the lines as they were
-     * sold, the merchant promotions the order received and where each of them landed.
+     * Everything the selection of one claimed order is a function of, in the audited shape a stored selection
+     * records. It is one line over {@link #orderFacts(TenantId, UUID)}: the per-line keys a refund needs have no
+     * meaning for a selection, so this path ignores them.
      */
     private SelectionInput selectionFacts(TenantId tenant, UUID orderId, StatutoryClaimType claimType,
             StatutoryClaimStatus claimStatus, DiscountPreference preference) {
-        List<SelectionInput.SelectionLine> lines = jdbc.sql("""
-                select i.position,
+        SelectionFacts facts = orderFacts(tenant, orderId).facts();
+        return new SelectionInput(claimType, claimStatus, preference, facts.lines(), facts.applications(),
+                facts.adjustments());
+    }
+
+    /**
+     * Everything the pricing of one order is a function of, read from its immutable rows: the lines as they were
+     * sold, the merchant promotions the order received, where each of them landed, and - for the refund path - the
+     * stored line each position came from together with the units it sold.
+     */
+    private OrderFacts orderFacts(TenantId tenant, UUID orderId) {
+        List<PricedLine> pricedLines = jdbc.sql("""
+                select i.id,
+                       i.position,
+                       i.quantity,
                        i.line_total_centavos,
                        i.merchant_discount_centavos,
                        i.tax_treatment,
@@ -353,15 +477,25 @@ public class StatutoryDiscountService {
                 """)
                 .param("tenant", tenant.value())
                 .param("orderId", orderId)
-                .query((row, number) -> new SelectionInput.SelectionLine(row.getInt("position"),
-                        row.getLong("line_total_centavos"), row.getLong("merchant_discount_centavos"),
-                        TaxTreatment.valueOf(row.getString("tax_treatment")),
-                        row.getBoolean("statutory_discount_eligible"),
-                        REWARD_SOURCE.equals(row.getString("source")),
-                        row.getObject("bundle_instance_id", UUID.class) != null))
+                .query((row, number) -> new PricedLine(row.getObject("id", UUID.class),
+                        row.getInt("quantity"),
+                        new SelectionInput.SelectionLine(row.getInt("position"),
+                                row.getLong("line_total_centavos"), row.getLong("merchant_discount_centavos"),
+                                TaxTreatment.valueOf(row.getString("tax_treatment")),
+                                row.getBoolean("statutory_discount_eligible"),
+                                REWARD_SOURCE.equals(row.getString("source")),
+                                row.getObject("bundle_instance_id", UUID.class) != null)))
                 .list();
-        if (lines.isEmpty()) {
+        if (pricedLines.isEmpty()) {
             throw new IllegalStateException("Discount claim order has no item snapshots");
+        }
+        List<SelectionInput.SelectionLine> lines = new ArrayList<>(pricedLines.size());
+        Map<Integer, UUID> orderItemIdByPosition = new LinkedHashMap<>();
+        Map<Integer, Integer> quantityByPosition = new LinkedHashMap<>();
+        for (PricedLine pricedLine : pricedLines) {
+            lines.add(pricedLine.line());
+            orderItemIdByPosition.put(pricedLine.line().position(), pricedLine.id());
+            quantityByPosition.put(pricedLine.line().position(), pricedLine.quantity());
         }
         List<Footprint> footprints = jdbc.sql("""
                 select a.id              as application_id,
@@ -394,8 +528,9 @@ public class StatutoryDiscountService {
             adjustments.add(new SelectionInput.SelectionAdjustment(footprint.applicationId(),
                     footprint.linePosition(), footprint.discountCentavos()));
         }
-        return new SelectionInput(claimType, claimStatus, preference, lines,
-                List.copyOf(applications.values()), adjustments);
+        return new OrderFacts(
+                new SelectionFacts(lines, List.copyOf(applications.values()), adjustments),
+                new OrderFacts.PricedLineKeys(orderItemIdByPosition, quantityByPosition));
     }
 
     /**
@@ -447,6 +582,14 @@ public class StatutoryDiscountService {
             int linePosition, long discountCentavos) {
     }
 
+    /** One stored line, as the pricing needs it and as a refund addresses it. */
+    private record PricedLine(UUID id, int quantity, SelectionInput.SelectionLine line) {
+    }
+
+    /** The order a refund is priced against: its number for the log, and the snapshot it was charged under. */
+    private record RefundedOrder(String orderNumber, UUID chargedSnapshotId) {
+    }
+
     /**
      * The claimant's own submission. The preference travels with the claim it belongs to, so it is stated once
      * here rather than as a separate argument to {@code createPending}.
@@ -468,6 +611,11 @@ public class StatutoryDiscountService {
 
     public record CurrentCalculation(UUID snapshotId, StatutoryClaimStatus claimStatus, boolean provisional,
             StatutoryCalculation calculation, RecordedDiscountSelection selection) {
+    }
+
+    /** The new snapshot, and the refund that the move from the previous one to it represents. */
+    public record RefundRemainder(UUID snapshotId, long amountCentavos, long grossCentavos,
+            long merchantDiscountCentavos, long vatExemptCentavos, long statutoryDiscountCentavos) {
     }
 
     public record ClaimView(UUID claimId, UUID orderId, StatutoryClaimType type, StatutoryClaimStatus status,
