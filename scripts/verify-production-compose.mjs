@@ -12,6 +12,7 @@ delete environment.E2E_HTTPS_PORT;
 delete environment.HTTPS_PORT;
 delete environment.PRODUCTION_HTTPS_PORT;
 delete environment.QUICKDISH_PAYMENT_ENVIRONMENT;
+delete environment.QUICKDISH_MAIL_SENDER;
 
 function renderCompose(profile, envFile = ".env.example") {
   const output = execFileSync(
@@ -63,6 +64,11 @@ try {
     "",
     "production API must preserve an omitted payment environment so startup fails closed",
   );
+  assert.equal(
+    productionWithoutPaymentMode.services.api.environment.QUICKDISH_MAIL_SENDER,
+    "",
+    "production API must preserve an omitted mail sender so startup fails closed instead of silently dropping invitations",
+  );
 } finally {
   rmSync(temporaryDirectory, { recursive: true, force: true });
 }
@@ -72,6 +78,11 @@ assert.equal(
   e2e.services["api-e2e"].environment.QUICKDISH_PAYMENT_ENVIRONMENT,
   "TEST",
   "E2E API must select TEST explicitly without supplying a production default",
+);
+assert.equal(
+  e2e.services["api-e2e"].environment.QUICKDISH_MAIL_SENDER,
+  "capture",
+  "E2E API must capture mail in memory so the suite can read a real invitation link",
 );
 assert.equal(
   publishedHttpsPort(e2e.services["caddy-e2e"]),

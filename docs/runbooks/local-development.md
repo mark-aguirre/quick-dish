@@ -14,6 +14,14 @@ Java 21, Node 24, pnpm 12.21.0, Docker, and Compose.
 5. Run `pnpm e2e:install` once, then `pnpm e2e`.
 6. Run `docker compose --profile e2e down --volumes`.
 
+Staff invitations and password resets need no mail server locally. `QUICKDISH_MAIL_SENDER=log` (the `.env.example`
+value, and the `local` Spring profile's default) writes the whole message to the API log, so the invitation link is
+in the container output: `docker compose --profile e2e logs api-e2e | grep -A6 'Local mail'`, then open the link.
+The e2e stack uses `capture` instead and the Playwright suite reads the message from
+`GET /api/test/v1/mail?to=<address>` with the `X-E2E-Secret` header. Both senders refuse to load under a
+production profile, because a link in a log is a usable credential. See the
+[email delivery runbook](email-delivery.md).
+
 `QUICKDISH_PROFILE=local-e2e`, `SPRING_PROFILES_ACTIVE=local-e2e`, `QUICKDISH_PAYMENT_GATEWAY=fake`, and `QUICKDISH_E2E_SERVER_SECRET` must align. Never reuse the E2E secret elsewhere. Secure cookies require HTTPS in Chromium and WebKit; plain LAN HTTP is unsupported.
 
 To run the HTTPS order flow from a phone on the same network, follow [Test the order flow from a phone](mobile-lan-testing.md).

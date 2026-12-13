@@ -35,6 +35,7 @@ The operator API stays disabled unless `QUICKDISH_OPERATOR_KEY` is set, and publ
 3. Store TEST credentials first. Configure the PayMongo test webhook for `https://api.<domain>/api/webhooks/paymongo/test` and subscribe only to `checkout_session.payment.paid`.
 4. Verify table QR, menu, test payment, webhook release, kitchen workflow, and tenant isolation.
 5. Store LIVE credentials and configure `https://api.<domain>/api/webhooks/paymongo/live`. Switch `QUICKDISH_PAYMENT_ENVIRONMENT=LIVE` only during an approved deployment.
+6. Hand the restaurant over. The owner adds their own team from the Staff screen: they invite a person by email and role, and that person sets their own password from the link. An operator never creates a second account for a restaurant and never types someone else's password, so provisioning stays the only path that creates a tenant. If an owner is locked out of their own console, send them a reset from the Staff screen of another administrator, or use the maintenance path above only when a restaurant has no active administrator left.
 
 ## Rotation
 1. Create the replacement PayMongo key or webhook endpoint/secret.

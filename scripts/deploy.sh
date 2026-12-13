@@ -38,6 +38,10 @@ readonly REQUIRED_PRODUCTION_KEYS=(
   QUICKDISH_STORAGE_ACCESS_KEY
   QUICKDISH_STORAGE_SECRET_KEY
   QUICKDISH_PAYMENT_ENVIRONMENT
+  QUICKDISH_STAFF_BASE_URL
+  QUICKDISH_MAIL_SENDER
+  QUICKDISH_MAIL_FROM
+  QUICKDISH_MAIL_HOST
 )
 
 usage() {
@@ -156,7 +160,7 @@ check_tooling() {
 }
 
 check_production_configuration() {
-  local key value missing=() domain tls_config quickdish_profile payment_environment
+  local key value missing=() domain tls_config quickdish_profile payment_environment mail_sender staff_base_url
 
   for key in "${REQUIRED_PRODUCTION_KEYS[@]}"; do
     value=$(config_value "$key")
@@ -178,6 +182,20 @@ check_production_configuration() {
   case $payment_environment in
     TEST|LIVE) ;;
     *) die "QUICKDISH_PAYMENT_ENVIRONMENT must be TEST or LIVE, not '${payment_environment}'" ;;
+  esac
+
+  # The API refuses these too, but failing here means the operator reads it before a container restarts.
+  mail_sender=$(config_value QUICKDISH_MAIL_SENDER)
+  case $mail_sender in
+    smtp) ;;
+    log|capture) die "QUICKDISH_MAIL_SENDER is '${mail_sender}', which delivers no mail; production needs smtp so staff invitations and password resets actually arrive" ;;
+    *) die "QUICKDISH_MAIL_SENDER must be smtp in production, not '${mail_sender}'" ;;
+  esac
+
+  staff_base_url=$(config_value QUICKDISH_STAFF_BASE_URL)
+  case $staff_base_url in
+    https://*) ;;
+    *) die "QUICKDISH_STAFF_BASE_URL must be an https URL; invitation and password-reset links point at it" ;;
   esac
 
   for key in QUICKDISH_JWT_SECRET QUICKDISH_STAFF_SESSION_SECRET; do
@@ -212,6 +230,8 @@ check_production_configuration() {
 
   info "domain:             ${domain}"
   info "payment mode:       ${payment_environment}"
+  info "mail sender:        ${mail_sender}"
+  info "staff console:      ${staff_base_url}"
 }
 
 confirm_production() {

@@ -42,6 +42,13 @@ Create these values in `.env` on the server. The script stops if any required va
 | `QUICKDISH_STORAGE_ACCESS_KEY` | A generated value | Also the object storage root user in production. |
 | `QUICKDISH_STORAGE_SECRET_KEY` | A generated value | Also the object storage root password in production. |
 | `QUICKDISH_PAYMENT_ENVIRONMENT` | `TEST` or `LIVE` | Selects which stored PayMongo keys checkouts use. Start with `TEST`. |
+| `QUICKDISH_MAIL_SENDER` | `smtp` | Staff invitations and password resets. `log` and `capture` deliver nothing; the script and the API both refuse them here. |
+| `QUICKDISH_MAIL_FROM` | A sender address on a domain you verified with your mail provider | Providers reject an unverified domain. |
+| `QUICKDISH_MAIL_HOST` | Your provider's submission host | Port 587 with STARTTLS by default; 465 with `QUICKDISH_MAIL_SSL=true`. |
+| `QUICKDISH_MAIL_USERNAME`, `QUICKDISH_MAIL_PASSWORD` | Your submission credentials | The password is a secret. Omit both only for a relay that needs none. |
+
+See the [email delivery runbook](email-delivery.md) for the optional mail values and for what to do when
+invitations are not arriving.
 
 Values you should not set in production:
 
@@ -51,6 +58,7 @@ Values you should not set in production:
 | `CADDY_TLS_CONFIG=tls.local-e2e.conf` | Internal-CA policy. It must never face the public internet. The script blocks it. |
 | `QUICKDISH_OPERATOR_KEY` | Enables the internal provisioning API. Set it only for maintenance, then unset it. |
 | `CUSTOMER_BASE_URL`, `QUICKDISH_API_BASE_URL` | Compose sets both in the production profile. |
+| `QUICKDISH_STAFF_BASE_URL` | Compose sets it to the domain apex, where Caddy serves the console. `deploy-home-server.sh` writes it for you. |
 
 ## Automated Behavior: `scripts/deploy.sh`
 

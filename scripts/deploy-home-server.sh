@@ -218,6 +218,16 @@ write_configuration() {
   set_env_value QUICKDISH_PAYMENT_ENVIRONMENT "$PAYMENT_ENVIRONMENT"
   set_env_value CADDY_TLS_CONFIG              tls.internal.conf
   set_env_value PRODUCTION_HTTPS_PORT         "$HTTPS_PORT"
+  # Caddy serves the console on the domain apex here, so that is where invitation and reset links point.
+  set_env_value QUICKDISH_STAFF_BASE_URL      "https://${DOMAIN}"
+
+  # Mail cannot be generated: it needs an account with a provider. deploy.sh refuses production without it.
+  if [ "$(env_value QUICKDISH_MAIL_SENDER)" != smtp ] || [ -z "$(env_value QUICKDISH_MAIL_HOST)" ] ||
+     [ -z "$(env_value QUICKDISH_MAIL_FROM)" ]; then
+    die "staff invitations and password resets need an SMTP account. Set QUICKDISH_MAIL_SENDER=smtp,
+    QUICKDISH_MAIL_HOST, QUICKDISH_MAIL_FROM and the credentials in ${REPO_DIR}/.env, then run this again.
+    See docs/runbooks/email-delivery.md."
+  fi
 
   [ -f "${REPO_DIR}/infra/caddy/tls.internal.conf" ] ||
     die "infra/caddy/tls.internal.conf is missing; deploy a commit that includes it"
@@ -230,6 +240,7 @@ write_configuration() {
 
   info "domain:   ${DOMAIN}"
   info "payments: ${PAYMENT_ENVIRONMENT}"
+  info "mail:     smtp via $(env_value QUICKDISH_MAIL_HOST)"
   info "https:    port ${HTTPS_PORT}, certificates from Caddy's internal CA"
 }
 

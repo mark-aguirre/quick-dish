@@ -87,6 +87,11 @@ jobs:
           export QUICKDISH_STORAGE_SECRET_KEY=ci-storage-secret
           export QUICKDISH_STAFF_SESSION_SECRET='R0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWZnaGlqa2xtbg=='
           export QUICKDISH_PAYMENT_ENVIRONMENT=TEST
+          # The production profile accepts no other mail sender, and the API validates the setting at start-up.
+          # Nothing is sent here: no staff change is made, and an SMTP host is only dialled when a mail is queued.
+          export QUICKDISH_MAIL_SENDER=smtp
+          export QUICKDISH_MAIL_FROM=quickdish@localtest.me
+          export QUICKDISH_MAIL_HOST=smtp.localtest.me
           cleanup() { docker compose --profile production down --volumes --remove-orphans; }
           trap cleanup EXIT
 

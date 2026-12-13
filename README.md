@@ -23,6 +23,8 @@ Each restaurant is paid directly into its own PayMongo account. QuickDish never 
 - **Order history.** Every order with its items, totals and payment state, scoped to the signed-in restaurant.
 - **Payments view.** Checkout sessions and their settlement state, with provider identifiers masked.
 - **Accounts and roles.** Email and password sign-in with two roles: `ADMIN` manages the restaurant, `KITCHEN` works the order board. Self-service signup creates a restaurant and its first `ADMIN`, is idempotent per `Idempotency-Key`, and is rate-limited to five attempts per client address per hour.
+- **Staff management.** An `ADMIN` invites a colleague by email and role, resends or withdraws an invitation, changes roles, and deactivates or reactivates someone. The person sets their own password from a single-use link, so no administrator ever types another's. Deactivation takes effect on the member's very next request, not when their access token expires. The last active administrator cannot be demoted or deactivated, and nobody can remove their own access.
+- **Password reset.** Self-service from the sign-in page, or sent by an `ADMIN` for a member who asks. Links are single use, short-lived and stored only as digests; completing a reset ends every other session of that account. The answer is identical whether or not the account exists.
 
 ### Platform
 
@@ -128,6 +130,14 @@ Prerequisites: Java 21, Node 24, pnpm 12.21.0, Docker, and Docker Compose.
 3. Install browser binaries once: `pnpm e2e:install`.
 4. Run acceptance tests: `pnpm e2e`.
 5. Stop it and erase test data: `docker compose --profile e2e down --volumes`.
+
+Outgoing mail is required configuration: `QUICKDISH_MAIL_SENDER` has no default, so the API refuses to start
+without it rather than accepting staff invitations and delivering nothing. Locally use `log`, which writes the
+whole message and its link to the API log; the e2e profile uses `capture`, which keeps it in memory for the
+suite. Production accepts only `smtp`, with `QUICKDISH_MAIL_FROM`, `QUICKDISH_MAIL_HOST`, the submission
+credentials and `QUICKDISH_STAFF_BASE_URL` (the console origin invitation and reset links point at). Link
+lifetimes are `QUICKDISH_INVITE_TTL` and `QUICKDISH_PASSWORD_RESET_TTL`. See
+[the email delivery runbook](docs/runbooks/email-delivery.md).
 
 The E2E profile serves `https://order.localtest.me:8443` and `https://app.localtest.me:8443`; its API fixture port is `18080`. `POSTGRES_PORT`, `MINIO_PORT`, `API_E2E_PORT`, and `E2E_HTTPS_PORT` can resolve host conflicts. The fake payment completion endpoint exists only with `local-e2e` and a server-only E2E secret. Startup refuses `local-e2e` together with `prod` or `production`.
 
