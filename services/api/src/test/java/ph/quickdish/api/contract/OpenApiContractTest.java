@@ -257,10 +257,10 @@ class OpenApiContractTest {
                         "chairCount", "enabledChairCount", "chairs")
                 .noneMatch(property -> property.toLowerCase().matches(".*(hash|cipher|nonce|secret|restaurant).*"));
         assertThat(map(at(schemas, "PublicMenu", "properties")).keySet())
-                .containsExactlyInAnyOrder("restaurant", "table", "chair", "menuVersion", "promotions",
-                        "categories");
+                .containsExactlyInAnyOrder("restaurant", "table", "chair", "menuVersion", "ordering", "hours",
+                        "promotions", "categories");
         assertThat(map(at(schemas, "PublicRestaurant", "properties")).keySet())
-                .containsExactlyInAnyOrder("name", "slug");
+                .containsExactlyInAnyOrder("name", "slug", "logoUrl");
         assertThat(map(at(schemas, "PublicTable", "properties")).keySet()).containsExactly("label");
         assertThat(map(at(schemas, "PublicChair", "properties")).keySet()).containsExactly("label");
         assertThat(map(at(schemas, "PublicProduct", "properties")).keySet())
@@ -355,7 +355,7 @@ class OpenApiContractTest {
         assertThat(at(checkout, "requestBody", "content", "application/json", "schema", "$ref"))
                 .isEqualTo("#/components/schemas/CheckoutRequest");
         assertThat(map(at(checkout, "responses")).keySet())
-                .containsExactlyInAnyOrder("200", "201", "400", "404", "409", "422", "429", "503");
+                .containsExactlyInAnyOrder("200", "201", "400", "404", "409", "422", "423", "429", "503");
         for (String status : List.of("200", "201")) {
             assertThat(at(checkout, "responses", status, "content", "application/json", "schema", "$ref"))
                     .isEqualTo("#/components/schemas/CheckoutStart");
@@ -424,7 +424,7 @@ class OpenApiContractTest {
         assertThat(at(operation, "operationId")).isEqualTo("startExistingOrderPayment");
         assertThat(at(operation, "security")).isEqualTo(List.of());
         assertThat(map(at(operation, "responses")).keySet())
-                .containsExactlyInAnyOrder("200", "404", "409", "422", "429", "503");
+                .containsExactlyInAnyOrder("200", "404", "409", "422", "423", "429", "503");
         assertThat(at(operation, "responses", "200", "content", "application/json", "schema", "$ref"))
                 .isEqualTo("#/components/schemas/CheckoutStart");
         assertThat(at(document, "paths", "/api/public/v1/orders/{publicId}/payment", "parameters").toString())

@@ -40,6 +40,11 @@ info:
     process's memory. **Staff Orders** (`ADMIN` or `KITCHEN`) and **Staff Payments** (`ADMIN`) are paged, tenant-scoped
     lists with bounded page size and allowlisted filters; provider identifiers are masked and no secret, token or
     provider payload is ever returned.
+    The **Restaurant Settings** operations are for staff with the `ADMIN` role: the restaurant's own name, logo,
+    opening hours, offered payment methods and the accepting-orders switch. While ordering is paused, the three
+    public routes that can create or advance an order's money path (checkout, the cart quote and starting payment
+    for an order with no session yet) answer `423` with the problem type `urn:quickdish:problem:ordering-paused`.
+    The menu stays readable, and a verified PayMongo webhook still settles a payment and releases its order.
 
     **Rate limiting.** The server sheds load in five categories, each with its own per-window budget and its own
     key: `public-read` (600 requests per minute, safe reads under `/api/public/**`), `public-write` (300 per minute,
@@ -79,6 +84,8 @@ tags:
     description: Paged, tenant-scoped order list and detail. Kitchen staff (KITCHEN) and administrators (ADMIN).
   - name: Staff Payments
     description: Paged, tenant-scoped payment list with masked provider identifiers. Restaurant administrators (ADMIN) only.
+  - name: Restaurant Settings
+    description: A restaurant's own profile, opening hours, payment methods and the accepting-orders switch. Restaurant administrators (ADMIN) only.
 paths:
   /api/internal/v1/restaurants:
     post:
@@ -1420,6 +1427,8 @@ paths:
           $ref: '#/components/responses/CheckoutConflict'
         '422':
           $ref: '#/components/responses/CheckoutUnprocessable'
+        '423':
+          $ref: '#/components/responses/OrderingPaused'
         '429':
           $ref: '#/components/responses/SceneTooManyRequests'
         '503':
@@ -1472,6 +1481,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/SceneNotFound' }
         '409': { $ref: '#/components/responses/QuoteConflict' }
+        '423': { $ref: '#/components/responses/OrderingPaused' }
         '429': { $ref: '#/components/responses/SceneTooManyRequests' }
   /api/public/v1/orders/{publicId}:
     parameters:
@@ -1540,6 +1550,10 @@ paths:
       description: |
         Token-protected public operation. It atomically freezes the order's final calculation and creates or reuses one
         hosted payment session. A pending claim returns 409. Repeated calls return the same provider session.
+
+        While the restaurant has paused ordering, this operation refuses with `423` only when the order has no hosted
+        checkout session yet. An order that already has one keeps it and answers `200` with the same `checkoutUrl`,
+        so a diner who is already paying is never stranded.
       security: []
       responses:
         '200':
@@ -1553,6 +1567,7 @@ paths:
         '404': { $ref: '#/components/responses/OrderNotFound' }
         '409': { $ref: '#/components/responses/CheckoutConflict' }
         '422': { $ref: '#/components/responses/CheckoutUnprocessable' }
+        '423': { $ref: '#/components/responses/OrderingPaused' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '503': { $ref: '#/components/responses/CheckoutUnavailable' }
   /api/webhooks/paymongo/test:
@@ -2303,6 +2318,125 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
         '429': { $ref: '#/components/responses/RateLimited' }
+  /api/staff/v1/settings:
+    get:
+      tags: [Restaurant Settings]
+      operationId: getRestaurantSettings
+      summary: Read the signed-in restaurant's own settings
+      description: |
+        Requires the `ADMIN` role; `KITCHEN` gets `403`. The restaurant is taken only from the access token. Returns
+        the display name, the read-only slug, the logo image id, the published opening hours, the payment methods the
+        restaurant's PayMongo setup supports and the subset it offers, and the accepting-orders switch. No secret,
+        storage key, credential or provider identifier is ever returned. Responses are never cached.
+      security:
+        - StaffBearer: []
+      responses:
+        '200':
+          description: The restaurant's settings.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RestaurantSettings' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    put:
+      tags: [Restaurant Settings]
+      operationId: updateRestaurantSettings
+      summary: Replace the signed-in restaurant's editable settings
+      description: |
+        Requires the `ADMIN` role; `KITCHEN` gets `403`. A whole-document replace of the editable fields: the name,
+        the logo, the opening hours and the chosen payment methods. The accepting-orders switch is deliberately not
+        part of this document, so saving a form that was loaded minutes ago can never resume ordering someone else
+        paused; use the pause and resume operations for that.
+
+        `logoImageId` must be an image this same restaurant uploaded with `uploadProductImage`; a null clears the
+        logo. Opening hours are local Asia/Manila clock times, at most two windows a day, no window crossing
+        midnight (`24:00` is the accepted spelling of midnight at the end of the day) and no overlap within a day.
+        `paymentMethods` must be a subset of what the restaurant's PayMongo setup supports; null or absent follows
+        that setup. Opening hours are informational: ordering stops only when the restaurant pauses it.
+      security:
+        - StaffBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RestaurantSettingsRequest' }
+      responses:
+        '200':
+          description: The settings as they now stand.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RestaurantSettings' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/staff/v1/settings/ordering/pause:
+    post:
+      tags: [Restaurant Settings]
+      operationId: pauseOrdering
+      summary: Stop taking new orders
+      description: |
+        Requires the `ADMIN` role; `KITCHEN` gets `403`. New orders are refused with `423` at checkout, at the cart
+        quote and when starting payment for an order that has no hosted checkout session yet. The menu stays fully
+        readable, an order that is already being paid is never disturbed, and a verified PayMongo webhook still
+        settles and releases its order to the kitchen.
+
+        Idempotent: pausing an already paused restaurant answers `200` with the current state and does not move
+        `pausedAt`. An optional `note` replaces the default message diners see.
+      security:
+        - StaffBearer: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PauseOrderingRequest' }
+      responses:
+        '200':
+          description: Ordering is paused.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderingState' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/staff/v1/settings/ordering/resume:
+    post:
+      tags: [Restaurant Settings]
+      operationId: resumeOrdering
+      summary: Start taking new orders again
+      description: |
+        Requires the `ADMIN` role; `KITCHEN` gets `403`. Clears the pause and its note. Idempotent: resuming a
+        restaurant that is already accepting orders answers `200` with the current state. The body is empty.
+      security:
+        - StaffBearer: []
+      responses:
+        '200':
+          description: Ordering is open.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderingState' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
 components:
   securitySchemes:
     OperatorKey:
@@ -2636,6 +2770,17 @@ components:
           schema:
             type: integer
             minimum: 1
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    OrderingPaused:
+      description: |
+        The restaurant has paused new orders. The menu is still readable and nothing was created or changed. The
+        problem `type` is `urn:quickdish:problem:ordering-paused`; `detail` is the restaurant's own short message
+        when it set one, otherwise a fixed sentence. The same refusal applies to the cart quote and to starting
+        payment for an order that has no hosted checkout session yet. An order that already has a session, or that
+        is already paid, is never affected: a verified webhook still settles it and releases it to the kitchen.
       content:
         application/problem+json:
           schema:
@@ -3813,7 +3958,11 @@ components:
       properties:
         type:
           type: string
-          examples: ['urn:quickdish:problem:conflict']
+          description: |
+            A stable URN naming the problem. It is the status slug (`urn:quickdish:problem:conflict`) unless a
+            deliberate failure carries its own code, as `urn:quickdish:problem:ordering-paused` does. Branch on
+            this value, never on the `detail` text.
+          examples: ['urn:quickdish:problem:conflict', 'urn:quickdish:problem:ordering-paused']
         title:
           type: string
         status:
@@ -4031,7 +4180,7 @@ components:
     PublicMenu:
       type: object
       description: The orderable menu behind a scene token. It carries no restaurant or table identifier.
-      required: [restaurant, table, chair, menuVersion, promotions, categories]
+      required: [restaurant, table, chair, menuVersion, ordering, hours, promotions, categories]
       properties:
         restaurant:
           $ref: '#/components/schemas/PublicRestaurant'
@@ -4039,6 +4188,10 @@ components:
           $ref: '#/components/schemas/PublicTable'
         chair:
           $ref: '#/components/schemas/PublicChair'
+        ordering:
+          $ref: '#/components/schemas/PublicOrdering'
+        hours:
+          $ref: '#/components/schemas/PublicHours'
         menuVersion:
           type: integer
           format: int64
@@ -4139,12 +4292,60 @@ components:
       description: Whether the deal reduces the whole order or only the menu items it names.
     PublicRestaurant:
       type: object
-      required: [name, slug]
+      required: [name, slug, logoUrl]
       properties:
         name:
           type: string
         slug:
           type: string
+        logoUrl:
+          type: [string, 'null']
+          pattern: '^/api/public/v1/tables/[A-Za-z0-9_-]{32}/product-images/[0-9a-f-]{36}$'
+          description: |
+            The restaurant's logo on the product-image route of this same scene, or null when no logo is set. It
+            exposes no storage key, bucket or image id of any other restaurant.
+    PublicOrdering:
+      type: object
+      description: Whether this restaurant is taking new orders right now, and what to tell the diner if not.
+      required: [acceptingOrders, message]
+      properties:
+        acceptingOrders:
+          type: boolean
+        message:
+          type: [string, 'null']
+          description: |
+            Diner-safe text to show while ordering is paused: the restaurant's own note when it set one, otherwise a
+            fixed sentence. Null while the restaurant is accepting orders. It is restaurant-authored text, so render
+            it as text and never as markup.
+    PublicHours:
+      type: object
+      description: |
+        The restaurant's published opening hours for today only, in local Asia/Manila clock time. Informational:
+        ordering stops only when the restaurant pauses it, never because of these hours.
+      required: [timeZone, openNow, today]
+      properties:
+        timeZone:
+          type: string
+          const: Asia/Manila
+        openNow:
+          type: boolean
+        today:
+          type: array
+          maxItems: 2
+          description: Today's windows, earliest first. Empty when the restaurant publishes no hours for today.
+          items:
+            $ref: '#/components/schemas/OpeningWindow'
+    OpeningWindow:
+      type: object
+      required: [opensAt, closesAt]
+      properties:
+        opensAt:
+          type: string
+          pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+        closesAt:
+          type: string
+          pattern: '^(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$'
+          description: '`24:00` is midnight at the end of the day.'
     PublicTable:
       type: object
       required: [label]
@@ -5230,3 +5431,156 @@ components:
           type: integer
         summary:
           $ref: '#/components/schemas/StaffPaymentSummary'
+    PaymentMethodName:
+      type: string
+      enum: [card, gcash, paymaya, qrph]
+      description: A payment method of PayMongo Hosted Checkout, in its wire spelling.
+    OpeningHourRequest:
+      type: object
+      additionalProperties: false
+      description: |
+        One opening window of one weekday, in local Asia/Manila clock time. No window crosses midnight: an 18:00
+        to 02:00 service is two windows, one ending at `24:00` and one starting at `00:00` the next day.
+      required: [dayOfWeek, opensAt, closesAt]
+      properties:
+        dayOfWeek:
+          type: integer
+          minimum: 1
+          maximum: 7
+          description: ISO-8601 day of the week; 1 is Monday and 7 is Sunday.
+        opensAt:
+          type: string
+          pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+        closesAt:
+          type: string
+          pattern: '^(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$'
+          description: 'Must be later than `opensAt`. `24:00` is midnight at the end of the day.'
+    OpeningHour:
+      type: object
+      required: [dayOfWeek, opensAt, closesAt]
+      properties:
+        dayOfWeek:
+          type: integer
+          minimum: 1
+          maximum: 7
+        opensAt:
+          type: string
+        closesAt:
+          type: string
+    RestaurantSettingsRequest:
+      type: object
+      additionalProperties: false
+      description: |
+        The editable settings, as a whole document. The accepting-orders switch is deliberately absent: it has its
+        own pause and resume operations, so saving a stale form cannot resume ordering.
+      required: [name, openingHours]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        logoImageId:
+          type: [string, 'null']
+          format: uuid
+          description: An image uploaded by this restaurant with `uploadProductImage`. Null clears the logo.
+        openingHours:
+          type: array
+          maxItems: 14
+          description: At most two windows a day, no overlap within a day. An empty array publishes no hours.
+          items:
+            $ref: '#/components/schemas/OpeningHourRequest'
+        paymentMethods:
+          type: [array, 'null']
+          minItems: 1
+          maxItems: 4
+          uniqueItems: true
+          description: |
+            The methods to offer at checkout, which must be a subset of what the restaurant's PayMongo setup
+            supports. Null or absent follows whatever that setup enables.
+          items:
+            $ref: '#/components/schemas/PaymentMethodName'
+    PauseOrderingRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        note:
+          type: [string, 'null']
+          maxLength: 140
+          description: |
+            Shown to diners in place of the default message. Trimmed; a blank note is treated as none, and control
+            characters are rejected.
+    OrderingState:
+      type: object
+      description: The accepting-orders switch of one restaurant.
+      required: [acceptingOrders, pausedAt, note, updatedAt]
+      properties:
+        acceptingOrders:
+          type: boolean
+        pausedAt:
+          type: [string, 'null']
+          format: date-time
+          description: When ordering was paused. Null while the restaurant is accepting orders.
+        note:
+          type: [string, 'null']
+          maxLength: 140
+        updatedAt:
+          type: string
+          format: date-time
+    PaymentMethodSettings:
+      type: object
+      description: What the PayMongo setup supports, what the restaurant chose, and what checkout will offer.
+      required: [supported, selected, effective]
+      properties:
+        supported:
+          type: array
+          description: What this restaurant's PayMongo setup enables. Empty when no credentials are stored yet.
+          items:
+            $ref: '#/components/schemas/PaymentMethodName'
+        selected:
+          type: [array, 'null']
+          description: The restaurant's own choice, or null for "follow the setup".
+          items:
+            $ref: '#/components/schemas/PaymentMethodName'
+        effective:
+          type: array
+          description: |
+            What checkout will actually offer: the choice intersected with the setup, falling back to the setup when
+            the restaurant chose nothing or the two have no method in common.
+          items:
+            $ref: '#/components/schemas/PaymentMethodName'
+    RestaurantSettings:
+      type: object
+      description: |
+        One restaurant's own settings. It carries no secret, storage key, credential, provider identifier or
+        restaurant id.
+      required: [name, slug, logoImageId, openingHours, timeZone, openNow, paymentMethods, ordering, updatedAt]
+      properties:
+        name:
+          type: string
+        slug:
+          type: string
+          description: Read-only. Changing it would break every printed QR code.
+        logoImageId:
+          type: [string, 'null']
+          format: uuid
+          description: |
+            The image id only. The console builds its own same-origin URL from it with the existing staff
+            product-image route, so this response invents no second image-URL convention.
+        openingHours:
+          type: array
+          description: Every published window, ordered by weekday then opening time.
+          items:
+            $ref: '#/components/schemas/OpeningHour'
+        timeZone:
+          type: string
+          const: Asia/Manila
+        openNow:
+          type: boolean
+          description: Informational. Opening hours never stop ordering.
+        paymentMethods:
+          $ref: '#/components/schemas/PaymentMethodSettings'
+        ordering:
+          $ref: '#/components/schemas/OrderingState'
+        updatedAt:
+          type: string
+          format: date-time
