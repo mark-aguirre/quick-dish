@@ -1033,7 +1033,9 @@ export interface paths {
          *     **Events.** Each event has the SSE fields `id` (= `eventId`) and `event` (= `type`), and a JSON `data` object with
          *     exactly the fields of `KitchenEvent`. The first event of every connection is `snapshot-required`: read
          *     `GET /api/staff/v1/kitchen/orders` then. After that, `order-released` (a paid order reached the kitchen) and
-         *     `order-status-changed` (an order moved one step) arrive, each only after the change is committed; an order that
+         *     `order-status-changed` (an order moved one step, including into `CANCELLED`, which takes it off the board) and
+         *     `order-amended` (a refund took units off an order's lines, so the ticket on the board is stale and should be read
+         *     again) arrive, each only after the change is committed; an order that
          *     is awaiting payment, a payment that failed, and a change that rolled back are never announced. Events carry
          *     `version`, so a screen can ignore one older than what it already has.
          *
@@ -1104,6 +1106,77 @@ export interface paths {
         get: operations["getStaffOrder"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/orders/{orderId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orderId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel an order, refunding it in full when it was paid
+         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. An unpaid order has its hosted checkout session closed
+         *     first, so nothing can be paid afterwards. A paid order is refunded for its whole remaining refundable
+         *     amount. The order ends `CANCELLED`, the kitchen never sees it again, and the staff member's reason is kept
+         *     with the act.
+         *
+         *     `200` means the cancel is done and nothing is left open, including a refund the provider accepted as
+         *     `PENDING`. `202` means this product has not yet heard a decision, which is one of exactly two situations
+         *     the body tells apart: a `refunds` entry still `REQUESTED` (the provider has not answered; the
+         *     reconciliation pass will finish it) or no new refund with `refundableCentavos` above zero (a money gate
+         *     blocked the refund leg and the restaurant still owes it; finish it with `createOrderRefund`). A provider
+         *     that refused the refund is still a `200`: the order is cancelled and its `refunds` entry is `FAILED`.
+         *
+         *     Repeating the same `clientRequestId` returns the same order under the same `200`-or-`202` rule. The
+         *     per-restaurant rate cap applies; the per-order cap does not, so an order can always be cancelled.
+         */
+        post: operations["cancelStaffOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/orders/{orderId}/refunds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orderId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refund a paid order in full, by amount, or by line
+         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. `mode` is `FULL` (everything still refundable), `AMOUNT`
+         *     (`amountCentavos`, at least the provider's documented minimum of 100 centavos) or `LINES` (whole units of
+         *     the order's own lines, named by `StaffOrderItem.orderItemId`). The refund is recorded as the difference
+         *     between the order's charged calculation and the one left after it, so the VAT, promotion and statutory
+         *     components of what went back are stored beside the amount.
+         *
+         *     `201` means the provider has decided (`SUCCEEDED` or `PENDING`), or the refund took no money at all and was
+         *     settled on the spot. `202` means this product has not yet heard a decision: the refund is committed as
+         *     `REQUESTED` and the reconciliation pass will finish it, which is also the answer when the provider could
+         *     not be reached, so there is no `503`. `200` is a replay: the `clientRequestId` already named a refund of
+         *     this order, whichever operation created it.
+         *
+         *     The `201` carries no `Location` header: a refund has no addressable URL of its own, so the header would
+         *     point at a path that answers nothing. The refund is in the body, and the order's own `GET` carries it in
+         *     `refunds` afterwards.
+         */
+        post: operations["createOrderRefund"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2967,10 +3040,12 @@ export interface components {
         OrderCentavos: number;
         /**
          * @description AWAITING_PAYMENT is where every order starts; the kitchen cannot see it. A verified payment moves it to NEW
-         *     (or PAYMENT_FAILED). ACCEPTED, PREPARING, READY and COMPLETED are the kitchen workflow.
+         *     (or PAYMENT_FAILED). ACCEPTED, PREPARING, READY and COMPLETED are the kitchen workflow. CANCELLED is the
+         *     restaurant cancelling the order: the kitchen never sees it again, and a paid order that is cancelled is
+         *     refunded in full.
          * @enum {string}
          */
-        OrderStatus: "AWAITING_PAYMENT" | "PAYMENT_FAILED" | "NEW" | "ACCEPTED" | "PREPARING" | "READY" | "COMPLETED";
+        OrderStatus: "AWAITING_PAYMENT" | "PAYMENT_FAILED" | "NEW" | "ACCEPTED" | "PREPARING" | "READY" | "COMPLETED" | "CANCELLED";
         /** @description An order as its holder sees it. It carries no restaurant, table, product or option identifier. */
         PublicOrder: {
             /**
@@ -3006,6 +3081,11 @@ export interface components {
             statutoryClaim: components["schemas"]["PublicStatutoryClaim"] | null;
             /** @description Stored versioned calculation, or null only for a historical order created before snapshots. */
             calculation: components["schemas"]["PublicOrderCalculation"] | null;
+            /**
+             * @description What has been returned to the holder of this order, and what is still on its way. Never null: an order
+             *     with no refunds carries state NONE and zero amounts.
+             */
+            refund: components["schemas"]["PublicOrderRefund"];
         };
         PublicStatutoryClaim: {
             type: components["schemas"]["StatutoryClaimType"];
@@ -3076,6 +3156,11 @@ export interface components {
              *     published name as it stood at checkout.
              */
             bundleLabel?: string | null;
+            /**
+             * @description How many units of this line a refund took back, and the kitchen must not make. Zero when nothing was
+             *     refunded, so it is always present for every caller.
+             */
+            cancelledQuantity: number;
             modifiers: components["schemas"]["PublicOrderModifier"][];
         };
         PublicOrderModifier: {
@@ -3152,6 +3237,11 @@ export interface components {
              *     null otherwise. It changes nothing about how the item is prepared.
              */
             bundleLabel?: string | null;
+            /**
+             * @description How many units of this line a refund took back and the kitchen must not make. Zero when nothing was
+             *     refunded, so it is always present.
+             */
+            cancelledQuantity: number;
             modifiers: components["schemas"]["KitchenOrderModifier"][];
         };
         KitchenOrderModifier: {
@@ -3180,10 +3270,12 @@ export interface components {
             eventId: string;
             /**
              * @description `snapshot-required`: read the board (first event of every connection). `order-released`: a paid order reached
-             *     the kitchen (status NEW). `order-status-changed`: an order moved one step. Also the SSE `event` field.
+             *     the kitchen (status NEW). `order-status-changed`: an order moved one step, which includes an order that has
+             *     just entered CANCELLED and left the board. `order-amended`: a refund took units off an order's lines, so the
+             *     board holds a stale ticket and should be read again. Also the SSE `event` field.
              * @enum {string}
              */
-            type: "snapshot-required" | "order-released" | "order-status-changed";
+            type: "snapshot-required" | "order-released" | "order-status-changed" | "order-amended";
             /** Format: uuid */
             orderId: string | null;
             orderNumber: string | null;
@@ -3198,6 +3290,11 @@ export interface components {
             /** Format: date-time */
             occurredAt: string;
         };
+        /**
+         * @description One order in the restaurant's own list. `refundState` and `refundedCentavos` are omitted entirely for a
+         *     `KITCHEN` caller, who receives no refund money at all, so they are absent from `required` as well as
+         *     nullable: an omitted field and a null field are different answers.
+         */
         StaffOrderSummary: {
             /** Format: uuid */
             id: string;
@@ -3216,6 +3313,18 @@ export interface components {
             createdAt: string;
             /** Format: date-time */
             updatedAt: string;
+            /**
+             * Format: date-time
+             * @description When the restaurant cancelled the order, or null for an order it did not cancel. Sent to every caller.
+             */
+            cancelledAt: string | null;
+            /** @description Omitted for a KITCHEN caller; null is never sent, an order with no refunds carries NONE. */
+            refundState?: components["schemas"]["RefundState"] | null;
+            /**
+             * Format: int64
+             * @description What has already gone back to the diner. Omitted for a KITCHEN caller.
+             */
+            refundedCentavos?: number | null;
         };
         /** @description One page of orders, newest first (created time, then id). */
         StaffOrderPage: {
@@ -3225,7 +3334,14 @@ export interface components {
             totalElements: number;
             totalPages: number;
         };
-        /** @description An order with its lines (as sold) and its status timeline. No token, hash, public id or payment detail. */
+        /**
+         * @description An order with its lines (as sold) and its status timeline. No token, hash, public id or payment detail. A
+         *     `KITCHEN` caller receives neither the refund money (`refundState`, `refundedCentavos`,
+         *     `refundableCentavos`, `refundPendingCentavos`, `refundsUnavailable`) nor `lastAction`: those fields are
+         *     omitted outright, which is why they are absent from `required`, and `refunds` is an empty array. The line's
+         *     `cancelledQuantity`, `orderItemId`, `refundableQuantity` and the order's `cancelledAt` are sent to every
+         *     caller, because the kitchen needs to know which units not to make.
+         */
         StaffOrderDetail: {
             /** Format: uuid */
             id: string;
@@ -3243,9 +3359,221 @@ export interface components {
             createdAt: string;
             /** Format: date-time */
             updatedAt: string;
-            items: components["schemas"]["PublicOrderItem"][];
+            items: components["schemas"]["StaffOrderItem"][];
             /** @description Every status the order has entered, oldest first. */
             timeline: components["schemas"]["PublicOrderTimelineEntry"][];
+            /**
+             * Format: date-time
+             * @description When the restaurant cancelled the order, or null for an order it did not cancel. Sent to every caller.
+             */
+            cancelledAt: string | null;
+            /**
+             * @description This order's refunds, newest first. Always present; empty for an order with none and for a KITCHEN
+             *     caller, who receives no refund detail at all.
+             */
+            refunds: components["schemas"]["OrderRefund"][];
+            /** @description Omitted for a KITCHEN caller; null is never sent, an order with no refunds carries NONE. */
+            refundState?: components["schemas"]["RefundState"] | null;
+            /**
+             * Format: int64
+             * @description What has already gone back to the diner. Omitted for a KITCHEN caller.
+             */
+            refundedCentavos?: number | null;
+            /**
+             * Format: int64
+             * @description What is still refundable on this order. Omitted for a KITCHEN caller. It overstates the remainder when
+             *     `refundsUnavailable` is set, which is why that field exists.
+             */
+            refundableCentavos?: number | null;
+            /**
+             * Format: int64
+             * @description The total of this order's REQUESTED and PENDING refunds. Omitted for a KITCHEN caller.
+             */
+            refundPendingCentavos?: number | null;
+            /**
+             * @description Why this order's payment cannot be refunded through the product at all, as opposed to how much is left;
+             *     null in every ordinary case. Omitted for a KITCHEN caller.
+             */
+            refundsUnavailable?: components["schemas"]["RefundsUnavailableReason"] | null;
+            /**
+             * @description The most recent staff act on this order, or null when there has been none. Omitted for a KITCHEN
+             *     caller.
+             */
+            lastAction?: components["schemas"]["StaffOrderLastAction"] | null;
+        };
+        StaffOrderItem: components["schemas"]["PublicOrderItem"] & {
+            /**
+             * Format: uuid
+             * @description The stored line a refund names. The restaurant's own identifier for its own order; never shown to a diner and never a token.
+             */
+            orderItemId: string;
+            /** @description Units of this line still refundable. It differs from quantity - cancelledQuantity by the units of refunds that failed, which left the ticket but moved no money. */
+            refundableQuantity: number;
+        };
+        /**
+         * @description Why a staff member cancelled or refunded. OTHER always carries a note, which is then the only explanation there is.
+         * @enum {string}
+         */
+        OrderActionReason: "CUSTOMER_CANCELLED" | "ITEM_UNAVAILABLE" | "WRONG_ORDER" | "KITCHEN_ERROR" | "DUPLICATE_ORDER" | "PRICE_DISPUTE" | "OTHER";
+        /**
+         * @description What a staff member did to an order. An unpaid cancel moves no money; the other four do, or try to.
+         * @enum {string}
+         */
+        OrderAction: "CANCEL_UNPAID" | "CANCEL_PAID" | "REFUND_FULL" | "REFUND_AMOUNT" | "REFUND_LINES";
+        /**
+         * @description FULL returns everything still refundable, AMOUNT a stated amount, LINES whole units of named lines.
+         * @enum {string}
+         */
+        RefundMode: "FULL" | "AMOUNT" | "LINES";
+        /**
+         * @description REQUESTED: committed here, no decision heard yet. PENDING: the provider accepted it and the money is on its way. SUCCEEDED and FAILED are final.
+         * @enum {string}
+         */
+        RefundStatus: "REQUESTED" | "PENDING" | "SUCCEEDED" | "FAILED";
+        /**
+         * @description Where an order or payment stands between nothing refunded and fully refunded. Derived from its refunds; never stored.
+         * @enum {string}
+         */
+        RefundState: "NONE" | "PENDING" | "PARTIALLY_REFUNDED" | "FULLY_REFUNDED";
+        /**
+         * @description Why this order's payment cannot be refunded through the product at all, as opposed to how much is left. EXTERNAL_REFUND: it was refunded in the provider's own dashboard, so the remaining amount is unknowable here. NO_PROVIDER_PAYMENT_ID: the paid event carried no payment id, so there is nothing to refund against.
+         * @enum {string}
+         */
+        RefundsUnavailableReason: "EXTERNAL_REFUND" | "NO_PROVIDER_PAYMENT_ID";
+        /** @description The most recent staff act on an order, from the insert-only trail of acts. */
+        StaffOrderLastAction: {
+            action: components["schemas"]["OrderAction"];
+            reasonCode: components["schemas"]["OrderActionReason"];
+            note: string | null;
+            /** @description The staff member who did it, by display name. */
+            actorName: string;
+            /** Format: date-time */
+            at: string;
+        };
+        /** @description Cancel this order. No amount can be named: a paid order is refunded for its whole remaining refundable amount. */
+        CancelOrderRequest: {
+            /** @description The console's own key for this one act, so a double-tapped confirm replays the act instead of doing it twice. A key already used for a different order is a 409 request-key-reused. */
+            clientRequestId: components["schemas"]["ClientRequestId"];
+            /**
+             * Format: int64
+             * @description The `version` of the order as last read. A different value is a 409 order-changed.
+             */
+            expectedVersion: number;
+            reasonCode: components["schemas"]["OrderActionReason"];
+            /** @description A short explanation kept with the act. Required when `reasonCode` is OTHER, optional otherwise, and never shown to the diner. */
+            note?: string;
+        };
+        /** @description Refund a paid order. `amountCentavos` is required for AMOUNT and forbidden otherwise; `lines` is required for LINES and forbidden otherwise. FULL takes neither. */
+        RefundRequest: {
+            /** @description The console's own key for this one refund. Repeating it returns the refund it already named with a 200; a key already used for a different order is a 409 request-key-reused. */
+            clientRequestId: components["schemas"]["ClientRequestId"];
+            /**
+             * Format: int64
+             * @description The `version` of the order as last read. A different value is a 409 order-changed.
+             */
+            expectedVersion: number;
+            reasonCode: components["schemas"]["OrderActionReason"];
+            /** @description A short explanation kept with the refund. Required when `reasonCode` is OTHER, optional otherwise, and never shown to the diner. */
+            note?: string;
+            mode: components["schemas"]["RefundMode"];
+            /** @description Required for AMOUNT and forbidden otherwise. At least PayMongo's documented minimum of 100 centavos. The maximum is only a sanity ceiling; the real limit is the order's refundable amount, which the service checks and refuses with refund-exceeds-refundable. */
+            amountCentavos?: components["schemas"]["OrderCentavos"];
+            /** @description Required for LINES and forbidden otherwise. Whole units of the order's own lines, each line named once. */
+            lines?: components["schemas"]["RefundLineRequest"][];
+        };
+        RefundLineRequest: {
+            /**
+             * Format: uuid
+             * @description The `StaffOrderItem.orderItemId` of the line being refunded.
+             */
+            orderItemId: string;
+            /** @description Units to take back. More than the line's `refundableQuantity` is a 409 refund-line-unknown. */
+            quantity: number;
+        };
+        /** @description One refund of one payment, as recorded. The components say what the diner is getting back and what it is made of, so a receipt can state the VAT and the statutory discount that went back, not just a total: amountCentavos = grossCentavos - merchantDiscountCentavos - vatExemptCentavos - statutoryDiscountCentavos. The provider's own refund identifier is masked, and no credential or provider payload is ever included. */
+        OrderRefund: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            orderId: string;
+            /** Format: uuid */
+            paymentId: string;
+            mode: components["schemas"]["RefundMode"];
+            status: components["schemas"]["RefundStatus"];
+            reasonCode: components["schemas"]["OrderActionReason"];
+            /** @description The staff member's own explanation, or null when the reason needed none. */
+            note: string | null;
+            /** @description What the diner gets back. Zero is a void: units left the ticket that cost the diner nothing. */
+            amountCentavos: components["schemas"]["OrderCentavos"];
+            grossCentavos: components["schemas"]["OrderCentavos"];
+            merchantDiscountCentavos: components["schemas"]["OrderCentavos"];
+            vatExemptCentavos: components["schemas"]["OrderCentavos"];
+            statutoryDiscountCentavos: components["schemas"]["OrderCentavos"];
+            /** @constant */
+            currency: "PHP";
+            /** @description The units this refund took back, empty for a FULL or AMOUNT refund. */
+            lines: components["schemas"]["OrderRefundLine"][];
+            /**
+             * @description The provider's refund id, masked, such as `rf_****7b21`; null until the provider answered, and null for a void.
+             * @example rf_****7b21
+             */
+            providerRefundId: string | null;
+            /**
+             * Format: uri
+             * @description For a QR Ph refund, the link the diner has three days to claim the money with, and null for every other method. It is the diner's own capability: show it to them and nothing else.
+             */
+            claimLink: string | null;
+            /** @description Stable code of the refusal, set only on a FAILED refund. */
+            failureCode: string | null;
+            /**
+             * Format: uuid
+             * @description The staff member who asked for it.
+             */
+            requestedBy: string;
+            requestedByName: string;
+            /** Format: date-time */
+            requestedAt: string;
+            /**
+             * Format: date-time
+             * @description When it reached SUCCEEDED or FAILED, and null while it is still waiting.
+             */
+            settledAt: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        /** @description The units of one order line a refund took back, named as the line was sold. */
+        OrderRefundLine: {
+            /** Format: uuid */
+            orderItemId: string;
+            /** @description The sold snapshot name of the line. */
+            name: string;
+            quantity: number;
+            grossCentavos: components["schemas"]["OrderCentavos"];
+            amountCentavos: components["schemas"]["OrderCentavos"];
+        };
+        /** @description What the holder of an order is getting back. It carries the diner's own money and nothing of the restaurant's: no refundable remainder, no refund count and no staff reason. */
+        PublicOrderRefund: {
+            state: components["schemas"]["RefundState"];
+            /** @description What has landed back with the diner, counting refunds that have succeeded. */
+            refundedCentavos: components["schemas"]["OrderCentavos"];
+            /** @description What is on its way back but has not landed: the total of this order's requested and pending refunds, and for a QR Ph refund what the claim link is worth. */
+            refundPendingCentavos: components["schemas"]["OrderCentavos"];
+            /** @constant */
+            currency: "PHP";
+            /**
+             * Format: date-time
+             * @description When the restaurant cancelled the order, or null for an order it did not cancel.
+             */
+            cancelledAt: string | null;
+            /** @description One fixed sentence about why, or null. It is never the staff member's own note, which the diner never sees. */
+            reason: string | null;
+            /**
+             * Format: uri
+             * @description For a QR Ph refund, the link to claim the money with, valid for three days, and null for every other method.
+             */
+            claimLink: string | null;
         };
         /**
          * @description CREATING: reserved, the provider has not given a checkout yet. PENDING: waiting for the customer. PAID: the
@@ -3301,16 +3629,38 @@ export interface components {
             /** Format: date-time */
             paidAt: string | null;
             /**
-             * @description A note left by the reconciliation job for a payment that waited too long. A note only; it never changes the status.
+             * @description A note left by the reconciliation job for a payment that waited too long, or `EXTERNAL_REFUND` for one
+             *     refunded in the provider's own dashboard rather than through this product. A note only; it never
+             *     changes the status.
              * @enum {string|null}
              */
-            reconciliationCode: "STALE_UNPAID" | "ABANDONED_CREATING" | null;
+            reconciliationCode: "STALE_UNPAID" | "ABANDONED_CREATING" | "EXTERNAL_REFUND" | null;
             /** @description Stable code of the last failed attempt to create the checkout, such as `HTTP_401` or `TIMEOUT`. */
             lastFailureCode: string | null;
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
             updatedAt: string;
+            /** @description Where this payment stands between nothing refunded and fully refunded. */
+            refundState: components["schemas"]["RefundState"];
+            /**
+             * Format: int64
+             * @description What has already gone back to the diner from this payment.
+             */
+            refundedCentavos: number;
+            /**
+             * Format: int64
+             * @description What is on its way back: the total of this payment's REQUESTED and PENDING refunds.
+             */
+            refundPendingCentavos: number;
+            /**
+             * Format: int64
+             * @description `amountCentavos` less what is refunded and what is pending. It overstates the remainder for a payment
+             *     refunded outside this product, which `reconciliationCode` names.
+             */
+            refundableCentavos: number;
+            /** @description How many refunds this payment has, of any status. */
+            refundCount: number;
         };
         /** @description Totals for the selected date and search scope before an outcome-group filter is applied. */
         StaffPaymentSummary: {
@@ -3326,6 +3676,16 @@ export interface components {
             pendingCentavos: number;
             /** Format: int64 */
             failedCount: number;
+            /**
+             * Format: int64
+             * @description What was refunded in this window, counting refunds that have landed.
+             */
+            refundedCentavos: number;
+            /**
+             * Format: int64
+             * @description collectedCentavos minus refundedCentavos.
+             */
+            netCollectedCentavos: number;
         };
         /** @description One page of payments, newest first (created time, then id). */
         StaffPaymentPage: {
@@ -3866,6 +4226,69 @@ export interface components {
          */
         StaffCredentialLinkInvalid: {
             headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /**
+         * @description Nothing was changed. The problem `type` names which rule refused the cancel or the refund, and it is what a
+         *     client branches on; `detail` is a short sentence meant for a person. Both operations declare this whole
+         *     list, and the notes say where a code can only come from one of them.
+         *
+         *     About the order: `urn:quickdish:problem:order-changed` (the `expectedVersion` is stale; read the order
+         *     again), `order-cancelled` (the order is already cancelled), `order-already-paid` (a cancel was asked for an
+         *     unpaid order whose payment arrived meanwhile), `order-payment-live` (the provider would not confirm the
+         *     checkout session is closed, so nothing was changed), `order-not-paid` (a refund was asked for an order with
+         *     no confirmed payment) and `order-not-cancellable` (the order is `COMPLETED`, `PAYMENT_FAILED` or already
+         *     cancelled; a cancelled order that still owes a refund is finished with a refund rather than a second
+         *     cancel).
+         *
+         *     About the money: `refund-unavailable` (the payment cannot be refunded through this product: it is paid but
+         *     carries no provider payment id, or it was refunded outside QuickDish, so the remaining amount is unknowable
+         *     here), `refund-calculation-unavailable` (the order's stored discount selection is missing, so what the
+         *     diner was charged cannot be reproduced and no amount can be computed honestly; an operator must look at
+         *     it), `request-key-reused` (the `clientRequestId` has already been used for a different order),
+         *     `refund-window-closed` (the payment is older than the configured refund window),
+         *     `refund-not-supported-for-method` (the payment method cannot be refunded under the capability policy),
+         *     `partial-refund-not-supported-for-method` (the method allows full refunds only), `refund-mode-conflict`
+         *     (the order already has refunds of another mode), `refund-exceeds-refundable` (more than what is left to
+         *     refund; the sentence states the real number), `refund-order-too-large` (the order's charged payable or
+         *     gross exceeds the configured arithmetic guard, above which the exact proration could overflow; an
+         *     operator's case, not a staff member's) and `refund-line-unknown` (a line id is not this order's, or the
+         *     quantity exceeds what is left on it).
+         *
+         *     Only `createOrderRefund` returns `refund-in-progress` (another refund of this payment is still `REQUESTED`
+         *     or `PENDING`; the provider refuses concurrent refunds of one payment), `refund-below-provider-minimum` (the
+         *     computed amount is between 1 and 99 centavos, below the provider's documented minimum of 100) and
+         *     `refund-provider-rejected` (the provider refused the refund; the refund row is `FAILED` and may be created
+         *     again). On a cancel the first drops the money leg and answers `202`, and a rejected refund answers `200`
+         *     with a `FAILED` entry in `refunds`.
+         *
+         *     There is no `refund-provider-unavailable`: a provider this product could not reach is a `202` carrying the
+         *     refund as `REQUESTED`.
+         */
+        OrderRefundConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /**
+         * @description Nothing was created or changed. The problem `type` is `urn:quickdish:problem:refund-rate-limited` when a
+         *     refund cap is what refused the request: the per-order cap on `createOrderRefund` (`cancelStaffOrder` is
+         *     exempt from it, so an order can always be cancelled) or the per-restaurant hourly cap on either operation.
+         *     The ordinary `staff` request budget answers with the same status and the plain rate-limit body instead, and
+         *     neither body says which cap applied, how much of it is left, or whether another caller exists. Repeat the
+         *     request after `Retry-After` seconds.
+         */
+        RefundRateLimited: {
+            headers: {
+                /** @description Seconds to wait before repeating the request. Always at least 1. */
+                "Retry-After"?: number;
                 [name: string]: unknown;
             };
             content: {
@@ -5435,6 +5858,111 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["StaffOrderNotFound"];
             429: components["responses"]["RateLimited"];
+        };
+    };
+    cancelStaffOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CancelOrderRequest"];
+            };
+        };
+        responses: {
+            /** @description The order is cancelled and nothing is left open. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffOrderDetail"];
+                };
+            };
+            /**
+             * @description The order is cancelled and the money leg is unfinished: either its refund is still `REQUESTED` or no
+             *     refund was created and `refundableCentavos` is still owed.
+             */
+            202: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffOrderDetail"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["StaffOrderNotFound"];
+            409: components["responses"]["OrderRefundConflict"];
+            429: components["responses"]["RefundRateLimited"];
+        };
+    };
+    createOrderRefund: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RefundRequest"];
+            };
+        };
+        responses: {
+            /** @description A replay of a `clientRequestId` that already named a refund of this order. Nothing was changed. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderRefund"];
+                };
+            };
+            /**
+             * @description The refund was created and the provider has decided it (`SUCCEEDED` or `PENDING`), or it moved no money
+             *     and was settled on the spot. No `Location` header: a refund has no URL of its own.
+             */
+            201: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderRefund"];
+                };
+            };
+            /**
+             * @description The refund is committed and still `REQUESTED`: no decision has been heard yet, including when the
+             *     provider could not be reached. The reconciliation pass finishes it.
+             */
+            202: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderRefund"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["StaffOrderNotFound"];
+            409: components["responses"]["OrderRefundConflict"];
+            429: components["responses"]["RefundRateLimited"];
         };
     };
     listPromotions: {

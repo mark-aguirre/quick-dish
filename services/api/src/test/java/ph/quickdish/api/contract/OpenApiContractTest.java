@@ -293,10 +293,10 @@ class OpenApiContractTest {
     void orderSchemasMatchTheServerContractAndLeakNothingInternal() {
         Map<String, Object> schemas = map(at(document, "components", "schemas"));
         assertThat(at(schemas, "OrderStatus", "enum")).isEqualTo(List.of("AWAITING_PAYMENT", "PAYMENT_FAILED", "NEW",
-                "ACCEPTED", "PREPARING", "READY", "COMPLETED"));
+                "ACCEPTED", "PREPARING", "READY", "COMPLETED", "CANCELLED"));
         assertThat(map(at(schemas, "PublicOrder", "properties")).keySet()).containsExactlyInAnyOrder("id",
                 "orderNumber", "status", "totalCentavos", "currency", "restaurant", "table", "chair", "createdAt", "items",
-                "timeline", "promotions", "statutoryClaim", "calculation");
+                "timeline", "promotions", "statutoryClaim", "calculation", "refund");
         assertThat(map(at(schemas, "PublicStatutoryClaim", "properties")).keySet())
                 .containsExactlyInAnyOrder("type", "status", "maskedIdReference", "rejectionReason")
                 .doesNotContain("customerName", "idReference");
@@ -305,7 +305,7 @@ class OpenApiContractTest {
         assertThat(map(at(schemas, "PublicOrderRestaurant", "properties")).keySet()).containsExactly("name");
         assertThat(map(at(schemas, "PublicOrderItem", "properties")).keySet()).containsExactlyInAnyOrder("name",
                 "quantity", "unitPriceCentavos", "note", "lineTotalCentavos", "merchantDiscountCentavos",
-                "netLineTotalCentavos", "promotionLabel", "bundleLabel", "modifiers");
+                "netLineTotalCentavos", "promotionLabel", "bundleLabel", "modifiers", "cancelledQuantity");
         assertThat(map(at(schemas, "PublicOrderModifier", "properties")).keySet())
                 .containsExactlyInAnyOrder("group", "name", "priceDeltaCentavos");
         assertThat(map(at(schemas, "PublicOrderTimelineEntry", "properties")).keySet())
@@ -882,7 +882,7 @@ class OpenApiContractTest {
         assertThat((List<Object>) at(schemas, "KitchenEvent", "required")).containsExactlyInAnyOrder(
                 "eventId", "type", "orderId", "orderNumber", "tableNumber", "status", "version", "occurredAt");
         assertThat(at(schemas, "KitchenEvent", "properties", "type", "enum"))
-                .isEqualTo(List.of("snapshot-required", "order-released", "order-status-changed"));
+                .isEqualTo(List.of("snapshot-required", "order-released", "order-status-changed", "order-amended"));
     }
 
     @Test
@@ -906,10 +906,11 @@ class OpenApiContractTest {
         assertThat(map(at(schemas, "StaffPayment", "properties")).keySet()).containsExactlyInAnyOrder(
                 "id", "orderId", "orderNumber", "tableNumber", "chairNumber", "restaurantName", "provider", "environment",
                 "status", "amountCentavos", "currency", "paymentMethod", "providerSessionId", "providerPaymentId",
-                "paidAt", "reconciliationCode", "lastFailureCode", "createdAt", "updatedAt");
+                "paidAt", "reconciliationCode", "lastFailureCode", "createdAt", "updatedAt", "refundState",
+                "refundedCentavos", "refundPendingCentavos", "refundableCentavos", "refundCount");
         assertThat(map(at(schemas, "StaffPaymentSummary", "properties")).keySet()).containsExactlyInAnyOrder(
                 "totalCount", "successfulCount", "collectedCentavos", "pendingCount", "pendingCentavos",
-                "failedCount");
+                "failedCount", "refundedCentavos", "netCollectedCentavos");
         assertThat(String.valueOf(at(schemas, "StaffPayment", "properties", "providerSessionId", "description")))
                 .contains("masked");
         assertThat(String.valueOf(at(schemas, "StaffPayment", "description"))).contains("masked");

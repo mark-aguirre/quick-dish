@@ -32,6 +32,11 @@ const payment: Payment = {
   lastFailureCode: null,
   createdAt: "2026-11-27T04:40:00Z",
   updatedAt: "2026-11-27T04:42:00Z",
+  refundState: "NONE",
+  refundedCentavos: 0,
+  refundPendingCentavos: 0,
+  refundableCentavos: 78000,
+  refundCount: 0,
 };
 
 describe("payment view helpers", () => {
@@ -53,6 +58,8 @@ describe("payment view helpers", () => {
       pendingCount: 1,
       pendingCentavos: 43000,
       failedCount: 1,
+      refundedCentavos: 0,
+      netCollectedCentavos: 189000,
     })).toEqual({ all: 5, successful: 3, pending: 1, failed: 1 });
   });
 

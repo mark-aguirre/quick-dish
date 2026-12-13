@@ -70,6 +70,11 @@ export const STATUS_COPY: Readonly<Record<OrderStatusName, StatusCopy>> = {
     body: "The kitchen has completed your order. Enjoy your meal.",
     tone: "success",
   },
+  CANCELLED: {
+    headline: "Order cancelled",
+    body: "The restaurant cancelled this order. Nothing more will be prepared.",
+    tone: "danger",
+  },
 };
 
 export function orderProgressStatus(status: OrderStatusName): OrderStatusName {

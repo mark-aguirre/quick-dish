@@ -60,6 +60,8 @@ export const ALLOWED_OPERATIONS = {
   "/api/staff/v1/kitchen/events": { get: true },
   "/api/staff/v1/orders": { get: true },
   "/api/staff/v1/orders/{orderId}": { get: true },
+  "/api/staff/v1/orders/{orderId}/cancel": { post: true },
+  "/api/staff/v1/orders/{orderId}/refunds": { post: true },
   "/api/staff/v1/payments": { get: true },
   "/api/staff/v1/promotions": { get: true, post: true },
   "/api/staff/v1/promotions/{promotionId}": { get: true, put: true },

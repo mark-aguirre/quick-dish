@@ -10,7 +10,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const publicOrderSchema: z.ZodType<PublicOrder> = z.object({
   id: z.string().regex(UUID),
   orderNumber: z.string().min(1).max(40),
-  status: z.enum(["AWAITING_PAYMENT", "PAYMENT_FAILED", "NEW", "ACCEPTED", "PREPARING", "READY", "COMPLETED"]),
+  status: z.enum(["AWAITING_PAYMENT", "PAYMENT_FAILED", "NEW", "ACCEPTED", "PREPARING", "READY", "COMPLETED", "CANCELLED"]),
   totalCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   currency: z.literal("PHP"),
   restaurant: z.object({ name: z.string().max(500) }),
@@ -27,6 +27,7 @@ export const publicOrderSchema: z.ZodType<PublicOrder> = z.object({
         lineTotalCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
         merchantDiscountCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
         netLineTotalCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+        cancelledQuantity: z.number().int().min(0).max(99).default(0),
         promotionLabel: z.string().max(120).nullable().optional(),
         bundleLabel: z.string().max(120).nullable().optional(),
         modifiers: z
@@ -38,7 +39,7 @@ export const publicOrderSchema: z.ZodType<PublicOrder> = z.object({
   timeline: z
     .array(
       z.object({
-        status: z.enum(["AWAITING_PAYMENT", "PAYMENT_FAILED", "NEW", "ACCEPTED", "PREPARING", "READY", "COMPLETED"]),
+        status: z.enum(["AWAITING_PAYMENT", "PAYMENT_FAILED", "NEW", "ACCEPTED", "PREPARING", "READY", "COMPLETED", "CANCELLED"]),
         at: z.string().max(64),
       }),
     )
@@ -91,4 +92,15 @@ export const publicOrderSchema: z.ZodType<PublicOrder> = z.object({
       customerPreference: z.enum(["BEST", "STATUTORY", "MERCHANT"]).nullable(),
     }).nullable(),
   }).nullable(),
+  refund: z
+    .object({
+      state: z.enum(["NONE", "PENDING", "PARTIALLY_REFUNDED", "FULLY_REFUNDED"]),
+      refundedCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+      refundPendingCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+      currency: z.literal("PHP"),
+      cancelledAt: z.string().max(64).nullable(),
+      reason: z.string().max(280).nullable(),
+      claimLink: z.string().max(512).nullable(),
+    })
+    .default({ state: "NONE", refundedCentavos: 0, refundPendingCentavos: 0, currency: "PHP", cancelledAt: null, reason: null, claimLink: null }),
 });

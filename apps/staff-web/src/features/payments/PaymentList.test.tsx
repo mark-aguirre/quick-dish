@@ -36,7 +36,11 @@ function makePayment(overrides: Partial<Payment>): Payment {
     lastFailureCode: null,
     createdAt: "2026-11-27T04:40:00Z",
     updatedAt: "2026-11-27T04:42:00Z",
-    ...overrides,
+    refundState: "NONE",
+    refundedCentavos: 0,
+    refundPendingCentavos: 0,
+    refundableCentavos: 0,
+    refundCount: 0,    ...overrides,
   };
 }
 
@@ -82,6 +86,8 @@ const paymentPage: PaymentPage = {
     pendingCount: 1,
     pendingCentavos: 43000,
     failedCount: 1,
+    refundedCentavos: 0,
+    netCollectedCentavos: 189000,
   },
 };
 
@@ -97,9 +103,9 @@ const detail = {
   createdAt: "2026-11-27T04:40:00Z",
   updatedAt: "2026-11-27T04:42:00Z",
   items: [
-    { name: "Chicken Adobo", quantity: 2, unitPriceCentavos: 25000, note: null, lineTotalCentavos: 50000, merchantDiscountCentavos: 0, netLineTotalCentavos: 50000, modifiers: [] },
-    { name: "Pancit Canton", quantity: 1, unitPriceCentavos: 22000, note: null, lineTotalCentavos: 22000, merchantDiscountCentavos: 0, netLineTotalCentavos: 22000, modifiers: [] },
-    { name: "Garlic Rice", quantity: 1, unitPriceCentavos: 6000, note: null, lineTotalCentavos: 6000, merchantDiscountCentavos: 0, netLineTotalCentavos: 6000, modifiers: [] },
+    { name: "Chicken Adobo", quantity: 2, unitPriceCentavos: 25000, note: null, lineTotalCentavos: 50000, merchantDiscountCentavos: 0, netLineTotalCentavos: 50000, orderItemId: "11111111-1111-4111-8111-111111111111", refundableQuantity: 2, modifiers: [] },
+    { name: "Pancit Canton", quantity: 1, unitPriceCentavos: 22000, note: null, lineTotalCentavos: 22000, merchantDiscountCentavos: 0, netLineTotalCentavos: 22000, orderItemId: "22222222-2222-4222-8222-222222222222", refundableQuantity: 1, modifiers: [] },
+    { name: "Garlic Rice", quantity: 1, unitPriceCentavos: 6000, note: null, lineTotalCentavos: 6000, merchantDiscountCentavos: 0, netLineTotalCentavos: 6000, orderItemId: "33333333-3333-4333-8333-333333333333", refundableQuantity: 1, modifiers: [] },
   ],
   timeline: [{ status: "NEW" as const, at: "2026-11-27T04:42:00Z" }],
 };

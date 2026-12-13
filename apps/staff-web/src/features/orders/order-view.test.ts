@@ -22,6 +22,7 @@ function order(overrides: Partial<Summary>): Summary {
     currency: "PHP",
     createdAt: "2026-11-27T11:00:00Z",
     updatedAt: "2026-11-27T11:00:00Z",
+    cancelledAt: null,
     ...overrides,
   };
 }
