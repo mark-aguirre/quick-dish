@@ -29,12 +29,19 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.catalog.ApiClient.Part;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.catalog.ApiClient.Response;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.common.security.JwtService;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.common.storage.ObjectStorage;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.common.storage.ObjectStorageException;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.common.storage.TestObjectStore;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.common.tenant.TenantId;
 import software.amazon.awssdk.core.sync.ResponseTransformer;
 import software.amazon.awssdk.services.s3.S3Client;
@@ -415,7 +422,7 @@ class ProductImageIT {
     }
 
     private String token(UUID restaurantId, String... roles) {
-        return jwtService.issue(UUID.randomUUID(), new TenantId(restaurantId), List.of(roles)).value();
+        return StaffTestTokens.issueFor(jwtService, jdbc, restaurantId, List.of(roles));
     }
 
     private List<String> keys() {

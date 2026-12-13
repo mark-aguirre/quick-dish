@@ -29,10 +29,15 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.common.security.JwtService;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.common.tenant.TenantId;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.diningtable.SceneToken;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.diningtable.SceneTokenService;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.ordering.OrderingHttpClient.Response;
 
 /**
@@ -111,7 +116,7 @@ class OrderingPausedIT {
         dish = UUID.randomUUID();
         jdbc.update("insert into products (id, restaurant_id, category_id, name, price_centavos, display_position, "
                 + "available) values (?, ?, ?, 'Adobo', 15000, 0, true)", dish, restaurantId, category);
-        admin = jwtService.issue(UUID.randomUUID(), new TenantId(restaurantId), List.of("ADMIN")).value();
+        admin = StaffTestTokens.issueFor(jwtService, jdbc, restaurantId, List.of("ADMIN"));
     }
 
     // ------------------------------------------------------------------------------------- the menu is not blocked

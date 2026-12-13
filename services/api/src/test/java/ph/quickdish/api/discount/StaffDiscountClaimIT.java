@@ -24,12 +24,19 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.common.security.JwtService;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.common.tenant.TenantId;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.diningtable.TableResolution;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.ordering.CheckoutItems;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.ordering.CheckoutService;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.ordering.PendingCheckout;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.ordering.StartCheckoutCommand;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -207,7 +214,7 @@ class StaffDiscountClaimIT {
     }
 
     private String token(UUID tenant, String role) {
-        return jwtService.issue(UUID.randomUUID(), new TenantId(tenant), List.of(role)).value();
+        return StaffTestTokens.issueFor(jwtService, jdbc, tenant, List.of(role));
     }
 
     private UUID restaurant(String slug, String name) {

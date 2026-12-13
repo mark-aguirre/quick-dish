@@ -21,11 +21,17 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.common.security.JwtService;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.common.tenant.TenantId;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.kitchen.KitchenFixtures;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.kitchen.KitchenFixtures.Seeded;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.kitchen.StaffHttp;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.kitchen.StaffHttp.Response;
 
 /**
@@ -237,6 +243,6 @@ class StaffPaymentQueryIT {
     }
 
     private String token(UUID restaurantId, String... roles) {
-        return jwtService.issue(UUID.randomUUID(), new TenantId(restaurantId), List.of(roles)).value();
+        return StaffTestTokens.issueFor(jwtService, jdbc, restaurantId, List.of(roles));
     }
 }

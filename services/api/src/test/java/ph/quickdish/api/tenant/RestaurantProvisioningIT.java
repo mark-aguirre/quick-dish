@@ -100,11 +100,11 @@ class RestaurantProvisioningIT {
         assertThat(count("restaurants")).isEqualTo(1);
         assertThat(count("staff_users")).isEqualTo(1);
         Map<String, Object> admin = jdbc.queryForMap(
-                "select id, email, display_name, password_hash, array_to_string(roles, ',') as roles, enabled, "
+                "select id, email, display_name, password_hash, array_to_string(roles, ',') as roles, status, "
                         + "restaurant_id from staff_users");
         assertThat(admin.get("email")).isEqualTo("owner@casa.test");
         assertThat(admin.get("roles")).isEqualTo("ADMIN");
-        assertThat(admin.get("enabled")).isEqualTo(true);
+        assertThat(admin.get("status")).isEqualTo("ACTIVE");
         assertThat(admin.get("restaurant_id")).isEqualTo(result.id());
         String hash = (String) admin.get("password_hash");
         assertThat(hash).startsWith("{argon2id}$argon2id$").doesNotContain(PASSWORD);
@@ -621,12 +621,12 @@ class RestaurantProvisioningIT {
         UUID id = provisionRestaurant("key-0105-aaaa", "casa-verde");
 
         assertThatThrownBy(() -> jdbc.update(
-                "insert into staff_users (id, restaurant_id, email, display_name, password_hash, roles) "
-                        + "values (?, ?, ?, 'x', 'h', array['ADMIN'])",
+                "insert into staff_users (id, restaurant_id, email, display_name, password_hash, roles, status) "
+                        + "values (?, ?, ?, 'x', 'h', array['ADMIN'], 'ACTIVE')",
                 UUID.randomUUID(), id, "ad min@casa.test")).isInstanceOf(DataIntegrityViolationException.class);
         assertThatThrownBy(() -> jdbc.update(
-                "insert into staff_users (id, restaurant_id, email, display_name, password_hash, roles) "
-                        + "values (?, ?, ?, 'x', 'h', array['ADMIN'])",
+                "insert into staff_users (id, restaurant_id, email, display_name, password_hash, roles, status) "
+                        + "values (?, ?, ?, 'x', 'h', array['ADMIN'], 'ACTIVE')",
                 UUID.randomUUID(), id, "admin\u00a0@casa.test")).isInstanceOf(DataIntegrityViolationException.class);
     }
 }

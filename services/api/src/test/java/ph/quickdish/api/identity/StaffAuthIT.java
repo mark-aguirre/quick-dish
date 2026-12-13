@@ -160,7 +160,7 @@ class StaffAuthIT {
 
     @Test
     void everyLoginFailureLooksTheSame() {
-        jdbc.update("update staff_users set enabled = false where id = ?", casaKitchen.getId());
+        jdbc.update("update staff_users set status = 'DEACTIVATED' where id = ?", casaKitchen.getId());
         String inactive = "inactive-" + suffix + "@x.test";
         UUID inactiveRestaurant = restaurant("closed-cafe", false);
         user(inactiveRestaurant, inactive, true, "ADMIN");
@@ -333,13 +333,13 @@ class StaffAuthIT {
     @Test
     void refreshForADisabledUserFailsAndRevokesTheFamily() {
         String refreshToken = login("casa-verde", casaKitchen.getEmail(), PASSWORD).json("$.refreshToken");
-        jdbc.update("update staff_users set enabled = false where id = ?", casaKitchen.getId());
+        jdbc.update("update staff_users set status = 'DEACTIVATED' where id = ?", casaKitchen.getId());
 
         assertThat(refresh("casa-verde", refreshToken).status()).isEqualTo(401);
 
         assertThat(jdbc.queryForObject("select count(*) from staff_refresh_tokens where revoked_at is null",
                 Integer.class)).isZero();
-        jdbc.update("update staff_users set enabled = true where id = ?", casaKitchen.getId());
+        jdbc.update("update staff_users set status = 'ACTIVE' where id = ?", casaKitchen.getId());
         assertThat(refresh("casa-verde", refreshToken).status()).isEqualTo(401);
     }
 
@@ -630,7 +630,7 @@ class StaffAuthIT {
                 passwordEncoder.encode(PASSWORD), roles);
         StaffUser saved = users.save(user);
         if (!enabled) {
-            jdbc.update("update staff_users set enabled = false where id = ?", saved.getId());
+            jdbc.update("update staff_users set status = 'DEACTIVATED' where id = ?", saved.getId());
         }
         return saved;
     }

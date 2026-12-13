@@ -25,7 +25,9 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.common.security.JwtService;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.common.tenant.TenantId;
 
 /**
@@ -249,6 +251,6 @@ class RateLimitIT {
     }
 
     private String token(UUID restaurantId) {
-        return jwtService.issue(UUID.randomUUID(), new TenantId(restaurantId), List.of("ADMIN")).value();
+        return StaffTestTokens.issueFor(jwtService, jdbc, restaurantId, List.of("ADMIN"));
     }
 }

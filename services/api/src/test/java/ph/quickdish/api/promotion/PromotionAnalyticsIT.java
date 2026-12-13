@@ -32,16 +32,27 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.common.security.JwtService;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.common.tenant.TenantId;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.diningtable.TableResolution;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.ordering.CheckoutItems;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.ordering.CheckoutItems.Line;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.ordering.CheckoutService;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.ordering.OrderPaymentRelease;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.ordering.PayableOrderService;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.ordering.PendingCheckout;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.ordering.StartCheckoutCommand;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.ordering.ZeroPayOrderRelease;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -480,7 +491,7 @@ class PromotionAnalyticsIT {
     }
 
     private String token(UUID restaurantId, String... roles) {
-        return jwtService.issue(UUID.randomUUID(), new TenantId(restaurantId), List.of(roles)).value();
+        return StaffTestTokens.issueFor(jwtService, jdbc, restaurantId, List.of(roles));
     }
 
     private record Response(int status, String body, java.net.http.HttpHeaders headers) {

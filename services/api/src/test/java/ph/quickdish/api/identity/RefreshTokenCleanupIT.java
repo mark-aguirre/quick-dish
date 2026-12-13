@@ -84,8 +84,8 @@ class RefreshTokenCleanupIT {
     private UUID user(UUID tenant, String email) {
         UUID id = UUID.randomUUID();
         jdbc.update("""
-                insert into staff_users(id,restaurant_id,email,display_name,password_hash,roles)
-                values(?,?,?,'Cleanup Test','hash',array['ADMIN'])
+                insert into staff_users(id,restaurant_id,email,display_name,password_hash,roles,status)
+                values(?,?,?,'Cleanup Test','hash',array['ADMIN'],'ACTIVE')
                 """, id, tenant, email);
         return id;
     }

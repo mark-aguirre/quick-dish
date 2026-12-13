@@ -129,8 +129,8 @@ class TenantIsolationIT {
     void databaseRejectsNonNormalizedEmailAndSlugWrittenAroundTheEntity() {
         UUID id = UUID.randomUUID();
         assertThatThrownBy(() -> jdbc.update(
-                "insert into staff_users (id, restaurant_id, email, display_name, password_hash, roles) "
-                        + "values (?, ?, 'MiXed@Example.test', 'x', 'h', array['ADMIN'])",
+                "insert into staff_users (id, restaurant_id, email, display_name, password_hash, roles, status) "
+                        + "values (?, ?, 'MiXed@Example.test', 'x', 'h', array['ADMIN'], 'ACTIVE')",
                 id, restaurantA.getId())).isInstanceOf(DataIntegrityViolationException.class);
         assertThatThrownBy(() -> jdbc.update(
                 "insert into restaurants (id, slug, name) values (?, 'Upper-Case', 'x')", UUID.randomUUID()))
@@ -140,12 +140,12 @@ class TenantIsolationIT {
     @Test
     void databaseRejectsEmptyOrUnknownRoles() {
         assertThatThrownBy(() -> jdbc.update(
-                "insert into staff_users (id, restaurant_id, email, display_name, password_hash, roles) "
-                        + "values (?, ?, 'a@x.test', 'x', 'h', array[]::text[])",
+                "insert into staff_users (id, restaurant_id, email, display_name, password_hash, roles, status) "
+                        + "values (?, ?, 'a@x.test', 'x', 'h', array[]::text[], 'ACTIVE')",
                 UUID.randomUUID(), restaurantA.getId())).isInstanceOf(DataIntegrityViolationException.class);
         assertThatThrownBy(() -> jdbc.update(
-                "insert into staff_users (id, restaurant_id, email, display_name, password_hash, roles) "
-                        + "values (?, ?, 'b@x.test', 'x', 'h', array['OWNER'])",
+                "insert into staff_users (id, restaurant_id, email, display_name, password_hash, roles, status) "
+                        + "values (?, ?, 'b@x.test', 'x', 'h', array['OWNER'], 'ACTIVE')",
                 UUID.randomUUID(), restaurantA.getId())).isInstanceOf(DataIntegrityViolationException.class);
     }
 

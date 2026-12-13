@@ -43,18 +43,31 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 import tools.jackson.databind.DatabindException;
 import tools.jackson.databind.json.JsonMapper;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.common.crypto.AssociatedData;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.common.crypto.CredentialCipher;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.common.crypto.CredentialCipherException;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.common.crypto.EncryptedValue;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.common.security.JwtService;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.common.tenant.TenantId;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.common.web.ApiProblemException;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.diningtable.TableResolution;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.discount.DiscountPreference;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.discount.StatutoryClaimType;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.discount.StatutoryDiscountService;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.ordering.CheckoutItems.Line;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.ordering.OrderingHttpClient.Response;
 
 /**
@@ -792,7 +805,7 @@ class CheckoutIT {
     @Test
     void anInFlightCheckoutHoldsBackTheRealStaffCatalogWriteThroughTheSameVersionRow() throws Exception {
         seedMenuVersion();
-        String admin = jwtService.issue(UUID.randomUUID(), new TenantId(casaId), List.of("ADMIN")).value();
+        String admin = StaffTestTokens.issueFor(jwtService, jdbc, casaId, List.of("ADMIN"));
         CountDownLatch locked = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         ExecutorService pool = Executors.newFixedThreadPool(2);
@@ -935,7 +948,7 @@ class CheckoutIT {
 
     @Test
     void orderSnapshotsSurviveCatalogEditsAndSoftDeletion() {
-        String admin = jwtService.issue(UUID.randomUUID(), new TenantId(casaId), List.of("ADMIN")).value();
+        String admin = StaffTestTokens.issueFor(jwtService, jdbc, casaId, List.of("ADMIN"));
         Response created = api.staff("POST", "/api/staff/v1/products", admin, Map.of(
                 "categoryId", mains.toString(), "name", "Pancit", "priceCentavos", 12_000, "position", 0,
                 "available", true, "chefRecommended", false, "taxTreatment", "VAT_EXEMPT",

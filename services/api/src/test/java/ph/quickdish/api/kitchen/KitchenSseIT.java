@@ -25,11 +25,17 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.common.security.JwtService;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.common.tenant.TenantId;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.kitchen.KitchenFixtures.Seeded;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.kitchen.StaffHttp.Frame;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.kitchen.StaffHttp.SseStream;
+import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.ordering.OrderPaymentRelease;
 
 /**
@@ -375,7 +381,7 @@ class KitchenSseIT {
     }
 
     private String token(UUID restaurantId, String... roles) {
-        return jwtService.issue(UUID.randomUUID(), new TenantId(restaurantId), List.of(roles)).value();
+        return StaffTestTokens.issueFor(jwtService, jdbc, restaurantId, List.of(roles));
     }
 
     private static void awaitTrue(BooleanSupplier condition) {
