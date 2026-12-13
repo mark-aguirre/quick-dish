@@ -51,6 +51,12 @@ quickdish:
     refresh-cleanup:
       interval: ${QUICKDISH_REFRESH_CLEANUP_INTERVAL:PT1H}
       batch-size: ${QUICKDISH_REFRESH_CLEANUP_BATCH_SIZE:200}
+    # Staff invitation links: long enough that a cook hired on Monday can still use the link on Friday.
+    invite:
+      ttl: ${QUICKDISH_INVITE_TTL:P7D}
+    # Password-reset links answer "I am locked out right now", so they are deliberately short-lived.
+    password-reset:
+      ttl: ${QUICKDISH_PASSWORD_RESET_TTL:PT1H}
     jwt:
       secret: ${QUICKDISH_JWT_SECRET:}
       issuer: quickdish-api
@@ -111,6 +117,32 @@ quickdish:
   # Customer PWA origin that table QR codes point to: <base>/t/<scene>. Required; startup fails when missing or unsafe.
   # It must be https (http only for localhost) and carry no credentials, query or fragment.
   customer-base-url: ${CUSTOMER_BASE_URL:}
+  # Staff console origin the invitation and password-reset links point to: <base>/invite, <base>/reset-password.
+  # Required; startup fails when missing or unsafe, with the same rules as customer-base-url. The console's hostname
+  # differs by environment (the domain apex in production, app.<domain> in the local e2e stack), so it is
+  # configuration and is never derived from a request header: a caller-chosen host would be a phishing link in a mail
+  # the restaurant's own staff trust.
+  staff-base-url: ${QUICKDISH_STAFF_BASE_URL:}
+  # Outgoing email. 'sender' is REQUIRED and has no default, so a deployment can never accept invitations and deliver
+  # nothing by omission: 'smtp' sends, 'log' writes the whole message (link included) to the log for local
+  # development, 'capture' keeps it in memory for tests. 'log' and 'capture' cannot load under the prod or production
+  # profile. The SMTP password is a secret: keep it in the deployment secret store, never in the image.
+  mail:
+    sender: ${QUICKDISH_MAIL_SENDER:}
+    from: ${QUICKDISH_MAIL_FROM:}
+    from-name: ${QUICKDISH_MAIL_FROM_NAME:QuickDish}
+    reply-to: ${QUICKDISH_MAIL_REPLY_TO:}
+    host: ${QUICKDISH_MAIL_HOST:}
+    port: ${QUICKDISH_MAIL_PORT:587}
+    username: ${QUICKDISH_MAIL_USERNAME:}
+    password: ${QUICKDISH_MAIL_PASSWORD:}
+    # STARTTLS on the submission port (587) by default; set ssl=true for implicit TLS on 465. One of the two is
+    # always on: an unencrypted session would put the SMTP password and every link on the wire.
+    starttls: ${QUICKDISH_MAIL_STARTTLS:true}
+    ssl: ${QUICKDISH_MAIL_SSL:false}
+    connect-timeout: 10s
+    read-timeout: 10s
+    write-timeout: 10s
   # Payments. 'environment' picks which stored PayMongo credential set checkouts use (TEST or LIVE). Required, no default:
   # startup fails when it is missing, so a deployment never runs in the wrong mode by omission.
   payment:

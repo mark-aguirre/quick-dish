@@ -1,0 +1,11 @@
+Hi {name},
+
+{restaurant} has added you to its team on QuickDish. Set your password to finish setting up your account:
+
+{link}
+
+This link works once and expires on {expiry} (Philippine time). If it has expired, ask an administrator at {restaurant} to send you a new one.
+
+If you were not expecting this, you can ignore this message.
+
+QuickDish
