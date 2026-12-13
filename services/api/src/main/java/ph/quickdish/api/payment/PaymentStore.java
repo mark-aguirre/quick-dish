@@ -5,6 +5,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -114,6 +115,17 @@ class PaymentStore {
      * lease that lapsed during a slow call), that earlier session wins and is returned: one payment, one session.
      * A payment that was closed meanwhile has no session to hand out.
      */
+    /**
+     * The order's hosted checkout session, or empty when its payment has none yet. A read only: it takes no lock
+     * and changes nothing, so it is safe to ask before deciding whether a paused restaurant may refuse this order.
+     */
+    @Transactional(readOnly = true)
+    Optional<HostedCheckoutSession> findSession(TenantId tenant, UUID orderId) {
+        return payments.findByRestaurantIdAndOrderId(tenant.value(), orderId)
+                .filter(payment -> payment.getProviderSessionId() != null)
+                .map(Payment::session);
+    }
+
     @Transactional(isolation = Isolation.READ_COMMITTED)
     Claim complete(TenantId tenant, UUID orderId, HostedCheckoutSession session) {
         Payment payment = payments.lockByRestaurantIdAndOrderId(tenant.value(), orderId)

@@ -18,6 +18,7 @@ import ph.quickdish.api.diningtable.SceneTokenService;
 import ph.quickdish.api.diningtable.TableResolution;
 import ph.quickdish.api.promotion.PromotionQuoteRequests.QuoteRequest;
 import ph.quickdish.api.promotion.PromotionQuoteViews.QuoteView;
+import ph.quickdish.api.tenant.OrderingAvailability;
 
 /**
  * The diner's price preview: {@code POST /api/public/v1/tables/{scene}/quote}.
@@ -43,16 +44,21 @@ class PublicPromotionController {
 
     private final SceneTokenService scenes;
     private final PromotionQueryService promotions;
+    private final OrderingAvailability ordering;
 
-    PublicPromotionController(SceneTokenService scenes, PromotionQueryService promotions) {
+    PublicPromotionController(SceneTokenService scenes, PromotionQueryService promotions,
+            OrderingAvailability ordering) {
         this.scenes = scenes;
         this.promotions = promotions;
+        this.ordering = ordering;
     }
 
     @PostMapping(path = "/quote", consumes = MediaType.APPLICATION_JSON_VALUE)
     ResponseEntity<QuoteView> quote(@PathVariable String scene, @Valid @RequestBody QuoteRequest request,
             HttpServletRequest http) {
         TableResolution table = resolve(scene, http);
+        // A quote creates nothing, so an unlocked read is enough; checkout is the authoritative gate.
+        ordering.requireAccepting(table.tenantId());
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(promotions.quote(table, request));
     }
 

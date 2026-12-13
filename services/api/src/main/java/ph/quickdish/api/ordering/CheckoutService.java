@@ -150,6 +150,14 @@ public class CheckoutService {
 
         OrderableTable current = tables.lockForOrder(table)
                 .orElseThrow(OrderRules::tableUnavailable);
+        if (!current.acceptingOrders()) {
+            // The authoritative pause check: the restaurant row is share-locked by lockForOrder, so a pause that
+            // committed first is seen here, and one attempted now waits for this transaction and applies to the
+            // next order. It is deliberately after the replay branch: a client retrying a request whose response
+            // it lost still gets its order back, and nothing new is created.
+            LOG.info("Checkout refused: ordering is paused");
+            throw OrderRules.orderingPaused(current.pauseNote());
+        }
         Instant now = clock.instant();
         // A bundle's items are ordinary lines of the cart, appended after the diner's own, and priced with them.
         OrderBundles bundles = promotions.bundleCart(tenant, current.tableId(), command.items(),

@@ -17,6 +17,9 @@ interface PaymentRepository extends Repository<Payment, UUID> {
     Optional<Payment> lockByRestaurantIdAndOrderId(@Param("restaurantId") UUID restaurantId,
             @Param("orderId") UUID orderId);
 
+    /** The order's payment, read without a lock. */
+    Optional<Payment> findByRestaurantIdAndOrderId(UUID restaurantId, UUID orderId);
+
     /** One payment by its id, locked (SELECT ... FOR UPDATE) until the surrounding transaction ends. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select p from Payment p where p.restaurantId = :restaurantId and p.id = :id")

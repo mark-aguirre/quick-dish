@@ -18,10 +18,32 @@ public record PublicMenuView(
         Table table,
         Chair chair,
         long menuVersion,
+        Ordering ordering,
+        Hours hours,
         List<PublicPromotion> promotions,
         List<Category> categories) {
 
-    public record Restaurant(String name, String slug) {
+    /** @param logoUrl the restaurant's logo on this same scene's product-image route, or null when it set none */
+    public record Restaurant(String name, String slug, String logoUrl) {
+    }
+
+    /**
+     * Whether the restaurant is taking new orders. The menu itself is never blocked: a diner reading it while the
+     * kitchen catches up is the behaviour we want.
+     *
+     * @param message diner-safe text while ordering is paused, otherwise null
+     */
+    public record Ordering(boolean acceptingOrders, String message) {
+    }
+
+    /**
+     * The restaurant's published hours for today only, in local Asia/Manila clock time. Informational: ordering
+     * stops only when the restaurant pauses it.
+     */
+    public record Hours(String timeZone, boolean openNow, List<OpeningWindow> today) {
+    }
+
+    public record OpeningWindow(String opensAt, String closesAt) {
     }
 
     public record Table(String label) {

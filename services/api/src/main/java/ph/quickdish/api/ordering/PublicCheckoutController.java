@@ -16,6 +16,7 @@ import ph.quickdish.api.diningtable.SceneTokenService;
 import ph.quickdish.api.diningtable.TableResolution;
 import ph.quickdish.api.payment.CheckoutStart;
 import ph.quickdish.api.payment.PaymentCheckoutService;
+import ph.quickdish.api.tenant.OrderingAvailability;
 
 /**
  * The customer's checkout: {@code POST /api/public/v1/tables/{scene}/checkout}. It is called by the customer BFF, which
@@ -35,16 +36,22 @@ class PublicCheckoutController {
 
     private final SceneTokenService scenes;
     private final PaymentCheckoutService checkouts;
+    private final OrderingAvailability ordering;
 
-    PublicCheckoutController(SceneTokenService scenes, PaymentCheckoutService checkouts) {
+    PublicCheckoutController(SceneTokenService scenes, PaymentCheckoutService checkouts,
+            OrderingAvailability ordering) {
         this.scenes = scenes;
         this.checkouts = checkouts;
+        this.ordering = ordering;
     }
 
     @PostMapping(path = "/checkout", consumes = MediaType.APPLICATION_JSON_VALUE)
     ResponseEntity<CheckoutStart> checkout(@PathVariable String scene, @RequestBody CheckoutRequest request,
             HttpServletRequest http) {
         TableResolution table = resolve(scene, http);
+        // A cheap refusal before the catalog is touched. The authoritative check is inside the checkout
+        // transaction, under the lock it already holds on the restaurant row.
+        ordering.requireAccepting(table.tenantId());
         PaymentCheckoutService.Started started = checkouts.start(request.toCommand(table));
         return ResponseEntity.status(started.created() ? HttpStatus.CREATED : HttpStatus.OK)
                 .cacheControl(CacheControl.noStore())

@@ -61,6 +61,7 @@ public class ApiProblemHandler extends ResponseEntityExceptionHandler {
             Map.entry(406, "not-acceptable"),
             Map.entry(409, "conflict"),
             Map.entry(415, "unsupported-media-type"),
+            Map.entry(423, "locked"),
             Map.entry(429, "too-many-requests"),
             Map.entry(500, "internal-error"),
             Map.entry(503, "service-unavailable"));
@@ -139,7 +140,7 @@ public class ApiProblemHandler extends ResponseEntityExceptionHandler {
                 : ProblemDetail.forStatus(statusCode);
         String requestId = requestId(request);
         problem.setStatus(statusCode.value());
-        problem.setType(URI.create(TYPE_PREFIX + typeSlug(statusCode.value())));
+        problem.setType(URI.create(TYPE_PREFIX + typeOf(exception, statusCode.value())));
         problem.setTitle(title(statusCode));
         problem.setInstance(URI.create(path(request)));
         problem.setProperty("requestId", requestId);
@@ -164,6 +165,14 @@ public class ApiProblemHandler extends ResponseEntityExceptionHandler {
         }
         responseHeaders.set(REQUEST_ID_HEADER, requestId);
         return super.handleExceptionInternal(exception, problem, responseHeaders, statusCode, request);
+    }
+
+    /** A deliberate failure's own problem code when it carries one, otherwise the slug of the status. */
+    private static String typeOf(Exception exception, int status) {
+        if (exception instanceof ApiProblemException problem && problem.problemCode() != null) {
+            return problem.problemCode();
+        }
+        return typeSlug(status);
     }
 
     private static String typeSlug(int status) {

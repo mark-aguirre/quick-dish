@@ -22,6 +22,8 @@ import ph.quickdish.api.ordering.StartCheckoutCommand;
 import ph.quickdish.api.ordering.ZeroPayOrderRelease;
 import ph.quickdish.api.payment.CreateHostedCheckoutCommand.Line;
 import ph.quickdish.api.payment.PaymentStore.Claim;
+import ph.quickdish.api.tenant.OrderingAvailability;
+import ph.quickdish.api.tenant.OrderingState;
 
 /**
  * Starts a customer's checkout end to end: the payment-pending order, then its hosted payment session.
@@ -60,10 +62,11 @@ public class PaymentCheckoutService {
     private final PaymentProperties properties;
     private final CustomerLinks links;
     private final QuickDishMetrics metrics;
+    private final OrderingAvailability ordering;
 
     PaymentCheckoutService(CheckoutService checkouts, PayableOrderService orders, ZeroPayOrderRelease zeroPay,
             PaymentStore store, PaymentGateway gateway, PaymentProperties properties, CustomerLinks links,
-            QuickDishMetrics metrics) {
+            QuickDishMetrics metrics, OrderingAvailability ordering) {
         this.checkouts = checkouts;
         this.orders = orders;
         this.zeroPay = zeroPay;
@@ -72,6 +75,7 @@ public class PaymentCheckoutService {
         this.properties = properties;
         this.links = links;
         this.metrics = metrics;
+        this.ordering = ordering;
     }
 
     /** The outcome for the controller: the response and whether this request created the order. */
@@ -111,6 +115,14 @@ public class PaymentCheckoutService {
         PayableOrder order = orders.freezeForPayment(tenant, orderId)
                 .orElseThrow(() -> new ApiProblemException(HttpStatus.NOT_FOUND,
                         "The requested resource was not found."));
+        OrderingState state = ordering.state(tenant);
+        if (!state.acceptingOrders() && store.findSession(tenant, orderId).isEmpty()) {
+            // A paused restaurant refuses this route only when there is nothing to return: without a session this
+            // call would have to create one, which is exactly what the pause forbids. A diner who is already at
+            // the provider, or who comes back to the tab, keeps their session.
+            LOG.info("Payment start refused: ordering is paused orderNumber={}", order.orderNumber());
+            throw OrderingAvailability.paused(state.note());
+        }
         return startPayment(pending, order);
     }
 

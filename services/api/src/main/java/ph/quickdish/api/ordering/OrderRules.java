@@ -2,6 +2,7 @@ package ph.quickdish.api.ordering;
 
 import org.springframework.http.HttpStatus;
 import ph.quickdish.api.common.web.ApiProblemException;
+import ph.quickdish.api.tenant.OrderingAvailability;
 
 /**
  * The limits of an order and the client-readable failures of ordering. Messages never repeat a rejected value and
@@ -54,6 +55,15 @@ final class OrderRules {
     static ApiProblemException illegalTransition(OrderStatus from, OrderStatus to) {
         return new ApiProblemException(HttpStatus.CONFLICT,
                 "An order that is %s cannot be moved to %s.".formatted(from, to));
+    }
+
+    /**
+     * The restaurant has paused new orders. One shared refusal so every enforcement point answers identically.
+     *
+     * @param note the restaurant's own diner-facing message, or null for the default one
+     */
+    static ApiProblemException orderingPaused(String note) {
+        return OrderingAvailability.paused(note);
     }
 
     static ApiProblemException requestKeyReused() {

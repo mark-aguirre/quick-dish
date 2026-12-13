@@ -3,6 +3,7 @@ package ph.quickdish.api.diningtable;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Clock;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
@@ -16,6 +17,10 @@ import ph.quickdish.api.catalog.PublishedMenu.PublishedCategory;
 import ph.quickdish.api.catalog.PublishedMenu.PublishedModifierGroup;
 import ph.quickdish.api.catalog.PublishedMenu.PublishedProduct;
 import ph.quickdish.api.promotion.PromotionQueryService;
+import ph.quickdish.api.tenant.OpeningHours;
+import ph.quickdish.api.tenant.OrderingAvailability;
+import ph.quickdish.api.tenant.RestaurantDirectory;
+import ph.quickdish.api.tenant.RestaurantDirectory.PublicProfile;
 
 /**
  * The customer's view of the catalog for one resolved table. Both use cases take the {@link TableResolution} that
@@ -32,11 +37,16 @@ public class PublicMenuService {
     private final CatalogService catalog;
     private final ProductImageService images;
     private final PromotionQueryService promotions;
+    private final RestaurantDirectory restaurants;
+    private final Clock clock;
 
-    PublicMenuService(CatalogService catalog, ProductImageService images, PromotionQueryService promotions) {
+    PublicMenuService(CatalogService catalog, ProductImageService images, PromotionQueryService promotions,
+            RestaurantDirectory restaurants, Clock clock) {
         this.catalog = catalog;
         this.images = images;
         this.promotions = promotions;
+        this.restaurants = restaurants;
+        this.clock = clock;
     }
 
     /** A menu together with the HTTP validator for it. */
@@ -47,10 +57,11 @@ public class PublicMenuService {
      * The available menu of the resolved table's restaurant at its current {@code menuVersion}, together with the
      * deals the restaurant is publishing to this table today.
      *
-     * <p>The ETag is the menu version followed by a short digest of the restaurant name, slug and table label, the
-     * merchandising flags of the listed products, and the live promotion state. The version moves only when the
-     * catalog changes (reads never touch it), and the digest makes sure a renamed table or restaurant, and a
-     * promotion that started, ended or was republished, are not answered with {@code 304} from a stale cache.
+     * <p>The ETag is the menu version followed by a short digest of the restaurant name, slug, logo, ordering
+     * switch, pause message and today's opening hours, the table and chair labels, the merchandising flags of the
+     * listed products, and the live promotion state. The version moves only when the catalog changes (reads never
+     * touch it), and the digest makes sure a renamed table or restaurant, a paused restaurant, and a promotion that
+     * started, ended or was republished, are not answered with {@code 304} from a stale cache.
      * Promotions deliberately stay out of {@code menuVersion}: a cart is stale only when the catalog changed.
      *
      * @param scene the scene token text of this very request, used only to build same-scene image URLs
@@ -62,14 +73,33 @@ public class PublicMenuService {
                         .map(product -> new PromotionQueryService.MenuItem(product.id(), category.id())))
                 .toList();
         PromotionQueryService.PublicDeals deals = promotions.publicDeals(table.tenantId(), table.tableId(), items);
+        PublicProfile profile = restaurants.findPublicProfile(table.tenantId(), clock.instant())
+                .orElseGet(() -> new PublicProfile(table.restaurantName(), table.restaurantSlug(), null, true,
+                        null, false, List.of()));
         PublicMenuView view = new PublicMenuView(
-                new PublicMenuView.Restaurant(table.restaurantName(), table.restaurantSlug()),
+                new PublicMenuView.Restaurant(profile.name(), profile.slug(),
+                        imageUrl(scene, profile.logoImageId())),
                 new PublicMenuView.Table(table.tableLabel()),
                 new PublicMenuView.Chair(table.chairLabel()),
                 published.menuVersion(),
+                ordering(profile),
+                new PublicMenuView.Hours(OpeningHours.TIME_ZONE, profile.openNow(),
+                        profile.today().stream()
+                                .map(window -> new PublicMenuView.OpeningWindow(window.opensAt(),
+                                        window.closesAt()))
+                                .toList()),
                 deals.promotions(),
                 published.categories().stream().map(category -> category(category, scene, deals)).toList());
-        return new PublicMenu(view, etag(published.menuVersion(), table, view, deals.stateDigest()));
+        return new PublicMenu(view, etag(published.menuVersion(), table, view, deals.stateDigest(), profile));
+    }
+
+    private static PublicMenuView.Ordering ordering(PublicProfile profile) {
+        if (profile.acceptingOrders()) {
+            return new PublicMenuView.Ordering(true, null);
+        }
+        String note = profile.pauseNote();
+        return new PublicMenuView.Ordering(false,
+                note == null || note.isBlank() ? OrderingAvailability.DEFAULT_MESSAGE : note);
     }
 
     /**
@@ -107,9 +137,14 @@ public class PublicMenuService {
         return imageId == null ? null : PATH_PREFIX + scene + "/product-images/" + imageId;
     }
 
-    private static String etag(long menuVersion, TableResolution table, PublicMenuView view, String promotionState) {
-        StringBuilder identity = new StringBuilder(String.join("\0", table.restaurantName(), table.restaurantSlug(),
-                table.tableLabel(), table.chairLabel(), promotionState));
+    private static String etag(long menuVersion, TableResolution table, PublicMenuView view, String promotionState,
+            PublicProfile profile) {
+        StringBuilder identity = new StringBuilder(String.join("\0", profile.name(), profile.slug(),
+                table.tableLabel(), table.chairLabel(), promotionState,
+                // A pause, a reworded message, a new logo and an edit to today's hours all change what the diner
+                // must see, so each one has to invalidate a cached menu.
+                String.valueOf(profile.acceptingOrders()), String.valueOf(profile.pauseNote()),
+                String.valueOf(profile.logoImageId()), String.valueOf(profile.today())));
         for (PublicMenuView.Category category : view.categories()) {
             for (PublicMenuView.Product product : category.products()) {
                 if (product.mostOrderedRank() != null || product.chefRecommended()) {
