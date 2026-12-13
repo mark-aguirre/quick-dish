@@ -34,6 +34,7 @@ import ph.quickdish.api.common.observability.QuickDishMetrics;
 import ph.quickdish.api.common.tenant.TenantContext;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.common.web.TooManyRequestsException;
+import ph.quickdish.api.identity.StaffAccessRevokedEvent;
 import ph.quickdish.api.ordering.OrderReleasedEvent;
 import ph.quickdish.api.ordering.OrderStatus;
 import ph.quickdish.api.ordering.OrderStatusChangedEvent;
@@ -112,9 +113,9 @@ class TenantOrderEventBroker {
      * @return the emitter to return from the controller; its first event is {@code snapshot-required}
      * @throws TooManyRequestsException when the restaurant already holds the most clients it may
      */
-    SseEmitter connect(TenantId tenant, Instant tokenExpiresAt) {
+    SseEmitter connect(TenantId tenant, UUID userId, Instant tokenExpiresAt) {
         SseEmitter emitter = new SseEmitter(connectionTimeout(tokenExpiresAt).toMillis());
-        Client client = register(tenant, new EmitterSink(emitter));
+        Client client = register(tenant, userId, new EmitterSink(emitter));
         emitter.onCompletion(client::remove);
         emitter.onError(error -> client.remove());
         emitter.onTimeout(emitter::complete);
@@ -129,10 +130,19 @@ class TenantOrderEventBroker {
         return remaining.compareTo(properties.maxConnectionAge()) < 0 ? remaining : properties.maxConnectionAge();
     }
 
-    /** Registers a client; its first queued event is {@code snapshot-required}, ahead of anything published later. */
+    /**
+     * Registers a client whose staff member is not identified, so a member-specific
+     * {@link #disconnect(TenantId, UUID)} does not reach it. Only the broker's own unit tests use this; every
+     * real connection comes through {@link #connect(TenantId, UUID, Instant)} with the member from its token.
+     */
     Client register(TenantId tenant, EventSink sink) {
+        return register(tenant, null, sink);
+    }
+
+    /** Registers a client; its first queued event is {@code snapshot-required}, ahead of anything published later. */
+    Client register(TenantId tenant, UUID userId, EventSink sink) {
         Objects.requireNonNull(tenant, "tenant");
-        Client client = new Client(tenant, sink, properties.clientBuffer());
+        Client client = new Client(tenant, userId, sink, properties.clientBuffer());
         client.queue.add(KitchenEvent.snapshotRequired(clock.instant()));
         clientsByTenant.compute(tenant.value(), (id, current) -> {
             Set<Client> clients = current == null ? ConcurrentHashMap.newKeySet() : current;
@@ -153,6 +163,44 @@ class TenantOrderEventBroker {
     int connectedClients(TenantId tenant) {
         Set<Client> clients = clientsByTenant.get(tenant.value());
         return clients == null ? 0 : clients.size();
+    }
+
+    /**
+     * Closes every live stream of one staff member of one restaurant, and nobody else's.
+     *
+     * <p>Called when that member loses access or has their roles changed, so a dismissed cook stops seeing live
+     * tickets at once instead of when their access token expires. Their reconnect attempt is refused by the
+     * per-request account check.
+     *
+     * @return how many connections were closed
+     */
+    int disconnect(TenantId tenant, UUID userId) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(userId, "userId");
+        Set<Client> clients = clientsByTenant.get(tenant.value());
+        if (clients == null) {
+            return 0;
+        }
+        int closed = 0;
+        for (Client client : List.copyOf(clients)) {
+            if (userId.equals(client.userId)) {
+                client.remove();
+                closed++;
+            }
+        }
+        return closed;
+    }
+
+    /**
+     * A staff member lost access or changed roles. Runs only after that transaction committed, so a change that
+     * rolled back never closes a screen.
+     */
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    void onStaffAccessRevoked(StaffAccessRevokedEvent event) {
+        int closed = disconnect(event.tenantId(), event.userId());
+        if (closed > 0) {
+            LOG.info("Kitchen streams closed after a staff access change streams={}", closed);
+        }
     }
 
     // ------------------------------------------------------------------------------------------ publishing
@@ -223,13 +271,16 @@ class TenantOrderEventBroker {
     /** One connected screen: a bounded queue drained, in order, by one task at a time. */
     final class Client {
         private final TenantId tenant;
+        /** The staff member watching, or null when the connection was registered without one. */
+        private final UUID userId;
         private final EventSink sink;
         private final BlockingQueue<KitchenEvent> queue;
         private final AtomicBoolean running = new AtomicBoolean();
         private final AtomicBoolean closed = new AtomicBoolean();
 
-        private Client(TenantId tenant, EventSink sink, int buffer) {
+        private Client(TenantId tenant, UUID userId, EventSink sink, int buffer) {
             this.tenant = tenant;
+            this.userId = userId;
             this.sink = sink;
             this.queue = new ArrayBlockingQueue<>(buffer);
         }

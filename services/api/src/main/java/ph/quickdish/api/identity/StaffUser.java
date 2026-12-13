@@ -2,6 +2,8 @@ package ph.quickdish.api.identity;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
@@ -48,15 +50,17 @@ public class StaffUser implements TenantScoped {
     @Column(name = "display_name", nullable = false, length = DISPLAY_NAME_MAX)
     private String displayName;
 
-    @Column(name = "password_hash", nullable = false)
+    /** Null only while the member is invited and has not chosen a password yet. */
+    @Column(name = "password_hash")
     private String passwordHash;
 
     @JdbcTypeCode(SqlTypes.ARRAY)
     @Column(nullable = false, columnDefinition = "text[]")
     private String[] roles;
 
-    @Column(nullable = false)
-    private boolean enabled = true;
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 16)
+    private StaffMemberStatus status = StaffMemberStatus.ACTIVE;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
@@ -67,35 +71,40 @@ public class StaffUser implements TenantScoped {
     protected StaffUser() {
     }
 
-    private StaffUser(UUID restaurantId, String email, String displayName, String passwordHash, String[] roles) {
+    private StaffUser(UUID restaurantId, String email, String displayName, String passwordHash, String[] roles,
+            StaffMemberStatus status) {
         this.restaurantId = restaurantId;
         this.email = email;
         this.displayName = displayName;
         this.passwordHash = passwordHash;
         this.roles = roles;
+        this.status = status;
     }
 
     /**
-     * Creates a staff user for the given restaurant with a normalized email.
+     * Creates an active staff user for the given restaurant with a normalized email.
      *
      * @param passwordHash an already-hashed password; plaintext is never accepted here
      * @param roles role names; the database restricts them to ADMIN and KITCHEN
      */
     public static StaffUser create(
             TenantId tenantId, String email, String displayName, String passwordHash, String[] roles) {
-        Objects.requireNonNull(tenantId, "tenantId");
-        String normalizedEmail = validatedEmail(email);
-        String name = Objects.requireNonNull(displayName, "displayName").strip();
-        if (name.isEmpty() || name.length() > DISPLAY_NAME_MAX || name.chars().anyMatch(Character::isISOControl)) {
-            throw new IllegalArgumentException("Display name must be 1-120 characters without control characters");
-        }
         if (Objects.requireNonNull(passwordHash, "passwordHash").isBlank()) {
             throw new IllegalArgumentException("Password hash is required");
         }
-        if (Objects.requireNonNull(roles, "roles").length == 0) {
-            throw new IllegalArgumentException("At least one role is required");
-        }
-        return new StaffUser(tenantId.value(), normalizedEmail, name, passwordHash, roles.clone());
+        return new StaffUser(requireTenant(tenantId), validatedEmail(email), validatedDisplayName(displayName),
+                passwordHash, validatedRoles(roles), StaffMemberStatus.ACTIVE);
+    }
+
+    /**
+     * Creates an invited staff user: a real row in the restaurant's team with no password, so they cannot sign in
+     * until they follow their invitation link and choose one. No administrator ever types another person's password.
+     *
+     * @param roles role names; the database restricts them to ADMIN and KITCHEN
+     */
+    public static StaffUser invite(TenantId tenantId, String email, String displayName, String[] roles) {
+        return new StaffUser(requireTenant(tenantId), validatedEmail(email), validatedDisplayName(displayName),
+                null, validatedRoles(roles), StaffMemberStatus.INVITED);
     }
 
     /** The one normalization used for every email write and lookup: trim and lowercase. */
@@ -118,6 +127,71 @@ public class StaffUser implements TenantScoped {
             throw new IllegalArgumentException("Email is not valid");
         }
         return normalized;
+    }
+
+    private static UUID requireTenant(TenantId tenantId) {
+        return Objects.requireNonNull(tenantId, "tenantId").value();
+    }
+
+    private static String validatedDisplayName(String displayName) {
+        String name = Objects.requireNonNull(displayName, "displayName").strip();
+        if (name.isEmpty() || name.length() > DISPLAY_NAME_MAX || name.chars().anyMatch(Character::isISOControl)) {
+            throw new IllegalArgumentException("Display name must be 1-120 characters without control characters");
+        }
+        return name;
+    }
+
+    private static String[] validatedRoles(String[] roles) {
+        if (Objects.requireNonNull(roles, "roles").length == 0) {
+            throw new IllegalArgumentException("At least one role is required");
+        }
+        return roles.clone();
+    }
+
+    /**
+     * Stores a chosen password and makes the member active. This is the only way an invited member becomes
+     * active, so "active with no credential" stays unrepresentable, exactly as the
+     * {@code staff_users_active_has_password} check says.
+     *
+     * @param newPasswordHash an already-hashed password; plaintext is never accepted here
+     */
+    void setPassword(String newPasswordHash) {
+        if (Objects.requireNonNull(newPasswordHash, "passwordHash").isBlank()) {
+            throw new IllegalArgumentException("Password hash is required");
+        }
+        this.passwordHash = newPasswordHash;
+        this.status = StaffMemberStatus.ACTIVE;
+    }
+
+    /** Removes access. The password is left untouched, so a returning member keeps the one they know. */
+    void deactivate() {
+        this.status = StaffMemberStatus.DEACTIVATED;
+    }
+
+    /**
+     * Gives access back: {@code ACTIVE} for a member who has a password, {@code INVITED} for one who never set
+     * one, because there is no credential to return them to. The caller mails a fresh invitation in that case.
+     *
+     * @return the status the member now holds
+     */
+    StaffMemberStatus reactivate() {
+        this.status = hasPassword() ? StaffMemberStatus.ACTIVE : StaffMemberStatus.INVITED;
+        return this.status;
+    }
+
+    /** Replaces the whole role set. */
+    void replaceRoles(String[] newRoles) {
+        this.roles = validatedRoles(newRoles);
+    }
+
+    /** True when this member may sign in. */
+    public boolean isActive() {
+        return status == StaffMemberStatus.ACTIVE;
+    }
+
+    /** True when this member has chosen a password, whatever their status is now. */
+    public boolean hasPassword() {
+        return passwordHash != null && !passwordHash.isBlank();
     }
 
     @PrePersist
@@ -161,8 +235,8 @@ public class StaffUser implements TenantScoped {
         return Arrays.copyOf(roles, roles.length);
     }
 
-    public boolean isEnabled() {
-        return enabled;
+    public StaffMemberStatus getStatus() {
+        return status;
     }
 
     public Instant getCreatedAt() {

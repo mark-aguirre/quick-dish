@@ -32,4 +32,15 @@ public interface StaffRefreshTokenRepository extends Repository<StaffRefreshToke
             + "where t.restaurantId = :restaurantId and t.familyId = :familyId and t.revokedAt is null")
     int revokeFamilyByRestaurantId(
             @Param("restaurantId") UUID restaurantId, @Param("familyId") UUID familyId, @Param("now") Instant now);
+
+    /**
+     * Revokes every still-valid token of one staff member, in every family: the whole-account counterpart of the
+     * family revocation above. Used when a member is deactivated, has their roles changed, or completes a password
+     * reset, so no session can outlive the decision. Returns how many sessions were ended.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update StaffRefreshToken t set t.revokedAt = :now "
+            + "where t.restaurantId = :restaurantId and t.userId = :userId and t.revokedAt is null")
+    int revokeByRestaurantIdAndUserId(
+            @Param("restaurantId") UUID restaurantId, @Param("userId") UUID userId, @Param("now") Instant now);
 }

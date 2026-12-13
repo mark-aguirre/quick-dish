@@ -58,9 +58,10 @@ public class StaffAccountService {
     }
 
     /**
-     * Returns the account when it exists in the restaurant, is enabled, and the password matches its hash.
-     * A missing account, a wrong password and a disabled account are indistinguishable to the caller, and
-     * all three spend one password verification.
+     * Returns the account when it exists in the restaurant, is active, and the password matches its hash.
+     * A missing account, a wrong password, an account that has no password yet and a deactivated account are
+     * indistinguishable to the caller, and all of them spend one password verification, so the three cases also
+     * cost the same time.
      */
     @Transactional(readOnly = true)
     public Optional<StaffAccount> verifyPassword(TenantId tenantId, String email, String rawPassword) {
@@ -69,12 +70,32 @@ public class StaffAccountService {
             return Optional.empty();
         }
         Optional<StaffUser> user = users.findByRestaurantIdAndEmail(tenantId.value(), StaffUser.normalizeEmail(email));
-        if (user.isEmpty()) {
+        if (user.isEmpty() || !user.get().hasPassword()) {
             passwordEncoder.matches(rawPassword, decoyHash);
             return Optional.empty();
         }
         boolean passwordMatches = passwordEncoder.matches(rawPassword, user.get().getPasswordHash());
-        return passwordMatches && user.get().isEnabled() ? user.map(StaffAccount::from) : Optional.empty();
+        return passwordMatches && user.get().isActive() ? user.map(StaffAccount::from) : Optional.empty();
+    }
+
+    /**
+     * Hashes a password with Argon2id after checking it against the policy, so the policy and the hashing stay in
+     * this one class.
+     *
+     * @throws IllegalArgumentException when the password is not acceptable; the message never contains it
+     */
+    public String hash(String rawPassword) {
+        requireAcceptablePassword(rawPassword);
+        return passwordEncoder.encode(rawPassword);
+    }
+
+    /**
+     * Checks a password against the policy without hashing it.
+     *
+     * @throws IllegalArgumentException when the password is not acceptable; the message never contains it
+     */
+    public static void requireAcceptable(String password) {
+        requireAcceptablePassword(password);
     }
 
     private static void requireAcceptablePassword(String password) {

@@ -32,6 +32,10 @@ import ph.quickdish.api.common.web.RateLimitProperties;
  *
  * <p>Failures in the chain are rendered by {@link ProblemAuthenticationHandlers}; failures raised by
  * method security inside controllers are rendered by {@code ApiProblemHandler}. Neither can become a 500.
+ *
+ * <p>A verified token is not the last word: {@link StaffAccountStateFilter} also checks that the account behind
+ * it is still active and still holds the roles it was signed with, so a deactivation or a role change takes
+ * effect on the member's next request instead of when their fifteen-minute token expires.
  */
 @Configuration(proxyBeanMethods = false)
 @EnableMethodSecurity
@@ -52,7 +56,7 @@ class SecurityConfiguration {
     @Bean
     SecurityFilterChain apiSecurity(HttpSecurity http, JwtDecoder jwtDecoder, Environment environment,
             RateLimitProperties rateLimitProperties, ClientIpResolver clientIps, Clock clock,
-            QuickDishMetrics metrics) throws Exception {
+            QuickDishMetrics metrics, StaffAccessChecker staffAccess) throws Exception {
         ProblemAuthenticationHandlers problems = new ProblemAuthenticationHandlers();
         http
                 .csrf(AbstractHttpConfigurer::disable)
@@ -72,8 +76,13 @@ class SecurityConfiguration {
                     requests
                         // Guarded by OperatorKeyFilter, which runs before this chain.
                         .requestMatchers("/api/internal/**").permitAll()
+                        // The credential routes are open for the same reason sign-in is: the caller proves itself
+                        // with the body (a password, a refresh token, or a single-use link), not with a session.
+                        // They sit under /api/staff/v1/auth so the rate limiter puts them in the tightest budget.
                         .requestMatchers(HttpMethod.POST, "/api/staff/v1/auth/signup", "/api/staff/v1/auth/login",
-                                "/api/staff/v1/auth/refresh", "/api/staff/v1/auth/logout").permitAll()
+                                "/api/staff/v1/auth/refresh", "/api/staff/v1/auth/logout",
+                                "/api/staff/v1/auth/invitation/accept", "/api/staff/v1/auth/password-reset",
+                                "/api/staff/v1/auth/password-reset/confirm").permitAll()
                         .requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/prometheus").permitAll()
                         // The table routes: the table menu and its product images, both addressed by the
                         // table's scene token. Nothing else under /api/public is open except the order status below, and every other method on
@@ -115,6 +124,9 @@ class SecurityConfiguration {
                         // A restaurant's own settings include its payment configuration, so they are financial
                         // administration for restaurant admins; the controller and service repeat the check.
                         .requestMatchers("/api/staff/v1/settings/**").hasRole("ADMIN")
+                        // A restaurant's own team: who may open what, and whose access is removed. Administrators
+                        // only; the controller and service repeat the check.
+                        .requestMatchers("/api/staff/v1/staff/**").hasRole("ADMIN")
                         .anyRequest().authenticated();
                 })
                 .oauth2ResourceServer(resource -> resource
@@ -125,7 +137,10 @@ class SecurityConfiguration {
                 // After the bearer filter so the staff budget can key on the verified token's claims, and still
                 // before authorization so a request that would be refused is counted too.
                 .addFilterAfter(new RateLimitFilter(rateLimitProperties, clientIps, clock, metrics),
-                        BearerTokenAuthenticationFilter.class);
+                        BearerTokenAuthenticationFilter.class)
+                // After the limiter, so a flood of requests carrying a revoked token spends the caller's budget
+                // rather than the database's time, and still before authorization.
+                .addFilterAfter(new StaffAccountStateFilter(staffAccess), RateLimitFilter.class);
         return http.build();
     }
 

@@ -59,7 +59,7 @@ class RefreshTokenCleanupIT {
         token(tenantA, userA, 3, NOW.minusSeconds(1), null);
         token(tenantA, userA, 4, NOW.plusSeconds(3600), NOW.minusSeconds(30));
         token(tenantB, userB, 5, NOW.plusSeconds(3600), NOW.minusSeconds(20));
-        StaffRefreshTokenCleanupJob job = new StaffRefreshTokenCleanupJob(
+        StaffTokenCleanupJob job = new StaffTokenCleanupJob(
                 jdbc, Clock.fixed(NOW, ZoneOffset.UTC), 2);
 
         assertThat(job.runOnce()).isEqualTo(2);

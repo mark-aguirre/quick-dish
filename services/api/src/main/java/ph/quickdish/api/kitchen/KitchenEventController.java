@@ -1,5 +1,6 @@
 package ph.quickdish.api.kitchen;
 
+import java.util.UUID;
 import org.springframework.http.CacheControl;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -34,7 +35,9 @@ class KitchenEventController {
 
     @GetMapping(path = "/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     ResponseEntity<SseEmitter> events(@AuthenticationPrincipal Jwt jwt) {
-        SseEmitter emitter = broker.connect(TenantContext.requireTenantId(), jwt.getExpiresAt());
+        // The member's own id, so losing access closes this stream and nobody else's.
+        SseEmitter emitter = broker.connect(TenantContext.requireTenantId(),
+                UUID.fromString(jwt.getSubject()), jwt.getExpiresAt());
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noCache().noStore())
                 // Tells nginx-style reverse proxies not to buffer the stream.

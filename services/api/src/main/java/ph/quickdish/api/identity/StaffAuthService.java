@@ -187,9 +187,9 @@ public class StaffAuthService {
             return Optional.empty();
         }
         Optional<StaffUser> user = users.findByIdAndRestaurantId(token.getUserId(), tenant.value());
-        if (user.isEmpty() || !user.get().isEnabled()) {
+        if (user.isEmpty() || !user.get().isActive()) {
             refreshTokens.revokeFamilyByRestaurantId(tenant.value(), token.getFamilyId(), now);
-            LOG.info("Refresh rejected for a disabled or missing user; session family revoked");
+            LOG.info("Refresh rejected for an inactive or missing user; session family revoked");
             return Optional.empty();
         }
         token.markUsed(now);

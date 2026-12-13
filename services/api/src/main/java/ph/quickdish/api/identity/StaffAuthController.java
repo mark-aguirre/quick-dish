@@ -12,20 +12,27 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import ph.quickdish.api.common.security.ClientIpResolver;
+import ph.quickdish.api.identity.StaffDirectoryRequests.InvitationAcceptRequest;
+import ph.quickdish.api.identity.StaffDirectoryRequests.PasswordResetConfirmRequest;
+import ph.quickdish.api.identity.StaffDirectoryRequests.PasswordResetRequest;
 
 /**
- * Staff authentication endpoints. They are called by the Next.js BFF, never by the browser: the session
- * they return holds both tokens. Transport only: field validation, the trusted client address, and
- * {@code Cache-Control: no-store} on every response that carries a token.
+ * Staff authentication endpoints. Sign-in, refresh and sign-out are called by the Next.js BFF, never by the
+ * browser: the session they return holds both tokens. The three credential routes (accepting an invitation,
+ * asking for a password reset, completing one) are also reached through the BFF, from pages a person can open
+ * without a session. Transport only: field validation, the trusted client address, and
+ * {@code Cache-Control: no-store} on every response.
  */
 @RestController
 @RequestMapping("/api/staff/v1/auth")
 class StaffAuthController {
     private final StaffAuthService auth;
+    private final StaffCredentialService credentials;
     private final ClientIpResolver clientIps;
 
-    StaffAuthController(StaffAuthService auth, ClientIpResolver clientIps) {
+    StaffAuthController(StaffAuthService auth, StaffCredentialService credentials, ClientIpResolver clientIps) {
         this.auth = auth;
+        this.credentials = credentials;
         this.clientIps = clientIps;
     }
 
@@ -55,6 +62,31 @@ class StaffAuthController {
     @PostMapping("/logout")
     ResponseEntity<Void> logout(@Valid @RequestBody RefreshRequest request) {
         auth.logout(request.restaurantSlug(), request.refreshToken());
+        return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
+    }
+
+    /** Sets an invited member's first password. It does not start a session: the person signs in afterwards. */
+    @PostMapping("/invitation/accept")
+    ResponseEntity<Void> acceptInvitation(@Valid @RequestBody InvitationAcceptRequest request) {
+        credentials.acceptInvitation(request.restaurantSlug(), request.token(), request.password());
+        return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
+    }
+
+    /**
+     * Asks for a password-reset link. Always 202, whatever the restaurant code and email are, so the answer
+     * cannot be used to find out which accounts exist.
+     */
+    @PostMapping("/password-reset")
+    ResponseEntity<Void> requestPasswordReset(@Valid @RequestBody PasswordResetRequest request,
+            HttpServletRequest http) {
+        credentials.requestPasswordReset(request.restaurantSlug(), request.email(), clientIps.resolve(http));
+        return ResponseEntity.accepted().cacheControl(CacheControl.noStore()).build();
+    }
+
+    /** Sets a new password from a reset link and ends every earlier session of that account. */
+    @PostMapping("/password-reset/confirm")
+    ResponseEntity<Void> confirmPasswordReset(@Valid @RequestBody PasswordResetConfirmRequest request) {
+        credentials.confirmPasswordReset(request.restaurantSlug(), request.token(), request.password());
         return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
     }
 
