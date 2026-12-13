@@ -118,8 +118,8 @@ public record EmailProperties(
 
     @Override
     public String toString() {
-        return "EmailProperties[sender=%s, from=%s, fromName=%s, host=%s, port=%d, username=%s, password=<redacted>, "
-                + "starttls=%s, ssl=%s]"
+        return ("EmailProperties[sender=%s, from=%s, fromName=%s, host=%s, port=%d, username=%s, "
+                + "password=<redacted>, starttls=%s, ssl=%s]")
                 .formatted(sender, from, fromName, host, port, username == null ? "<none>" : "<set>", starttls, ssl);
     }
 }

@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -22,10 +23,14 @@ import org.testcontainers.utility.DockerImageName;
 import ph.quickdish.api.kitchen.KitchenFixtures;
 
 /**
- * The restaurant-settings migration against a database that already has a restaurant's life in it. Every other test
- * migrates from an empty schema, which cannot show whether {@code V25} is safe on populated data: this one runs
- * Flyway to {@code V24}, seeds a realistic tenant, then migrates the one step and asserts that nothing was lost,
- * that every existing restaurant is still taking orders, and that the new rules hold from the first moment.
+ * The two most recent migrations against a database that already has a restaurant's life in it. Every other test
+ * migrates from an empty schema, which cannot show whether a step is safe on populated data: this one runs Flyway
+ * to {@code V24}, seeds a realistic tenant, then migrates one step at a time and asserts that nothing was lost,
+ * that every existing restaurant is still taking orders and still has its people, and that the new rules hold from
+ * the first moment.
+ *
+ * <p>{@code V26} is the one with a destructive statement in it — {@code staff_users.enabled} is dropped — so its
+ * cases check the backfill both ways round against staff who were there before the step ran.
  */
 @Testcontainers
 class MigrationOnPopulatedDataIT {
@@ -174,6 +179,144 @@ class MigrationOnPopulatedDataIT {
         assertThat(flyway("25").migrate().migrationsExecuted).isZero();
         assertThat(flyway("25").info().current().getVersion().getVersion()).isEqualTo("25");
         assertThat(counts().get("orders")).isEqualTo(1);
+    }
+
+    // ------------------------------------------------------- V25 to V26: staff status, links and the change log
+
+    @Test
+    void theStaffStepCarriesTheMeaningOfEnabledIntoTheNewStatusColumnWithoutLosingAnyone() {
+        migrateToTheVersionBeforeTheStaffStep();
+        UUID dismissed = seedStaffAtV25("dismissed@casa.test", false);
+        UUID working = seedStaffAtV25("cook@casa.test", true);
+        Map<String, Integer> before = counts();
+
+        assertThat(flyway("26").migrate().migrationsExecuted).isEqualTo(1);
+
+        assertThat(counts()).as("nobody is lost and nothing else is touched").isEqualTo(before);
+        assertThat(jdbc.queryForObject("select status from staff_users where id = ?", String.class, working))
+                .isEqualTo("ACTIVE");
+        assertThat(jdbc.queryForObject("select status from staff_users where id = ?", String.class, dismissed))
+                .isEqualTo("DEACTIVATED");
+        assertThat(jdbc.queryForObject("select status from staff_users where email = 'owner@casa.test'",
+                String.class)).as("the restaurant's owner can still sign in").isEqualTo("ACTIVE");
+        assertThat(jdbc.queryForObject("select count(*) from staff_users where status is null", Integer.class))
+                .isZero();
+        assertThat(jdbc.queryForObject("""
+                select count(*) from information_schema.columns
+                where table_name = 'staff_users' and column_name = 'enabled'
+                """, Integer.class)).as("the boolean it replaced is gone").isZero();
+        assertThat(jdbc.queryForObject("""
+                select count(*) from information_schema.columns
+                where table_name = 'staff_users' and column_name = 'status' and is_nullable = 'NO'
+                """, Integer.class)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("select password_hash from staff_users where id = ?", String.class, working))
+                .as("an existing password is untouched, so everyone's sign-in keeps working")
+                .isEqualTo("{argon2id}$argon2id$seeded");
+    }
+
+    @Test
+    void theNewStatusRulesHoldFromTheFirstMomentForStaffThatWereAlreadyThere() {
+        migrateToTheVersionBeforeTheStaffStep();
+        UUID working = seedStaffAtV25("cook@casa.test", true);
+
+        flyway("26").migrate();
+
+        assertThatThrownBy(() -> jdbc.update("update staff_users set status = 'SUSPENDED' where id = ?", working))
+                .as("a status the code cannot hold").isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update("update staff_users set password_hash = null where id = ?", working))
+                .as("an active member always has a credential")
+                .isInstanceOf(DataIntegrityViolationException.class);
+
+        assertThat(jdbc.update("update staff_users set status = 'INVITED', password_hash = null where id = ?",
+                working)).as("a member may be returned to waiting for a link").isEqualTo(1);
+        assertThat(jdbc.update("update staff_users set status = 'DEACTIVATED' where id = ?", working)).isEqualTo(1);
+    }
+
+    @Test
+    void theLinkTableAndTheChangeLogArriveEmptyTenantOwnedAndEnforcingTheirOwnRules() {
+        migrateToTheVersionBeforeTheStaffStep();
+        UUID working = seedStaffAtV25("cook@casa.test", true);
+
+        flyway("26").migrate();
+
+        assertThat(jdbc.queryForObject("select count(*) from staff_credential_tokens", Integer.class))
+                .as("no link is invented for staff who never needed one").isZero();
+        assertThat(jdbc.queryForObject("select count(*) from staff_change_events", Integer.class))
+                .as("the log starts at the first change made after the step").isZero();
+
+        byte[] digest = new byte[32];
+        Arrays.fill(digest, (byte) 1);
+        assertThat(jdbc.update("""
+                insert into staff_credential_tokens (id, restaurant_id, user_id, purpose, token_hash, expires_at)
+                values (?, ?, ?, 'PASSWORD_RESET', ?, now() + interval '1 hour')
+                """, UUID.randomUUID(), restaurantId, working, digest)).isEqualTo(1);
+        assertThatThrownBy(() -> jdbc.update("""
+                insert into staff_credential_tokens (id, restaurant_id, user_id, purpose, token_hash, expires_at)
+                values (?, ?, ?, 'PASSWORD_RESET', ?, now() + interval '1 hour')
+                """, UUID.randomUUID(), restaurantId, working, digest))
+                .as("one live link per member and purpose").isInstanceOf(DataIntegrityViolationException.class);
+        assertThat(jdbc.update("""
+                insert into staff_change_events (id, restaurant_id, actor_user_id, subject_user_id, action,
+                    previous_roles, new_roles)
+                values (?, ?, ?, ?, 'ROLES_CHANGED', array['KITCHEN'], array['ADMIN','KITCHEN'])
+                """, UUID.randomUUID(), restaurantId, working, working)).isEqualTo(1);
+
+        // A tenant that owns nothing else, so the delete shows these two tables' own cascade and nothing else's.
+        UUID bare = UUID.randomUUID();
+        jdbc.update("insert into restaurants (id, slug, name, active) values (?, 'casa-bare', 'Casa Bare', true)",
+                bare);
+        UUID bareStaff = UUID.randomUUID();
+        jdbc.update("insert into staff_users (id, restaurant_id, email, display_name, password_hash, roles, "
+                + "status) values (?, ?, 'owner@bare.test', 'Bare Owner', 'h', array['ADMIN']::text[], 'ACTIVE')",
+                bareStaff, bare);
+        byte[] bareDigest = new byte[32];
+        Arrays.fill(bareDigest, (byte) 2);
+        jdbc.update("""
+                insert into staff_credential_tokens (id, restaurant_id, user_id, purpose, token_hash, expires_at)
+                values (?, ?, ?, 'INVITE', ?, now() + interval '7 days')
+                """, UUID.randomUUID(), bare, bareStaff, bareDigest);
+        jdbc.update("""
+                insert into staff_change_events (id, restaurant_id, actor_user_id, subject_user_id, action)
+                values (?, ?, ?, ?, 'DEACTIVATED')
+                """, UUID.randomUUID(), bare, bareStaff, bareStaff);
+
+        jdbc.update("delete from restaurants where id = ?", bare);
+
+        assertThat(jdbc.queryForObject("select count(*) from staff_credential_tokens where restaurant_id = ?",
+                Integer.class, bare)).as("a link belongs to its restaurant and goes with it").isZero();
+        assertThat(jdbc.queryForObject("select count(*) from staff_change_events where restaurant_id = ?",
+                Integer.class, bare)).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from staff_credential_tokens", Integer.class))
+                .as("the other restaurant's rows are untouched").isEqualTo(1);
+        assertThat(jdbc.queryForObject("select count(*) from staff_change_events", Integer.class)).isEqualTo(1);
+    }
+
+    @Test
+    void theStaffStepIsRepeatableOnAnAlreadyMigratedDatabase() {
+        migrateToTheVersionBeforeTheStaffStep();
+        seedStaffAtV25("cook@casa.test", true);
+        flyway("26").migrate();
+
+        assertThat(flyway("26").migrate().migrationsExecuted).isZero();
+        assertThat(flyway("26").info().current().getVersion().getVersion()).isEqualTo("26");
+        assertThat(counts().get("staff_users")).isEqualTo(2);
+        assertThat(counts().get("orders")).isEqualTo(1);
+    }
+
+    private void migrateToTheVersionBeforeTheStaffStep() {
+        assertThat(flyway("25").migrate().migrationsExecuted).isEqualTo(1);
+    }
+
+    /**
+     * Adds a staff member while {@code enabled} still exists, so the backfill has real rows of both kinds to
+     * carry over.
+     */
+    private UUID seedStaffAtV25(String email, boolean enabled) {
+        UUID id = UUID.randomUUID();
+        jdbc.update("insert into staff_users (id, restaurant_id, email, display_name, password_hash, roles, "
+                + "enabled) values (?, ?, ?, 'Casa Cook', '{argon2id}$argon2id$seeded', array['KITCHEN']::text[], "
+                + "?)", id, restaurantId, email, enabled);
+        return id;
     }
 
     // ------------------------------------------------------------------------------------------------ helpers

@@ -163,11 +163,122 @@ class TenantIsolationIT {
     void deletingARestaurantCascadesToItsStaffAndTokens() {
         StaffUser userOfA = staff(restaurantA, "owner@a.test");
         insertRefreshToken(restaurantA.getId(), userOfA.getId(), (byte) 3);
+        insertCredentialToken(restaurantA.getId(), userOfA.getId(), (byte) 4);
+        insertChangeEvent(restaurantA.getId(), userOfA.getId(), userOfA.getId());
 
         jdbc.update("delete from restaurants where id = ?", restaurantA.getId());
 
         assertThat(jdbc.queryForObject("select count(*) from staff_users", Integer.class)).isZero();
         assertThat(jdbc.queryForObject("select count(*) from staff_refresh_tokens", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from staff_credential_tokens", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from staff_change_events", Integer.class)).isZero();
+    }
+
+    @Test
+    void aCredentialLinkCannotPointAtAnotherRestaurantsUser() {
+        StaffUser userOfB = staff(restaurantB, "owner@b.test");
+
+        assertThatThrownBy(() -> insertCredentialToken(restaurantA.getId(), userOfB.getId(), (byte) 5))
+                .isInstanceOf(DataIntegrityViolationException.class);
+
+        insertCredentialToken(restaurantB.getId(), userOfB.getId(), (byte) 6);
+        assertThat(jdbc.queryForObject("select count(*) from staff_credential_tokens", Integer.class)).isEqualTo(1);
+    }
+
+    @Test
+    void aChangeEventCannotNameAnotherRestaurantsSubjectOrActor() {
+        StaffUser userOfA = staff(restaurantA, "owner@a.test");
+        StaffUser userOfB = staff(restaurantB, "owner@b.test");
+
+        assertThatThrownBy(() -> insertChangeEvent(restaurantA.getId(), userOfA.getId(), userOfB.getId()))
+                .as("a subject from another restaurant").isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> insertChangeEvent(restaurantA.getId(), userOfB.getId(), userOfA.getId()))
+                .as("an actor from another restaurant").isInstanceOf(DataIntegrityViolationException.class);
+
+        insertChangeEvent(restaurantA.getId(), userOfA.getId(), userOfA.getId());
+        assertThat(jdbc.queryForObject("select count(*) from staff_change_events", Integer.class)).isEqualTo(1);
+    }
+
+    @Test
+    void onlyOneLiveCredentialLinkPerMemberAndPurposeIsRepresentable() {
+        StaffUser userOfA = staff(restaurantA, "owner@a.test");
+        insertCredentialToken(restaurantA.getId(), userOfA.getId(), (byte) 7);
+
+        assertThatThrownBy(() -> insertCredentialToken(restaurantA.getId(), userOfA.getId(), (byte) 8))
+                .isInstanceOf(DataIntegrityViolationException.class);
+
+        jdbc.update("update staff_credential_tokens set revoked_at = now() where restaurant_id = ?",
+                restaurantA.getId());
+        insertCredentialToken(restaurantA.getId(), userOfA.getId(), (byte) 9);
+        assertThat(jdbc.queryForObject("select count(*) from staff_credential_tokens where revoked_at is null "
+                + "and consumed_at is null", Integer.class)).isEqualTo(1);
+    }
+
+    @Test
+    void aCredentialLinkThatIsNeitherAShaDigestNorShortLivedIsRejected() {
+        StaffUser userOfA = staff(restaurantA, "owner@a.test");
+
+        assertThatThrownBy(() -> jdbc.update("""
+                insert into staff_credential_tokens (id, restaurant_id, user_id, purpose, token_hash, expires_at)
+                values (?, ?, ?, 'INVITE', ?, now() + interval '1 hour')
+                """, UUID.randomUUID(), restaurantA.getId(), userOfA.getId(), new byte[16]))
+                .as("a digest that is not 32 bytes").isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update("""
+                insert into staff_credential_tokens (id, restaurant_id, user_id, purpose, token_hash, created_at,
+                    expires_at)
+                values (?, ?, ?, 'INVITE', ?, now(), now() - interval '1 hour')
+                """, UUID.randomUUID(), restaurantA.getId(), userOfA.getId(), digest((byte) 10)))
+                .as("a link that expired before it was created")
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update("""
+                insert into staff_credential_tokens (id, restaurant_id, user_id, purpose, token_hash, expires_at)
+                values (?, ?, ?, 'MAGIC_LINK', ?, now() + interval '1 hour')
+                """, UUID.randomUUID(), restaurantA.getId(), userOfA.getId(), digest((byte) 11)))
+                .as("a purpose the code cannot hold").isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update("""
+                insert into staff_credential_tokens (id, restaurant_id, user_id, purpose, token_hash, expires_at,
+                    consumed_at, revoked_at)
+                values (?, ?, ?, 'INVITE', ?, now() + interval '1 hour', now(), now())
+                """, UUID.randomUUID(), restaurantA.getId(), userOfA.getId(), digest((byte) 12)))
+                .as("a link cannot be settled twice").isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void aMemberIsEitherInvitedActiveWithAPasswordOrDeactivated() {
+        assertThatThrownBy(() -> jdbc.update(
+                "insert into staff_users (id, restaurant_id, email, display_name, password_hash, roles, status) "
+                        + "values (?, ?, 'noauth@a.test', 'x', null, array['ADMIN'], 'ACTIVE')",
+                UUID.randomUUID(), restaurantA.getId()))
+                .as("active with no credential is not representable")
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update(
+                "insert into staff_users (id, restaurant_id, email, display_name, password_hash, roles, status) "
+                        + "values (?, ?, 'ghost@a.test', 'x', 'h', array['ADMIN'], 'PENDING')",
+                UUID.randomUUID(), restaurantA.getId()))
+                .as("a status the code cannot hold").isInstanceOf(DataIntegrityViolationException.class);
+
+        jdbc.update("insert into staff_users (id, restaurant_id, email, display_name, password_hash, roles, status) "
+                + "values (?, ?, 'invited@a.test', 'x', null, array['KITCHEN'], 'INVITED')",
+                UUID.randomUUID(), restaurantA.getId());
+        assertThat(jdbc.queryForObject("select count(*) from staff_users where status = 'INVITED'",
+                Integer.class)).isEqualTo(1);
+    }
+
+    @Test
+    void aChangeEventCannotRecordARoleTheProductDoesNotHave() {
+        StaffUser userOfA = staff(restaurantA, "owner@a.test");
+
+        assertThatThrownBy(() -> jdbc.update("""
+                insert into staff_change_events (id, restaurant_id, actor_user_id, subject_user_id, action,
+                    previous_roles, new_roles)
+                values (?, ?, ?, ?, 'ROLES_CHANGED', array['ADMIN'], array['OWNER'])
+                """, UUID.randomUUID(), restaurantA.getId(), userOfA.getId(), userOfA.getId()))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update("""
+                insert into staff_change_events (id, restaurant_id, subject_user_id, action)
+                values (?, ?, ?, 'PROMOTED')
+                """, UUID.randomUUID(), restaurantA.getId(), userOfA.getId()))
+                .isInstanceOf(DataIntegrityViolationException.class);
     }
 
     @Test
@@ -175,7 +286,8 @@ class TenantIsolationIT {
         Integer nonUtcCapable = jdbc.queryForObject("""
                 select count(*) from information_schema.columns
                 where table_schema = 'public'
-                  and table_name in ('restaurants', 'staff_users', 'staff_refresh_tokens')
+                  and table_name in ('restaurants', 'staff_users', 'staff_refresh_tokens',
+                                     'staff_credential_tokens', 'staff_change_events')
                   and column_name like '%\\_at'
                   and data_type <> 'timestamp with time zone'
                 """, Integer.class);
@@ -196,11 +308,29 @@ class TenantIsolationIT {
     }
 
     private void insertRefreshToken(UUID restaurantId, UUID userId, byte seed) {
-        byte[] hash = new byte[32];
-        java.util.Arrays.fill(hash, seed);
         jdbc.update("""
                 insert into staff_refresh_tokens (id, restaurant_id, user_id, family_id, token_hash, expires_at)
                 values (?, ?, ?, ?, ?, now() + interval '30 days')
-                """, UUID.randomUUID(), restaurantId, userId, UUID.randomUUID(), hash);
+                """, UUID.randomUUID(), restaurantId, userId, UUID.randomUUID(), digest(seed));
+    }
+
+    private void insertCredentialToken(UUID restaurantId, UUID userId, byte seed) {
+        jdbc.update("""
+                insert into staff_credential_tokens (id, restaurant_id, user_id, purpose, token_hash, expires_at)
+                values (?, ?, ?, 'INVITE', ?, now() + interval '7 days')
+                """, UUID.randomUUID(), restaurantId, userId, digest(seed));
+    }
+
+    private void insertChangeEvent(UUID restaurantId, UUID actorId, UUID subjectId) {
+        jdbc.update("""
+                insert into staff_change_events (id, restaurant_id, actor_user_id, subject_user_id, action)
+                values (?, ?, ?, ?, 'DEACTIVATED')
+                """, UUID.randomUUID(), restaurantId, actorId, subjectId);
+    }
+
+    private static byte[] digest(byte seed) {
+        byte[] hash = new byte[32];
+        java.util.Arrays.fill(hash, seed);
+        return hash;
     }
 }

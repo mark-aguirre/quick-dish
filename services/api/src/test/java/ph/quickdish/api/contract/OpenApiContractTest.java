@@ -613,6 +613,135 @@ class OpenApiContractTest {
     }
 
     @Test
+    void documentsTheStaffManagementOperationsForAdminsOnly() {
+        Map<String, String> operations = Map.of(
+                "get /api/staff/v1/staff", "listStaff",
+                "post /api/staff/v1/staff", "inviteStaff",
+                "get /api/staff/v1/staff/{staffId}", "getStaffMember",
+                "post /api/staff/v1/staff/{staffId}/invitation", "resendStaffInvitation",
+                "put /api/staff/v1/staff/{staffId}/roles", "setStaffRoles",
+                "post /api/staff/v1/staff/{staffId}/deactivate", "deactivateStaff",
+                "post /api/staff/v1/staff/{staffId}/reactivate", "reactivateStaff",
+                "post /api/staff/v1/staff/{staffId}/password-reset", "sendStaffPasswordReset");
+
+        operations.forEach((route, operationId) -> {
+            String[] parts = route.split(" ");
+            Object operation = at(document, "paths", parts[1], parts[0]);
+            assertThat(operation).as(route).isNotNull();
+            assertThat(at(operation, "operationId")).as(route).isEqualTo(operationId);
+            assertThat(at(operation, "security")).as(route).isEqualTo(List.of(Map.of("StaffBearer", List.of())));
+            assertThat(at(operation, "tags")).as(route).isEqualTo(List.of("Staff Management"));
+            assertThat(String.valueOf(at(operation, "description"))).as(route).contains("ADMIN");
+            assertThat(map(at(operation, "responses")).keySet()).as(route)
+                    .contains("400", "401", "403", "404", "429");
+        });
+        assertThat(map(at(document, "paths", "/api/staff/v1/staff", "post", "responses")).keySet())
+                .contains("201", "409");
+        assertThat(map(at(document, "paths", "/api/staff/v1/staff", "post", "responses", "201", "headers"))
+                .keySet()).contains("Location", "Cache-Control");
+        for (String route : List.of("/api/staff/v1/staff/{staffId}/invitation",
+                "/api/staff/v1/staff/{staffId}/deactivate", "/api/staff/v1/staff/{staffId}/reactivate",
+                "/api/staff/v1/staff/{staffId}/password-reset")) {
+            assertThat(map(at(document, "paths", route, "post", "responses")).keySet()).as(route)
+                    .contains("200", "409");
+            assertThat(at(document, "paths", route, "post", "responses", "200", "headers", "Cache-Control",
+                    "schema", "const")).as(route).isEqualTo("no-store");
+            assertThat(at(document, "paths", route, "post", "requestBody")).as("%s takes no body", route).isNull();
+        }
+        assertThat(map(at(document, "paths", "/api/staff/v1/staff/{staffId}/roles", "put", "responses")).keySet())
+                .contains("200", "409");
+        assertThat(at(document, "paths", "/api/staff/v1/staff/{staffId}/roles", "put", "requestBody", "content",
+                "application/json", "schema", "$ref")).isEqualTo("#/components/schemas/StaffRolesRequest");
+    }
+
+    @Test
+    void documentsTheThreeAnonymousCredentialOperationsWithNoSecurityAndNoSessionInTheAnswer() {
+        Map<String, String> operations = Map.of(
+                "/api/staff/v1/auth/invitation/accept", "acceptStaffInvitation",
+                "/api/staff/v1/auth/password-reset", "requestStaffPasswordReset",
+                "/api/staff/v1/auth/password-reset/confirm", "confirmStaffPasswordReset");
+
+        operations.forEach((route, operationId) -> {
+            Object operation = at(document, "paths", route, "post");
+            assertThat(operation).as(route).isNotNull();
+            assertThat(at(operation, "operationId")).as(route).isEqualTo(operationId);
+            // A person who holds a mailed link has no session, so there is nothing to authenticate with.
+            assertThat(at(operation, "security")).as(route).isEqualTo(List.of());
+            assertThat(at(operation, "tags")).as(route).isEqualTo(List.of("Staff Auth"));
+            assertThat(map(at(operation, "responses")).keySet()).as(route).contains("400", "429");
+            assertThat(map(at(operation, "responses")).keySet()).as("no answer carries a session")
+                    .doesNotContain("200");
+        });
+        for (String route : List.of("/api/staff/v1/auth/invitation/accept",
+                "/api/staff/v1/auth/password-reset/confirm")) {
+            assertThat(map(at(document, "paths", route, "post", "responses")).keySet()).as(route)
+                    .contains("204", "401");
+            assertThat(at(document, "paths", route, "post", "responses", "401", "$ref")).as(route)
+                    .isEqualTo("#/components/responses/StaffCredentialLinkInvalid");
+        }
+        assertThat(map(at(document, "paths", "/api/staff/v1/auth/password-reset", "post", "responses")).keySet())
+                .as("asking for a link never says whether one was sent")
+                .containsExactlyInAnyOrder("202", "400", "429");
+        String reset = String.valueOf(at(document, "paths", "/api/staff/v1/auth/password-reset", "post",
+                "description"));
+        assertThat(reset).contains("202").contains("never be used to find out which");
+    }
+
+    @Test
+    void staffManagementSchemasCarryNoSecretAndKeepTheirCredentialFieldsWriteOnly() {
+        Map<String, Object> schemas = map(at(document, "components", "schemas"));
+        assertThat(at(schemas, "StaffMember", "required")).isEqualTo(List.of("id", "email", "displayName",
+                "roles", "status", "inviteExpiresAt", "createdAt", "updatedAt"));
+        assertThat(map(at(schemas, "StaffMember", "properties")).keySet())
+                .containsExactlyInAnyOrder("id", "email", "displayName", "roles", "status", "inviteExpiresAt",
+                        "createdAt", "updatedAt")
+                .noneMatch(property -> property.toLowerCase()
+                        .matches(".*(password|hash|token|digest|secret|credential|restaurantid|tenant).*"));
+        assertThat(at(schemas, "StaffMemberStatus", "enum"))
+                .isEqualTo(List.of("INVITED", "ACTIVE", "DEACTIVATED"));
+        assertThat(at(schemas, "StaffRoleName", "enum")).isEqualTo(List.of("ADMIN", "KITCHEN"));
+        assertThat(at(schemas, "StaffMemberPage", "properties", "size", "maximum")).isEqualTo(100);
+        for (String name : List.of("StaffInviteRequest", "StaffRolesRequest", "StaffInvitationAcceptRequest",
+                "StaffPasswordResetRequest", "StaffPasswordResetConfirmRequest")) {
+            assertThat(at(schemas, name, "additionalProperties")).as(name).isEqualTo(false);
+        }
+        for (String name : List.of("StaffInvitationAcceptRequest", "StaffPasswordResetConfirmRequest")) {
+            assertThat(at(schemas, name, "properties", "token", "writeOnly")).as(name).isEqualTo(true);
+            assertThat(at(schemas, name, "properties", "password", "writeOnly")).as(name).isEqualTo(true);
+            assertThat(at(schemas, name, "properties", "token", "pattern")).as(name)
+                    .isEqualTo("^[A-Za-z0-9_-]{43}$");
+            assertThat(at(schemas, name, "properties", "password", "minLength")).as(name).isEqualTo(12);
+        }
+    }
+
+    @Test
+    void theStaffManagementTagNamesEveryProblemCodeAClientBranchesOn() {
+        List<?> tags = (List<?>) document.get("tags");
+        Object staffManagement = tags.stream().filter(tag -> "Staff Management".equals(at(tag, "name")))
+                .findFirst().orElseThrow();
+        String description = String.valueOf(at(staffManagement, "description"));
+
+        assertThat(description).contains("ADMIN");
+        for (String code : List.of("staff-email-taken", "staff-last-admin", "staff-self-change",
+                "staff-invite-not-pending", "staff-member-deactivated", "staff-invitation-invalid",
+                "staff-reset-invalid", "session-ended")) {
+            assertThat(description).as(code).contains(code);
+        }
+        String conflict = String.valueOf(at(document, "components", "responses", "StaffConflict", "description"));
+        for (String code : List.of("staff-email-taken", "staff-last-admin", "staff-self-change",
+                "staff-invite-not-pending", "staff-member-deactivated")) {
+            assertThat(conflict).as(code).contains(code);
+        }
+        String linkInvalid = String.valueOf(at(document, "components", "responses", "StaffCredentialLinkInvalid",
+                "description"));
+        assertThat(linkInvalid).contains("staff-invitation-invalid").contains("staff-reset-invalid")
+                .contains("same");
+        assertThat(String.valueOf(at(document, "components", "schemas", "Problem", "properties", "type",
+                "description"))).as("the Problem schema tells a client to branch on the type at all")
+                .contains("Branch on");
+    }
+
+    @Test
     void everyLocalReferenceResolves() throws IOException {
         List<String> unresolved = new ArrayList<>();
         for (String line : Files.readAllLines(CONTRACT)) {
