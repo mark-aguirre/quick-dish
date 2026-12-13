@@ -18,6 +18,12 @@ export const navigation = {
   push: vi.fn(),
 };
 
+/**
+ * One router object for the whole module, as Next.js hands out: a component that lists the router in a
+ * dependency array must not see a new identity on every render, or its effects re-run forever.
+ */
+const router = { replace: navigation.replace, refresh: navigation.refresh, push: navigation.push };
+
 export class RedirectSignal extends Error {
   constructor(readonly location: string) {
     super(`NEXT_REDIRECT ${location}`);
@@ -49,7 +55,7 @@ export function navigationModule() {
       throw new NotFoundSignal();
     },
     usePathname: () => navigation.pathname,
-    useRouter: () => ({ replace: navigation.replace, refresh: navigation.refresh, push: navigation.push }),
+    useRouter: () => router,
   };
 }
 

@@ -134,4 +134,34 @@ describe("LoginForm", () => {
     render(<LoginForm sessionEnded />);
     expect(screen.getByRole("status")).toHaveTextContent("Your session ended. Sign in again to continue.");
   });
+
+  it("carries the typed restaurant code to the forgot-password page so it is not typed twice", () => {
+    render(<LoginForm />);
+    const forgot = () => screen.getByRole("link", { name: "Forgot your password?" });
+
+    expect(forgot()).toHaveAttribute("href", "/forgot-password");
+
+    fireEvent.change(screen.getByLabelText(/Restaurant code/), { target: { value: "  Casa-Verde " } });
+    expect(forgot()).toHaveAttribute("href", "/forgot-password?code=Casa-Verde");
+
+    fireEvent.change(screen.getByLabelText(/Restaurant code/), { target: { value: "casa verde&next=/x" } });
+    expect(forgot()).toHaveAttribute("href", "/forgot-password?code=casa%20verde%26next%3D%2Fx");
+  });
+
+  it("renders the confirmation the page a mailed link finished on asked for", () => {
+    render(<LoginForm confirmation="Your password is set. Sign in to get started." />);
+
+    expect(screen.getByRole("status")).toHaveTextContent("Your password is set. Sign in to get started.");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("shows an ended session and a confirmation together without one hiding the other", () => {
+    render(<LoginForm sessionEnded confirmation="Your password is changed. Sign in again." />);
+
+    const notices = screen.getAllByRole("status").map((node) => node.textContent);
+    expect(notices).toEqual([
+      "Your session ended. Sign in again to continue.",
+      "Your password is changed. Sign in again.",
+    ]);
+  });
 });

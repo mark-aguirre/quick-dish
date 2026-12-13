@@ -22,14 +22,24 @@ describe("staff route access policy", () => {
 
   it("refuses every route except the kitchen to kitchen staff", () => {
     expect(canAccessRoute(["KITCHEN"], "kitchen")).toBe(true);
-    for (const id of ["menu", "categories", "tables", "orders", "discounts", "promotions", "payments"] as const) {
+    for (const id of ["menu", "categories", "tables", "orders", "discounts", "promotions", "payments", "staff", "settings"] as const) {
       expect(canAccessRoute(["KITCHEN"], id)).toBe(false);
       expect(canAccessRoute(["ADMIN"], id)).toBe(true);
     }
   });
 
-  it("starts each role on its first visible route", () => {
+  it("keeps the team screen for administrators and puts it before Settings", () => {
+    const staff = STAFF_ROUTES.find((route) => route.id === "staff");
+
+    expect(staff).toMatchObject({ href: "/staff", label: "Staff", roles: ["ADMIN"] });
+    const labels = STAFF_ROUTES.map((route) => route.id);
+    expect(labels.indexOf("staff")).toBeLessThan(labels.indexOf("settings"));
+    expect(labels.indexOf("staff")).toBeGreaterThan(labels.indexOf("kitchen"));
+  });
+
+  it("starts each role on its first visible route, which the team screen does not change", () => {
     expect(homePathFor(["ADMIN"])).toBe("/menu");
     expect(homePathFor(["KITCHEN"])).toBe("/kitchen");
+    expect(homePathFor(["ADMIN", "KITCHEN"])).toBe("/menu");
   });
 });

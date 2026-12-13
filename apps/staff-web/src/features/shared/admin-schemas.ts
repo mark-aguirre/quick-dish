@@ -30,7 +30,8 @@ export const restaurantSettingsSchema: z.ZodType<components["schemas"]["Restaura
 
 const staffRoleName = z.enum(["ADMIN", "KITCHEN"]);
 export const staffMemberSchema: z.ZodType<components["schemas"]["StaffMember"]> = z.object({ id: uuid, email: z.string(), displayName: z.string(), roles: z.array(staffRoleName), status: z.enum(["INVITED", "ACTIVE", "DEACTIVATED"]), inviteExpiresAt: z.string().nullable(), createdAt: z.string(), updatedAt: z.string() });
-export const staffMemberPageSchema: z.ZodType<components["schemas"]["StaffMemberPage"]> = z.object({ items: z.array(staffMemberSchema), ...pageFields });
+// The contract caps a staff page at 100 members, so a larger page is not this API answering.
+export const staffMemberPageSchema: z.ZodType<components["schemas"]["StaffMemberPage"]> = z.object({ items: z.array(staffMemberSchema), ...pageFields, size: z.number().int().min(1).max(100) });
 
 const claimStatus = z.enum(["PENDING", "VERIFIED", "REJECTED", "CANCELLED"]);
 const claimType = z.enum(["SENIOR_CITIZEN", "PWD"]);
