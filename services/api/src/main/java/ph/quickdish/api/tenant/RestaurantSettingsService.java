@@ -1,0 +1,262 @@
+package ph.quickdish.api.tenant;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import ph.quickdish.api.catalog.ProductImageService;
+import ph.quickdish.api.common.tenant.TenantContext;
+import ph.quickdish.api.common.tenant.TenantId;
+import ph.quickdish.api.common.web.ApiProblemException;
+import ph.quickdish.api.tenant.RestaurantSettingsRequests.OpeningHourRequest;
+import ph.quickdish.api.tenant.RestaurantSettingsRequests.SettingsRequest;
+import ph.quickdish.api.tenant.RestaurantSettingsViews.OpeningHourView;
+import ph.quickdish.api.tenant.RestaurantSettingsViews.OrderingStateView;
+import ph.quickdish.api.tenant.RestaurantSettingsViews.PaymentMethodsView;
+import ph.quickdish.api.tenant.RestaurantSettingsViews.SettingsView;
+
+/**
+ * A restaurant's self-service settings: its profile, its published opening hours, the payment methods it offers
+ * within its PayMongo setup, and the accepting-orders switch. Every operation works on the tenant bound to the
+ * current request and nothing else, so one restaurant can never read or change another's settings.
+ *
+ * <p>A save is a whole-document replace with last-write-wins. It takes an exclusive lock on the restaurant row
+ * first, so two administrators saving at once cannot interleave their opening-hour rows, and the pause switch is
+ * deliberately not part of the document: a form loaded ten minutes ago can never resume ordering someone else
+ * paused. Pausing and resuming are their own idempotent operations.
+ */
+@Service
+@PreAuthorize("hasRole('ADMIN')")
+public class RestaurantSettingsService {
+
+    private static final Logger LOG = LoggerFactory.getLogger(RestaurantSettingsService.class);
+    private static final String NOT_FOUND_DETAIL = "The requested resource was not found.";
+    private static final String LOGO_DETAIL =
+            "logoImageId does not refer to an image uploaded by this restaurant.";
+    private static final String METHODS_UNSUPPORTED_DETAIL =
+            "Choose only payment methods your PayMongo setup supports.";
+    private static final String METHODS_NOT_READY_DETAIL =
+            "Your PayMongo setup isn't ready yet. Ask QuickDish support to finish it.";
+    private static final String CONCURRENT_CHANGE_DETAIL =
+            "The settings changed while you were saving. Reload and try again.";
+
+    private final RestaurantRepository restaurants;
+    private final OpeningHourRepository openingHours;
+    private final PaymentCredentialService credentials;
+    private final ProductImageService images;
+    private final Clock clock;
+    private final String configuredPaymentEnvironment;
+
+    RestaurantSettingsService(RestaurantRepository restaurants, OpeningHourRepository openingHours,
+            PaymentCredentialService credentials, ProductImageService images, Clock clock,
+            @Value("${quickdish.payment.environment:}") String configuredPaymentEnvironment) {
+        this.restaurants = restaurants;
+        this.openingHours = openingHours;
+        this.credentials = credentials;
+        this.images = images;
+        this.clock = clock;
+        this.configuredPaymentEnvironment = configuredPaymentEnvironment;
+    }
+
+    /** @throws ApiProblemException 404 when the tenant row is gone while its access token is still valid */
+    @Transactional(readOnly = true)
+    public SettingsView read() {
+        TenantId tenant = TenantContext.requireTenantId();
+        Restaurant restaurant = restaurants.findById(tenant.value()).orElseThrow(this::tenantMissing);
+        return view(restaurant, windowsOf(tenant));
+    }
+
+    /**
+     * Replaces the editable settings.
+     *
+     * @throws ApiProblemException 400 for an invalid name, an unknown or foreign logo image, payment methods the
+     *         PayMongo setup does not support, or opening hours that overlap, exceed two a day or close before they
+     *         open; 404 when the tenant row is gone; 409 when the logo image was released while the save ran
+     */
+    @Transactional
+    public SettingsView replace(SettingsRequest request) {
+        Objects.requireNonNull(request, "request");
+        TenantId tenant = TenantContext.requireTenantId();
+        Restaurant restaurant = restaurants.findWithWriteLockById(tenant.value()).orElseThrow(this::tenantMissing);
+
+        List<OpeningHours.Window> windows = windowsOf(request.openingHours());
+        try {
+            restaurant.rename(request.name());
+        } catch (IllegalArgumentException e) {
+            throw invalid("Enter a restaurant name of 1 to 120 characters without control characters.");
+        }
+        restaurant.setLogoImageId(requireOwnedLogo(tenant, request.logoImageId()));
+        restaurant.selectPaymentMethods(requireSupportedMethods(tenant, request.paymentMethods()));
+
+        openingHours.deleteByRestaurantId(tenant.value());
+        for (OpeningHours.Window window : windows) {
+            openingHours.save(OpeningHour.create(tenant, window));
+        }
+        try {
+            restaurants.saveAndFlush(restaurant);
+        } catch (DataIntegrityViolationException e) {
+            // The only way this fires is a logo image released between the ownership check and the write.
+            LOG.info("Settings save refused: the restaurant changed while it was being saved");
+            throw new ApiProblemException(HttpStatus.CONFLICT, CONCURRENT_CHANGE_DETAIL);
+        }
+        LOG.info("Restaurant settings saved openingWindows={} logo={} paymentMethods={}", windows.size(),
+                restaurant.getLogoImageId() != null, restaurant.selectedPaymentMethods().map(List::size).orElse(0));
+        return view(restaurant, windows);
+    }
+
+    /**
+     * Stops new orders. Idempotent: a repeated pause keeps the original {@code pausedAt} and only takes the latest
+     * note.
+     *
+     * @throws ApiProblemException 400 when the note is too long or contains control characters; 404 when the tenant
+     *         row is gone
+     */
+    @Transactional
+    public OrderingStateView pause(String note) {
+        TenantId tenant = TenantContext.requireTenantId();
+        Restaurant restaurant = restaurants.findWithWriteLockById(tenant.value()).orElseThrow(this::tenantMissing);
+        String message = normalizedNote(note);
+        restaurant.pauseOrdering(message, clock.instant());
+        OrderingState state = restaurants.saveAndFlush(restaurant).orderingState();
+        LOG.info("Ordering paused noteLength={}", message == null ? 0 : message.length());
+        return OrderingStateView.of(state);
+    }
+
+    /**
+     * Takes new orders again. Idempotent.
+     *
+     * @throws ApiProblemException 404 when the tenant row is gone
+     */
+    @Transactional
+    public OrderingStateView resume() {
+        TenantId tenant = TenantContext.requireTenantId();
+        Restaurant restaurant = restaurants.findWithWriteLockById(tenant.value()).orElseThrow(this::tenantMissing);
+        Instant pausedAt = restaurant.getOrderingPausedAt();
+        restaurant.resumeOrdering();
+        OrderingState state = restaurants.saveAndFlush(restaurant).orderingState();
+        LOG.info("Ordering resumed pausedForSeconds={}",
+                pausedAt == null ? 0 : Duration.between(pausedAt, clock.instant()).toSeconds());
+        return OrderingStateView.of(state);
+    }
+
+    private SettingsView view(Restaurant restaurant, List<OpeningHours.Window> windows) {
+        List<String> supported = supportedMethods(restaurant.tenantId());
+        List<String> selected = restaurant.selectedPaymentMethods().orElse(null);
+        return new SettingsView(restaurant.getName(), restaurant.getSlug(), restaurant.getLogoImageId(),
+                windows.stream().map(RestaurantSettingsService::hourView).toList(),
+                OpeningHours.TIME_ZONE, OpeningHours.openAt(clock.instant(), windows),
+                new PaymentMethodsView(supported, selected, PaymentMethod.effective(supported, selected)),
+                OrderingStateView.of(restaurant.orderingState()), restaurant.getUpdatedAt());
+    }
+
+    private static OpeningHourView hourView(OpeningHours.Window window) {
+        return new OpeningHourView(window.dayOfWeek(), OpeningHours.format(window.opensMinute()),
+                OpeningHours.format(window.closesMinute()));
+    }
+
+    private List<OpeningHours.Window> windowsOf(TenantId tenant) {
+        return openingHours.findByRestaurantIdOrderByDayOfWeekAscOpensMinuteAsc(tenant.value()).stream()
+                .map(OpeningHour::window)
+                .toList();
+    }
+
+    /** Parses and checks the requested windows before anything is written. */
+    private static List<OpeningHours.Window> windowsOf(List<OpeningHourRequest> requested) {
+        try {
+            List<OpeningHours.Window> windows = requested.stream()
+                    .map(hour -> new OpeningHours.Window(hour.dayOfWeek(),
+                            OpeningHours.parseOpeningMinute(hour.opensAt()),
+                            OpeningHours.parseClosingMinute(hour.closesAt())))
+                    .toList();
+            return OpeningHours.requireValid(windows);
+        } catch (IllegalArgumentException e) {
+            throw invalid(e.getMessage());
+        }
+    }
+
+    /**
+     * An unknown image and another restaurant's image get the same message, so a foreign id discloses nothing.
+     */
+    private UUID requireOwnedLogo(TenantId tenant, UUID logoImageId) {
+        if (logoImageId == null) {
+            return null;
+        }
+        if (!images.isOwnedBy(tenant, logoImageId)) {
+            throw invalid(LOGO_DETAIL);
+        }
+        return logoImageId;
+    }
+
+    /** The restaurant may only pick from what its stored PayMongo credentials enable. */
+    private List<String> requireSupportedMethods(TenantId tenant, List<String> requested) {
+        if (requested == null) {
+            return null;
+        }
+        List<String> canonical;
+        try {
+            canonical = PaymentMethod.canonicalize(requested);
+        } catch (IllegalArgumentException e) {
+            throw invalid("Choose payment methods among card, gcash, paymaya and qrph.");
+        }
+        List<String> supported = supportedMethods(tenant);
+        if (supported.isEmpty()) {
+            LOG.warn("Payment-method selection refused: no credentials are stored for the active environment");
+            throw invalid(METHODS_NOT_READY_DETAIL);
+        }
+        if (!supported.containsAll(canonical)) {
+            LOG.info("Payment-method selection refused: not covered by the stored credentials");
+            throw invalid(METHODS_UNSUPPORTED_DETAIL);
+        }
+        return canonical;
+    }
+
+    /**
+     * What the active PayMongo environment supports. An unset or unreadable {@code quickdish.payment.environment}
+     * reads as "no setup yet" rather than failing the screen; the server cannot take payments in that state either.
+     */
+    private List<String> supportedMethods(TenantId tenant) {
+        try {
+            return credentials.supportedMethods(tenant.value(),
+                    PaymentEnvironment.parse(configuredPaymentEnvironment));
+        } catch (IllegalArgumentException e) {
+            return List.of();
+        }
+    }
+
+    /** Trims the note, treats blank as none, and refuses control characters. */
+    private static String normalizedNote(String note) {
+        if (note == null) {
+            return null;
+        }
+        String trimmed = note.strip();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        if (trimmed.length() > Restaurant.PAUSE_NOTE_MAX) {
+            throw invalid("Keep the note to 140 characters.");
+        }
+        if (trimmed.chars().anyMatch(Character::isISOControl)) {
+            throw invalid("The note must not contain control characters.");
+        }
+        return trimmed;
+    }
+
+    private static ApiProblemException invalid(String message) {
+        return new ApiProblemException(HttpStatus.BAD_REQUEST, message);
+    }
+
+    private ApiProblemException tenantMissing() {
+        LOG.warn("Settings requested for a restaurant that no longer exists");
+        return new ApiProblemException(HttpStatus.NOT_FOUND, NOT_FOUND_DETAIL);
+    }
+}

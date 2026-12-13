@@ -124,6 +124,17 @@ public class ProductImageService {
     }
 
     /**
+     * Whether this restaurant uploaded the image. An unknown image and another restaurant's image are both false,
+     * so a caller learns nothing about images it does not own. Used by features outside the catalog that need to
+     * attach one of a restaurant's own images, such as its logo.
+     */
+    @PreAuthorize("hasRole('ADMIN')")
+    @Transactional(readOnly = true)
+    public boolean isOwnedBy(TenantId tenant, UUID imageId) {
+        return imageId != null && images.findByIdAndRestaurantId(imageId, tenant.value()).isPresent();
+    }
+
+    /**
      * Confirms the image was uploaded by this restaurant.
      *
      * @throws ApiProblemException 400 when it does not exist for this restaurant (a foreign id looks the same)

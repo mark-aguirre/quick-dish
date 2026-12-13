@@ -9,16 +9,22 @@ import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
 import java.time.Instant;
+import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 import ph.quickdish.api.common.tenant.TenantId;
 
 /** A restaurant: the tenant. Its id is the tenant key of every tenant-owned row. */
 @Entity
 @Table(name = "restaurants")
 public class Restaurant {
+
+    static final int PAUSE_NOTE_MAX = 140;
 
     private static final Pattern SLUG = Pattern.compile("[a-z0-9]+(-[a-z0-9]+)*");
     private static final int SLUG_MIN = 3;
@@ -37,6 +43,24 @@ public class Restaurant {
 
     @Column(nullable = false)
     private boolean active = true;
+
+    /** The restaurant's own pause switch. The ordering path reads it under the lock it already takes on this row. */
+    @Column(name = "accepting_orders", nullable = false)
+    private boolean acceptingOrders = true;
+
+    @Column(name = "ordering_paused_at")
+    private Instant orderingPausedAt;
+
+    @Column(name = "ordering_pause_note", length = PAUSE_NOTE_MAX)
+    private String orderingPauseNote;
+
+    @Column(name = "logo_image_id")
+    private UUID logoImageId;
+
+    /** The methods this restaurant offers at checkout, or null to follow whatever its PayMongo setup enables. */
+    @JdbcTypeCode(SqlTypes.ARRAY)
+    @Column(name = "enabled_payment_methods", columnDefinition = "text[]")
+    private String[] enabledPaymentMethods;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
@@ -66,12 +90,60 @@ public class Restaurant {
             throw new IllegalArgumentException(
                     "Slug must be 3-63 characters of lowercase letters, digits and single hyphens");
         }
+        return new Restaurant(normalizedSlug, requireValidName(name));
+    }
+
+    /**
+     * The one display-name rule, shared by provisioning and the restaurant's own settings so the two cannot drift.
+     *
+     * @return the trimmed name
+     * @throws IllegalArgumentException when the name is blank, too long or contains control characters
+     */
+    public static String requireValidName(String name) {
         String trimmedName = Objects.requireNonNull(name, "name").strip();
         if (trimmedName.isEmpty() || trimmedName.length() > NAME_MAX
                 || trimmedName.chars().anyMatch(Character::isISOControl)) {
             throw new IllegalArgumentException("Name must be 1-120 characters without control characters");
         }
-        return new Restaurant(normalizedSlug, trimmedName);
+        return trimmedName;
+    }
+
+    /** Renames the restaurant. The slug never changes: printed QR codes resolve through it. */
+    void rename(String name) {
+        this.name = requireValidName(name);
+    }
+
+    /** Points the logo at one of this restaurant's own images, or clears it with null. */
+    void setLogoImageId(UUID imageId) {
+        this.logoImageId = imageId;
+    }
+
+    /**
+     * Narrows the payment methods offered at checkout to the given canonical subset, or follows the PayMongo setup
+     * again when given null.
+     */
+    void selectPaymentMethods(List<String> methods) {
+        this.enabledPaymentMethods = methods == null ? null : methods.toArray(String[]::new);
+    }
+
+    /**
+     * Stops new orders. Repeating a pause keeps the original {@code pausedAt} (the switch is idempotent) but takes
+     * the latest note, so staff can reword the message diners see without reopening.
+     */
+    void pauseOrdering(String note, Instant at) {
+        Objects.requireNonNull(at, "at");
+        if (acceptingOrders) {
+            this.orderingPausedAt = at;
+        }
+        this.acceptingOrders = false;
+        this.orderingPauseNote = note == null || note.isBlank() ? null : note;
+    }
+
+    /** Takes new orders again and clears the pause note. */
+    void resumeOrdering() {
+        this.acceptingOrders = true;
+        this.orderingPausedAt = null;
+        this.orderingPauseNote = null;
     }
 
     /** The one normalization used for every slug write and lookup: trim and lowercase. */
@@ -109,6 +181,32 @@ public class Restaurant {
 
     public boolean isActive() {
         return active;
+    }
+
+    boolean isAcceptingOrders() {
+        return acceptingOrders;
+    }
+
+    Instant getOrderingPausedAt() {
+        return orderingPausedAt;
+    }
+
+    String getOrderingPauseNote() {
+        return orderingPauseNote;
+    }
+
+    UUID getLogoImageId() {
+        return logoImageId;
+    }
+
+    /** The restaurant's own choice of payment methods, or empty when it follows its PayMongo setup. */
+    Optional<List<String>> selectedPaymentMethods() {
+        return enabledPaymentMethods == null ? Optional.empty() : Optional.of(List.of(enabledPaymentMethods));
+    }
+
+    /** The accepting-orders switch as a value other features can read. */
+    OrderingState orderingState() {
+        return new OrderingState(acceptingOrders, orderingPausedAt, orderingPauseNote, updatedAt);
     }
 
     public Instant getCreatedAt() {

@@ -89,6 +89,9 @@ public class PaymentCredentialService {
      * The decrypted credentials a payment gateway uses to act for one restaurant, or empty when the restaurant has
      * none for the environment. The lookup is by restaurant and environment only, so one restaurant's key can never
      * be returned for another. The transaction covers the read only; callers use the key after it ends.
+     *
+     * <p>The enabled methods are the restaurant's own selection narrowed to what these credentials support, which
+     * is the single point every provider call passes through, so no payment code can forget the narrowing.
      */
     @Transactional(readOnly = true)
     public Optional<PaymentGatewayCredential> findForCheckout(UUID restaurantId, PaymentEnvironment environment) {
@@ -96,7 +99,38 @@ public class PaymentCredentialService {
         Objects.requireNonNull(environment, "environment");
         return credentials.findByRestaurantIdAndEnvironment(restaurantId, environment)
                 .map(credential -> new PaymentGatewayCredential(restaurantId, environment,
-                        credential.revealSecretKey(cipher), credential.getEnabledMethods()));
+                        credential.revealSecretKey(cipher),
+                        effectiveMethods(restaurantId, environment, credential.getEnabledMethods())));
+    }
+
+    /**
+     * What this restaurant's PayMongo setup supports for the environment, which is the ceiling its own settings may
+     * pick from. Empty when no credentials are stored yet.
+     */
+    @Transactional(readOnly = true)
+    public List<String> supportedMethods(UUID restaurantId, PaymentEnvironment environment) {
+        Objects.requireNonNull(restaurantId, "restaurantId");
+        Objects.requireNonNull(environment, "environment");
+        return credentials.findByRestaurantIdAndEnvironment(restaurantId, environment)
+                .map(RestaurantPaymentCredential::getEnabledMethods)
+                .orElseGet(List::of);
+    }
+
+    /**
+     * The restaurant's selection intersected with the stored credentials. An empty intersection falls back to the
+     * credential set with a warning: that is a configuration mistake, and failing closed would break checkout for a
+     * restaurant that is otherwise ready to take money.
+     */
+    private List<String> effectiveMethods(UUID restaurantId, PaymentEnvironment environment,
+            List<String> supported) {
+        List<String> selected = restaurants.findById(restaurantId)
+                .flatMap(Restaurant::selectedPaymentMethods)
+                .orElse(null);
+        if (selected != null && !selected.isEmpty() && supported.stream().noneMatch(selected::contains)) {
+            LOG.warn("Restaurant payment-method selection ignored environment={} selected={} supported={}",
+                    environment, selected, supported);
+        }
+        return PaymentMethod.effective(supported, selected);
     }
 
     /**

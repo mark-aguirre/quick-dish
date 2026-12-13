@@ -112,6 +112,9 @@ class SecurityConfiguration {
                         .requestMatchers("/api/staff/v1/discount-claims/**").hasRole("ADMIN")
                         // The staff payment list is for restaurant administrators; the controller and service repeat the check.
                         .requestMatchers("/api/staff/v1/payments/**").hasRole("ADMIN")
+                        // A restaurant's own settings include its payment configuration, so they are financial
+                        // administration for restaurant admins; the controller and service repeat the check.
+                        .requestMatchers("/api/staff/v1/settings/**").hasRole("ADMIN")
                         .anyRequest().authenticated();
                 })
                 .oauth2ResourceServer(resource -> resource

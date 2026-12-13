@@ -8,7 +8,6 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.tenant.RestaurantDirectory;
-import ph.quickdish.api.tenant.RestaurantDirectory.RestaurantIdentity;
 
 /** Revalidates and locks the exact table/chair relationship immediately before an order is stored. */
 @Service
@@ -24,13 +23,20 @@ public class OrderableTableService {
         this.restaurants = restaurants;
     }
 
+    /**
+     * @param acceptingOrders the restaurant's pause switch as read under the lock this service holds, so a caller
+     *        can refuse a new order without another query and without a race
+     * @param pauseNote the restaurant's own diner-facing message, or null for the default one
+     */
     public record OrderableTable(
             TenantId tenantId,
             UUID tableId,
             String tableLabel,
             UUID chairId,
             String chairLabel,
-            String restaurantName) {
+            String restaurantName,
+            boolean acceptingOrders,
+            String pauseNote) {
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
@@ -45,8 +51,8 @@ public class OrderableTableService {
                                 chairId, tableId, tenant.value())
                         .filter(chair -> !chair.isArchived() && chair.isOrderingEnabled())
                         .flatMap(chair -> restaurants.lockActiveIdentity(tenant)
-                                .map(RestaurantIdentity::name)
-                                .map(name -> new OrderableTable(tenant, table.getId(), table.getLabel(),
-                                        chair.getId(), chair.getLabel(), name))));
+                                .map(identity -> new OrderableTable(tenant, table.getId(), table.getLabel(),
+                                        chair.getId(), chair.getLabel(), identity.name(),
+                                        identity.acceptingOrders(), identity.pauseNote()))));
     }
 }

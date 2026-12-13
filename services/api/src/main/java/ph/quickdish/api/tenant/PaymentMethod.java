@@ -40,4 +40,21 @@ public enum PaymentMethod {
         }
         return Arrays.stream(values()).map(PaymentMethod::wireName).filter(wireNames::contains).toList();
     }
+
+    /**
+     * What checkout offers: the restaurant's own choice narrowed to what its PayMongo setup supports. A restaurant
+     * that chose nothing follows the setup, and so does one whose choice has no method left in common with it,
+     * because an empty set would make the provider reject the session outright.
+     *
+     * @param supported the methods the stored credentials enable, in canonical order
+     * @param selected the restaurant's choice, or null to follow the setup
+     */
+    public static List<String> effective(List<String> supported, List<String> selected) {
+        List<String> ceiling = supported == null ? List.of() : supported;
+        if (selected == null || selected.isEmpty()) {
+            return ceiling;
+        }
+        List<String> narrowed = ceiling.stream().filter(selected::contains).toList();
+        return narrowed.isEmpty() ? ceiling : narrowed;
+    }
 }

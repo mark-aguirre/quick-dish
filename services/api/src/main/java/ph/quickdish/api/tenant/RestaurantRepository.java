@@ -26,4 +26,11 @@ public interface RestaurantRepository extends Repository<Restaurant, UUID> {
      */
     @Lock(LockModeType.PESSIMISTIC_READ)
     Optional<Restaurant> findWithShareLockById(UUID id);
+
+    /**
+     * Same lookup by id, holding an exclusive row lock until the transaction ends: two administrators saving
+     * settings cannot interleave, and a save and a checkout serialize against each other.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<Restaurant> findWithWriteLockById(UUID id);
 }
