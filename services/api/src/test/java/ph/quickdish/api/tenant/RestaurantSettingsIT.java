@@ -25,10 +25,9 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
-import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.common.security.JwtService;
-import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.common.tenant.TenantId;
+import ph.quickdish.api.testing.StaffTestTokens;
 
 /**
  * A restaurant's own settings through the real HTTP route: what a fresh tenant reads, what a save replaces, who is

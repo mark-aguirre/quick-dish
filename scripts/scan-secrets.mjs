@@ -26,6 +26,7 @@ const patterns = [
   [/-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/g, "private key"],
 ];
 const allowedFakeFixtures = new Set([
+  fixture("e2e/restaurant-settings.spec.ts", secretKey("test", "E2eSettingsSecretKey0001")),
   fixture("services/api/src/test/java/ph/quickdish/api/common/crypto/AesGcmCredentialCipherTest.java", secretKey("test", "ExampleSecretValue1234567890")),
   fixture("services/api/src/test/java/ph/quickdish/api/payment/AbstractActiveEnvironmentWebhookIT.java", secretKey("live", "CasaLiveSecretKey000001")),
   fixture("services/api/src/test/java/ph/quickdish/api/payment/AbstractActiveEnvironmentWebhookIT.java", secretKey("test", "CasaTestSecretKey0000001")),
@@ -44,6 +45,7 @@ const allowedFakeFixtures = new Set([
   fixture("services/api/src/test/java/ph/quickdish/api/tenant/RestaurantProvisioningIT.java", secretKey("live", "WrongEnvironmentKey0123")),
   fixture("services/api/src/test/java/ph/quickdish/api/tenant/RestaurantProvisioningIT.java", secretKey("test", "AbCdEf0123456789SecretKey")),
   fixture("services/api/src/test/java/ph/quickdish/api/tenant/RestaurantProvisioningIT.java", secretKey("test", "RotatedSecretKey0123456")),
+  fixture("services/api/src/test/java/ph/quickdish/api/tenant/RestaurantSettingsIT.java", secretKey("test", "CasaVerdeSecretKey00000001")),
 ]);
 
 function secretKey(environment, value) {

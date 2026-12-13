@@ -29,16 +29,12 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
-import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.common.security.JwtService;
-import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.common.tenant.TenantId;
-import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.diningtable.SceneToken;
-import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.diningtable.SceneTokenService;
-import ph.quickdish.api.testing.StaffTestTokens;
 import ph.quickdish.api.ordering.OrderingHttpClient.Response;
+import ph.quickdish.api.testing.StaffTestTokens;
 
 /**
  * What a paused restaurant does, through the real routes: the menu stays readable, the three routes that can create
