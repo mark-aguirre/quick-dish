@@ -1,6 +1,7 @@
 import { clientAddressFromForwardedFor } from "@quickdish/api-client";
 import { quoteRequestSchema } from "../../../../features/promotions/promotion-schema";
 import { quoteCart, sceneSchema } from "../../../../lib/customer-api";
+import { DEFAULT_ORDERING_PAUSED_MESSAGE, ORDERING_PAUSED_CODE } from "../../../../lib/ordering-paused";
 import type { QuoteResult } from "../../../../lib/customer-api";
 import { problemResponse, retryAfterHeader } from "../../../../lib/problem";
 
@@ -52,6 +53,8 @@ function respond(result: QuoteResult, requestId: string | undefined): Response {
       return problemResponse(404, "scene-not-found", "This table link is not valid.", result.requestId ?? requestId);
     case "stale-cart":
       return problemResponse(409, "quote-conflict", "Something on the menu changed. Go back to the menu to review your order.", result.requestId ?? requestId);
+    case "ordering-paused":
+      return problemResponse(423, ORDERING_PAUSED_CODE, "Ordering is paused.", result.requestId ?? requestId, {}, result.message ?? DEFAULT_ORDERING_PAUSED_MESSAGE);
     case "rate-limited":
       return problemResponse(429, "too-many-requests", "Too many attempts. Try again shortly.", result.requestId ?? requestId, retryAfterHeader(result.retryAfterSeconds));
     case "unavailable":

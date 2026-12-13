@@ -124,7 +124,7 @@ describe("MenuScreen identity and categories", () => {
 
   it("keeps an unusually long name inside the header and rows", () => {
     const longName = "Mang Tomas Grill and Seafood Restaurant of the Greater Metro Manila Area";
-    renderMenu({ ...menu, restaurant: { name: longName, slug: "long" }, table: { label: "Garden terrace table number twenty-four" } });
+    renderMenu({ ...menu, restaurant: { name: longName, slug: "long", logoUrl: null }, table: { label: "Garden terrace table number twenty-four" } });
     expect(screen.getByRole("heading", { level: 1 })).toHaveAttribute("title", longName);
     expect(screen.getByText("Garden terrace table number twenty-four · Chair 03")).toHaveClass("cm-table__label");
   });

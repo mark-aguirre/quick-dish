@@ -286,7 +286,7 @@ function ExistingOrderPayment({ order, policy, navigate, refresh }: Readonly<{
     setPhase({ kind: "starting" });
     const outcome = await requestExistingOrderPayment(order.id);
     if (!outcome.ok) {
-      setPhase({ kind: "failed", message: checkoutFailureMessage(outcome.failure, { retryAfterSeconds: outcome.retryAfterSeconds, context: "resume" }) });
+      setPhase({ kind: "failed", message: checkoutFailureMessage(outcome.failure, { retryAfterSeconds: outcome.retryAfterSeconds, context: "resume", pausedMessage: outcome.pausedMessage }) });
       if (outcome.failure === "conflict") refresh();
       return;
     }
@@ -337,7 +337,7 @@ function ResumePayment({ orderTotalCentavos, record, policy, navigate, refresh }
     <div className="cm-order__resume">
       {phase.kind === "failed" ? (
         <p className="cm-notice-card cm-notice-card--danger" role="alert">
-          {checkoutFailureMessage(phase.failure, { retryAfterSeconds: phase.retryAfterSeconds, context: "resume" })}
+          {checkoutFailureMessage(phase.failure, { retryAfterSeconds: phase.retryAfterSeconds, context: "resume", pausedMessage: phase.pausedMessage })}
         </p>
       ) : null}
       {phase.kind === "confirm-total" ? (

@@ -4,8 +4,9 @@ import { Button, Money } from "@quickdish/ui";
 import { CheckIcon } from "../../components/icons";
 import { statutoryClaimLabel } from "../order/order-model";
 import type { StatutoryClaimType } from "../order/order-model";
+import { DEFAULT_ORDERING_PAUSED_MESSAGE } from "../../lib/ordering-paused";
 import { merchantDealApplies, noStatutoryBenefit } from "../promotions/promotion-schema";
-import type { QuoteState } from "../promotions/use-cart-quote";
+import type { QuoteFailureReason, QuoteState } from "../promotions/use-cart-quote";
 import { CalculationBreakdown } from "./CalculationBreakdown";
 import type { CalculationBreakdownValue } from "./CalculationBreakdown";
 import type { DiscountSelection } from "./checkout-client";
@@ -185,8 +186,9 @@ export function PaymentSummary({ quoteState, fallbackSubtotalCentavos, authorita
       {authoritativeCalculation === undefined && quoteState.kind === "loading" ? <p className="cm-payment__status" role="status">Checking today’s deals…</p> : null}
       {authoritativeCalculation === undefined && quoteState.kind === "failed" ? (
         <div className={`cm-payment__status cm-notice-card cm-notice-card--${quoteState.reason === "stale-cart" ? "danger" : "warning"}`} role="alert">
-          <p>{quoteFailureMessage(quoteState.reason, quoteState.retryAfterSeconds)}</p>
-          <Button variant="secondary" onClick={onRetry}>Try again</Button>
+          <p>{quoteState.reason === "ordering-paused" ? quoteState.message ?? DEFAULT_ORDERING_PAUSED_MESSAGE : quoteFailureMessage(quoteState.reason, quoteState.retryAfterSeconds)}</p>
+          {/* Asking again cannot clear a pause, so the diner is not offered a control that would do nothing. */}
+          {quoteState.reason === "ordering-paused" ? null : <Button variant="secondary" onClick={onRetry}>Try again</Button>}
         </div>
       ) : null}
     </section>
@@ -194,7 +196,7 @@ export function PaymentSummary({ quoteState, fallbackSubtotalCentavos, authorita
 }
 
 /** What the diner reads when the price could not be checked: what happened, that the order is safe, and what to do. */
-function quoteFailureMessage(reason: "stale-cart" | "rate-limited" | "unavailable", retryAfterSeconds: number | undefined): string {
+function quoteFailureMessage(reason: Exclude<QuoteFailureReason, "ordering-paused">, retryAfterSeconds: number | undefined): string {
   switch (reason) {
     case "stale-cart":
       return "Something on the menu changed. Go back to the menu to review your order.";

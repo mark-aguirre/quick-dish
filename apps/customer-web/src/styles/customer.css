@@ -119,6 +119,20 @@
   white-space: nowrap;
 }
 
+.cm-header__identity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.cm-header__logo {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: var(--qd-surface);
+  object-fit: cover;
+}
 .cm-header__title {
   display: -webkit-box;
   margin: 0;
@@ -225,6 +239,24 @@
 
 .cm-notice p {
   margin: 0;
+}
+/* Ordering paused: the menu stays readable, so this states the fact and leaves the list alone. */
+.cm-paused {
+  flex: none;
+  display: grid;
+  gap: var(--cm-tight);
+  padding: var(--cm-block) var(--cm-gutter);
+  border-bottom: 1px solid var(--qd-line);
+  background: var(--qd-warning-bg);
+  color: var(--qd-warning-fg);
+}
+.cm-paused p {
+  margin: 0;
+  font-size: 14px;
+}
+.cm-paused__title {
+  font-size: 15px;
+  font-weight: 800;
 }
 
 /* Category rail */

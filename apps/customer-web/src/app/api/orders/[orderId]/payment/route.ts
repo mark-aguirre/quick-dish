@@ -2,6 +2,7 @@ import { clientAddressFromForwardedFor } from "@quickdish/api-client";
 import { isApprovedCheckoutUrl, readCheckoutPolicy } from "../../../../../lib/checkout-policy";
 import { orderIdSchema, startExistingOrderPayment } from "../../../../../lib/customer-api";
 import type { CheckoutResult } from "../../../../../lib/customer-api";
+import { DEFAULT_ORDERING_PAUSED_MESSAGE, ORDERING_PAUSED_CODE } from "../../../../../lib/ordering-paused";
 import { problemResponse, retryAfterHeader } from "../../../../../lib/problem";
 import { readOrderToken } from "../route";
 
@@ -33,6 +34,10 @@ function respond(result: CheckoutResult, expectedToken: string): Response {
         calculation: checkout.calculation }), { status: 200, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", Vary: "Cookie", "X-Request-ID": result.requestId } });
     }
     case "not-found": return notFound(result.requestId);
+    // Only an order with no hosted checkout session yet is refused while ordering is paused; an order that
+    // already has one keeps it and is started above.
+    case "ordering-paused":
+      return problemResponse(423, ORDERING_PAUSED_CODE, "Ordering is paused.", result.requestId, {}, result.message ?? DEFAULT_ORDERING_PAUSED_MESSAGE);
     case "conflict": return problemResponse(409, "payment-conflict", "Payment cannot start until the order is ready.", result.requestId);
     case "payment-unavailable": return problemResponse(422, "payment-unavailable", "Payment cannot start right now.", result.requestId);
     case "rate-limited": return problemResponse(429, "too-many-requests", "Too many attempts. Try again shortly.", result.requestId, retryAfterHeader(result.retryAfterSeconds));

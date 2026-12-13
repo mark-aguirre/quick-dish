@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { CartProvider } from "../../../../features/cart/CartProvider";
 import { CheckoutSummary } from "../../../../features/checkout/CheckoutSummary";
+import { orderingNotice } from "../../../../features/menu/menu-model";
 import { readCheckoutPolicy } from "../../../../lib/checkout-policy";
 import { fetchPublicMenu } from "../../../../lib/customer-api";
 
@@ -29,7 +30,7 @@ export default async function CheckoutPage({ params }: CheckoutPageProps) {
   const { menu } = result;
   return (
     <CartProvider scene={scene} menuVersion={menu.menuVersion}>
-      <CheckoutSummary scene={scene} menuVersion={menu.menuVersion} restaurantName={menu.restaurant.name} tableLabel={menu.table.label} chairLabel={menu.chair.label} policy={readCheckoutPolicy(process.env)} />
+      <CheckoutSummary scene={scene} menuVersion={menu.menuVersion} restaurantName={menu.restaurant.name} tableLabel={menu.table.label} chairLabel={menu.chair.label} ordering={orderingNotice(menu)} policy={readCheckoutPolicy(process.env)} />
     </CartProvider>
   );
 }

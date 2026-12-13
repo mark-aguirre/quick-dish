@@ -13,12 +13,14 @@ import type { PublicProduct } from "./menu-model";
 interface DishRowProps {
   product: PublicProduct;
   scene: string;
+  /** True while the restaurant has paused new orders: the dish stays readable, but nothing can be added. */
+  paused?: boolean;
   /** Opens the dish sheet, where options and a note can be chosen. */
   onOpen(product: PublicProduct): void;
 }
 
 /** One dense dish row: name, description, price, option cue and a single add control over the photo. */
-export function DishRow({ product, scene, onOpen }: DishRowProps) {
+export function DishRow({ product, scene, paused = false, onOpen }: DishRowProps) {
   const cart = useCart();
   const orderable = isOrderable(product);
   const cue = modifierCue(product);
@@ -28,7 +30,7 @@ export function DishRow({ product, scene, onOpen }: DishRowProps) {
   const plainItem = buildCartItem(product, {}, 1, "", scene);
   const plainLine = productLines.find((line) => lineKey(line) === lineKey(plainItem));
   const simple = product.modifierGroups.length === 0;
-  const showStepper = orderable && simple && plainLine !== undefined && productLines.length === 1;
+  const showStepper = orderable && !paused && simple && plainLine !== undefined && productLines.length === 1;
   const chips = !orderable || cue !== null || product.promotionBadges.length > 0;
 
   return (
@@ -64,6 +66,10 @@ export function DishRow({ product, scene, onOpen }: DishRowProps) {
         ) : null}
         {!orderable ? (
           <button type="button" className="cm-round qd-focusable" disabled aria-label={`${product.name} is unavailable`}>
+            <PlusIcon />
+          </button>
+        ) : paused ? (
+          <button type="button" className="cm-round qd-focusable" disabled aria-label={`Ordering is paused, so ${product.name} can't be added`}>
             <PlusIcon />
           </button>
         ) : showStepper && plainLine ? (

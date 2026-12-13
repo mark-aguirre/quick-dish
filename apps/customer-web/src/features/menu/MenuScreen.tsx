@@ -10,7 +10,7 @@ import { MenuHeader } from "./MenuHeader";
 import { ModifierSheet } from "./ModifierSheet";
 import { BundleBuilder } from "../promotions/BundleBuilder";
 import { TodayDeals } from "../promotions/TodayDeals";
-import { menuDeals, menuHighlights, searchProducts } from "./menu-model";
+import { menuDeals, menuHighlights, orderingNotice, safeLogoUrl, searchProducts, todayHoursLabel } from "./menu-model";
 import type { PublicCategory, PublicMenu, PublicProduct, PublicPromotion } from "./menu-model";
 import { useMenuUpdate } from "./use-menu-update";
 
@@ -40,6 +40,8 @@ export function MenuScreen({ scene, menu, etag }: MenuScreenProps) {
   const [cartOpen, setCartOpen] = useState(false);
   const listRef = useRef<HTMLUListElement>(null);
   const menuChanged = useMenuUpdate(scene, etag);
+  const ordering = orderingNotice(menu);
+  const paused = !ordering.acceptingOrders;
 
   const searching = query.trim() !== "";
   const section = sections.find((candidate) => candidate.id === activeId) ?? sections[0];
@@ -53,7 +55,15 @@ export function MenuScreen({ scene, menu, etag }: MenuScreenProps) {
 
   return (
     <div className="cm-app">
-      <MenuHeader restaurantName={menu.restaurant.name} tableLabel={menu.table.label} chairLabel={menu.chair.label} query={query} onQueryChange={setQuery} />
+      <MenuHeader
+        restaurantName={menu.restaurant.name}
+        tableLabel={menu.table.label}
+        chairLabel={menu.chair.label}
+        logoUrl={safeLogoUrl(menu, scene)}
+        hoursLabel={todayHoursLabel(menu.hours)}
+        query={query}
+        onQueryChange={setQuery}
+      />
       <section className="cm-ordering-context" aria-label="Ordering location">You’re ordering from {menu.table.label} · {menu.chair.label}</section>
       {menuChanged ? (
         <div className="cm-notice" role="status">
@@ -66,6 +76,16 @@ export function MenuScreen({ scene, menu, etag }: MenuScreenProps) {
       <main className="cm-content">
         <CategoryRail categories={sections} activeId={searching ? undefined : section?.id} onSelect={selectCategory} />
         <section className="cm-menu" aria-labelledby="cm-menu-title">
+          {/*
+            The pause notice belongs to the menu column, not between the header and the dock: the fixed
+            shell stays as it is, and the menu itself remains fully readable while ordering is off.
+          */}
+          {paused ? (
+            <div className="cm-paused" role="status">
+              <p className="cm-paused__title">Ordering is paused</p>
+              <p>{ordering.message}</p>
+            </div>
+          ) : null}
           <div className="cm-menu__title">
             <h2 id="cm-menu-title">{searching ? "Search results" : (section?.name ?? "Menu")}</h2>
             <p>{shown.length === 1 ? "1 item" : `${shown.length} items`}</p>
@@ -78,7 +98,7 @@ export function MenuScreen({ scene, menu, etag }: MenuScreenProps) {
                 </li>
               )}
               {shown.map((item) => (
-                <DishRow key={item.id} product={item} scene={scene} onOpen={setProduct} />
+                <DishRow key={item.id} product={item} scene={scene} paused={paused} onOpen={setProduct} />
               ))}
             </ul>
           ) : (
@@ -89,8 +109,8 @@ export function MenuScreen({ scene, menu, etag }: MenuScreenProps) {
           )}
         </section>
       </main>
-      <CartDock onViewOrder={() => setCartOpen(true)} />
-      {product ? <ModifierSheet key={product.id} product={product} scene={scene} onClose={() => setProduct(null)} /> : null}
+      <CartDock paused={paused} onViewOrder={() => setCartOpen(true)} />
+      {product ? <ModifierSheet key={product.id} product={product} scene={scene} paused={paused} onClose={() => setProduct(null)} /> : null}
       {bundleDeal ? (
         <BundleBuilder key={bundleDeal.bundle?.promotionId ?? bundleDeal.name} deal={bundleDeal} menu={menu} scene={scene} onClose={() => setBundleDeal(null)} />
       ) : null}

@@ -5,9 +5,11 @@ import { useRef, useState, useSyncExternalStore } from "react";
 import { Button, Money } from "@quickdish/ui";
 import { BackArrowIcon, ForwardArrowIcon, InformationIcon, LockIcon } from "../../components/icons";
 import type { CheckoutPolicy } from "../../lib/checkout-policy";
+import { DEFAULT_ORDERING_PAUSED_MESSAGE } from "../../lib/ordering-paused";
 import { useCart } from "../cart/CartProvider";
 import { bundleItems } from "../cart/cart-reducer";
 import type { CartBundle } from "../cart/cart-reducer";
+import type { OrderingNotice } from "../menu/menu-model";
 import { PromoCodeField } from "../promotions/PromoCodeField";
 import { merchantDealApplies } from "../promotions/promotion-schema";
 import { useCartQuote } from "../promotions/use-cart-quote";
@@ -27,6 +29,8 @@ interface CheckoutSummaryProps {
   restaurantName: string;
   tableLabel: string;
   chairLabel: string;
+  /** Whether the restaurant takes new orders, and what to show the diner when it does not. */
+  ordering?: OrderingNotice;
   policy: CheckoutPolicy;
   /** Opens the hosted checkout; tests replace it. */
   navigate?: (url: string) => void;
@@ -34,14 +38,17 @@ interface CheckoutSummaryProps {
 
 const noSubscription = () => () => undefined;
 
+const ACCEPTING_ORDERS: OrderingNotice = { acceptingOrders: true, message: DEFAULT_ORDERING_PAUSED_MESSAGE };
+
 /** How many order lines the filled bundles add, because the per-order line limit counts them too. */
 function bundleLineCount(bundles: readonly CartBundle[]): number {
   return bundles.reduce((count, bundle) => count + bundleItems(bundle).length, 0);
 }
 
 /** The diner’s final review before QuickDish creates an order or opens PayMongo. */
-export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel, chairLabel, policy, navigate }: CheckoutSummaryProps) {
+export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel, chairLabel, ordering = ACCEPTING_ORDERS, policy, navigate }: CheckoutSummaryProps) {
   const cart = useCart();
+  const paused = !ordering.acceptingOrders;
   const [statutoryClaim, setStatutoryClaim] = useState<StatutoryClaimInput | null>(null);
   const [promoCode, setPromoCode] = useState<string | null>(null);
   const claimRequest = useRef<{ fingerprint: string; clientRequestId: string } | undefined>(undefined);
@@ -62,6 +69,9 @@ export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel
   const restoredPending = phase.kind === "idle" ? restoredPendingOrderId : undefined;
   const leaving = phase.kind === "redirecting" || phase.kind === "confirm-total" || phase.kind === "awaiting-verification"
     || phase.kind === "order-confirmed" || restoredPending !== undefined;
+  // A paused restaurant prices nothing. The notice at the top of the page already says so, so the payment
+  // summary keeps its cart-total fallback instead of repeating the refusal.
+  const quoteState = quote.state.kind === "failed" && quote.state.reason === "ordering-paused" ? { kind: "idle" as const } : quote.state;
   const quotedDueCentavos = quote.state.kind === "ready" ? quote.state.quote.postPromotionSubtotalCentavos : cart.totalCentavos;
   const codeOutcome = quote.state.kind === "ready" ? quote.state.quote.promoCode.outcome : "NOT_ENTERED";
   const statutoryComparison = quote.state.kind === "ready" ? quote.state.quote.statutoryComparison : null;
@@ -110,6 +120,13 @@ export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel
         <p className="cm-co__where">{restaurantName} · {tableLabel} · {chairLabel}</p>
       </header>
       <main className="cm-co__body">
+        {paused ? (
+          <div className="cm-notice-card cm-notice-card--warning" role="status">
+            <p className="cm-co__strong">Ordering is paused</p>
+            <p>{ordering.message}</p>
+            <p>Your order is kept. You can pay once the restaurant takes orders again.</p>
+          </div>
+        ) : null}
         {empty ? (
           <p className="cm-empty">Your order is empty. Add dishes from the menu to pay for them.</p>
         ) : (
@@ -130,7 +147,7 @@ export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel
             )}
             {!claimValid ? <p className="cm-notice-card cm-notice-card--danger" role="alert">Enter the customer name and identification details to request this discount.</p> : null}
             <PaymentSummary
-              quoteState={quote.state}
+              quoteState={quoteState}
               fallbackSubtotalCentavos={cart.totalCentavos}
               authoritativeCalculation={authoritativeCalculation}
               claimType={statutoryClaim?.type ?? null}
@@ -151,7 +168,7 @@ export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel
         ) : null}
         {busy ? <p className="cm-notice-card" role="status">Starting payment…</p> : null}
         {phase.kind === "failed" ? (
-          <p className="cm-notice-card cm-notice-card--danger" role="alert">{checkoutFailureMessage(phase.failure, { retryAfterSeconds: phase.retryAfterSeconds, claimType: statutoryClaim?.type ?? null })}</p>
+          <p className="cm-notice-card cm-notice-card--danger" role="alert">{checkoutFailureMessage(phase.failure, { retryAfterSeconds: phase.retryAfterSeconds, claimType: statutoryClaim?.type ?? null, pausedMessage: phase.pausedMessage })}</p>
         ) : null}
         {phase.kind === "confirm-total" ? (
           <div className="cm-notice-card cm-notice-card--warning" role="alert">
@@ -183,11 +200,11 @@ export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel
             </div>
           ) : phase.kind === "awaiting-verification" || phase.kind === "order-confirmed" || restoredPending ? null : (
             <div className="cm-co__bar-action">
-              <Button className="cm-co__pay" loading={busy} disabled={tooMany || !claimValid || leaving} onClick={pay}>
-                {busy ? "Starting payment…" : statutoryClaim ? "Submit for verification" : <>Pay <Money centavos={amountDueCentavos} /> <ForwardArrowIcon /></>}
+              <Button className="cm-co__pay" loading={busy} disabled={tooMany || !claimValid || leaving || paused} onClick={pay}>
+                {paused ? "Ordering paused" : busy ? "Starting payment…" : statutoryClaim ? "Submit for verification" : <>Pay <Money centavos={amountDueCentavos} /> <ForwardArrowIcon /></>}
               </Button>
               <p className="cm-co__secure">
-                {statutoryClaim ? "Restaurant verification is required before payment." : <><LockIcon /> Secure checkout via PayMongo</>}
+                {paused ? "Ask a staff member when the restaurant will take orders again." : statutoryClaim ? "Restaurant verification is required before payment." : <><LockIcon /> Secure checkout via PayMongo</>}
               </p>
             </div>
           )}

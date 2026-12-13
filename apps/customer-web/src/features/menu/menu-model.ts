@@ -1,10 +1,12 @@
 import type { components } from "@quickdish/api-client";
 import type { PublicMenu } from "../../lib/customer-api";
+import { DEFAULT_ORDERING_PAUSED_MESSAGE, safePauseMessage } from "../../lib/ordering-paused";
 import { safeProductImageUrl } from "../../lib/product-image";
 import { MAX_NOTE_LENGTH } from "../cart/cart-reducer";
 import type { CartItem, SelectedModifier } from "../cart/cart-reducer";
 
 export type { PublicMenu };
+export type PublicHours = components["schemas"]["PublicHours"];
 export type PublicCategory = components["schemas"]["PublicCategory"];
 export type PublicProduct = components["schemas"]["PublicProduct"];
 export type PublicModifierGroup = components["schemas"]["PublicModifierGroup"];
@@ -125,6 +127,47 @@ export function menuHighlights(menu: PublicMenu): MenuHighlights {
  */
 export function menuDeals(menu: PublicMenu): PublicPromotion[] {
   return [...menu.promotions].sort((left, right) => Number(right.activeNow) - Number(left.activeNow));
+}
+
+/** Whether the restaurant takes new orders right now, and the text to show the diner when it does not. */
+export interface OrderingNotice {
+  acceptingOrders: boolean;
+  /** The restaurant's own message, or the default sentence. Rendered as text, never as markup. */
+  message: string;
+}
+
+export function orderingNotice(menu: PublicMenu): OrderingNotice {
+  return {
+    acceptingOrders: menu.ordering.acceptingOrders,
+    message: safePauseMessage(menu.ordering.message) ?? DEFAULT_ORDERING_PAUSED_MESSAGE,
+  };
+}
+
+/** The restaurant's logo on this scene's own image route, or null when it set none. */
+export function safeLogoUrl(menu: PublicMenu, scene: string): string | null {
+  return safeProductImageUrl(menu.restaurant.logoUrl, scene);
+}
+
+/**
+ * Today's published hours as one short line, or null when the restaurant publishes none. Whether it is open
+ * is the server's answer; a closing time is only named when today has a single window, because with two the
+ * line could not say which one without guessing at the diner's clock.
+ */
+export function todayHoursLabel(hours: PublicHours): string | null {
+  const [only] = hours.today;
+  if (!only) return null;
+  if (!hours.openNow) return "Closed now";
+  return hours.today.length === 1 ? `Open until ${formatClockLabel(only.closesAt)}` : "Open now";
+}
+
+/** A contract clock time ("21:00", "24:00") as a diner reads it. */
+export function formatClockLabel(value: string): string {
+  const match = /^([0-2][0-9]):([0-5][0-9])$/.exec(value);
+  if (!match) return value;
+  const hour = Number(match[1]);
+  if (hour === 24 || hour === 0) return "midnight";
+  const display = hour % 12 === 0 ? 12 : hour % 12;
+  return `${display}:${match[2]} ${hour < 12 ? "AM" : "PM"}`;
 }
 
 /** Accepts only the contract's own image path for this scene, so nothing else can be loaded as a dish photo. */

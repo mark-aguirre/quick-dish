@@ -1,6 +1,7 @@
 import { clientAddressFromForwardedFor } from "@quickdish/api-client";
 import { checkoutRequestSchema } from "../../../../features/checkout/checkout-request";
 import { isApprovedCheckoutUrl, readCheckoutPolicy } from "../../../../lib/checkout-policy";
+import { DEFAULT_ORDERING_PAUSED_MESSAGE, ORDERING_PAUSED_CODE } from "../../../../lib/ordering-paused";
 import { sceneSchema, startCheckout } from "../../../../lib/customer-api";
 import type { StartCheckoutResult } from "../../../../lib/customer-api";
 import { problemResponse, retryAfterHeader } from "../../../../lib/problem";
@@ -56,6 +57,10 @@ function respond(result: StartCheckoutResult, requestId: string | undefined): Re
     // that might work in a moment.
     case "discount-choice-refused":
       return problemResponse(422, "discount-choice-refused", "Today's deal cannot be kept with this discount.", result.requestId);
+    // The restaurant paused new orders: nothing was created, the menu still works, and the restaurant's own
+    // message travels as the detail so the browser can show it instead of the default sentence.
+    case "ordering-paused":
+      return problemResponse(423, ORDERING_PAUSED_CODE, "Ordering is paused.", result.requestId, {}, result.message ?? DEFAULT_ORDERING_PAUSED_MESSAGE);
     case "invalid-request":
       return problemResponse(400, "invalid-request", "The order could not be read.", result.requestId);
     case "not-found":

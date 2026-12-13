@@ -6,6 +6,7 @@ import { publicOrderSchema } from "../features/order/order-schema";
 import type { PublicOrder } from "../features/order/order-schema";
 import { promotionQuoteSchema } from "../features/promotions/promotion-schema";
 import type { PromotionQuote } from "../features/promotions/promotion-schema";
+import { ORDERING_PAUSED_TYPE, safePauseMessage } from "./ordering-paused";
 
 export type PublicMenu = components["schemas"]["PublicMenu"];
 
@@ -210,6 +211,11 @@ export type CheckoutResult =
   | { kind: "invalid-request"; requestId: string | undefined }
   | { kind: "not-found"; requestId: string | undefined }
   | { kind: "conflict"; requestId: string | undefined }
+  /**
+   * The restaurant has paused new orders, so nothing was created or changed. `message` is the restaurant's
+   * own note when it set one; the caller supplies the default sentence otherwise.
+   */
+  | { kind: "ordering-paused"; message: string | null; requestId: string | undefined }
   | { kind: "payment-unavailable"; requestId: string | undefined }
   | { kind: "rate-limited"; retryAfterSeconds: number | undefined; requestId: string | undefined }
   | { kind: "busy"; retryAfterSeconds: number | undefined; requestId: string | undefined }
@@ -284,9 +290,19 @@ export async function startExistingOrderPayment(orderId: string, token: string,
   }
 }
 
+/**
+ * True for the one 423 the money path answers while a restaurant is paused. The menu route has a 423 of its
+ * own meaning (this chair's ordering switch is off), so the problem type is checked and never the status
+ * alone.
+ */
+function isOrderingPaused(error: ApiHttpError): boolean {
+  return error.status === 423 && error.problem?.type === ORDERING_PAUSED_TYPE;
+}
+
 function checkoutFailure(error: ApiHttpError): CheckoutResult {
   const requestId = error.requestId;
   const retryAfterSeconds = parseRetryAfter(error.headers.get("Retry-After"));
+  if (isOrderingPaused(error)) return { kind: "ordering-paused", message: safePauseMessage(error.problem?.detail), requestId };
   switch (error.status) {
     case 400:
       return { kind: "invalid-request", requestId };
@@ -313,6 +329,8 @@ export type QuoteResult =
   | { kind: "not-found"; requestId: string | undefined }
   /** An item or option the menu no longer offers; the diner must review the cart. */
   | { kind: "stale-cart"; requestId: string | undefined }
+  /** The restaurant has paused new orders. Nothing was priced and nothing was created. */
+  | { kind: "ordering-paused"; message: string | null; requestId: string | undefined }
   | { kind: "rate-limited"; retryAfterSeconds: number | undefined; requestId: string | undefined }
   | { kind: "unavailable"; requestId: string | undefined };
 
@@ -338,6 +356,7 @@ export async function quoteCart(scene: string, body: QuoteRequestBody,
     return { kind: "quote", quote: parsed.data, requestId: result.requestId };
   } catch (error) {
     if (error instanceof ApiHttpError) {
+      if (isOrderingPaused(error)) return { kind: "ordering-paused", message: safePauseMessage(error.problem?.detail), requestId: error.requestId };
       if (error.status === 400) return { kind: "invalid-request", requestId: error.requestId };
       if (error.status === 404) return { kind: "not-found", requestId: error.requestId };
       if (error.status === 409) return { kind: "stale-cart", requestId: error.requestId };

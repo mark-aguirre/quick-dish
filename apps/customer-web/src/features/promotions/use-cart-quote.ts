@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { ORDERING_PAUSED_TYPE, safePauseMessage } from "../../lib/ordering-paused";
 import type { CartBundle, CartItem } from "../cart/cart-reducer";
 import { buildQuoteRequest, promotionQuoteSchema } from "./promotion-schema";
 import type { PromotionQuote, StatutoryClaimIntent } from "./promotion-schema";
@@ -10,8 +11,13 @@ export type QuoteState =
   | { kind: "idle" }
   | { kind: "loading" }
   | { kind: "ready"; quote: PromotionQuote }
-  /** `retryAfterSeconds` is the server's own wait, present only when it sent one with a refusal. */
-  | { kind: "failed"; reason: "stale-cart" | "rate-limited" | "unavailable"; retryAfterSeconds?: number };
+  /**
+   * `retryAfterSeconds` is the server's own wait, present only when it sent one with a refusal.
+   * `message` is the restaurant's own note, present only when it paused ordering.
+   */
+  | { kind: "failed"; reason: QuoteFailureReason; retryAfterSeconds?: number; message?: string };
+
+export type QuoteFailureReason = "stale-cart" | "rate-limited" | "ordering-paused" | "unavailable";
 
 interface Options {
   scene: string;
@@ -90,6 +96,19 @@ async function requestQuote(scene: string, body: string, signal: AbortSignal): P
   if (response.status === 429) {
     const retryAfterSeconds = parseRetryAfter(response.headers.get("Retry-After"));
     return { kind: "failed", reason: "rate-limited", ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }) };
+  }
+  // A paused restaurant prices nothing, and waiting is not what clears it, so the refusal keeps its own
+  // reason and carries the restaurant's message instead of reading as a pricing outage.
+  if (response.status === 423) {
+    let message: string | null = null;
+    try {
+      const problem = (await response.json()) as { type?: unknown; detail?: unknown };
+      if (problem.type !== ORDERING_PAUSED_TYPE) return { kind: "failed", reason: "unavailable" };
+      message = safePauseMessage(typeof problem.detail === "string" ? problem.detail : null);
+    } catch {
+      return { kind: "failed", reason: "unavailable" };
+    }
+    return { kind: "failed", reason: "ordering-paused", ...(message === null ? {} : { message }) };
   }
   return { kind: "failed", reason: response.status === 409 ? "stale-cart" : "unavailable" };
 }

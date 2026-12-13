@@ -18,7 +18,7 @@ export type StartPhase =
   /** The server priced the order differently from what the diner saw; nothing happens until they confirm. */
   | { kind: "confirm-total"; started: Extract<StartedCheckout, { state: "READY_FOR_PAYMENT" }>; displayedCentavos: number }
   | { kind: "redirecting"; checkoutUrl: string }
-  | { kind: "failed"; failure: CheckoutFailure; retryAfterSeconds?: number };
+  | { kind: "failed"; failure: CheckoutFailure; retryAfterSeconds?: number; pausedMessage?: string };
 
 interface Options {
   scene: string;
@@ -43,7 +43,12 @@ export function useCheckoutStart({ scene, menuVersion, policy }: Options) {
       try {
         const outcome = await requestCheckout(scene, request);
         if (!outcome.ok) {
-          setPhase({ kind: "failed", failure: outcome.failure, ...(outcome.retryAfterSeconds === undefined ? {} : { retryAfterSeconds: outcome.retryAfterSeconds }) });
+          setPhase({
+            kind: "failed",
+            failure: outcome.failure,
+            ...(outcome.retryAfterSeconds === undefined ? {} : { retryAfterSeconds: outcome.retryAfterSeconds }),
+            ...(outcome.pausedMessage === undefined ? {} : { pausedMessage: outcome.pausedMessage }),
+          });
           return;
         }
         const { started } = outcome;

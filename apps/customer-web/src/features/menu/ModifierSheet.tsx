@@ -12,6 +12,8 @@ import type { PublicModifierGroup, PublicProduct, Selection } from "./menu-model
 interface ModifierSheetProps {
   product: PublicProduct;
   scene: string;
+  /** True while the restaurant has paused new orders: the options stay readable, but nothing is added. */
+  paused?: boolean;
   onClose(): void;
 }
 
@@ -21,7 +23,7 @@ function groupHint({ min, max }: { min: number; max: number }): string {
 }
 
 /** Options, quantity and a note for one dish. Add stays off until every group's limits are met. */
-export function ModifierSheet({ product, scene, onClose }: ModifierSheetProps) {
+export function ModifierSheet({ product, scene, paused = false, onClose }: ModifierSheetProps) {
   const cart = useCart();
   const noteId = useId();
   const [selection, setSelection] = useState<Selection>({});
@@ -41,15 +43,19 @@ export function ModifierSheet({ product, scene, onClose }: ModifierSheetProps) {
       onClose={onClose}
       footer={
         <>
-          {unmet.length > 0 ? (
+          {paused ? (
+            <p className="cm-sheet__needed" role="status">
+              Ordering is paused, so this dish can&rsquo;t be added.
+            </p>
+          ) : unmet.length > 0 ? (
             <p className="cm-sheet__needed" role="status">
               Still needed: {unmet.join(", ")}
             </p>
           ) : null}
           <div className="cm-sheet__actions">
             <QuantityStepper name={product.name} quantity={quantity} onDecrement={() => setQuantity((value) => value - 1)} onIncrement={() => setQuantity((value) => value + 1)} />
-            <Button className="cm-sheet__add" disabled={unmet.length > 0} onClick={add}>
-              Add to order · {formatPhp(lineTotal)}
+            <Button className="cm-sheet__add" disabled={paused || unmet.length > 0} onClick={add}>
+              {paused ? "Ordering paused" : <>Add to order · {formatPhp(lineTotal)}</>}
             </Button>
           </div>
         </>

@@ -4,12 +4,16 @@ interface MenuHeaderProps {
   restaurantName: string;
   tableLabel: string;
   chairLabel: string;
+  /** The restaurant's logo on this scene's image route, or null when it set none. */
+  logoUrl?: string | null;
+  /** Today's published hours in one short line, or null when the restaurant publishes none. */
+  hoursLabel?: string | null;
   query: string;
   onQueryChange(query: string): void;
 }
 
-/** Bottle-green header: brand, table chip, restaurant name and the menu search. */
-export function MenuHeader({ restaurantName, tableLabel, chairLabel, query, onQueryChange }: MenuHeaderProps) {
+/** Bottle-green header: brand, table chip, restaurant name with its logo and hours, and the menu search. */
+export function MenuHeader({ restaurantName, tableLabel, chairLabel, logoUrl = null, hoursLabel = null, query, onQueryChange }: MenuHeaderProps) {
   const orderingContext = `${tableLabel} · ${chairLabel}`;
   return (
     <header className="cm-header">
@@ -25,10 +29,17 @@ export function MenuHeader({ restaurantName, tableLabel, chairLabel, query, onQu
           <span className="cm-table__label">{orderingContext}</span>
         </p>
       </div>
-      <h1 className="cm-header__title" title={restaurantName}>
-        {restaurantName}
-      </h1>
-      <p className="cm-header__context">Dine-in menu</p>
+      <div className="cm-header__identity">
+        {logoUrl ? (
+          // The name is right beside it, so the mark adds nothing for a screen reader.
+          // eslint-disable-next-line @next/next/no-img-element
+          <img className="cm-header__logo" src={logoUrl} alt="" width={32} height={32} />
+        ) : null}
+        <h1 className="cm-header__title" title={restaurantName}>
+          {restaurantName}
+        </h1>
+      </div>
+      <p className="cm-header__context">{hoursLabel === null ? "Dine-in menu" : `Dine-in menu · ${hoursLabel}`}</p>
       <div className="cm-search">
         <SearchIcon className="cm-search__icon" width={20} height={20} />
         <input

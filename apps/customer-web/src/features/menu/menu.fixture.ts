@@ -26,9 +26,11 @@ export const deal: PublicPromotion = {
 };
 
 export const menu: PublicMenu = {
-  restaurant: { name: "Mang Tomas Grill", slug: "mang-tomas-grill" },
+  restaurant: { name: "Mang Tomas Grill", slug: "mang-tomas-grill", logoUrl: null },
   table: { label: "Table 12" },
   chair: { label: "Chair 03" },
+  ordering: { acceptingOrders: true, message: null },
+  hours: { timeZone: "Asia/Manila", openNow: true, today: [{ opensAt: "11:00", closesAt: "22:00" }] },
   menuVersion: 7,
   promotions: [],
   categories: [
