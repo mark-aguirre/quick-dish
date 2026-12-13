@@ -1,0 +1,169 @@
+import type { components } from "@quickdish/api-client";
+
+export type RestaurantSettings = components["schemas"]["RestaurantSettings"];
+export type RestaurantSettingsRequest = components["schemas"]["RestaurantSettingsRequest"];
+export type OpeningHour = components["schemas"]["OpeningHour"];
+export type OrderingState = components["schemas"]["OrderingState"];
+export type PaymentMethod = components["schemas"]["PaymentMethodName"];
+
+/** The contract's limits, repeated here so the browser can explain a refusal before the server has to. */
+export const MAX_WINDOWS_A_DAY = 2;
+export const MAX_NAME_LENGTH = 120;
+export const MAX_PAUSE_NOTE_LENGTH = 140;
+/** Midnight at the end of the day: the one closing time that is not a wall-clock reading (design D17). */
+export const END_OF_DAY = "24:00";
+
+/** One opening window being edited. An empty string is a time the administrator has not filled in yet. */
+export interface WindowDraft {
+  opensAt: string;
+  closesAt: string;
+}
+
+/** One weekday of the editor. ISO-8601 weekday numbering: 1 is Monday. */
+export interface DayDraft {
+  dayOfWeek: number;
+  windows: WindowDraft[];
+}
+
+const DAY_LABELS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"] as const;
+
+/** The brand spellings a diner sees at checkout, not the wire names. */
+const PAYMENT_METHOD_LABELS: Readonly<Record<PaymentMethod, string>> = {
+  card: "Card",
+  gcash: "GCash",
+  paymaya: "Maya",
+  qrph: "QR Ph",
+};
+
+export function dayLabel(dayOfWeek: number): string {
+  return DAY_LABELS[dayOfWeek - 1] ?? `Day ${dayOfWeek}`;
+}
+
+export function paymentMethodLabel(method: PaymentMethod): string {
+  return PAYMENT_METHOD_LABELS[method];
+}
+
+/** "Card, GCash and Maya", for the hint that names what the PayMongo setup supports. */
+export function paymentMethodSentence(methods: readonly PaymentMethod[]): string {
+  const labels = methods.map(paymentMethodLabel);
+  if (labels.length === 0) return "";
+  if (labels.length === 1) return labels[0]!;
+  return `${labels.slice(0, -1).join(", ")} and ${labels[labels.length - 1]}`;
+}
+
+/** Minutes after local midnight, or undefined when the text is not a time this contract accepts. */
+export function parseClockTime(value: string): number | undefined {
+  if (value === END_OF_DAY) return 1440;
+  const match = /^([01][0-9]|2[0-3]):([0-5][0-9])$/.exec(value);
+  if (!match) return undefined;
+  return Number(match[1]) * 60 + Number(match[2]);
+}
+
+/** Seven day rows, carrying the windows the restaurant has published for each. */
+export function hoursToDraft(hours: readonly OpeningHour[]): DayDraft[] {
+  return DAY_LABELS.map((_, index) => ({
+    dayOfWeek: index + 1,
+    windows: hours
+      .filter((hour) => hour.dayOfWeek === index + 1)
+      .map((hour) => ({ opensAt: hour.opensAt, closesAt: hour.closesAt }))
+      .sort((left, right) => (parseClockTime(left.opensAt) ?? 0) - (parseClockTime(right.opensAt) ?? 0)),
+  }));
+}
+
+/** The draft as the contract's opening hours, weekday first and opening time second. Empty rows are dropped. */
+export function draftToOpeningHours(draft: readonly DayDraft[]): OpeningHour[] {
+  return draft.flatMap((day) =>
+    day.windows
+      .filter((window) => window.opensAt !== "" || window.closesAt !== "")
+      .map((window) => ({ dayOfWeek: day.dayOfWeek, opensAt: window.opensAt, closesAt: window.closesAt })),
+  );
+}
+
+/**
+ * The first problem with the edited hours, in the server's own words so the two never disagree, or
+ * undefined when the whole week can be saved.
+ */
+export function hoursError(draft: readonly DayDraft[]): string | undefined {
+  for (const day of draft) {
+    const filled = day.windows.filter((window) => window.opensAt !== "" || window.closesAt !== "");
+    if (filled.length > MAX_WINDOWS_A_DAY) return "Set at most two opening windows a day.";
+    const minutes: { opens: number; closes: number }[] = [];
+    for (const window of filled) {
+      const opens = parseClockTime(window.opensAt);
+      const closes = parseClockTime(window.closesAt);
+      if (opens === undefined || closes === undefined) return "Enter both an opening and a closing time.";
+      if (closes <= opens) return "A window must close after it opens.";
+      minutes.push({ opens, closes });
+    }
+    const ordered = [...minutes].sort((left, right) => left.opens - right.opens);
+    for (let index = 1; index < ordered.length; index += 1) {
+      if (ordered[index]!.opens < ordered[index - 1]!.closes) return "Opening hours for one day must not overlap.";
+    }
+  }
+  return undefined;
+}
+
+/** The time staff paused ordering, in Philippine time. */
+export function pausedAtLabel(pausedAt: string): string {
+  return new Intl.DateTimeFormat("en-PH", { timeZone: "Asia/Manila", hour: "numeric", minute: "2-digit" }).format(new Date(pausedAt));
+}
+
+/** The note as the contract takes it: trimmed, and a blank note is no note at all. */
+export function normalizeNote(note: string): string | null {
+  const trimmed = note.trim();
+  return trimmed === "" ? null : trimmed;
+}
+
+/** The first problem with the note the administrator typed, or undefined when it can be sent. */
+export function noteError(note: string): string | undefined {
+  const trimmed = note.trim();
+  if (trimmed.length > MAX_PAUSE_NOTE_LENGTH) return "Keep the note to 140 characters.";
+  if (/[\u0000-\u001f\u007f]/.test(trimmed)) return "The note must not contain control characters.";
+  return undefined;
+}
+
+/** The first problem with the name, or undefined when it can be sent. */
+export function nameError(name: string): string | undefined {
+  const trimmed = name.trim();
+  if (trimmed === "") return "Enter the name diners see.";
+  if (trimmed.length > MAX_NAME_LENGTH) return "Keep the name to 120 characters.";
+  if (/[\u0000-\u001f\u007f]/.test(trimmed)) return "The name must not contain control characters.";
+  return undefined;
+}
+
+export interface SettingsDraft {
+  name: string;
+  logoImageId: string | null;
+  hours: DayDraft[];
+  /** The methods the restaurant offers, or null to follow whatever its PayMongo setup enables. */
+  paymentMethods: PaymentMethod[] | null;
+}
+
+export function draftFromSettings(settings: RestaurantSettings): SettingsDraft {
+  return {
+    name: settings.name,
+    logoImageId: settings.logoImageId,
+    hours: hoursToDraft(settings.openingHours),
+    paymentMethods: settings.paymentMethods.selected === null ? null : [...settings.paymentMethods.selected],
+  };
+}
+
+/** The whole-document replace this draft stands for. */
+export function requestFromDraft(draft: SettingsDraft): RestaurantSettingsRequest {
+  return {
+    name: draft.name.trim(),
+    logoImageId: draft.logoImageId,
+    openingHours: draftToOpeningHours(draft.hours),
+    paymentMethods: draft.paymentMethods === null ? null : [...draft.paymentMethods],
+  };
+}
+
+/** True once the form says something other than what the server last returned. */
+export function draftChanged(draft: SettingsDraft, settings: RestaurantSettings): boolean {
+  return JSON.stringify(requestFromDraft(draft)) !== JSON.stringify(requestFromDraft(draftFromSettings(settings)));
+}
+
+/** The methods to show as chosen: the restaurant's own selection, or what its setup already offers. */
+export function selectedMethods(draft: SettingsDraft, settings: RestaurantSettings): readonly PaymentMethod[] {
+  return draft.paymentMethods ?? settings.paymentMethods.effective;
+}

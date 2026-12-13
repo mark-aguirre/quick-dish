@@ -93,6 +93,14 @@ export function StaffNavIcon({ id }: StaffNavIconProps) {
         </>
       );
       break;
+    case "settings":
+      icon = (
+        <>
+          <circle cx="12" cy="12" r="3" />
+          <path d="M12 3.5v2m0 13v2M5.5 7.5l1.7 1M16.8 15.5l1.7 1M5.5 16.5l1.7-1M16.8 8.5l1.7-1" />
+        </>
+      );
+      break;
     default:
       icon = <circle cx="12" cy="12" r="7" />;
   }

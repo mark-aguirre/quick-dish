@@ -1,0 +1,322 @@
+/*
+ * Restaurant settings ("qst-" classes): four flat cards on the console's cool paper, separated by
+ * hairlines and with no resting shadow. Colours, radii, the 44px target and the 16px input size come from
+ * the @quickdish/ui tokens; the ordering card is the only one that may carry a status colour, and only
+ * while ordering is paused.
+ */
+.qst-page,
+.qst-workspace {
+  width: 100%;
+  min-width: 0;
+}
+.qst-workspace {
+  display: grid;
+  gap: var(--qd-space-4);
+}
+.qst-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--qd-space-4);
+  flex-wrap: wrap;
+}
+.qst-header h1 {
+  margin: 0;
+  color: var(--qd-green);
+  font-size: clamp(2rem, 3vw, 2.45rem);
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+}
+.qst-header p {
+  margin: var(--qd-space-1) 0 0;
+  color: var(--qd-muted);
+}
+.qst-header__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--qd-space-2);
+  flex-wrap: wrap;
+}
+.qst-button {
+  min-height: var(--qd-target-min);
+  padding: var(--qd-space-2) var(--qd-space-4);
+  border: 1px solid var(--qd-line);
+  border-radius: var(--qd-radius-control);
+  background: var(--qd-surface);
+  color: var(--qd-ink);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.qst-button--primary {
+  border-color: var(--qd-green);
+  background: var(--qd-mango);
+  box-shadow: 0 4px 0 var(--qd-green);
+}
+.qst-button--quiet {
+  border-color: transparent;
+  color: var(--qd-green);
+}
+.qst-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+.qst-button:focus-visible,
+.qst-workspace input:focus-visible,
+.qst-workspace label:focus-visible {
+  outline: 3px solid var(--qd-focus);
+  outline-offset: 2px;
+}
+.qst-cards {
+  display: grid;
+  gap: var(--qd-space-4);
+}
+.qst-card {
+  display: grid;
+  gap: var(--qd-space-3);
+  padding: var(--qd-space-4);
+  border: 1px solid var(--qd-line);
+  border-radius: var(--qd-radius-card);
+  background: var(--qd-surface);
+}
+.qst-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--qd-space-3);
+  flex-wrap: wrap;
+}
+.qst-card__head h2 {
+  margin: 0;
+  font-size: 1.2rem;
+}
+.qst-card__head p {
+  flex: 1 1 24ch;
+  margin: 0;
+  color: var(--qd-muted);
+}
+.qst-hint {
+  margin: 0;
+  color: var(--qd-muted);
+  font-size: 0.875rem;
+}
+.qst-error {
+  margin: 0;
+  color: var(--qd-danger-fg);
+  font-size: 0.875rem;
+  font-weight: 700;
+}
+.qst-notice {
+  margin: 0;
+  padding: var(--qd-space-3);
+  border-radius: var(--qd-radius-control);
+  font-weight: 600;
+}
+.qst-notice--status {
+  background: var(--qd-success-bg);
+  color: var(--qd-success-fg);
+}
+.qst-notice--alert {
+  background: var(--qd-danger-bg);
+  color: var(--qd-danger-fg);
+}
+.qst-state {
+  display: grid;
+  justify-items: start;
+  gap: var(--qd-space-2);
+  margin: 0;
+  padding: var(--qd-space-4);
+  border: 1px solid var(--qd-line);
+  border-radius: var(--qd-radius-card);
+  background: var(--qd-surface);
+}
+.qst-state h2 {
+  margin: 0;
+}
+.qst-field {
+  display: grid;
+  gap: var(--qd-space-1);
+}
+.qst-field label {
+  font-weight: 700;
+}
+.qst-workspace input[type="text"],
+.qst-workspace input[type="time"],
+.qst-field input {
+  min-height: var(--qd-target-min);
+  padding: var(--qd-space-2) var(--qd-space-3);
+  border: 1px solid var(--qd-border-control);
+  border-radius: var(--qd-radius-control);
+  background: var(--qd-surface);
+  color: var(--qd-ink);
+  /* The 16px Input Rule: anything smaller makes a phone zoom the page on focus. */
+  font: inherit;
+  font-size: 16px;
+}
+.qst-field input {
+  width: min(100%, 420px);
+  box-sizing: border-box;
+}
+
+/* Ordering */
+.qst-ordering--paused {
+  background: var(--qd-warning-bg);
+  color: var(--qd-warning-fg);
+}
+.qst-ordering__state {
+  margin: 0;
+  font-size: 1.2rem;
+  font-weight: 700;
+}
+.qst-ordering__note {
+  margin: 0;
+  padding: var(--qd-space-3);
+  border-radius: var(--qd-radius-control);
+  background: var(--qd-surface);
+  overflow-wrap: anywhere;
+}
+.qst-ordering .qst-button,
+.qst-profile .qst-button,
+.qst-day__windows .qst-button {
+  justify-self: start;
+}
+.qst-dialog__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--qd-space-2);
+  flex-wrap: wrap;
+}
+
+/* Profile */
+.qst-profile {
+  display: grid;
+  grid-template-columns: minmax(240px, 1fr) minmax(220px, auto);
+  gap: var(--qd-space-4);
+  align-items: start;
+}
+.qst-logo {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--qd-space-3);
+}
+.qst-logo__image,
+.qst-logo__empty {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 72px;
+  height: 72px;
+  border: 1px solid var(--qd-line);
+  border-radius: var(--qd-radius-card);
+  background: var(--qd-mint);
+  color: var(--qd-green);
+  font-family: var(--qs-font-display);
+  font-size: 1.75rem;
+  font-weight: 800;
+  object-fit: cover;
+}
+.qst-logo__actions {
+  display: grid;
+  gap: var(--qd-space-2);
+  justify-items: start;
+}
+.qst-logo__pick {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--qd-target-min);
+  padding: var(--qd-space-2) var(--qd-space-4);
+  border: 1px solid var(--qd-line);
+  border-radius: var(--qd-radius-control);
+  background: var(--qd-surface);
+  font-weight: 700;
+  cursor: pointer;
+}
+.qst-logo__pick input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+}
+.qst-logo__pick:focus-within {
+  outline: 3px solid var(--qd-focus);
+  outline-offset: 2px;
+}
+
+/* Opening hours */
+.qst-days {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.qst-day {
+  display: grid;
+  grid-template-columns: minmax(100px, 140px) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--qd-space-3);
+  padding: var(--qd-space-3) 0;
+  border-top: 1px solid var(--qd-line);
+}
+.qst-day:first-child {
+  border-top: 0;
+}
+.qst-day__name {
+  margin: 0;
+  font-weight: 700;
+}
+.qst-day__windows {
+  display: grid;
+  gap: var(--qd-space-2);
+  justify-items: start;
+}
+.qst-day__closed {
+  margin: 0;
+  color: var(--qd-muted);
+}
+.qst-window {
+  display: flex;
+  align-items: center;
+  gap: var(--qd-space-2);
+  flex-wrap: wrap;
+}
+.qst-window label {
+  display: grid;
+}
+
+/* Payment methods */
+.qst-methods {
+  display: flex;
+  gap: var(--qd-space-3);
+  flex-wrap: wrap;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.qst-check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--qd-space-2);
+  min-height: var(--qd-target-min);
+  padding: 0 var(--qd-space-3);
+  border: 1px solid var(--qd-line);
+  border-radius: var(--qd-radius-control);
+  font-weight: 600;
+  cursor: pointer;
+}
+.qst-check input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--qd-green);
+}
+
+@media (max-width: 639px) {
+  .qst-profile,
+  .qst-day {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .qst-header__actions > * {
+    flex: 1 1 auto;
+  }
+}

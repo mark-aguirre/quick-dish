@@ -22,6 +22,12 @@ const paymentSchema = z.object({ id: uuid, orderId: uuid, orderNumber: z.string(
 const paymentSummarySchema = z.object({ totalCount: z.number().int().min(0), successfulCount: z.number().int().min(0), collectedCentavos: z.number().int().min(0), pendingCount: z.number().int().min(0), pendingCentavos: z.number().int().min(0), failedCount: z.number().int().min(0) });
 export const staffPaymentPageSchema: z.ZodType<components["schemas"]["StaffPaymentPage"]> = z.object({ items: z.array(paymentSchema), ...pageFields, summary: paymentSummarySchema });
 
+const paymentMethodName = z.enum(["card", "gcash", "paymaya", "qrph"]);
+const openingHourSchema: z.ZodType<components["schemas"]["OpeningHour"]> = z.object({ dayOfWeek: z.number().int().min(1).max(7), opensAt: z.string(), closesAt: z.string() });
+export const orderingStateSchema: z.ZodType<components["schemas"]["OrderingState"]> = z.object({ acceptingOrders: z.boolean(), pausedAt: z.string().nullable(), note: z.string().nullable(), updatedAt: z.string() });
+const paymentMethodSettingsSchema: z.ZodType<components["schemas"]["PaymentMethodSettings"]> = z.object({ supported: z.array(paymentMethodName), selected: z.array(paymentMethodName).nullable(), effective: z.array(paymentMethodName) });
+export const restaurantSettingsSchema: z.ZodType<components["schemas"]["RestaurantSettings"]> = z.object({ name: z.string(), slug: z.string(), logoImageId: uuid.nullable(), openingHours: z.array(openingHourSchema), timeZone: z.literal("Asia/Manila"), openNow: z.boolean(), paymentMethods: paymentMethodSettingsSchema, ordering: orderingStateSchema, updatedAt: z.string() });
+
 const claimStatus = z.enum(["PENDING", "VERIFIED", "REJECTED", "CANCELLED"]);
 const claimType = z.enum(["SENIOR_CITIZEN", "PWD"]);
 export const discountClaimSummarySchema = z.object({ id: uuid, orderId: uuid, orderNumber: z.string(), tableNumber: z.string(), chairNumber: z.string().nullable(), type: claimType, status: claimStatus, version: z.number().int().min(0), customerName: z.string(), idType: z.string(), idReferenceMasked: z.string(), submittedAt: z.string(), payableCentavos: z.number().int().min(0), currency: z.literal("PHP") });

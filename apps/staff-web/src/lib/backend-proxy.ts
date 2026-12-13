@@ -83,6 +83,10 @@ export const STAFF_OPERATIONS = {
   resumePromotion: operation({ method: "post", path: "/api/staff/v1/promotions/{promotionId}/resume", roles: ADMIN, body: "json", response: "json" }),
   archivePromotion: operation({ method: "post", path: "/api/staff/v1/promotions/{promotionId}/archive", roles: ADMIN, body: "json", response: "json" }),
   getPromotionAnalytics: operation({ method: "get", path: "/api/staff/v1/promotions/{promotionId}/analytics", roles: ADMIN, body: "none", response: "json" }),
+  getRestaurantSettings: operation({ method: "get", path: "/api/staff/v1/settings", roles: ADMIN, body: "none", response: "json" }),
+  updateRestaurantSettings: operation({ method: "put", path: "/api/staff/v1/settings", roles: ADMIN, body: "json", response: "json" }),
+  pauseOrdering: operation({ method: "post", path: "/api/staff/v1/settings/ordering/pause", roles: ADMIN, body: "json", response: "json" }),
+  resumeOrdering: operation({ method: "post", path: "/api/staff/v1/settings/ordering/resume", roles: ADMIN, body: "none", response: "json" }),
 } as const;
 
 export type StaffOperation = keyof typeof STAFF_OPERATIONS;

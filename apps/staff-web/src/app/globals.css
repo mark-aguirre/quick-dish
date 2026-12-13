@@ -8,6 +8,7 @@
 @import "../styles/orders.css";
 @import "../styles/discounts.css";
 @import "../styles/promotions.css";
+@import "../styles/settings.css";
 
 :root {
   color-scheme: light;
