@@ -9,6 +9,7 @@ import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -133,7 +134,9 @@ public class Restaurant {
     void pauseOrdering(String note, Instant at) {
         Objects.requireNonNull(at, "at");
         if (acceptingOrders) {
-            this.orderingPausedAt = at;
+            // Truncated to what timestamptz keeps, so the time this pause answers is the time every later read
+            // of the same pause answers; otherwise a repeated pause would report two different instants.
+            this.orderingPausedAt = at.truncatedTo(ChronoUnit.MICROS);
         }
         this.acceptingOrders = false;
         this.orderingPauseNote = note == null || note.isBlank() ? null : note;

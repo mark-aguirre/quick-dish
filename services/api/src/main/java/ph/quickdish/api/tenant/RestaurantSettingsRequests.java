@@ -32,7 +32,7 @@ public final class RestaurantSettingsRequests {
     public record SettingsRequest(
             @NotBlank @Size(max = 120) String name,
             UUID logoImageId,
-            @NotNull @Size(max = OpeningHours.MAX_WINDOWS) @Valid List<OpeningHourRequest> openingHours,
+            @NotNull @Size(max = OpeningHours.MAX_WINDOWS) List<@Valid OpeningHourRequest> openingHours,
             @Size(min = 1, max = 4) List<@NotBlank String> paymentMethods) {
     }
 

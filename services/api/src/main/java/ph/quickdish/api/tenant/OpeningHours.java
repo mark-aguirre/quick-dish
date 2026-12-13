@@ -86,7 +86,7 @@ public final class OpeningHours {
     static List<Window> requireValid(List<Window> windows) {
         Objects.requireNonNull(windows, "windows");
         if (windows.size() > MAX_WINDOWS) {
-            throw new IllegalArgumentException("Publish at most two opening windows a day.");
+            throw new IllegalArgumentException("Publish at most %d opening windows.".formatted(MAX_WINDOWS));
         }
         for (Window window : windows) {
             if (window.dayOfWeek() < 1 || window.dayOfWeek() > 7) {
