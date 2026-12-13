@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { expect, test, type APIRequestContext, type APIResponse, type Page } from "@playwright/test";
-import { apiUrl, customerUrl, fixture, secretCanaries, staffUrl } from "./fixtures";
+import { apiUrl, customerUrl, e2eSecret, fixture, secretCanaries, staffUrl } from "./fixtures";
+import { linkFromMail, mailHeaders, tokenIn } from "./mail";
 
 async function signIn(page: Page) {
   const { tenantA } = fixture();
@@ -207,6 +208,104 @@ test("a flooded public route answers 429 with retry information and never spends
     data: cart,
   });
   expect(diner.status(), await diner.text()).toBe(200);
+});
+
+test("a credential link never reaches a page, a console answer or the browser's storage", async ({ page, request }, testInfo) => {
+  const { tenantA } = fixture();
+  const email = `security-${testInfo.project.name}-${Date.now().toString(36)}@quickdish.test`;
+  const password = "Security-Case-Password-123!";
+
+  const invited = await request.post(`${apiUrl}/api/staff/v1/staff`, {
+    headers: { Authorization: `Bearer ${tenantA.token}` },
+    data: { email, displayName: "Security Case", roles: ["KITCHEN"] },
+  });
+  expect(invited.status(), await invited.text()).toBe(201);
+  // The member exists, and nothing about the invitation's token came back with them.
+  const createdBody = await invited.text();
+  const inviteLink = await linkFromMail(request, email, "STAFF_INVITE");
+  const inviteToken = tokenIn(inviteLink);
+  assertAbsent(createdBody, [inviteToken]);
+
+  // The page that collects the password takes the token out of the address bar and keeps it out of the markup.
+  await page.goto(inviteLink);
+  await expect(page.getByRole("heading", { level: 1, name: "Set your password" })).toBeVisible();
+  await expect.poll(() => page.url()).not.toContain("token=");
+  assertAbsent(await page.content(), [inviteToken]);
+  await page.getByLabel("New password").fill(password);
+  await page.getByLabel("Confirm password").fill(password);
+  await Promise.all([
+    page.waitForURL(/\/login\?/, { waitUntil: "domcontentloaded" }),
+    page.getByRole("button", { name: "Set password" }).click(),
+  ]);
+  assertAbsent(await page.content(), [inviteToken, password]);
+  assertAbsent(await browserStorage(page), [inviteToken, password, ...secretCanaries()]);
+
+  // A reset link is the same kind of credential and is handled the same way.
+  const asked = await request.post(`${staffUrl}/api/auth/password-reset`, {
+    ignoreHTTPSErrors: true,
+    headers: { "Content-Type": "application/json", Origin: staffUrl, "Sec-Fetch-Site": "same-origin" },
+    data: { restaurantSlug: tenantA.slug, email },
+  });
+  expect(asked.status()).toBe(202);
+  expect(await asked.text()).toBe("");
+  const resetLink = await linkFromMail(request, email, "STAFF_PASSWORD_RESET");
+  const resetToken = tokenIn(resetLink);
+  await page.goto(resetLink);
+  await expect(page.getByRole("heading", { level: 1, name: "Choose a new password" })).toBeVisible();
+  await expect.poll(() => page.url()).not.toContain("token=");
+  assertAbsent(await page.content(), [resetToken]);
+
+  // The staff list a console page renders carries no hash, token or digest for anyone.
+  const team = await request.get(`${apiUrl}/api/staff/v1/staff`, {
+    headers: { Authorization: `Bearer ${tenantA.token}` },
+  });
+  expect(team.status()).toBe(200);
+  const listed = await team.text();
+  assertAbsent(listed, [inviteToken, resetToken, password, tenantA.restaurantId, tenantA.password]);
+  for (const shape of ["passwordHash", "tokenHash", "argon2", "digest"]) {
+    expect(listed).not.toContain(shape);
+  }
+});
+
+test("the captured mail endpoint needs both its credentials and exists nowhere a browser can reach", async ({ request }) => {
+  const { tenantA } = fixture();
+  const staffToken = { Authorization: `Bearer ${tenantA.token}` };
+
+  // No session at all: every route outside the declared public set needs one.
+  const anonymous = await request.get(`${apiUrl}/api/test/v1/mail`, {
+    params: { to: tenantA.email },
+    headers: { "X-E2E-Secret": e2eSecret },
+  });
+  expect(anonymous.status()).toBe(401);
+  expect(await anonymous.text()).not.toContain("token=");
+
+  // A session but no secret, and a session with the wrong secret: both refused.
+  const withoutSecret = await request.get(`${apiUrl}/api/test/v1/mail`, {
+    params: { to: tenantA.email },
+    headers: staffToken,
+  });
+  expect([400, 403]).toContain(withoutSecret.status());
+  expect(await withoutSecret.text()).not.toContain("token=");
+
+  const wrongSecret = await request.get(`${apiUrl}/api/test/v1/mail`, {
+    params: { to: tenantA.email },
+    headers: { ...staffToken, "X-E2E-Secret": "not-the-server-secret-at-all-0000" },
+  });
+  expect(wrongSecret.status()).toBe(403);
+  expect(await wrongSecret.text()).not.toContain("token=");
+
+  // Caddy routes nothing under /api/test, so the endpoint is unreachable through the console's own origin.
+  const throughIngress = await request.get(`${staffUrl}/api/test/v1/mail?to=${tenantA.email}`, {
+    ignoreHTTPSErrors: true,
+    headers: { ...staffToken, "X-E2E-Secret": e2eSecret },
+  });
+  expect(throughIngress.status(), await throughIngress.text()).not.toBe(200);
+
+  const allowed = await request.get(`${apiUrl}/api/test/v1/mail`, {
+    params: { to: tenantA.email },
+    headers: mailHeaders(),
+  });
+  expect(allowed.status()).toBe(200);
 });
 
 test("mobile and tablet menu flows remain keyboard operable", async ({ page }) => {

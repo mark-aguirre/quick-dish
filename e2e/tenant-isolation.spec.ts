@@ -75,6 +75,53 @@ test("a live kitchen stream never receives a foreign tenant order", async ({ req
   expect(received).not.toContain(started.orderPublicId);
 });
 
+test("one restaurant's administrator cannot read or change another restaurant's team", async ({ request }) => {
+  const { tenantA, tenantB } = fixture();
+  const adminA = { Authorization: `Bearer ${tenantA.token}` };
+  const adminB = { Authorization: `Bearer ${tenantB.token}` };
+
+  const ownTeam = await request.get(`${apiUrl}/api/staff/v1/staff`, { headers: adminB });
+  expect(ownTeam.status()).toBe(200);
+  expect(await ownTeam.text()).not.toContain(tenantA.email);
+  expect(await ownTeam.text()).not.toContain(tenantB.restaurantId);
+  const memberOfB = ((await ownTeam.json()) as { items: Array<{ id: string }> }).items[0]!;
+
+  const routes: Array<[string, string, unknown]> = [
+    ["get", `/api/staff/v1/staff/${memberOfB.id}`, undefined],
+    ["post", `/api/staff/v1/staff/${memberOfB.id}/invitation`, undefined],
+    ["put", `/api/staff/v1/staff/${memberOfB.id}/roles`, { roles: ["KITCHEN"] }],
+    ["post", `/api/staff/v1/staff/${memberOfB.id}/deactivate`, undefined],
+    ["post", `/api/staff/v1/staff/${memberOfB.id}/reactivate`, undefined],
+    ["post", `/api/staff/v1/staff/${memberOfB.id}/password-reset`, undefined],
+  ];
+  for (const [method, route, data] of routes) {
+    const foreign = await request.fetch(`${apiUrl}${route}`, { method, headers: adminA, data });
+    expect(foreign.status(), route).toBe(404);
+    expect(await foreign.text(), route).not.toContain(tenantB.restaurantId);
+
+    const anonymous = await request.fetch(`${apiUrl}${route}`, { method, data });
+    expect(anonymous.status(), route).toBe(401);
+  }
+  expect((await request.get(`${apiUrl}/api/staff/v1/staff`)).status()).toBe(401);
+
+  // Nothing tenant A tried touched tenant B's member.
+  const unchanged = await request.get(`${apiUrl}/api/staff/v1/staff/${memberOfB.id}`, { headers: adminB });
+  expect(unchanged.status()).toBe(200);
+  expect(((await unchanged.json()) as { status: string }).status).toBe("ACTIVE");
+
+  // An invitation names the restaurant the token came from, never one a body asks for.
+  const invited = await request.post(`${apiUrl}/api/staff/v1/staff`, {
+    headers: adminA,
+    data: { email: `isolation-${Date.now().toString(36)}@quickdish.test`, displayName: "Isolation", roles: ["KITCHEN"] },
+  });
+  expect(invited.status(), await invited.text()).toBe(201);
+  const created = await invited.json() as { id: string };
+  expect((await request.get(`${apiUrl}/api/staff/v1/staff/${created.id}`, { headers: adminB })).status())
+    .toBe(404);
+  expect(await request.get(`${apiUrl}/api/staff/v1/staff`, { headers: adminB })
+    .then((response) => response.text())).not.toContain(created.id);
+});
+
 test("guessed scene and order ids disclose nothing", async ({ request }) => {
   const scene = await request.get(`${apiUrl}/api/public/v1/tables/${"A".repeat(32)}/menu`);
   expect(scene.status()).toBe(404);
