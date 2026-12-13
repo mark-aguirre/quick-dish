@@ -65,7 +65,9 @@ tags:
   - name: Internal
     description: Operator-only provisioning. Disabled unless QUICKDISH_OPERATOR_KEY is configured.
   - name: Staff Auth
-    description: Staff sign-in, refresh-token rotation and sign-out. Server-to-server (BFF) only.
+    description: >-
+      Staff sign-in, refresh-token rotation and sign-out. Server-to-server (BFF) only. It also carries the three
+      unauthenticated credential routes: accepting a staff invitation, asking for a password reset, and completing one.
   - name: Catalog
     description: Categories, products, modifier groups and product images. Restaurant administrators (ADMIN) only.
   - name: Tables
@@ -86,6 +88,20 @@ tags:
     description: Paged, tenant-scoped payment list with masked provider identifiers. Restaurant administrators (ADMIN) only.
   - name: Restaurant Settings
     description: A restaurant's own profile, opening hours, payment methods and the accepting-orders switch. Restaurant administrators (ADMIN) only.
+  - name: Staff Management
+    description: |
+      A restaurant's own team: the staff list, invitations, roles, deactivation and password-reset mails. Restaurant
+      administrators (ADMIN) only.
+
+      Deliberate refusals carry a stable problem `type` the client branches on instead of reading prose:
+      `urn:quickdish:problem:staff-email-taken` (409, that email is already on the team),
+      `staff-last-admin` (409, the change would leave no active administrator),
+      `staff-self-change` (409, an administrator tried to change their own access),
+      `staff-invite-not-pending` (409, that person already set a password),
+      `staff-member-deactivated` (409, the action needs an active or invited member),
+      `staff-invitation-invalid` (401, the invitation link is unknown, expired, used or withdrawn),
+      `staff-reset-invalid` (401, the reset link is unknown, expired, used or revoked), and
+      `session-ended` (401, the access token's account is no longer active or its roles changed).
 paths:
   /api/internal/v1/restaurants:
     post:
@@ -329,6 +345,91 @@ paths:
                 const: no-store
         '400':
           $ref: '#/components/responses/BadRequest'
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/staff/v1/auth/invitation/accept:
+    post:
+      tags: [Staff Auth]
+      operationId: acceptStaffInvitation
+      summary: Accept a staff invitation and set the password
+      description: |
+        Consumes the single-use invitation token, stores the chosen password as an Argon2id hash and activates the
+        account. The restaurant is resolved from `restaurantSlug` first and the token is looked up only inside it.
+        It does not sign the person in: the console sends them to the sign-in page afterwards.
+
+        An unknown restaurant, a malformed, unknown, expired, already-used or withdrawn token, a token issued for a
+        password reset, and a member who is not waiting for an invitation all answer the same `401` with the problem
+        type `urn:quickdish:problem:staff-invitation-invalid`, so nothing is revealed about which applied. The token
+        is never returned, logged or echoed.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StaffInvitationAcceptRequest' }
+      responses:
+        '204':
+          description: The password is set and the account is active. Sign in to continue.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffCredentialLinkInvalid' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/staff/v1/auth/password-reset:
+    post:
+      tags: [Staff Auth]
+      operationId: requestStaffPasswordReset
+      summary: Ask for a staff password-reset link
+      description: |
+        Sends a single-use, short-lived reset link to the staff member of the named restaurant. It always answers
+        `202`, whatever the restaurant code and email are and whether or not an account exists, so the response can
+        never be used to find out which restaurants or accounts exist. The mail is sent after the response is
+        decided, so timing reveals nothing either.
+
+        A deactivated account receives nothing. At most five requests an hour are accepted for the same client
+        address, restaurant and email, and at most three reset mails an hour are sent for one account whatever the
+        address; over either cap the answer is still the same.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StaffPasswordResetRequest' }
+      responses:
+        '202':
+          description: The request was accepted. A mail may be on its way; nothing here says whether one was sent.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/staff/v1/auth/password-reset/confirm:
+    post:
+      tags: [Staff Auth]
+      operationId: confirmStaffPasswordReset
+      summary: Complete a staff password reset
+      description: |
+        Consumes the single-use reset token, stores the new password as an Argon2id hash and revokes every existing
+        session of that account, so anyone signed in with the old password is signed out. A member who was still
+        waiting for an invitation becomes active. It does not sign the person in.
+
+        An unknown restaurant, a malformed, unknown, expired, already-used or revoked token, a token issued for an
+        invitation, and a deactivated member all answer the same `401` with the problem type
+        `urn:quickdish:problem:staff-reset-invalid`. The token is never returned, logged or echoed.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StaffPasswordResetConfirmRequest' }
+      responses:
+        '204':
+          description: The password is changed and every earlier session is revoked. Sign in to continue.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffCredentialLinkInvalid' }
         '429': { $ref: '#/components/responses/RateLimited' }
   /api/staff/v1/categories:
     get:
@@ -2437,6 +2538,262 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/RateLimited' }
+  /api/staff/v1/staff:
+    get:
+      tags: [Staff Management]
+      operationId: listStaff
+      summary: List the signed-in restaurant's staff
+      description: |
+        Requires the `ADMIN` role; `KITCHEN` gets `403`. The restaurant is taken only from the access token, so one
+        restaurant can never read another's team. Active and invited members come first, then deactivated ones, each
+        group by display name. No row carries a password, a hash, a token or a token digest. Responses are never
+        cached, because they carry staff email addresses.
+      security:
+        - StaffBearer: []
+      parameters:
+        - $ref: '#/components/parameters/StaffPage'
+        - $ref: '#/components/parameters/StaffPageSize'
+      responses:
+        '200':
+          description: One page of the restaurant's staff.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffMemberPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/StaffMemberNotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    post:
+      tags: [Staff Management]
+      operationId: inviteStaff
+      summary: Invite a person to the restaurant's staff
+      description: |
+        Requires the `ADMIN` role; `KITCHEN` gets `403`. Creates a member with the status `INVITED` and no password,
+        then mails them a single-use link that expires in seven days. No administrator ever chooses or sees another
+        person's password.
+
+        The email is trimmed, lowercased and must be unique within the restaurant: an address already held by an
+        active, invited or deactivated member is `409` with the problem type `urn:quickdish:problem:staff-email-taken`.
+        Mail delivery happens after the member is stored, so an SMTP failure never fails this call: the member is
+        listed as invited and the invitation can be resent.
+      security:
+        - StaffBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StaffInviteRequest' }
+      responses:
+        '201':
+          description: The member exists with the status `INVITED` and an invitation link was requested.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+            Location:
+              description: The new member's own route.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffMember' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/StaffMemberNotFound' }
+        '409': { $ref: '#/components/responses/StaffConflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/staff/v1/staff/{staffId}:
+    get:
+      tags: [Staff Management]
+      operationId: getStaffMember
+      summary: Read one staff member of the signed-in restaurant
+      description: |
+        Requires the `ADMIN` role; `KITCHEN` gets `403`. The target of the `Location` header an invitation returns.
+        A member of another restaurant and an id that does not exist get the same `404`, so a foreign id discloses
+        nothing.
+      security:
+        - StaffBearer: []
+      parameters:
+        - $ref: '#/components/parameters/StaffId'
+      responses:
+        '200':
+          description: The staff member.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffMember' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/StaffMemberNotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/staff/v1/staff/{staffId}/invitation:
+    post:
+      tags: [Staff Management]
+      operationId: resendStaffInvitation
+      summary: Send a waiting member a fresh invitation link
+      description: |
+        Requires the `ADMIN` role; `KITCHEN` gets `403`. Only for a member whose status is `INVITED`: issuing the new
+        link revokes the previous one, so the old mail stops working. The body is empty.
+
+        A member who already set a password is `409` with `urn:quickdish:problem:staff-invite-not-pending`; a
+        deactivated member is `409` with `urn:quickdish:problem:staff-member-deactivated`. At most five invitation
+        mails an hour are sent to one member; over that it is `429` with `Retry-After`.
+      security:
+        - StaffBearer: []
+      parameters:
+        - $ref: '#/components/parameters/StaffId'
+      responses:
+        '200':
+          description: A new invitation link was requested and the previous one no longer works.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffMember' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/StaffMemberNotFound' }
+        '409': { $ref: '#/components/responses/StaffConflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/staff/v1/staff/{staffId}/roles:
+    put:
+      tags: [Staff Management]
+      operationId: setStaffRoles
+      summary: Replace one staff member's roles
+      description: |
+        Requires the `ADMIN` role; `KITCHEN` gets `403`. A whole-set replace of the member's roles. The change takes
+        effect on that member's next request: their sessions are revoked, their still-valid access token is refused,
+        and their live kitchen stream is closed.
+
+        An administrator may not change their own access (`409`, `urn:quickdish:problem:staff-self-change`), and the
+        restaurant's last active administrator may not lose the `ADMIN` role (`409`,
+        `urn:quickdish:problem:staff-last-admin`). Asking for the roles a member already holds changes nothing and
+        answers `200`.
+      security:
+        - StaffBearer: []
+      parameters:
+        - $ref: '#/components/parameters/StaffId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StaffRolesRequest' }
+      responses:
+        '200':
+          description: The member's roles as they now stand.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffMember' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/StaffMemberNotFound' }
+        '409': { $ref: '#/components/responses/StaffConflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/staff/v1/staff/{staffId}/deactivate:
+    post:
+      tags: [Staff Management]
+      operationId: deactivateStaff
+      summary: Remove a staff member's access
+      description: |
+        Requires the `ADMIN` role; `KITCHEN` gets `403`. The member can no longer sign in, every session of theirs is
+        revoked, every invitation and reset link of theirs stops working, and their live kitchen stream is closed, so
+        the removal takes effect on their next request rather than when their access token expires. This is also how
+        a pending invitation is withdrawn. The body is empty. Idempotent: a member who is already deactivated answers
+        `200` unchanged.
+
+        An administrator may not deactivate their own account (`409`, `urn:quickdish:problem:staff-self-change`), and
+        the last active administrator may not be deactivated (`409`, `urn:quickdish:problem:staff-last-admin`).
+      security:
+        - StaffBearer: []
+      parameters:
+        - $ref: '#/components/parameters/StaffId'
+      responses:
+        '200':
+          description: The member has no access.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffMember' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/StaffMemberNotFound' }
+        '409': { $ref: '#/components/responses/StaffConflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/staff/v1/staff/{staffId}/reactivate:
+    post:
+      tags: [Staff Management]
+      operationId: reactivateStaff
+      summary: Give a deactivated staff member access again
+      description: |
+        Requires the `ADMIN` role; `KITCHEN` gets `403`. A member who had set a password returns to `ACTIVE` with
+        that password still valid. A member who never set one returns to `INVITED` and receives a fresh invitation
+        link, because there is no credential to return to. The body is empty. Idempotent: a member who is already
+        active or invited answers `200` unchanged.
+      security:
+        - StaffBearer: []
+      parameters:
+        - $ref: '#/components/parameters/StaffId'
+      responses:
+        '200':
+          description: The member has access again, or is waiting for a fresh invitation.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffMember' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/StaffMemberNotFound' }
+        '409': { $ref: '#/components/responses/StaffConflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/staff/v1/staff/{staffId}/password-reset:
+    post:
+      tags: [Staff Management]
+      operationId: sendStaffPasswordReset
+      summary: Mail a staff member a password-reset link
+      description: |
+        Requires the `ADMIN` role; `KITCHEN` gets `403`. Mails that member a single-use link that expires in an hour.
+        It never shows or sets a password, and it does not end the member's current sessions: only completing the
+        reset does, so this cannot be used to sign a colleague out. The body is empty.
+
+        A deactivated member is `409` with `urn:quickdish:problem:staff-member-deactivated`. At most three reset
+        mails an hour are sent for one account; over that it is `429` with `Retry-After`.
+      security:
+        - StaffBearer: []
+      parameters:
+        - $ref: '#/components/parameters/StaffId'
+      responses:
+        '200':
+          description: A reset link was requested for that member.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffMember' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/StaffMemberNotFound' }
+        '409': { $ref: '#/components/responses/StaffConflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
 components:
   securitySchemes:
     OperatorKey:
@@ -2511,6 +2868,33 @@ components:
       schema:
         type: string
         format: date
+    StaffId:
+      name: staffId
+      in: path
+      required: true
+      description: A staff member of the signed-in restaurant. A member of another restaurant looks exactly like one that does not exist.
+      schema:
+        type: string
+        format: uuid
+    StaffPage:
+      name: page
+      in: query
+      required: false
+      description: Zero-based page number.
+      schema:
+        type: integer
+        minimum: 0
+        default: 0
+    StaffPageSize:
+      name: size
+      in: query
+      required: false
+      description: Members per page.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
   responses:
     StaffOrderNotFound:
       description: |
@@ -2770,6 +3154,38 @@ components:
           schema:
             type: integer
             minimum: 1
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    StaffMemberNotFound:
+      description: |
+        The signed-in restaurant has no staff member with this id, or the restaurant row itself is gone. A member of
+        another restaurant and an id that does not exist get this same response, so nothing is revealed about which
+        applied.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    StaffConflict:
+      description: |
+        Nothing was changed. The problem `type` names which rule refused the change:
+        `urn:quickdish:problem:staff-email-taken` (that email is already on this team; a deactivated holder is
+        reactivated rather than invited again), `staff-last-admin` (the restaurant needs at least one active
+        administrator), `staff-self-change` (an administrator cannot demote or deactivate their own account; another
+        administrator must do it), `staff-invite-not-pending` (that person already set a password) or
+        `staff-member-deactivated` (reactivate the person first). `detail` is a short sentence meant for a person.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    StaffCredentialLinkInvalid:
+      description: |
+        The link cannot be used. Unknown restaurant, malformed token, unknown token, expired, already used, revoked,
+        issued for the other purpose, and a member who may not use it all return this same body, so nothing is
+        revealed about which applied or about which accounts exist. The problem `type` is
+        `urn:quickdish:problem:staff-invitation-invalid` on the invitation route and
+        `urn:quickdish:problem:staff-reset-invalid` on the reset route. Nothing was changed: ask for a new link.
       content:
         application/problem+json:
           schema:
@@ -5584,3 +6000,159 @@ components:
         updatedAt:
           type: string
           format: date-time
+    StaffRoleName:
+      type: string
+      enum: [ADMIN, KITCHEN]
+      description: ADMIN runs the restaurant; KITCHEN works the order board. Neither implies the other.
+    StaffRoleNames:
+      type: array
+      minItems: 1
+      maxItems: 2
+      uniqueItems: true
+      description: At least one role, at most both. A member may hold ADMIN and KITCHEN together.
+      items:
+        $ref: '#/components/schemas/StaffRoleName'
+    StaffMemberStatus:
+      type: string
+      enum: [INVITED, ACTIVE, DEACTIVATED]
+      description: |
+        INVITED: invited, has no password yet, cannot sign in. ACTIVE: can sign in.
+        DEACTIVATED: cannot sign in; every session and link of theirs is already revoked.
+    StaffMember:
+      type: object
+      description: |
+        One member of the signed-in restaurant's team. It carries no password, no hash, no token, no token digest
+        and no restaurant id: the restaurant is the one in the caller's access token.
+      required: [id, email, displayName, roles, status, inviteExpiresAt, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          maxLength: 254
+          description: Trimmed and lowercased, as it is stored.
+        displayName:
+          type: string
+          maxLength: 120
+        roles:
+          $ref: '#/components/schemas/StaffRoleNames'
+        status:
+          $ref: '#/components/schemas/StaffMemberStatus'
+        inviteExpiresAt:
+          type: [string, 'null']
+          format: date-time
+          description: When this member's pending invitation expires, or null when none is pending.
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    StaffMemberPage:
+      type: object
+      required: [items, page, size, totalElements, totalPages]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/StaffMember'
+        page:
+          type: integer
+          minimum: 0
+        size:
+          type: integer
+          minimum: 1
+          maximum: 100
+        totalElements:
+          type: integer
+          minimum: 0
+        totalPages:
+          type: integer
+          minimum: 0
+    StaffInviteRequest:
+      type: object
+      additionalProperties: false
+      required: [email, displayName, roles]
+      properties:
+        email:
+          type: string
+          minLength: 3
+          maxLength: 254
+          description: Trimmed and lowercased before it is stored; must be unique within the restaurant.
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 120
+          description: Trimmed; control characters are rejected.
+        roles:
+          $ref: '#/components/schemas/StaffRoleNames'
+    StaffRolesRequest:
+      type: object
+      additionalProperties: false
+      description: A whole-set replace of one member's roles.
+      required: [roles]
+      properties:
+        roles:
+          $ref: '#/components/schemas/StaffRoleNames'
+    StaffInvitationAcceptRequest:
+      type: object
+      additionalProperties: false
+      required: [restaurantSlug, token, password]
+      properties:
+        restaurantSlug:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: The restaurant the invitation belongs to; the token is only looked up inside it.
+          examples: [casa-verde]
+        token:
+          type: string
+          writeOnly: true
+          pattern: '^[A-Za-z0-9_-]{43}$'
+          description: The single-use token from the invitation link. Stored only as a SHA-256 digest and never returned.
+        password:
+          type: string
+          writeOnly: true
+          minLength: 12
+          maxLength: 128
+          description: Stored only as an Argon2id hash and never returned.
+    StaffPasswordResetRequest:
+      type: object
+      additionalProperties: false
+      required: [restaurantSlug, email]
+      properties:
+        restaurantSlug:
+          type: string
+          minLength: 1
+          maxLength: 100
+          examples: [casa-verde]
+        email:
+          type: string
+          minLength: 1
+          maxLength: 300
+          description: Trimmed and lowercased before lookup. The answer never depends on whether it matches an account.
+    StaffPasswordResetConfirmRequest:
+      type: object
+      additionalProperties: false
+      description: |
+        The same shape as `StaffInvitationAcceptRequest`, kept separate so the two credential flows can diverge
+        without a breaking change.
+      required: [restaurantSlug, token, password]
+      properties:
+        restaurantSlug:
+          type: string
+          minLength: 1
+          maxLength: 100
+          examples: [casa-verde]
+        token:
+          type: string
+          writeOnly: true
+          pattern: '^[A-Za-z0-9_-]{43}$'
+          description: The single-use token from the reset link. Stored only as a SHA-256 digest and never returned.
+        password:
+          type: string
+          writeOnly: true
+          minLength: 12
+          maxLength: 128
+          description: Stored only as an Argon2id hash and never returned.
