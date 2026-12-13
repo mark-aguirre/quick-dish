@@ -90,7 +90,7 @@ asleep; nothing here waits for an answer.
 | D12 | **Two new write operations only: `POST /orders/{orderId}/cancel` and `POST /orders/{orderId}/refunds`.** Refund history rides on the existing payloads (`StaffOrderDetail.refunds`, totals on `StaffOrderSummary` and `StaffPayment`). | The Orders screen needs the history where it already loads the order, and the Payments screen needs the totals where it already loads the payment. Two more read operations would be two more proxy entries, two more Zod schemas and two more round trips for data the caller has already asked for. The per-order refund cap (D28) keeps the embedded list bounded. | A `GET /orders/{orderId}/refunds` and a `GET /payments/{paymentId}/refunds`: more contract surface, more console plumbing, no new information. |
 | D13 | **There is no retry endpoint. Retrying a failed refund means creating another refund** with a fresh `clientRequestId`. For that retry to be worth anything, **a `FAILED` refund is excluded from the money chain**: the remainder snapshot a new refund starts from, and the cumulative refunded quantity per line, are both computed over non-`FAILED` refunds only (§6.4). | A `FAILED` refund is terminal by D6, and the provider has to be asked with a new idempotency key or it will answer with the old failure (its key is also dead after 24 hours, §7). "Try again" in the UI is therefore the same create call, so the API keeps one way to move money instead of two. Excluding the failed row from the chain is what makes the retry mean anything: a failed refund moved no money, so the order still owes exactly what it owed before, and an identical retry must compute the same non-zero amount. If the failed row stayed in the chain the retry would compute zero, and `order_refunds_zero_amount_is_a_void` would record it as a successful void — staff would read "Refund sent" and the diner would get nothing. | `POST /refunds/{refundId}/retry`: a second path that mutates a row the guard trigger says is terminal, and a second idempotency story to get right. Deleting or rewriting the failed row so the chain stays linear: it destroys the evidence that we tried, which is the whole point of an append-only trail. |
 | D14 | **The refund path locks the payment row first and the order row second.** | `PaymentSettlement` locks the payment and then calls `OrderPaymentRelease`, which locks the order. A refund that locked in the other order would complete a deadlock cycle with a webhook settling concurrently, and the loser would be either a diner's payment or a staff refund. One global lock order (payment, then order) removes the cycle. | Locking the order first because the request is addressed by order id: the natural reading of the URL, and a deadlock under exactly the load that matters (a busy lunch where webhooks and staff actions overlap). |
-| D15 | **Over-refunding is made impossible by the database**, with `payments.refunded_centavos` and `payments.refund_pending_centavos`, a check that their sum never exceeds `amount_centavos`, and a deferred constraint trigger proving both equal the refunds behind them. | A service-level check under a row lock is correct until someone adds a second write path; a check constraint is correct for every writer forever, including a migration, a repair script and a future ledger. The pattern is already proven here: `promotion_usage_counters` keeps exactly this kind of counter honest with a deferred reconciliation trigger. | Only the in-service check: one forgotten lock, one new code path or one manual `update` away from refunding more than was paid, which is a real loss the provider will happily process twice. |
+| D15 | **The database makes it impossible to give back more than this product took, as recorded by this product's own refunds**, with `payments.refunded_centavos` and `payments.refund_pending_centavos`, a check that their sum never exceeds `amount_centavos`, and a deferred constraint trigger proving both equal the refunds behind them. The qualification is not a hedge: the counters are a function of `order_refunds`, so a refund QuickDish did not create cannot be in them, and a refund made in PayMongo's own dashboard is exactly that case (§6.7's `REFUND_UNTRACKED`). There the **provider** is the binding limit, and §9.1 stops offering a refund the product can no longer size. | A service-level check under a row lock is correct until someone adds a second write path; a check constraint is correct for every writer forever, including a migration, a repair script and a future ledger. The pattern is already proven here: `promotion_usage_counters` keeps exactly this kind of counter honest with a deferred reconciliation trigger. Stating the limit precisely matters as much as having it: an unqualified "over-refunding is impossible" would let a reader trust `refundableCentavos` after a dashboard refund, when the only thing standing behind it is PayMongo answering `parameter_above_maximum`. | Only the in-service check: one forgotten lock, one new code path or one manual `update` away from refunding more than was paid, which is a real loss the provider will happily process twice. Inventing a refund row for a dashboard refund so the counters cover it too: a money row with no actor and no reason, written into a trail whose whole value is that every row has both. |
 | D16 | **Idempotency has two layers: a caller `clientRequestId` unique per restaurant, and a provider `Idempotency-Key` of `quickdish:refund:{refundId}`.** | They solve different problems. The client key stops a double-tapped confirm button from creating two refunds (a replay returns `200` with the existing refund instead of `201`), exactly as `orders.client_request_id` does for checkout. The provider key stops a retry after a timeout from moving money twice. Deriving the provider key from our own row id makes it stable across retries and traceable in PayMongo's dashboard. | Only the provider key: two taps create two refund rows with two keys, and PayMongo refunds twice, correctly. Only the client key: a timeout retry creates a second provider refund. |
 | D17 | **The safety net reconciles by asking the provider to list the payment's refunds, never by blindly resending.** | The one thing that could turn a stuck refund into a double refund is resending a request whose first attempt we cannot see. Listing is a read: it tells us whether a refund of that amount exists, and only when none does is the request sent again (bounded attempts with backoff, then `FAILED` with `RETRIES_EXHAUSTED`). It also makes the net independent of whether `Idempotency-Key` is honoured on `POST /refunds`, which §7 cannot verify from here. | Re-POSTing with the same idempotency key and trusting it: correct if the provider honours the header on that endpoint, and a double refund if it does not. |
 | D18 | **The refund reconciliation pass is a new component, `RefundReconciliationJob`, not a third pass inside `PaymentReconciliationJob`.** | That job's documented contract is "it leaves notes; it never decides", because an unpaid PayMongo session stays payable and closing it would lose a real payment. The refund pass must decide: the provider's answer about a refund is authoritative, and a refund stuck in `REQUESTED` is money a diner is waiting for. Mixing a deciding pass into a never-deciding job would make that comment false and invite the next change to decide something it should not. | Extending the existing job: one fewer class, and the loss of the clearest safety property in the payment feature. |
@@ -113,7 +113,7 @@ asleep; nothing here waits for an answer.
 | D34 | **The FAKE gateway refunds in process, with a configured default outcome and a local-only endpoint to settle a pending refund.** `quickdish.payment.fake.refund-outcome` is `succeeded` by default; `POST /api/test/v1/refunds/{refundId}/complete` drives a pending fake refund to succeeded. | The e2e suite has to exercise both the instant path and the asynchronous one, and the existing `POST /api/test/v1/payments/{sessionId}/complete` is the established shape for "a local test drives a provider outcome", including the `X-E2E-Secret` constant-time check, the `local-e2e & !prod & !production` profile and a path Caddy never routes. Keeping the fake's refund memory in process matches what a fake is for. | Magic amounts that mean "fail" (for example any amount ending in 13): invisible coupling between test data and gateway behaviour, and a real restaurant's ₱x.13 refund failing in a local demo. A mock HTTP server for PayMongo in the e2e stack: a fourth service and a second protocol to maintain for two endpoints. |
 | D35 | **New log lines mask provider identifiers with `ProviderIds.mask`.** | The brief requires no unmasked provider identifiers in logs, responses or error messages, and the masking helper already exists for the staff screens. Note the inconsistency it exposes: `PayMongoGateway` logs `providerSessionId` unmasked today on the checkout path (`V8` records that provider ids are not secrets). Changing that line is not part of this work; the new code holds the stricter line, and §12 records the observation. | Matching the existing unmasked style for consistency: it would ship a new violation of a stated requirement in order to look tidy. |
 | D36 | **One Flyway step, `V27__order_refunds.sql`, with an explicit pre-populated-data check** before the one statement that could fail on existing rows. | The house convention is one migration per feature with a `MigrationOnPopulatedDataIT` case, and the only statement here that is not purely additive is the new unique index on `payments (provider, environment, provider_payment_id)`. A `do $$ ... raise exception` block that counts duplicates first turns a cryptic index failure into a sentence naming the remedy. | Splitting into several migrations: nothing here can be applied independently. Trusting the index to fail loudly by itself: it names a constraint, not a cause, and an operator mid-deployment deserves better. |
-| D37 | **A refund whose computed amount is zero is still recorded, as a void.** It never reaches the provider and is `SUCCEEDED` on the spot. | Two ordinary cases compute to zero: taking a free promotion reward line off the ticket, and cancelling an order whose refundable amount earlier refunds already exhausted. Both still have to stop the kitchen making those units, and both are still a staff decision with an actor and a reason. Recording them as a zero-amount refund keeps one code path, one row shape and one place the voided quantities live, and sending zero to PayMongo (which would refuse it) is skipped rather than attempted. A zero *amount-mode* refund is meaningless and the request schema requires at least one centavo. | Refusing a line selection that is worth nothing: the free dish stays on the ticket and the cook makes it. Voiding the lines with no row at all: the voided quantities would have nowhere to live, and the action trail would point at a refund that does not exist. |
+| D37 | **A refund whose computed amount is zero is still recorded, as a void.** It never reaches the provider and is `SUCCEEDED` on the spot. | Two ordinary cases compute to zero: taking a free promotion reward line off the ticket, and cancelling an order whose refundable amount earlier refunds already exhausted. Both still have to stop the kitchen making those units, and both are still a staff decision with an actor and a reason. Recording them as a zero-amount refund keeps one code path, one row shape and one place the voided quantities live, and sending zero to PayMongo (which would refuse it) is skipped rather than attempted. A zero *amount-mode* refund is meaningless and the request schema requires at least one centavo. The one case with no refund row at all is an order with no **payment** row — a zero-pay order a promotion covered completely — where there is no payment to refund and nothing for `order_refunds.payment_id` to reference; its cancel still takes the paid flow and still reverses its `REDEEMED` reservations (§3.3 rule 4, §6.3, §6.5). | Refusing a line selection that is worth nothing: the free dish stays on the ticket and the cook makes it. Voiding the lines with no row at all: the voided quantities would have nowhere to live, and the action trail would point at a refund that does not exist. |
 | D38 | **A refund that cannot reach the provider answers `202 Accepted` with the refund in `REQUESTED`, not `503`.** A paid cancel in the same position answers `202` with the order detail. | The refund exists, it is committed, nothing is lost and the reconciliation pass will finish it, so "accepted, not yet settled" is the literal truth and `202` is the status that means it. It is also the only shape that can carry a body: `ApiProblemException` refuses a non-4xx status in its constructor, `ApiProblemHandler.typeOf` reads a problem code only from `ApiProblemException` (so a `ServiceUnavailableException` would render `type` as `service-unavailable`, not `refund-provider-unavailable`), and an RFC 9457 `ProblemDetail` has nowhere to put an `OrderRefund` — which the console needs in order to show the refund it has just created as "being confirmed". Dropping the `503` removes the one response in the earlier draft that could not be built, and `refund-provider-unavailable` leaves §5.4 with it. | `503` with a problem code bolted onto `ServiceUnavailableException`: two lines of framework change to produce a response that tells the console an error happened when nothing went wrong, and from which it cannot recover the refund id. `409`: it asserts the refund did not happen, which is false and would invite a staff member to create a second one. |
 | D39 | **A provider rejection on a paid cancel still answers `200` with the cancelled order, not an error.** The refund row is `FAILED` and the console reads that from `refunds`. | The cancel succeeded: the order is cancelled, the kitchen has stopped, the promotion capacity is back. Only the money leg failed, and D26 says that leg does not roll the cancel back. Answering `409` would hand the console a `ProblemDetail` instead of the order it must now display, and would tell the administrator that nothing happened when the cook has already binned the dish. The failed refund is loud in its own right (§9.1's danger notice and "Try again"), which is the accurate message: cancelled, but the diner has not been paid back yet. | `409 refund-provider-rejected` for a cancel: the console loses the order state it needs, and the one true sentence becomes unsayable. |
 | D40 | **PayMongo serialises refunds per payment, so QuickDish refuses a new refund while one of the payment's refunds is `REQUESTED` or `PENDING`** (`409 refund-in-progress`). On a *cancel* the same gate drops the money leg instead of refusing the operation, because the kitchen cannot wait for it (D47). | PayMongo documents `resource_processing_state` / `resource_pending_state` as "a previous refund request for this payment is still {processing\|pending}" (§7), so a second concurrent refund is refused by the provider regardless. Refusing it ourselves, under the payment lock, turns a provider rejection that would leave a `FAILED` row and a staff member who has been told the money was sent into a `409` with a sentence and no row at all. It also collapses the hardest concurrency case in the design: with at most one in-flight refund per payment, the refundable amount read under the payment lock cannot go stale between the read and the provider call. | Letting the provider refuse: a `FAILED` row for something that was never wrong, and a retry loop that cannot succeed until the first refund settles. Queuing the second refund locally: a promise to move money at an unknown later time, which D24 already rejects for the same reason. |
@@ -124,7 +124,7 @@ asleep; nothing here waits for an answer.
 | D45 | **The refund calculator verifies itself twice: it computes the remainder for "nothing refunded" first and refuses to proceed unless it equals the charged snapshot component for component, and it refuses any refund whose own components are not each `>= 0` and `<=` the previous snapshot's same component.** Either mismatch is an internal error — a `500`, logged, no refund row, no provider call. | D7's whole correctness argument is that refunds are differences between consecutive snapshots that telescope to the charged amount. That argument holds only if the recomputation reproduces the charged snapshot at the starting point, which is an assumption about stored data (the selection row, the adjustment rows, the eligibility flags, and the policy constants the row was priced under) that no constraint enforces. The starting-point check costs one extra pure evaluation and makes the assumption loud; it is also what makes copying `calculation_version` and `policy_version` from the previous snapshot truthful rather than a label (§6.4). The component bounds are the second line: they are the invariant D44's frozen classification establishes, so asserting them turns any future regression in the scaling into a refusal before money moves rather than a negative component the database notices later as a `500`. | Trusting the recomputation: the first refund of an order whose stored rows do not reproduce its snapshot would quietly carry the whole difference between two pricing models. Checking only the starting point: the earlier draft did exactly that, and the classification hazard of D44 lives at `c > 0` where it cannot see. Checking either only in tests: the orders that break it are the odd ones in production, not the ones in a fixture. |
 | D46 | **The kitchen board gets one predicate, `leavesBoard(status)`, used at all four places that currently test `COMPLETED`.** A `CANCELLED` hint for an order with a pending completion settles that completion without restoring the ticket. | `KitchenBoard.tsx` compares `event.status === "COMPLETED"` at four sites — the hint reducer in `applyBoard` (line 183), the pending-completion branch of the two-tap grace period (line 257), the removal branch (line 271) and the refetch-and-refocus branch (line 283) — and three of them mean "this order has left the board". Changing one and not the others is how a cancelled ticket stays on a screen, so the condition becomes one named predicate and the brief's requirement that the two-tap workflow not regress is met by construction: for a non-`CANCELLED` status the predicate is exactly the old comparison. The pending-completion case needs a decision of its own, and settling is right: the cook has already tapped twice, the order is terminal `CANCELLED`, and sending the queued `targetStatus: "COMPLETED"` would earn the existing `409` from `OrderRules.illegalTransition` and show an error after the undo window closed. `settle` drops the scheduled completion without restoring the ticket, which is the outcome that matches reality. | Editing the hint reducer alone: a cancelled order disappears on a board refetch and comes back on the next hint. `undo` instead of `settle` in the pending-completion case: the ticket returns to the board seconds after the order was cancelled. Leaving the queued completion to fire: a `409` the cook cannot act on. |
 | D47 | **A cancel has two legs, and only the fulfilment leg is unconditional.** The order's own gates (tenant, `expectedVersion`, a cancellable status, the caps) refuse the whole operation; every *money* gate instead drops the money leg, leaving the order cancelled and the remaining refundable amount **owed and visible** rather than refused or waived. The response is then `202` with the cancelled order. | The two legs are different facts. The fulfilment decision is already true in the kitchen the moment it is taken, and the money is a separate obligation the restaurant still owes. Tying them together means a restaurant that has run out of a dish cannot stop the cook for as long as the money leg is impossible — which for an in-flight QR Ph refund is up to three days (D42), and up to 24 hours for an e-wallet. The two gates that really bite are rule 7 (PayMongo refuses a second refund of a payment while one is processing, §7.8 `resource_processing_state`) and D41's 1–99 centavo residue, and in both the money cannot be *sent*, so refusing the cancel buys nothing and costs a live ticket nobody will serve. Nothing is waived: "owed" needs no new column, because a `CANCELLED` order with `refundableCentavos > 0` is exactly that, the staff screen leads with it, §6.13 gauges it, and finishing it is one named staff act with an actor and a reason — the same shape as every other money move here. | Keeping the refusal (the earlier draft's accidental behaviour): a cancelled-in-reality order stays on the board for days with no documented action. Automatically creating the owed refund from the reconciliation pass once the blocker settles: it reads well until it meets a `FAILED` refund, which D26 and D13 deliberately leave to a human, and it would make the pass a money-moving writer rather than a settler. Writing an `owed_centavos` column: a second source of truth for `amount - refunded - pending`. |
-| D48 | **`PromotionAnalyticsService` keeps reporting what was sold: its attribution filter widens to `r.state in ('REDEEMED', 'REVERSED')` and `reverse(...)` leaves `settled_at` at the redemption time.** | Leaving the service alone would have done the opposite of what §6.5 claimed. Its attribution CTE filters `r.state = 'REDEEMED'` (`PromotionAnalyticsService.java:65-90`), so the instant D19 moves a reservation to `REVERSED` that order leaves the campaign's paid orders, catalog gross, promotion discount, post-promotion sales and statutory totals — a merchant comparing yesterday's report with today's would watch history shrink with no explanation. A campaign report answers "what did this deal sell"; netting refunds off revenue is a different question that belongs to the sales report (gap #14), where the refund rows are already waiting for it. `settled_at` needs the same care for the same reason: `settle(...)` rewrites it on every state move, so a reversal that reused it would move the order into a different date window and change a *closed* report. `reverse` therefore writes `state`, `release_reason` and `updated_at` only, and the reversal's own time is on the refund row and the action row. | Accepting the drop and documenting it: it makes every campaign report unreproducible after any refund, for no gain. Keeping `settled_at` as "when this row last moved": one refund silently rewrites which month a sale belongs to. |
+| D48 | **`PromotionAnalyticsService` keeps reporting what was sold: its attribution filter widens to `r.state in ('REDEEMED', 'REVERSED')`, V27 swaps the partial index that filter depends on, and `reverse(...)` leaves `settled_at` at the redemption time.** | Leaving the service alone would have done the opposite of what §6.5 claimed. Its attribution CTE filters `r.state = 'REDEEMED'` (`PromotionAnalyticsService.java:65-90`), so the instant D19 moves a reservation to `REVERSED` that order leaves the campaign's paid orders, catalog gross, promotion discount, post-promotion sales and statutory totals — a merchant comparing yesterday's report with today's would watch history shrink with no explanation. A campaign report answers "what did this deal sell"; netting refunds off revenue is a different question that belongs to the sales report (gap #14), where the refund rows are already waiting for it. `settled_at` needs the same care for the same reason: `settle(...)` rewrites it on every state move, so a reversal that reused it would move the order into a different date window and change a *closed* report. `reverse` therefore writes `state`, `release_reason` and `updated_at` only, and the reversal's own time is on the refund row and the action row. The widened filter also drags an index with it, which is the part that is easy to miss: V22 built `promotion_reservations_redeemed_idx` as a partial index on `where state = 'REDEEMED'` for this one query, and a filter of `state in ('REDEEMED','REVERSED')` does not imply that predicate, so the planner would stop using it entirely and fall back to an index whose third column is `created_at`. V27 therefore swaps it for `promotion_reservations_attributed_idx` with the same columns and both states (§4.1 statement 8). | Accepting the drop and documenting it: it makes every campaign report unreproducible after any refund, for no gain. Keeping `settled_at` as "when this row last moved": one refund silently rewrites which month a sale belongs to. Widening the filter and leaving V22's index in place: one line of SQL that quietly removes the index V22 exists for, on the screen V22 was written to make fast. |
 | D49 | **The staff order payload gets its own line schema, `StaffOrderItem`, carrying `orderItemId` and `refundableQuantity`; `PublicOrderItem` keeps only `cancelledQuantity`.** | `StaffOrderDetail.items` is `$ref PublicOrderItem` (`quickdish.yaml:5717-5720`) and `PublicOrderItem` has no identifier at all (line 5423 onward), so the line mode that D10 says *is* staff order edit had no value to put in `RefundLineRequest.orderItemId` — the console could not build the request. `PublicOrderItem` is also the diner's payload (line 5342), so hanging `refundableQuantity` on it would publish a staff-only money number to every diner. One `allOf` extension fixes both: the staff line is the public line plus the two fields the restaurant needs. The order item id is not a secret (it is the restaurant's own key, and `order_refund_lines` names it), but it has no business on a diner's payload either. | Putting `orderItemId` on `PublicOrderItem`: the diner's page gains an identifier it has no use for, and `refundableQuantity` would follow. Addressing refund lines by `position` instead of by id: `position` is stable, but every refusal and every stored row would then name a number that is only meaningful against a second fetch of the order, and `order_refund_lines` would lose its foreign key to `order_items`. |
 
 ## 3. Status model and allowed transitions
@@ -209,8 +209,10 @@ Eligibility, checked in transaction A in this order, each with its own problem c
 1. the order belongs to the signed-in restaurant (otherwise the same `404` as an unknown id);
 2. `expectedVersion` matches the order's version (`409 order-changed`);
 3. the order is not `CANCELLED` with nothing left to refund (`409 order-cancelled`);
-4. a payment exists, is `PAID`, has a `provider_payment_id`, and belongs to the deployment's active payment
-   environment (`409 order-not-paid`, `409 refund-unavailable`, `409 payment-environment-inactive`);
+4. a payment exists, is `PAID`, has a `provider_payment_id`, has not been refunded outside QuickDish
+   (`reconciliation_code` is not `EXTERNAL_REFUND`, D15), and belongs to the deployment's active payment
+   environment (`409 order-not-paid`, `409 refund-unavailable` for the two provider-side cases,
+   `409 payment-environment-inactive`);
 5. `paid_at` is inside the method's window from the policy (`409 refund-window-closed`);
 6. the payment method is refundable, and allows a partial refund when this one is partial, under the policy of §7
    (`409 refund-not-supported-for-method`, `409 partial-refund-not-supported-for-method`);
@@ -230,8 +232,20 @@ split in two, and `RefundService` runs them as two groups rather than as one lis
 | **Money gates** — facts about whether this payment can be refunded now | 4 (`refund-unavailable`, `payment-environment-inactive`), 5, 6, 7, 9's lower bound | refuses with its own code: the money *is* the request | **drops the money leg.** The order is cancelled, the kitchen is stopped, the promotion redemptions are reversed, the `CANCEL_PAID` action row is written with `refund_id = null`, no refund row is created, and the response is `202` with `refundableCentavos > 0` saying what is still owed |
 | Rule 8 (mode) | — | refuses | never applies: `FULL` conflicts with no mode (D9) |
 
-Rule 4's `order-not-paid` is not in the money group: an unpaid order takes the unpaid-cancel flow instead, which is
-a different set of steps (§6.3). Only two of the money gates can realistically bite on a cancel. Rule 7 can,
+**Rule 4's `order-not-paid` is not in the money group, and it routes a cancel by the payment row rather than by the
+payment's status.** An order whose payment row exists and is `CREATING` or `PENDING` takes the unpaid-cancel flow,
+which is a different set of steps (§6.3): there is a live provider session to close, and closing it is the whole
+point. An order with **no payment row at all** takes the *paid*-cancel flow with an empty money leg. That is the
+zero-pay order a promotion covered completely: `PaymentCheckoutService` routes it to
+`ZeroPayOrderRelease.confirm(...)`, which releases it through `OrderPaymentRelease` and **redeems** its promotion
+reservations in the same transaction, so the order is `NEW`, has no payment and holds `REDEEMED` rows. Sending it
+down the unpaid flow would be wrong in two ways: `PaymentExpiryService.inspect(...)` has no session to close, and
+the unpaid flow gives capacity back through `release(...)`, which by construction only touches rows that are still
+`RESERVED` — so the campaign would keep a redemption slot and a budget charge for an order that was annulled,
+which is exactly what D19 exists to prevent. The paid flow calls `reverse(...)`, which is the move `REDEEMED` rows
+need. So the rule is: no payment row means `CANCEL_PAID` with `refund_id = null`, no refund row, no remainder
+snapshot and no provider call (D37), and the action trail still names the act. Only two of the money gates can
+realistically bite on a cancel. Rule 7 can,
 because PayMongo serialises refunds per payment and a QR Ph refund can sit in flight for three days, and rule 9's
 lower bound can, when earlier refunds left a 1–99 centavo residue. The windows of rule 5 cannot, because a
 cancellable order is minutes old, and rule 6 cannot, because a cancel is always a full refund and every stored
@@ -630,6 +644,14 @@ create constraint trigger payments_refund_totals_reconcile
 ordinary row of that table and must satisfy every constraint already on it. §6.4 gives the value of every one of
 its columns for both refund modes, which is the only way that is true.
 
+The table also carries two identities that are **not** constraints — `vat_exempt = eligible_gross - eligible_base`,
+and `discount = round_half_up(20% x eligible_base)` — because `StatutoryDiscountCalculator` makes them true of
+every `CHARGE` row by construction. No migration can add them: the second is deliberately false of an amount-mode
+remainder row, for the reason §6.4 gives (the refund's statutory component has to telescope). The first is true of
+every row this design writes, and because the database cannot police it, §6.4 makes the calculator derive
+`eligible_base` from it and D45 asserts it before the insert. An implementer who prorates all three components
+independently will produce rows every constraint accepts and no receipt can explain.
+
 ```sql
 alter table calculation_snapshots
     add column kind varchar(20) not null default 'CHARGE';
@@ -683,6 +705,25 @@ create or replace function check_promotion_usage_reconciliation() returns trigge
 --   reversed_discount_centavos = coalesce(sum(discount_centavos)  filter (where state = 'REVERSED'), 0)
 ```
 
+**And the analytics index is swapped, because D48 widens the predicate it was built for.** V22 created
+`promotion_reservations_redeemed_idx on promotion_reservations (restaurant_id, promotion_id, settled_at) where
+state = 'REDEEMED'`, with a header comment saying it exists for exactly one query: the attribution CTE of
+`PromotionAnalyticsService`, which filters that predicate plus a `settled_at` range. D48 widens the filter to
+`state in ('REDEEMED', 'REVERSED')`, which no longer implies `state = 'REDEEMED'`, so Postgres cannot use a partial
+index with that predicate at all and the campaign report would fall back to
+`promotion_reservations_promotion_idx`, whose third column is `created_at` rather than `settled_at` — the exact
+row-by-row date filtering V22 was written to remove. Widening the service without swapping the index is therefore
+an unmeasured plan regression, so the migration does both:
+
+```sql
+-- Analytics attributes a sale whether or not it was later reversed (D48), so the index that serves that query has
+-- to admit both states or the planner cannot use it at all. Same columns, same purpose, one more state.
+drop index promotion_reservations_redeemed_idx;
+create index promotion_reservations_attributed_idx
+    on promotion_reservations (restaurant_id, promotion_id, settled_at)
+    where state in ('REDEEMED', 'REVERSED');
+```
+
 **The four existing filters are left exactly as V19 wrote them**, in particular
 `redeemed_count = coalesce(sum(redemptions) filter (where state = 'REDEEMED'), 0)`. The filters are disjoint, so a
 row that moves `REDEEMED -> REVERSED` leaves `redeemed_*` and enters `reversed_*` in the same breath: the capacity
@@ -727,6 +768,7 @@ Existing rows are all `checkout_session.payment.paid` with a session id, so the 
 | three new tables, two new indexes each | Purely additive. Their foreign keys target `(restaurant_id, id)` keys that already exist (`orders_restaurant_id_id_key`, `payments_restaurant_id_id_key`, `calculation_snapshots_restaurant_id_id_key`, `order_items_restaurant_order_id_id_key`, and `staff_users_restaurant_id_id_key` from V1). |
 | `calculation_snapshots.kind` | Constant default, catalogue-only. The table's immutability trigger is a row-level DML trigger and is not involved in DDL, and no row is rewritten, so nothing fires. |
 | `promotion_usage_counters` gains two defaulted columns; three `promotion_reservations` checks are widened (`state_valid`, `reason_valid`, `reason_with_state`) | All additive. The widened checks admit every old value unchanged, and the two checks that already admit `REVERSED` word for word (`settled_with_state`, `lease_only_while_reserved`) are deliberately left alone rather than dropped and re-added identically. |
+| `promotion_reservations_redeemed_idx` dropped and `promotion_reservations_attributed_idx` created | An index swap, not a data change: no row is read, rewritten or locked for writing beyond the brief `ACCESS EXCLUSIVE` on the index itself, and the new index has the same columns and one more allowed state. The two statements are adjacent so no window exists in which the attribution query has no index; at V1 data sizes the build is milliseconds either way. Nothing reads the old name (V22 created it for one query, which §6.5 changes in the same release). |
 | `guard_promotion_reservation_state` and `check_promotion_usage_reconciliation` replaced | The triggers keep pointing at the same function names, so no trigger is dropped and recreated. The guard only widens the allowed moves. The reconciliation adds two sums and changes none of the four it already had, and both new sums are `0` for every existing campaign (an empty `REVERSED` set), so every existing counter still proves out unchanged. |
 | `payment_webhook_events.provider_session_id` loses `not null`; four columns and checks added | Dropping `not null` is a catalogue change. The new type-versus-identifier check holds for every stored row, which is a paid session event with a session id. |
 | Order of statements | Tables before the foreign keys that reference them, and `order_staff_actions.refund_id`'s key added after `order_refunds` exists, so the file applies cleanly top to bottom and reads in the order a person would ask the questions. |
@@ -739,7 +781,9 @@ reservation and its counters, two staff members — then migrates one step and a
 row counts across the seeded tables are unchanged; `refunded_centavos` and `refund_pending_centavos` are `0`;
 `calculation_snapshots.kind` is `CHARGE` everywhere; the promotion counters still satisfy the replaced
 reconciliation function (proved by forcing a no-op `update` on the counter row inside a transaction); the new unique
-index accepts the seeded payment id and refuses a second row claiming it; inserting a refund whose amount exceeds
+index accepts the seeded payment id and refuses a second row claiming it;
+`promotion_reservations_attributed_idx` exists with both states in its predicate and
+`promotion_reservations_redeemed_idx` is gone; inserting a refund whose amount exceeds
 the payment is refused by `payments_refund_within_amount`; `orders` accepts `CANCELLED` and still refuses
 `REFUNDED`; a `payment_webhook_events` refund row with no session id is accepted and one with neither identifier is
 refused; and the whole step is repeatable (`clean`, migrate to 27 again).
@@ -795,6 +839,7 @@ may now end `CANCELLED`, that order and payment payloads carry refund totals, an
 | `OrderRefund` | `id`, `orderId`, `paymentId`, `mode`, `status`, `reasonCode`, `note` (nullable), `amountCentavos`, `grossCentavos`, `merchantDiscountCentavos`, `vatExemptCentavos`, `statutoryDiscountCentavos`, `currency` (`PHP`), `lines` (array of `OrderRefundLine`), `providerRefundId` (nullable, masked), `claimLink` (nullable, the QR Ph `transfer_link`, D42), `failureCode` (nullable), `requestedBy` (uuid), `requestedByName` (string), `requestedAt`, `settledAt` (nullable), `createdAt`, `updatedAt` |
 | `OrderRefundLine` | `orderItemId`, `name` (the sold snapshot name), `quantity`, `grossCentavos`, `amountCentavos` |
 | `PublicOrderRefund` | `state` (`RefundState`), `refundedCentavos`, `currency`, `cancelledAt` (nullable), `reason` (one fixed sentence or null), `claimLink` (nullable, D42) |
+| `RefundsUnavailableReason` | enum `EXTERNAL_REFUND, NO_PROVIDER_PAYMENT_ID` (derived; never stored). Why this order's payment cannot be refunded through the product at all, as opposed to how much is left: `EXTERNAL_REFUND` when the payment's `reconciliationCode` says it was refunded in PayMongo's dashboard, so `refundableCentavos` overstates the remainder (D15, §6.7); `NO_PROVIDER_PAYMENT_ID` when the paid webhook carried no payment id (D24). Null in every ordinary case. It exists because `refundableCentavos > 0` is otherwise the console's only signal, and in both of these states that number is not something to offer a staff member (§9.1) |
 
 **`amountCentavos` narrows `OrderCentavos`, so it is written as the file already writes a narrowed money bound.**
 `OrderCentavos` carries `minimum: 0` (`quickdish.yaml:5295`). This contract is `openapi: 3.1.0`, where a `$ref` may
@@ -847,14 +892,15 @@ when it crosses out of `payment` (§6.1), so `ProviderIds.mask` stays package-pr
 |---|---|
 | `OrderStatus` | `CANCELLED` added to the enum, with a sentence: the restaurant cancelled the order; the kitchen never sees it again, and a paid order that is cancelled is refunded in full. |
 | `StaffOrderSummary` | `refundState`, `refundedCentavos` (both nullable, see below), `cancelledAt` (nullable) |
-| `StaffOrderDetail` | the three above plus `refundableCentavos`, `refundPendingCentavos` (both nullable), `refunds` (array of `OrderRefund`, max 10), `lastAction` (nullable: `action`, `reasonCode`, `note`, `actorName`, `at`); and `items` now `$ref`s **`StaffOrderItem`** instead of `PublicOrderItem` (D49) |
+| `StaffOrderDetail` | the three above plus `refundableCentavos`, `refundPendingCentavos` (both nullable), `refunds` (array of `OrderRefund`, max 10), `lastAction` (nullable: `action`, `reasonCode`, `note`, `actorName`, `at`), `refundsUnavailable` (nullable, new enum `RefundsUnavailableReason`, below); and `items` now `$ref`s **`StaffOrderItem`** instead of `PublicOrderItem` (D49) |
 | `PublicOrderItem`, `KitchenOrderItem` | `cancelledQuantity` (integer ≥ 0): how many units of this line a refund took back and the kitchen must not make. It is the one refund-shaped number a diner and a cook both need, so it sits on the shared line schema; `orderItemId` and `refundableQuantity` do not (D49) |
 
 **What a `KITCHEN` caller sees is one rule, and it is a server rule.** `SecurityConfiguration` grants
 `/api/staff/v1/orders/**` to `ADMIN` **or** `KITCHEN`, so a kitchen token can call `getStaffOrder` and
 `listStaffOrders` directly; the console happening to restrict those screens to `ADMIN` is defence in depth, not the
 rule. For a `KITCHEN` caller the view layer therefore **omits** `refundState`, `refundedCentavos`,
-`refundableCentavos`, `refundPendingCentavos` and `lastAction`, and `refunds` is an empty array. `cancelledAt`,
+`refundableCentavos`, `refundPendingCentavos`, `refundsUnavailable` and `lastAction`, and `refunds` is an empty
+array. `cancelledAt`,
 `cancelledQuantity`, `orderItemId` and `refundableQuantity` stay: the kitchen needs to know which units not to
 make, and the order item id is the restaurant's own key, not money.
 
@@ -891,7 +937,9 @@ stated.
 | `order-payment-live` | the provider would not confirm the checkout session is closed, so nothing was changed |
 | `order-not-paid` | a refund was asked for an order with no confirmed payment |
 | `order-not-cancellable` | the order is `COMPLETED` or `PAYMENT_FAILED` |
-| `refund-unavailable` | the payment is paid but carries no provider payment id |
+| `refund-unavailable` | the payment cannot be refunded through the product: it is paid but carries no provider payment id, or it was refunded outside QuickDish (`reconciliationCode` is `EXTERNAL_REFUND`), so the remaining amount is unknowable here (D15, §6.7) |
+| `refund-calculation-unavailable` | the order's stored discount selection is missing, so what the diner was charged cannot be reproduced and no refund amount can be computed honestly; an operator must look at it (§6.4) |
+| `request-key-reused` | the `clientRequestId` has already been used for a different order. New code: `OrderRules.requestKeyReused()` carries none and renders as `conflict`, so the refund path raises its own from `RefundRules` with the same sentence (§6.3) |
 | `refund-window-closed` | the payment is older than the configured refund window |
 | `refund-not-supported-for-method` | the method cannot be refunded under the capability policy |
 | `partial-refund-not-supported-for-method` | the method allows full refunds only |
@@ -904,6 +952,11 @@ stated.
 | `refund-rate-limited` | `429` with `Retry-After`; the per-order or per-restaurant cap is exhausted |
 
 There is no `refund-provider-unavailable`: that case is a `202` with the refund in `REQUESTED` (D38).
+
+Every code in this table is declared on the two operations' error responses in the contract, and
+`OpenApiContractTest` asserts the list — including the three this revision adds, `refund-calculation-unavailable`,
+`request-key-reused` and the widened meaning of `refund-unavailable` — so a refusal the service can raise and the
+contract does not name fails the build rather than reaching the console as an unrecognised `type`.
 
 ## 6. Server design
 
@@ -935,15 +988,27 @@ There is no `refund-provider-unavailable`: that case is a `202` with the refund 
 | `payment/StaffPaymentService.java`, `StaffPaymentViews.java` | payment | refund totals, state and the window's refunded sum |
 | `discount/RefundCalculator.java` (new) | discount | pure; scales the order's priced facts to the remaining quantities, asks `BestEligibleDiscountSelector.candidates(...)` for the remainder **under the charged classification**, verifies it against the charged snapshot and returns the refund's components (§6.4) |
 | `discount/BestEligibleDiscountSelector.java` | discount | two new public methods, `classification(SelectionFacts)` and `candidates(SelectionFacts, StatutoryClaimType, Classification)`, returning the classification and both candidates without deciding between them. `select(...)` is rewritten to call them and then `decide(...)`, so the eligibility rules exist once *and* a refund can hold them still (D44) |
-| `discount/SelectionInput.java` | discount | one derived accessor, `facts()`, returning the new nested `SelectionFacts(lines, applications, adjustments)` record. The canonical constructor and every field are unchanged, so the audited record keeps its shape and the no-claim path needs no fake `claimStatus` |
-| `discount/StatutoryDiscountService.java` | discount | one new public method, `recordRefundRemainder(...)` (signature in §6.4), and a widened private `selectionFacts(...)` that also reads each line's `order_items.id` and `quantity` so remaining units can be matched to line positions |
+| `discount/SelectionFacts.java` (new, public) | discount | the claim-free facts one order was priced from: `record SelectionFacts(List<SelectionLine> lines, List<SelectionApplication> applications, List<SelectionAdjustment> adjustments)`, reusing `SelectionInput`'s three nested record types as they are. It is what the two new selector methods take, and the only shape in which a no-claim order can be priced |
+| `discount/OrderFacts.java` (new, package-private) | discount | `record OrderFacts(SelectionFacts facts, PricedLineKeys keys)` with a nested `record PricedLineKeys(Map<Integer, UUID> orderItemIdByPosition, Map<Integer, Integer> quantityByPosition)`: the facts plus the two per-position values a refund needs and a quote cannot have |
+| `discount/StatutoryDiscountService.java` | discount | one new public method, `recordRefundRemainder(...)` (signature in §6.4), and the read behind it: a new private `OrderFacts orderFacts(TenantId, UUID)` which is the existing `selectionFacts(...)` query widened to select `i.id` and `i.quantity`, with `selectionFacts(tenant, orderId, claimType, claimStatus, preference)` kept as a thin wrapper that builds a `SelectionInput` from `orderFacts(...).facts()` for the claimed path only |
 | `discount/CalculationSnapshot.java` | discount | the `kind` column, and a second package-private factory that takes the `calculation_version` and `policy_version` to copy instead of reading the constants (§6.4) |
-| `promotion/PromotionReservationService.java` | promotion | `reverse(tenant, orderId, now)`, the `REVERSED` value on the private `State` enum, the `CANCELLED` and `REFUNDED` values on `ReleaseReason`, and two more deltas on the private `moveCapacity(...)` (§6.5) |
+| `promotion/PromotionReservationService.java` | promotion | `@Transactional(propagation = Propagation.MANDATORY) public void reverse(TenantId tenant, UUID orderId, Instant now)` — `MANDATORY` like `redeem` and unlike `release`, because V27's deferred trigger proves all six counters at the commit of the transaction that wrote the rows, so a `reverse` that could start its own transaction would make the refund and the reversal separable (§6.5). Plus the `REVERSED` value on the private `State` enum, the `CANCELLED` and `REFUNDED` values on `ReleaseReason`, and two more deltas on the private `moveCapacity(...)` |
 | `promotion/PromotionAnalyticsService.java` | promotion | one line: the `ATTRIBUTED` CTE's filter becomes `r.state in ('REDEEMED', 'REVERSED')` (D48) |
 | `payment/PaymentExpiryService.java` | payment | the widened entry point of §6.3, so the "is this session really dead?" question stays in one place |
 | `common/observability/QuickDishMetrics.java` | common | the refund counters and gauges |
 | `common/security/SecurityConfiguration.java` | common | the two `ADMIN` matchers placed above the existing orders rule (D30) |
 | `common/web/TooManyRequestsException.java` | common | one new constructor, `TooManyRequestsException(String clientMessage, long retryAfterSeconds, String problemCode)`, forwarding to `super(TOO_MANY_REQUESTS, clientMessage, problemCode)`. Without it the rendered `type` is `too-many-requests` and `refund-rate-limited` could not exist |
+
+**`SelectionInput` and `SelectionInput.SelectionLine` are deliberately absent from that table: neither changes.**
+They are the audited shape of a claimed selection, `SelectionInput`'s canonical constructor requires a non-null
+`claimStatus`, and `SelectionInput.fromEvaluation` builds one for a pre-checkout quote that has no order and no
+line ids at all. Putting `order_items.id` and `quantity` on `SelectionLine` would therefore change the audited
+record *and* force a null id on the quote path, so the refund's two extra per-line values live in
+`OrderFacts.PricedLineKeys` instead, keyed by line position, and nothing on the quote path ever needs them.
+`select(input)` reaches the new methods by wrapping its own three lists —
+`new SelectionFacts(input.lines(), input.applications(), input.adjustments())` — which needs no accessor on the
+record and no new field, so every existing selector fixture and `fromEvaluation` keep compiling untouched. The
+refund path never builds a `SelectionInput`.
 
 **Module boundaries hold, and the action trail is the reason `OrderAmendment` has five methods rather than three.**
 `ModuleBoundaryTest.featuresDoNotUseEachOthersEntitiesOrRepositories` is a type-level ArchUnit rule: a class in
@@ -1084,18 +1149,25 @@ The existing two-argument `expireUnpaidCheckout(tenant, orderId)` stays as a del
    `REQUESTED` and answer `202` with the same body, which the console reads as "being confirmed" (D38).
 
 **The lines a `FULL` refund writes.** One `order_refund_lines` row per line with units left:
-`quantity = order_items.quantity - c(line)` where `c` counts non-`FAILED` refunds (§3.3),
-`gross_centavos = (L / q) × quantity`, and `amount_centavos` allocated by the same cumulative `allocate(...)` rule
-as a line refund (§6.4) so the line amounts sum **exactly** to the refund's `amount_centavos`. That definition
-works after `AMOUNT` refunds too, where no line quantity was ever reduced: `c(line)` is zero for every line, the
-quantities are the full ones, and the allocation spreads the (already reduced) remaining payable across them. The
+`quantity = order_items.quantity - c(line)`, where `c` counts non-`FAILED` refunds (§3.3). Their `gross_centavos`
+and `amount_centavos` come from the one per-line rule §6.4 states for every mode, so the line amounts sum
+**exactly** to the refund's `amount_centavos` by construction rather than by luck. That definition works after
+`AMOUNT` refunds too, where no line quantity was ever reduced: `c(line)` is zero for every line, the quantities are
+the full ones, and the cumulative allocation spreads the (already reduced) remaining payable across them — which
+is also the one case where a line's `gross_centavos` exceeds the refund's own, for the reason §6.4 gives. The
 staff screen shows `amount_centavos` per line, because that is the money, and `gross_centavos` only in the
 tooltip that explains it.
 
-A cancel whose computed amount is zero (a zero-pay order, or one whose refundable amount earlier refunds already
-returned) skips steps 2 and 3: the row is written `SUCCEEDED` with `settled_at` set and no provider id in
-transaction A (§3.3), or, when the order has no payment row at all, no refund row is written and the
-`CANCEL_PAID` action row alone records the cancel with a null `refund_id` (D37).
+A cancel whose computed amount is zero skips steps 2 and 3, in one of two shapes. When the order **has** a payment
+row and earlier refunds already returned everything refundable, the row is written `SUCCEEDED` with `settled_at`
+set and no provider id in transaction A (§3.3). When the order has **no payment row at all** — the zero-pay order
+a promotion covered completely — there is nothing to refund and no refund row is written: the `CANCEL_PAID` action
+row alone records the cancel with a null `refund_id` (D37). That second case still takes this flow and not the
+unpaid one, for the reason §3.3 gives under rule 4: its promotion reservations are `REDEEMED`, so the capacity has
+to come back through `reverse(...)`, which transaction A calls, and not through the unpaid flow's `release(...)`,
+which would silently leave the redemption consumed. Everything else in transaction A is unchanged — no remainder
+snapshot, no counter move, no provider call, the order to `CANCELLED` with its timeline entry, and the ticket
+dropped from the board.
 
 **Refund by amount or by line.** The same three steps without the order status change. For `LINES`, step 1 also
 calls `OrderAmendment.voidLines`, which records the voided quantities (they are the `order_refund_lines` rows) and
@@ -1103,8 +1175,12 @@ publishes `OrderAmendedEvent` after commit, so the kitchen refetches the board a
 quantity (D33). For `AMOUNT`, nothing kitchen-facing changes.
 
 **Replay.** A request whose `clientRequestId` already exists for the restaurant returns that refund with `200`,
-after checking that it belongs to the same order (a key reused for a different order is `409
-request-key-reused`, the existing refusal).
+after checking that it belongs to the same order. A key reused for a *different* order is `409
+request-key-reused`, raised from `RefundRules` with that problem code (§5.4) and the same sentence
+`OrderRules.requestKeyReused()` already uses. The code is new: the existing refusal carries no problem code, so it
+renders `type` as the status slug `conflict`, which the console cannot branch on. `OrderRules.requestKeyReused()`
+is left exactly as it is — changing the `type` of an established checkout refusal is a contract change this work
+has no reason to make — and `RefundRules` states the code for the new path only.
 
 ### 6.4 VAT, promotion and statutory recalculation
 
@@ -1146,12 +1222,42 @@ so a line's cumulative share is `allocate(A, c, q)` and an amount-mode component
 order's own limits (99 units a line, 50 lines, `OrderCentavos` at most 10⁸), so `2 × x × n` cannot approach
 `Long.MAX_VALUE`; `multiplyExact` is there so that a future bound change fails loudly instead of wrapping.
 
-The unit amount `L / q` is exact, because `order_items_line_total_valid` and `PricedOrder.PricedLine` make
-`line_total_centavos` equal `quantity × (unit price + chosen option deltas)`. The calculator asserts the division
-is exact and raises an internal error if it is not. Allocating from the **cumulative** quantity rather than per
-refund is what makes the allocation monotone, exact at both ends (`c = 0` gives `0`, `c = q` gives `A`) and free of
-drift however the refunds were split; this refund's own share of any `A` is
+The unit amount `L / q` is exact because `PricedOrder.PricedLine` is built as `quantity × (unit price + chosen
+option deltas)` at checkout, which is that record's documented invariant.
+`order_items_line_total_valid` is **not** the basis and proves nothing here: it is
+`check (line_total_centavos >= quantity * unit_price_centavos)`, an inequality, deliberately, because modifier
+deltas push the line total above the base, and an inequality cannot establish divisibility. The real guard is
+therefore in code: the calculator asserts the division is exact and raises an internal error if a legacy row
+disagrees, which §6.9's calculator-assertion row covers. Allocating from the **cumulative** quantity rather than
+per refund is what makes the allocation monotone, exact at both ends (`c = 0` gives `0`, `c = q` gives `A`) and
+free of drift however the refunds were split; this refund's own share of any `A` is
 `allocate(A, c, q) - allocate(A, c_before, q)`.
+
+**The money a refund writes per line, in both modes.** `order_refund_lines.gross_centavos` and `amount_centavos`
+are defined once, here, for `FULL`, `LINES` and the lines of a cancel alike. For the lines this refund covers,
+numbered `1..k` in `order_items.position` order, let `G_i` be the line's refunded gross and `G` their sum:
+
+```
+G_i   = (L_i / q_i) × quantity_i            # quantity_i is this refund's own units of that line
+G     = G_1 + … + G_k
+gross_centavos(i)  = G_i
+amount_centavos(i) = allocate(A, cumG_i, G) − allocate(A, cumG_(i−1), G)      # cumG_i = G_1 + … + G_i
+```
+
+where `A` is the refund's own `amount_centavos` and `cumG_0 = 0`. Because the per-line amounts are **differences of
+one cumulative allocation**, they sum to `A` exactly — `allocate(A, G, G) = A` and `allocate(A, 0, G) = 0` — so the
+property §9.1 relies on is a consequence of the formula rather than a hope about rounding. Allocating each line
+independently would not have that property and is the mistake this paragraph exists to prevent. `G = 0`, where
+every refunded line is worth nothing (a free reward line), is D37's zero-amount void: `A` is zero, every line
+amount is zero, and no division by `G` is performed.
+
+`amount_centavos` is the only per-line number that has to sum to anything, and `gross_centavos` deliberately does
+not. A line's `gross_centavos` is the catalog gross of the units taken back, which equals the refund's own
+`gross_centavos` in line mode but is **larger** than it on a `FULL` refund that follows an `AMOUNT` refund: the
+earlier amount refund reduced the order's remaining gross without taking any unit off any line, so the lines still
+carry their full catalog value while the money left to return is smaller. That is why the staff screen shows
+`amount_centavos` per line as the money and `gross_centavos` only in the tooltip that explains it (§9.1), and why
+no constraint ties the line grosses to the refund's gross.
 
 **A line carrying several adjustments is clamped.** `selectionFacts` aggregates adjustments per
 *(application, line position)*, so one line can carry `k` of them, each rounded on its own. The roundings can keep
@@ -1178,7 +1284,9 @@ public record Classification(Set<Integer> eligiblePositions, Set<UUID> supersede
         long supersededDiscountCentavos, int excludedRewardLineCount) { }
 public record Candidates(StatutoryCalculation merchant, StatutoryCalculation statutory,
         long statutoryBenefitCentavos, long keptMerchantDiscountCentavos) { }
-// select(input) = decide(..., candidates(input.facts(), input.claimType(), classification(input.facts())))
+// select(input): SelectionFacts f = new SelectionFacts(input.lines(), input.applications(), input.adjustments());
+//                return decide(..., candidates(f, input.claimType(), classification(f)));
+// SelectionInput gains no accessor and no field: select(...) wraps its own three lists (§6.1).
 ```
 
 `Classification` carries the superseded discount total as well as the ids because `DiscountSelection` reports both
@@ -1204,10 +1312,15 @@ The remainder is then the candidate named by the stored `order_discount_selectio
 `STATUTORY`), never a fresh decision: the choice was made and audited at checkout and a refund may not revisit it
 (D22). An order whose snapshot carries a `claim_id` but for which `StatutoryDiscountService.storedSelection`
 returns null — which no current path produces, but which the reader should not have to guess about — is refused
-rather than guessed at: the refund answers `409 refund-unavailable` with an `ERROR` log naming the order number,
-because the only honest statement is that we cannot tell which of two lawful prices the diner was charged. The D45
-self-check would catch it a moment later anyway; refusing on the missing row names the cause instead of the
-symptom.
+rather than guessed at, because the only honest statement is that we cannot tell which of two lawful prices the
+diner was charged. The refusal is `409 refund-calculation-unavailable` (§5.4) with an `ERROR` log naming the order
+number (§6.9). It has its own code and is raised from `discount`: `recordRefundRemainder` declares
+`@throws ApiProblemException` for it, so the refusal travels as a `409` rather than becoming an
+`IllegalStateException` and a `500`, and it is not folded into `refund-unavailable`, which §5.4 defines for a
+payment-side cause and would otherwise render one `type` for two unrelated problems. It is deliberately **not** one
+of §3.3's ten eligibility rules either: the rules are facts about the order and the payment that are checked before
+anything is computed, while this is the calculation itself reporting that it cannot proceed. The D45 self-check
+would catch the same order a moment later; refusing on the missing row names the cause instead of the symptom.
 
 **An order with no statutory claim is scaled the same way and priced by the no-claim path.** `SelectionInput`
 requires a non-null `claimStatus` and its own Javadoc says `claimType` is "null only on the no-claim path, which
@@ -1240,7 +1353,8 @@ would be written at all, so a row that *is* written was produced by the arithmet
 
 **And the refund's own components are bounded.** After the remainder is computed, each of the five components of
 the refund (`gross`, `merchant`, `vatExempt`, `statutory`, `amount`) is asserted to be `>= 0` and `<=` the
-previous snapshot's same component before anything is written. These are the invariants the frozen classification
+previous snapshot's same component before anything is written, together with the two identities the remainder row
+itself must satisfy (`vat_exempt = eligible_gross - eligible_base` and `eligible_base >= 0`, below). These are the invariants the frozen classification
 establishes; asserting them makes any future regression in the scaling a loud refusal instead of a negative number
 the database rejects as a `500` (D45).
 
@@ -1260,9 +1374,9 @@ and must satisfy all of V15's and V18's constraints, including the two that refe
 | `gross_centavos` | from the recomputation | `prev.gross - grossΔ` |
 | `merchant_discount_centavos` | from the recomputation | `prev.merchant - merchantΔ` |
 | `vat_exempt_centavos` | from the recomputation | `prev.vat_exempt - vatΔ` |
-| `discount_centavos` | from the recomputation | `prev.discount - statutoryΔ` |
+| `discount_centavos` | from the recomputation | `prev.discount - statutoryΔ`, deliberately **not** re-derived as 20% of the new base (below) |
 | `eligible_gross_centavos` | from the recomputation | `prev.eligible_gross - share(prev.eligible_gross)`, then clamped down to `gross - merchant` if it exceeds it |
-| `eligible_base_centavos` | from the recomputation | `prev.eligible_base - share(prev.eligible_base)` |
+| `eligible_base_centavos` | from the recomputation | `eligible_gross - (prev.vat_exempt - vatΔ)` — this row's own `eligible_gross` minus this row's own `vat_exempt`, **derived last and never prorated** (below) |
 | `non_eligible_centavos` | `(gross - merchant) - eligible_gross`, **derived last and never prorated** | the same derivation |
 | `payable_centavos` | from the recomputation | `prev.payable - a` |
 | `created_at` | now | now |
@@ -1276,6 +1390,30 @@ it. Clamping `eligible_gross` rather than `non_eligible` is what makes
 clamp is asserted to move by at most one centavo; more than that is a calculator bug and an internal error. In line
 mode none of this needs clamping, because the recomputation produces a self-consistent snapshot by construction —
 it is the same calculator that produced the charged one.
+
+**`eligible_base` is derived for the same reason, and that keeps two statutory identities true that no constraint
+covers.** `StatutoryDiscountCalculator` computes `eligible_base = vatable_base + eligible_not_vatable_gross` and
+`vat_exempt = eligible_vatable_gross − vatable_base`, and `eligible_gross` is the sum of both eligible parts, so
+every `CHARGE` row satisfies **`vat_exempt = eligible_gross − eligible_base`** exactly; and `discount` is
+`round_half_up(20% × eligible_base)` beside it. Neither identity is a check constraint, so neither is visible to
+the database, and prorating `vat_exempt`, `eligible_gross` and `eligible_base` with three independent half-up
+roundings would break the first of them by a centavo or two — a remainder row stating a VAT-exempt amount that is
+not the gap between its own two bases. Amount mode therefore prorates **two** of the three (`vatΔ` and
+`eligible_gross`) and derives the third from them, which makes the identity hold by construction, exactly as
+deriving `non_eligible` last makes the generated-column constraint hold. Line mode is immune because the calculator
+produces the whole row.
+
+`discount_centavos` is the one number deliberately left *not* re-derived: it stays `prev.discount − statutoryΔ`,
+even though `round_half_up(20% × eligible_base)` may differ from it by a centavo. Re-deriving it would break
+D7 — the refund's own statutory component is `prev.discount − remainder.discount`, and successive differences only
+telescope to the charged statutory total if each remainder's discount is the previous one minus what went back.
+Keeping the subtraction keeps the refunds reconcilable; re-deriving would keep one row internally prettier and make
+the chain unexplainable. An amount-mode remainder is, in other words, an exact record of what is still owed, not a
+re-pricing of a smaller order; a line-mode remainder is both, because the calculator produced it.
+
+D45's bounds check therefore asserts two more things on every written remainder row, in both modes:
+`vat_exempt = eligible_gross − eligible_base` and `eligible_base >= 0`. Both are one line each and both are a
+calculator bug if they fail, so they raise the same internal error (a `500`, logged, no row, no provider call).
 
 **Amount mode.** The staff member names an amount `a` with `0 < a <= refundable` and `a >= 100` (D41). With `prev`
 the previous remainder, every share is the same exact `long` helper as the line mode —
@@ -1309,8 +1447,10 @@ and nothing crosses in the other direction — the discount module reads no tabl
  * @param remaining units left per order_items.id after this refund, every line of the order present (line mode);
  *        null in amount mode
  * @param amountCentavos the staff-named amount (amount mode); null in line mode
- * @throws IllegalStateException when the D45 self-check or a component bound fails: a 500, no row, no provider
- *         call
+ * @throws ApiProblemException 409 refund-calculation-unavailable when the order's stored discount selection is
+ *         missing, so the charged price cannot be reproduced and an operator has to look at it
+ * @throws IllegalStateException when the D45 self-check, a component bound or a remainder identity fails: a 500,
+ *         no row, no provider call
  */
 @Transactional(propagation = Propagation.MANDATORY)
 public RefundRemainder recordRefundRemainder(TenantId tenant, UUID orderId, UUID previousSnapshotId,
@@ -1323,9 +1463,22 @@ public record RefundRemainder(UUID snapshotId, long amountCentavos, long grossCe
 
 `RefundService` computes `remaining` (`order_items.quantity - c(line)`, from its own rows) and reads the chain head
 from `order_refunds`, then passes both. `remaining` is keyed by `order_items.id` because that is what a refund line
-names; the calculator maps those ids to line positions through the widened `selectionFacts(...)`, which reads
-`order_items.id` and `order_items.quantity` beside the columns it already reads (§6.1). Exactly one of `remaining`
-and `amountCentavos` may be non-null, asserted on entry.
+names; the calculator maps those ids to line positions through `orderFacts(tenant, orderId)`, the existing
+`selectionFacts(...)` query widened to select `i.id` and `i.quantity` and to return both halves separately (§6.1):
+
+```java
+/** The facts one order was priced from, plus the stored line each position came from and how many units it sold. */
+private OrderFacts orderFacts(TenantId tenant, UUID orderId);
+record OrderFacts(SelectionFacts facts, PricedLineKeys keys) {
+    record PricedLineKeys(Map<Integer, UUID> orderItemIdByPosition, Map<Integer, Integer> quantityByPosition) { }
+}
+```
+
+The claimed checkout path keeps calling `selectionFacts(tenant, orderId, claimType, claimStatus, preference)`,
+which is now one line over `orderFacts(...)` — it builds the `SelectionInput` from `facts()` and ignores `keys()`.
+The refund path calls `orderFacts(...)` directly and uses both, so the no-claim case needs no `claimStatus` and the
+quote path keeps its own constructor. Exactly one of `remaining` and `amountCentavos` may be non-null, asserted on
+entry.
 
 **Worked example 1: a plain order, one line refunded.** 2 × Pork sisig at ₱250.00 and 1 × Iced tea at ₱60.00. No
 promotion, no claim. Charged: gross 56 000, payable 56 000. One sisig is sold out, so staff refund 1 × Pork sisig.
@@ -1388,7 +1541,8 @@ that table.
 
 | Event | What happens to the order's reservations |
 |---|---|
-| unpaid cancel | every `RESERVED` hold becomes `RELEASED` with reason `CANCELLED`, and `reserved_*` falls (D21) |
+| unpaid cancel (a payment row that is `CREATING` or `PENDING`) | every `RESERVED` hold becomes `RELEASED` with reason `CANCELLED`, and `reserved_*` falls (D21) |
+| cancel of a zero-pay order (no payment row) | every `REDEEMED` row becomes `REVERSED` with reason `REFUNDED`, exactly as a full refund does, because `ZeroPayOrderRelease` redeemed them. This is why the cancel takes the paid flow (§3.3 rule 4, §6.3): the unpaid flow's `release(...)` touches only `RESERVED` rows and would leave the redemption consumed for ever |
 | full refund (with or without a cancel) | every `REDEEMED` row becomes `REVERSED` with reason `REFUNDED`. The row leaves the `redeemed_*` filter and enters `reversed_*`, so `redeemed_*` falls by the reversal and the unchanged limit check (`reserved + redeemed < maximum`) admits one more order. `reversed_*` is a reporting counter and is **not** subtracted anywhere (D19) |
 | partial refund | nothing (D19) |
 | a refund that later `FAILED` | nothing is put back: the reversal already happened and the capacity is free, which is the safe direction (a campaign may admit one more order, never one fewer) |
@@ -1411,8 +1565,11 @@ a row that moved without its counters rolls the transaction back. The net effect
 `redeemed_*` falls and `reversed_*` rises by the same amount, which is why the unchanged
 `reserved + redeemed < maximum` rule admits exactly one more order per reversal and no more (D19).
 
-`PromotionAnalyticsService` changes in exactly one place: its `ATTRIBUTED` CTE filters
-`r.state in ('REDEEMED', 'REVERSED')` instead of `r.state = 'REDEEMED'` (D48). Leaving it alone would have dropped
+`PromotionAnalyticsService` changes in exactly one line of SQL — its `ATTRIBUTED` CTE filters
+`r.state in ('REDEEMED', 'REVERSED')` instead of `r.state = 'REDEEMED'` (`PromotionAnalyticsService.java:82`) —
+and that line costs a second change in the migration: the partial index V22 built for this predicate has to be
+swapped for one that admits both states, or the planner cannot use it and the report loses its `settled_at` index
+(§4.1 statement 8). The two go together and neither is correct alone. Leaving the filter alone would have dropped
 every fully refunded order out of its campaign's paid orders, catalog gross, promotion discount, post-promotion
 sales and statutory totals — the opposite of what this section used to claim. With the widened filter and a
 `settled_at` that a reversal does not move, a campaign's report keeps describing what the deal sold, including the
@@ -1447,8 +1604,21 @@ inbox row for a refund that is behaving exactly as documented. `RefundSettlement
 types are acted on, `payment.refunded` and `payment.refund.updated`; everything else is still acknowledged and
 ignored.
 
-`PaymentWebhookInboxService` keeps its order of work exactly as it is. The one change is the pre-verification
-lookup: `WebhookCandidateLocator` gains `findByProviderPaymentId(environment, paymentId)`, which the service uses
+`PaymentWebhookInboxService` keeps its order of work exactly as it is, and its post-verification consistency check
+gains a refund form rather than losing its meaning. Today the service refuses to store an event unless
+`event.eventId() != null && sessionId.equals(event.sessionId())` — the check that the identifier it used for the
+pre-verification candidate lookup is the identifier the *signed* body names, which is what stops an unverified
+lookup key from being written beside a verified body. A refund event carries no checkout session, so that
+comparison cannot serve the two new types and something has to replace it. For `payment.refunded` and
+`payment.refund.updated` the stored event requires a non-null `eventId` **and** that the body's refund identifier
+agrees with the one the candidate lookup was made with: `refundPaymentId` when the lookup went through
+`findByProviderPaymentId`, `refundId` when it went through `findByProviderRefundId`. Anything else is
+acknowledged and ignored exactly as today, with no row written and one identical `401` or `200` as the existing
+code decides — the branch is a comparison, not a new failure mode. The rule is one `switch` on the stored type
+beside the existing line, and `PayMongoEventTest` and `RefundWebhookIT` cover both agreements and both
+disagreements.
+
+The one other change is the pre-verification lookup: `WebhookCandidateLocator` gains `findByProviderPaymentId(environment, paymentId)`, which the service uses
 when the body names no checkout session but does name a refund's payment, and `findByProviderRefundId` as a second
 try for a body that names only a refund we already know. Both return only `(tenant, paymentId)`, both are
 single-valued by a unique key (the new `payments_provider_payment_key` and `order_refunds_provider_refund_key`),
@@ -1463,7 +1633,7 @@ restaurant's own secret. Every failure is still one identical `401`.
 | `REFUND_SUCCEEDED`, `REFUND_FAILED` | yes | our row moved to its terminal state and the payment counters moved with it |
 | `REFUND_STILL_PENDING` | yes | the event says `pending`; nothing to do |
 | `REFUND_ALREADY_SETTLED` | yes | a repeat of an event we have acted on |
-| `REFUND_UNTRACKED` | yes | a refund QuickDish never created, which is a refund made in PayMongo's own dashboard. No refund row is invented (it would have no actor and no reason); the payment is noted as described below, with a `WARN` line and a counter, and the Payments screen says "refunded outside QuickDish" |
+| `REFUND_UNTRACKED` | yes | a refund QuickDish never created, which is a refund made in PayMongo's own dashboard. No refund row is invented (it would have no actor and no reason); the payment is noted as described below, with a `WARN` line and a counter, and the Payments screen says "refunded outside QuickDish". The counters cannot move with it — the deferred trigger proves them against `order_refunds` and would refuse a counter that disagrees — so from that moment the payment's `refundableCentavos` **overstates** what is left, which is why a payment noted `EXTERNAL_REFUND` stops accepting refunds altogether (below) |
 | `REFUND_AMOUNT_MISMATCH`, `PAYMENT_NOT_FOUND`, `ENVIRONMENT_NOT_ACTIVE`, `MALFORMED_EVENT` | no | kept as `FAILED` for an operator, as today |
 
 `REFUND_UNTRACKED` is deliberately a processed outcome: retrying it can never change the answer, and a growing
@@ -1478,6 +1648,15 @@ constraint. The column holds one value, and `EXTERNAL_REFUND` **overwrites** an 
 looks at unpaid sessions and its abandoned pass at `CREATING` rows, so a payment that can carry `EXTERNAL_REFUND`
 could only have been noted before it was paid. The job's own "note a payment once" scans are unaffected: they
 filter on status, not on the code.
+
+**And a payment noted `EXTERNAL_REFUND` is closed to further refunds.** `RefundRules` refuses
+`createOrderRefund` and the money leg of a cancel on such a payment with `409 refund-unavailable`, before the
+gateway is reached, and §9.1 disables the refund actions with the sentence of §9.3. The reason is the gap D15 now
+names: `refundableCentavos` is computed from counters that can only know QuickDish's own refunds, so after a ₱500
+dashboard refund of a ₱1 000 payment the product still believes ₱1 000 is available. Offering it would promise a
+staff member money that is not there and leave a `FAILED` row when PayMongo answers `parameter_above_maximum` — a
+refusal that is correct but arrives after the administrator was told the refund was possible. Refusing first is
+the honest version of the same answer, and resolving it is an operator's job with the dashboard open (§12).
 
 ### 6.8 The safety net
 
@@ -1522,6 +1701,8 @@ restaurants because it serves all of them, and every row it writes is addressed 
 | cancel unpaid, provider says `PAID` | yes, refund instead | `409 order-already-paid` | `INFO` |
 | refund, payment not `PAID` | yes, cancel instead | `409 order-not-paid` | nothing |
 | refund, no provider payment id | no, needs an operator | `409 refund-unavailable` | `ERROR` with the masked payment id |
+| refund, the payment was refunded outside QuickDish (`EXTERNAL_REFUND`) | no, needs an operator with the PayMongo dashboard | `409 refund-unavailable`; the gateway is never reached (§6.7) | `WARN` with the masked payment id |
+| refund, the order's stored discount selection is missing | no, needs an operator | `409 refund-calculation-unavailable`, raised from `recordRefundRemainder`; nothing written, no provider call | `ERROR` with the order number |
 | refund, window closed or method unsupported | no | `409 refund-window-closed` / `…-not-supported-for-method` | `INFO` with the method name |
 | refund, amount above refundable | yes, with a smaller amount | `409 refund-exceeds-refundable` (the body states the refundable amount; it is the caller's own money, not another tenant's data) | nothing |
 | refund, unknown line or quantity too high | yes | `409 refund-line-unknown` (never echoing the id) | nothing |
@@ -1570,7 +1751,7 @@ verified access token, and the actor is always the subject of that token, never 
 
 | Invariant | Owner | Why there |
 |---|---|---|
-| refunded + pending never exceeds the payment | database (`payments_refund_within_amount`) plus the deferred reconciliation triggers | the one rule whose violation is a real loss; it must hold for every writer forever, including a repair script (D15) |
+| refunded + pending never exceeds the payment, counting **this product's own refunds** | database (`payments_refund_within_amount`) plus the deferred reconciliation triggers | the one rule whose violation is a real loss; it must hold for every writer forever, including a repair script (D15). The counters are a function of `order_refunds`, so the one gap is a refund made outside QuickDish, where the provider is the binding limit instead — the product stops offering refunds on that payment rather than pretending to know the remainder (§6.7, §9.1, §12) |
 | a refund's components reconcile to its amount | database (`order_refunds_components_reconcile`) | it is pure arithmetic, so the cheapest correct place is the row itself |
 | a remainder snapshot reconciles | database (the existing `calculation_snapshots` reconciliation checks), with §6.4's column table as the thing that makes the insert satisfiable | reusing the charged snapshots' own constraints is why the refund path cannot invent an impossible calculation; the column table is what stops the amount mode leaving `non_eligible_centavos` undefined against a generated column |
 | the recomputation reproduces the charged snapshot at the starting point | `RefundCalculator`, before any write (D45) | it is an assumption about stored rows that no constraint can express, and if it is false every refund of that order is wrong by the same hidden amount |
@@ -1687,7 +1868,8 @@ and no diner value.
 | `id` has the prefix `ref_` (examples `ref_vPSqdAPD2pmtKj6Ac5SRfXjs`, `ref_6W6F9Gi82YiApC4cBEzYq4nu`). | [R1], [R2], [R3], [R4], [R8] |
 | `status` is one of **`pending`, `processing`, `succeeded`, `failed`** — four values, not three. | [R1] |
 | `pending`: "just created and will be processed soon"; `processing`: "PayMongo is still processing"; both advise checking again after a few minutes. `succeeded`: "the refund request has been successfully sent to our payment partner". `failed`: "was not able to be processed successfully … try to refund the transaction again". | [R1] |
-| Other attributes: `amount`, `currency` (`PHP` only), `livemode`, `notes`, `payment_id`, `payout_id`, `reason`, `metadata`, `created_at`, `updated_at`, and on newer examples `balance_transaction_id`, `transfer_link`, `available_at`, `refunded_at`. | [R1], [R2], [R3] |
+| Other attributes: `amount`, `currency` (`PHP` only), `livemode`, `notes`, `payment_id`, `payout_id`, `reason`, `metadata`, `created_at`, `updated_at`, and on newer examples `balance_transaction_id`, `available_at`, `refunded_at`. | [R1], [R2], [R3] |
+| `transfer_link` is **not** on the refund-resource page: it appears on the create and list reference pages and is documented in full as the QR Ph claim link. | [R2], [R4], [R8] |
 
 Four statuses collapse to our three: `pending` and `processing` both become `PENDING` (D6). The `ref_` prefix is
 what the examples show; the design's `^(rf|ref)_[A-Za-z0-9_]{8,100}$` accepts it and keeps `rf_` as a tolerated
@@ -1761,7 +1943,7 @@ The resulting `quickdish.refund.methods.*` policy, which is the whole of what th
 |---|---|---|---|
 | `card` | 58 days | yes | — |
 | `gcash` | 178 days | yes | — |
-| `paymaya` | 363 days | yes | full only on the calendar day of `paid_at`, in the restaurant's time zone |
+| `paymaya` | 363 days | yes, **from the day after `paid_at`** | a *partial* refund is refused on the calendar day of `paid_at` in `BusinessZone.ID` (`409 partial-refund-not-supported-for-method`) and allowed from midnight onwards; a **full** refund is allowed on any day inside the window, including the day of payment |
 | `qrph` | 28 days | yes | the refund returns a claim link and settles only when the diner uses it (D42) |
 | *null or unknown* | 28 days | yes | the tightest window of the four |
 
@@ -1936,6 +2118,15 @@ notice naming the amount and keeps "Refund…" enabled with `FULL` preselected, 
 tap once the blocker clears. The same notice is what an administrator sees on reopening the order later, because it
 is derived from the order's own numbers and not from the response of the call that cancelled it.
 
+**An order whose payment cannot be refunded through the product offers no refund action at all.** When
+`refundsUnavailable` is `EXTERNAL_REFUND`, "Refund…" is disabled with the sentence of §9.3 and the "Refunded
+outside QuickDish" warning is shown; when it is `NO_PROVIDER_PAYMENT_ID`, it is disabled with its own sentence. The
+dialog reads one field rather than inferring the state from `refundableCentavos`, which in both cases is a number
+the product computed from counters it knows to be incomplete (D15, §6.7) — an enabled button over it would promise
+money PayMongo will refuse. The order can still be **cancelled** in both states: the fulfilment leg is
+unconditional and the money leg drops with its reason logged (D47), so the cook stops either way and the amount is
+reported as owed.
+
 The per-line display distinguishes the two quantities of §3.3: the stepper is bounded by `refundableQuantity`, and
 a line whose `cancelledQuantity` exceeds it shows "1 cancelled, refund failed" so the administrator can see that
 the unit is off the ticket but the money has not moved.
@@ -1980,7 +2171,9 @@ announcement differs by status: "Order 1043 completed." stays, and a cancel says
 **Zod.** `admin-schemas.ts` must carry every new field, because Zod strips what it does not know. The
 `z.ZodType<components["schemas"][...]>` annotations make a missed field a typecheck failure rather than a silently
 empty screen: `orderStatus` gains `CANCELLED`, `orderSummarySchema` gains the three refund fields,
-`staffOrderDetailSchema` gains the refund list and, on its inline item object, `cancelledQuantity`,
+`staffOrderDetailSchema` gains the refund list, `refundsUnavailable` (without it Zod strips the one field the
+dialog's disabled state reads, so the console would offer a refund PayMongo refuses) and, on its inline item
+object, `cancelledQuantity`,
 **`orderItemId`** and `refundableQuantity` (the last two are what make `StaffOrderItem` usable from the console at
 all, and without `orderItemId` in the Zod object Zod strips the only value a line refund can name — D49),
 `paymentSchema` gains the five payment refund fields and the new reconciliation code, `paymentSummarySchema` gains
@@ -2030,6 +2223,8 @@ we do not control.
 | staff owed-money notice, sub-peso residue (D47, D41) | "This order is cancelled. ₱0.60 is left over, which is below PayMongo's ₱1.00 minimum, so settle it with the diner directly." |
 | staff line with a failed refund | "1 cancelled, refund failed" |
 | payments screen | "Refunded", "Net collected", "Refunded outside QuickDish. Check your PayMongo dashboard." |
+| staff notice, refunded outside QuickDish (D15, §6.7) | "This payment was refunded in PayMongo, so QuickDish can't tell what is left. Check your dashboard." |
+| staff notice, no provider payment id (D24) | "PayMongo didn't send a payment reference for this order, so it can't be refunded here. Contact PayMongo support." |
 | kitchen ticket | "1 cancelled" |
 | diner, cancelled | headline "Order cancelled", body "The restaurant cancelled this order. Nothing more will be prepared." |
 | diner, refund card | "Refunded ₱321.43", "Partly refunded: ₱142.86 of ₱321.43", "We're returning ₱142.86 to the way you paid. Banks and e-wallets can take a few days." |
@@ -2051,6 +2246,17 @@ we do not control.
   the other way round; and a case where the only eligible line is refunded in two steps, asserting the two refunds
   sum to what that line cost. Plus the property that every refund component is `>= 0` and `<=` the previous
   snapshot's, over every fixture.
+- `RefundCalculatorTest`, the per-line money of §6.4: the stored `amount_centavos` of a multi-line refund sums to
+  the refund's own `amount_centavos` **exactly**, over every split of several orders — including an order with a
+  free reward line among the refunded lines (where that line's share is zero and the others still sum to the
+  total), a `FULL` refund that follows an `AMOUNT` refund (where the line grosses deliberately exceed the refund's
+  gross), and the all-zero case where `G = 0`. A deliberately independent per-line rounding is asserted to be
+  caught by the same property, which is what makes the test worth having.
+- `RefundCalculatorTest`, the amount-mode remainder identities (§6.4): for every amount from 100 to the payable of
+  a promoted, statutory-claimed order, the written remainder satisfies
+  `vat_exempt = eligible_gross - eligible_base` and `eligible_base >= 0`, and `discount` equals
+  `prev.discount - statutoryΔ` even where that differs from `round_half_up(20% × eligible_base)` — the deliberate
+  non-identity, asserted so that a later "fix" has to argue with a test instead of breaking D7.
 - `RefundCalculatorTest`, the per-line adjustment clamp: three applications of 100 centavos on a 300-centavo line
   with `q = 3, c = 1` keeps a scaled discount sum of 200, not 201, the surplus comes off the largest adjustment,
   the result is independent of input order, and the clamp is never more than `k / 2` centavos.
@@ -2065,14 +2271,20 @@ we do not control.
   percentage deal the statutory benefit superseded, and an order with a rejected claim, `remainder(c = 0)` equals
   the charged snapshot **component for component** — all five money columns plus `eligible_gross`, `eligible_base`
   and `non_eligible`. A deliberately corrupted adjustment row makes the self-check raise rather than refund.
-- `BestEligibleDiscountSelectorTest` additions: `candidates(facts, claimType, classification(facts))` returns the
-  same two candidates `select(...)` compares, on every existing fixture, so the extraction of D44 is provably a
-  refactor; and `classification(...)` reports the eligible positions and superseded application ids each fixture's
-  selection already implies.
+- `BestEligibleDiscountSelectorTest` additions: `select(input)` returns **exactly** what it returned before the
+  split, on every existing fixture, which is the assertion that makes D44's extraction provably a refactor and the
+  one that would fail if `SelectionInput` or `SelectionLine` had been widened instead (§6.1);
+  `candidates(facts, claimType, classification(facts))` returns the same two candidates `select(...)` compares, on
+  the same fixtures; and `classification(...)` reports the eligible positions and superseded application ids each
+  fixture's selection already implies. `SelectionInput.fromEvaluation`'s own fixtures are included unchanged, which
+  is what proves the quote path never needs `order_items.id` or `quantity`.
 - `RefundPolicyTest`: window arithmetic at the boundary with the margin applied, each of the four stored methods'
-  capabilities from the §7.7 policy table, the Maya same-day rule either side of midnight in the product's business
-  time zone (`BusinessZone.ID`, `Asia/Manila`, the only zone there is), a null method falling back to the 28-day
-  window with partial allowed, and the defaults exactly as §7.7 documents them.
+  capabilities from the §7.7 policy table, a null method falling back to the 28-day window with partial allowed,
+  and the defaults exactly as §7.7 documents them. The Maya rule is asserted **in both directions**, because
+  inverting it is the one way to get it wrong: a *full* refund of a `paymaya` payment is accepted on the calendar
+  day of `paid_at` and again on day 5, while a *partial* refund of the same payment is refused on the day of
+  `paid_at` and accepted one minute after midnight — all four cases evaluated in the product's business time zone
+  (`BusinessZone.ID`, `Asia/Manila`, the only zone there is).
 - `RefundGateSplitTest`: each of the ten eligibility rules classified as a fulfilment gate or a money gate exactly
   as §3.3's table says, so a rule added later has to choose one (D47).
 - `RefundReasonMappingTest`: each of the seven codes maps to one of PayMongo's four values; the `others`-only
@@ -2092,12 +2304,19 @@ we do not control.
 ### 10.2 Integration (Testcontainers, Postgres 17)
 
 - `OrderCancellationIT`: unpaid cancel with a confirmed close; `ONGOING` and `PAID` refusals change nothing; a
-  `COMPLETED` order refused; a zero-pay order cancelled with no refund and a `CANCEL_PAID` action row carrying a
-  null `refund_id`; promotion holds released with reason `CANCELLED` through `release(...)`; a pending claim
+  `COMPLETED` order refused; promotion holds released with reason `CANCELLED` through `release(...)`; a pending claim
   cancelled; checkout replay and payment start refused afterwards; the timeline entry and the action row written
   once. **The step 1 / step 3 race**: a kitchen transition committed between the inspect and the write is refused
   with `409 order-not-cancellable`, a version bump with `409 order-changed`, and in both cases the order is left
-  exactly as the kitchen left it while the provider session stays expired (finding 7).
+  exactly as the kitchen left it while the provider session stays expired (§13.3 finding 7).
+- `OrderCancellationIT`, **the zero-pay order**, which is the case two sections used to route two ways (§3.3 rule 4,
+  §6.3): a promoted order a campaign covered completely, released through `ZeroPayOrderRelease` with no `payments`
+  row and `REDEEMED` reservations, is cancelled and the result is the *paid* flow with an empty money leg — the
+  action row is `CANCEL_PAID` with a null `refund_id`, no refund row and no remainder snapshot exist, the gateway
+  is never called, the reservation is `REVERSED` with reason `REFUNDED`, all six counters move and reconcile, and
+  one further checkout succeeds on a `maximum_redemptions = 1` campaign where it would otherwise have been refused
+  for ever. Asserting the freed slot is the point: the unpaid flow's `release(...)` would have left the row
+  `REDEEMED` and the test green on everything except the campaign.
 - `OrderCancellationIT`, **the two legs of a paid cancel** (D47): with an earlier refund of the same payment still
   `PENDING`, a cancel answers `202`, the order is `CANCELLED`, the ticket leaves the board, the redemptions are
   reversed, the `CANCEL_PAID` action row carries `refund_id = null`, **no** refund row and **no** remainder
@@ -2116,15 +2335,18 @@ we do not control.
   `202` (D38); the per-order and per-tenant caps refuse; a line selection worth nothing (a free reward line) voids
   the units, records a zero-amount `SUCCEEDED` refund with `settled_at` set, and never calls the gateway (asserted
   against a gateway stub that fails the test if it is called).
-- `OrderRefundIT`, the failed-refund retry (finding 4): a `LINES` refund that the provider rejects, followed by an
+- `OrderRefundIT`, the failed-refund retry (§13.3 finding 4): a `LINES` refund that the provider rejects, followed by an
   identical retry with a fresh `clientRequestId`, produces a **second non-zero refund of the same amount** that
   reaches the gateway; the chain skipped the failed row, `refunded + pending <= amount` throughout, and
   `cancelledQuantity` counts the failed refund's units while `refundableQuantity` does not.
 - `RefundCalculationPersistenceIT`: the remainder snapshot satisfies every `calculation_snapshots` constraint for a
   plain order, a promoted order, a verified claim and a rejected claim; **and an amount-mode refund of an order
   that has both a promotion and a verified statutory claim**, which is the case that fails without §6.4's column
-  table (finding 2) — `non_eligible_centavos`, `eligible_gross_centavos` and `eligible_base_centavos` all written
-  and reconciling against the generated `post_promotion_gross_centavos`. The order's frozen snapshot and total are
+  table (§13.3 finding 2) — `non_eligible_centavos`, `eligible_gross_centavos` and `eligible_base_centavos` all written
+  and reconciling against the generated `post_promotion_gross_centavos`, **and** the two identities no constraint
+  covers asserted on the written row (`vat_exempt = eligible_gross - eligible_base`, `eligible_base >= 0`), which
+  is the part the database cannot catch and the part three independent prorations would break (§4.1 statement 7).
+  The order's frozen snapshot and total are
   unchanged; `payments.amount_centavos` equals the frozen snapshot's `payable_centavos`, which is what D7's
   telescoping assumes; no `order_discount_selections` row is written; `kind` is `REFUND_REMAINDER`.
 - `RefundLedgerIT`: the guard triggers refuse an update of money, actor or reason, a backward status move, a delete,
@@ -2133,9 +2355,15 @@ we do not control.
 - `RefundWebhookIT`: a verified `payment.refunded` settles the row; a `payment.refund.updated` carrying
   `processing` leaves it `PENDING`; a repeat is `REFUND_ALREADY_SETTLED`; an untracked refund is
   `REFUND_UNTRACKED` and notes the payment with **both** `reconciliation_code = 'EXTERNAL_REFUND'` and
-  `reconciled_at` set, including over an existing `STALE_UNPAID` note (finding 12); a bad signature is one `401`;
+  `reconciled_at` set, including over an existing `STALE_UNPAID` note; a bad signature is one `401`;
   an event for the other environment is ignored; the payment-id candidate lookup finds the right tenant and
-  nothing else.
+  nothing else. **After the `EXTERNAL_REFUND` note**, `createOrderRefund` and the money leg of a cancel are both
+  refused with `409 refund-unavailable` by the service without the gateway being reached at all (asserted against
+  a gateway stub that fails the test if it is called), which is the gap D15 names and §9.1 gates.
+- `RefundWebhookIT`, the stored-event consistency check (§6.7): a verified `payment.refunded` whose body names a
+  different refund payment id than the candidate lookup used is **not** stored and changes nothing, the same for a
+  `payment.refund.updated` whose `refundId` disagrees, and the agreeing versions of both are stored — the refund
+  equivalent of the `sessionId.equals(event.sessionId())` check the paid path has always had.
 - `RefundReconciliationIT`: a stuck `REQUESTED` settled from a listing matched by `metadata.quickdish_refund_id`;
   a listing of two refunds of the same amount where only one is ours, matched by metadata and not by amount; an
   amount-only match accepted when it is unambiguous and refused when it is not; a listing that shows nothing
@@ -2151,14 +2379,17 @@ we do not control.
   post-promotion sales, statutory total and paid sales are **unchanged** by a reversal, and the reversed order
   stays in the date window it was *paid* in — asserted by reversing an order whose `settled_at` is in a closed
   window and reading the report for that window again, which is the case a `reverse` that reused `settle(...)`
-  would break. **The
-  double-free case (finding 1)**: on a campaign with `maximum_redemptions = 1` whose only order is fully refunded,
+  would break. **The index swap** is asserted the way V22's own commit justified itself: the attribution query's
+  plan for a campaign with the widened filter is read with `explain` and must still be an index scan on
+  `promotion_reservations_attributed_idx` rather than a scan that filters `settled_at` row by row, and
+  `promotion_reservations_redeemed_idx` no longer exists (§4.1 statement 8, D48). **The
+  double-free case (§13.3 finding 1)**: on a campaign with `maximum_redemptions = 1` whose only order is fully refunded,
   exactly **one** further checkout succeeds and a second is refused — asserted through `PromotionQueryService` (the
   menu-visibility read) and through `reserve` (the checkout write), because both express the limit and neither
   changed.
 - `StaffOrderRefundAccessIT`: a `KITCHEN` token is refused on both write routes; on `getStaffOrder` and
   `listStaffOrders` it receives `refunds` as an empty array and `refundState`, `refundedCentavos`,
-  `refundableCentavos`, `refundPendingCentavos` and `lastAction` absent, field by field, while `cancelledAt`,
+  `refundableCentavos`, `refundPendingCentavos`, `refundsUnavailable` and `lastAction` absent, field by field, while `cancelledAt`,
   `cancelledQuantity`, `orderItemId` and `refundableQuantity` are present (§5.3). "Absent" is asserted as the JSON
   key being missing, not as a null, which is why §5.3 keeps those fields out of `required` and why
   `OpenApiContractTest` checks the `required` lists rather than only the property sets. An `ADMIN` of another
@@ -2184,7 +2415,9 @@ we do not control.
 `admin-schemas.test.ts` (no new field stripped, per schema), `order-view` and `payment-view` formatting of the new
 totals, `RefundDialog` (reason required, note required for Other, amount bounded, line steppers bounded, one
 `clientRequestId` per dialog, confirm disabled while in flight, each problem code mapped to its own sentence),
-`OrderDetailsDialog` (refund history, failed-refund notice, actions hidden when not allowed), `PaymentList` and
+`OrderDetailsDialog` (refund history, failed-refund notice, the owed-money notice, actions hidden when not
+allowed, and "Refund…" disabled with its own sentence for each `refundsUnavailable` value while "Cancel order"
+stays enabled), `PaymentList` and
 `PaymentSummaryCards`, and on the customer side `order-schema` (the new fields survive parsing), `order-model`
 (`CANCELLED` copy and final status) and `OrderStatus` (the refund card, the claim-link card and the cancelled
 timeline).
@@ -2344,6 +2577,13 @@ for each line the date, the request, the status and the exact response shape. Re
 - **Returning a residue below PayMongo's 100-centavo minimum** (D41, D47). A cancel can leave 1–99 centavos that
   the provider will not move. The design reports it and tells the restaurant to settle it at the table rather than
   rounding it up (which would over-refund and break D7's telescoping) or hiding it.
+- **Reconciling a refund made outside QuickDish** (D15, §6.7). A refund entered in PayMongo's own dashboard arrives
+  as `REFUND_UNTRACKED` and is not written into `order_refunds`, because a money row with no actor and no reason
+  does not belong in an append-only trail. The consequence is stated rather than hidden: that payment's
+  `refundableCentavos` overstates what is really left, so the product refuses further refunds on it and tells the
+  administrator to settle it in the dashboard. Importing external refunds — with a synthetic actor, a reconciliation
+  screen and a way to adopt them into the counters — is a follow-on that belongs with the audit-log and reporting
+  work, where there is somewhere to review them.
 - **A BIR credit note or amended receipt** (gap #2). This design records every component a credit note needs
   (gross, promotion, VAT-exempt and statutory amounts per refund, with the actor, reason and time), and the receipt
   artefact itself is roadmap item 4.
@@ -2368,10 +2608,36 @@ for each line the date, the request, the status and the exact response shape. Re
 
 ## 13. Responses to the design reviews
 
-Two reviews so far, both in `.agents/tasks/order-refunds/` (`design-review.json`, `design-review.md`). Where a
-response to review 1 and a fix for review 2 disagree, review 2 wins and the older row says so.
+Three reviews so far, all in `.agents/tasks/order-refunds/` (`design-review.json`, `design-review.md`). Where an
+older response and a newer fix disagree, the newer review wins and the older row says so.
 
-### 13.1 Review 2 — `CHANGES_REQUESTED` (2 HIGH, 6 MEDIUM, 7 NIT) against commit `2dc44f9`
+### 13.1 Review 3 — `CHANGES_REQUESTED` (0 HIGH, 7 MEDIUM, 6 NIT) against commit `927cefa`
+
+All 13 findings are fixed. None is backlogged and none is disputed. The review re-checked review 2's 15 findings
+and closed 13 outright, two "closed but incomplete" — the incomplete halves are its findings 3 and 5 below. It was
+the first review with network access, so §7's PayMongo facts were read from the live pages rather than taken on
+trust; every one of them held except the two this revision corrects (findings 4 and 12). Every code claim it made
+that I re-read against the worktree was accurate, including the two statutory identities of finding 1, which I
+re-derived from `StatutoryDiscountCalculator` (`eligible_base = vatable_base + eligible_not_vatable_gross` and
+`vat_exempt = eligible_vatable_gross - vatable_base`, so `vat_exempt = eligible_gross - eligible_base` exactly).
+
+| # | Severity | Response |
+|---|---|---|
+| 1 | MEDIUM | Fixed, taking the review's fix. Amount mode now prorates two components and derives the third: `vat_exempt` and `eligible_gross` are prorated as before, and `eligible_base = eligible_gross - (prev.vat_exempt - vatΔ)` is derived last and never prorated — the same reasoning that already made `non_eligible` derived. §6.4 adds a paragraph stating both identities, why only one of them can be preserved, and why `discount_centavos` is deliberately **not** re-derived as 20% of the new base (the refund's statutory component has to telescope, D7; re-deriving it would make the chain unexplainable in exchange for a prettier single row). D45's bounds check gains `vat_exempt = eligible_gross - eligible_base` and `eligible_base >= 0` on every written remainder row, §4.1 statement 7 now says plainly that the table carries two identities no constraint covers and which of them is deliberately false in amount mode, and `RefundCalculatorTest` and `RefundCalculationPersistenceIT` both assert them — the latter on the promoted, statutory-claimed amount-mode case. |
+| 2 | MEDIUM | Fixed, taking the review's rule verbatim in substance. §6.4 now defines the per-line money once, for every mode: `gross_centavos = G_i` and `amount_centavos = allocate(A, cumG_i, G) - allocate(A, cumG_(i-1), G)`, with the note that differences of one cumulative allocation sum to `A` exactly so the property is a consequence of the formula rather than a hope about rounding, and that `G = 0` is D37's void. §6.3 now references that rule instead of citing a §6.4 paragraph that did not exist. One thing the review's fix left implicit and the text now states: `gross_centavos` per line deliberately does **not** sum to the refund's own gross on a `FULL` refund that follows an `AMOUNT` refund, because the amount refund reduced the remaining gross without taking a unit off any line — so only `amount_centavos` is tied to anything, which is also why no constraint ties the grosses. `RefundCalculatorTest` gets the sum property over several splits, including a free reward line among the refunded lines and that `FULL`-after-`AMOUNT` case. |
+| 3 | MEDIUM | Fixed, taking the review's types with one simplification. New `discount/SelectionFacts.java` (public, the three lists, reusing `SelectionInput`'s nested record types) and `discount/OrderFacts.java` (package-private, `OrderFacts(SelectionFacts facts, PricedLineKeys keys)` with `PricedLineKeys(Map<Integer, UUID> orderItemIdByPosition, Map<Integer, Integer> quantityByPosition)`); the private `selectionFacts(...)` becomes a private `orderFacts(TenantId, UUID)` — the same query with `i.id` and `i.quantity` added — which the refund path calls directly and which `selectionFacts(...)` wraps for the claimed path only. The contradiction is gone because `SelectionInput` and `SelectionLine` are now stated to be **untouched**, with a paragraph in §6.1 saying why (the audited record keeps its shape and `fromEvaluation` keeps compiling with no null ids), and they are deliberately absent from the files table. The simplification: no `facts()` accessor is added either — `select(input)` wraps its own three lists inline, so `SelectionInput` really is unchanged rather than nearly unchanged. `BestEligibleDiscountSelectorTest` asserts `select(input)` is unchanged on every existing fixture, including `fromEvaluation`'s. |
+| 4 | MEDIUM | Fixed, taking the review's cell. §7.7's policy table now reads, for `paymaya`: partial "yes, from the day after `paid_at`", with the extra rule stating the refusal in the direction the service enforces it and that a full refund is allowed on any day inside the window. The inverted cell was the one an implementer would have transcribed into `RefundProperties`, so `RefundPolicyTest` is rewritten to assert all four corners explicitly — full accepted on day 0 and day 5, partial refused on day 0 and accepted one minute after midnight Manila time — and the bullet says that inverting it is the one way to get this rule wrong. §7.7's prose and §3.3 were already right and are unchanged. |
+| 5 | MEDIUM | Fixed, taking the review's SQL. V27 statement 8 now drops `promotion_reservations_redeemed_idx` and creates `promotion_reservations_attributed_idx` with the same columns and `where state in ('REDEEMED','REVERSED')`, with the reason in a comment, and the text explains the predicate-implication rule that makes the swap necessary (a widened filter does not imply the partial index's predicate, so the planner falls back to an index whose third column is `created_at` — the row-by-row date filtering V22 existed to remove). §4.2 records it as an index swap with no row rewrite and notes the two statements are adjacent so no window exists without an index; §6.5 and D48 no longer call the change "exactly one place"; `MigrationOnPopulatedDataIT` asserts the old index is gone and the new one exists; and `PromotionRefundReversalIT` re-measures the plan with `explain`, as the V22 commit did. |
+| 6 | MEDIUM | Fixed, deciding it the review's way. An order with **no payment row** takes the paid-cancel flow with an empty money leg — `CANCEL_PAID`, `refund_id = null`, no refund row, no remainder snapshot, no provider call, and `reverse(...)` called because `ZeroPayOrderRelease` left the reservations `REDEEMED` — while rule 4's unpaid routing applies only when a payment row exists and is `CREATING` or `PENDING`. §3.3's rule 4 note is rewritten to say that and to name the consequence of the other choice (the unpaid flow's `release(...)` touches only `RESERVED` rows, so the campaign would keep a redemption slot and a budget charge for an annulled order, which is what D19 exists to prevent); §6.3's last paragraph splits the zero-amount cancel into its two shapes; §6.5's table gains the zero-pay row; D37 names the no-payment-row case. `OrderCancellationIT` gets the case, asserting the freed slot on a `maximum_redemptions = 1` campaign, because every other assertion would pass with the wrong routing. |
+| 7 | MEDIUM | Fixed, all three parts, plus the contract field the UI gate needs. D15 and §6.11 now state the invariant as what it is — never give back more than this product took, **as recorded by this product's own refunds** — and name the external refund as the one case where the provider, not the database, is the binding limit. §6.7 says a payment noted `EXTERNAL_REFUND` is closed to further refunds (`409 refund-unavailable`, before the gateway), and §5.4's entry for that code is widened to both causes. §9.1 disables "Refund…" with the review's sentence (§9.3), and because `StaffOrderDetail` carried no payment reconciliation code, it gains one derived nullable field, `refundsUnavailable` (`RefundsUnavailableReason`: `EXTERNAL_REFUND`, `NO_PROVIDER_PAYMENT_ID`), `ADMIN`-only and in the Zod schema — without it Zod would strip the one field the disabled state reads. The cancel stays enabled in both states, because the fulfilment leg is unconditional (D47). §12 records reconciling an out-of-product refund as out of scope with its reason and its consequence, and `RefundWebhookIT` asserts the refusal never reaches the gateway. |
+| 8 | NIT | Fixed with the review's wording. §6.4 now says `L / q` is exact because `PricedOrder.PricedLine` is built as `quantity × (unit price + option deltas)` at checkout, states that `order_items_line_total_valid` is an inequality that proves nothing here and why it is one (modifier deltas), and points at the calculator's own assertion and §6.9's row as the actual guard. |
+| 9 | NIT | Fixed by taking the review's first option. `request-key-reused` is added to §5.4 and raised from `RefundRules` with that problem code; §6.3 says the code is new, that `OrderRules.requestKeyReused()` carries none and renders as `conflict`, and that the existing refusal is deliberately left alone rather than having an established checkout `type` changed by this work. §5.4 gains a sentence that `OpenApiContractTest` asserts the declared code list. |
+| 10 | NIT | Fixed with the review's code and propagation. New `refund-calculation-unavailable` in §5.4; `recordRefundRemainder` declares `@throws ApiProblemException` for it so the refusal travels as a `409` from `discount` instead of becoming a `500`; §6.4 says why it is not folded into `refund-unavailable` (that code is defined for a payment-side cause) and why it is not one of §3.3's ten rules (the rules are facts checked before anything is computed; this is the calculation reporting that it cannot proceed); §6.9 gains the row with `ERROR` and the order number. |
+| 11 | NIT | Fixed. §6.1 gives `reverse` its signature with `@Transactional(propagation = Propagation.MANDATORY)` and the reason, contrasting it with `release`'s plain `@Transactional` so the inconsistency is a decision rather than an accident. |
+| 12 | NIT | Fixed with the review's split. §7.3's other-attributes row keeps `balance_transaction_id`, `payout_id`, `available_at` and `refunded_at` against [R1], [R2], [R3], and `transfer_link` moves to its own row sourced to [R2], [R4], [R8] with a note that it is absent from the refund-resource page. |
+| 13 | NIT | Fixed, taking the review's rule. §6.7 now opens by naming the existing post-verification check (`event.eventId() != null && sessionId.equals(event.sessionId())`) and what it is for, then states the refund form: a non-null `eventId` plus the body's `refundPaymentId` or `refundId` agreeing with whichever identifier the candidate lookup used, with anything else acknowledged and ignored as today. `PayMongoEventTest` and `RefundWebhookIT` cover both agreements and both disagreements. |
+
+### 13.2 Review 2 — `CHANGES_REQUESTED` (2 HIGH, 6 MEDIUM, 7 NIT) against commit `2dc44f9`
 
 All 15 findings are fixed. None is backlogged and none is disputed. The review re-checked its own 21 earlier
 findings and closed 20 of them; the one it reopened (prior finding 3, as finding 1 below) was closed only for
@@ -2396,17 +2662,17 @@ its own suggested fix needed adjusting — noted in the rows.
 | 14 | NIT | Fixed, with the helper written to compile. §8 now shows both additions and says it is two, not one; the helper needs `java.util.HexFormat` and `java.security.NoSuchAlgorithmException` as new imports and a `try`, because `MessageDigest.getInstance` throws a checked exception — the review's snippet would not have compiled as a one-liner. §4.1 statement 8 drops the no-op `settled_with_state` and `lease_only_while_reserved` churn and says in a sentence why both already admit `REVERSED` unchanged. |
 | 15 | NIT | Fixed. §6.5 states what `reverse` writes, step by step: `heldBy(...)` order, `lockCounters`, a conditional move to `REVERSED` with reason `REFUNDED` that leaves `settled_at` alone (finding 8), and counters moved by `(0, 0, -redemptions, -discountCentavos, +redemptions, +discountCentavos)`. `moveCapacity` takes two more deltas and every existing call passes `0, 0`. §6.1 lists the signature change, including the `REVERSED` value on the private `State` enum, and §6.5 says why the counters must move in the same transaction (V27's trigger proves all six at commit). |
 
-### 13.2 Review 1 — `CHANGES_REQUESTED` (5 HIGH, 8 MEDIUM, 8 NIT) against commit `6912eec`
+### 13.3 Review 1 — `CHANGES_REQUESTED` (5 HIGH, 8 MEDIUM, 8 NIT) against commit `6912eec`
 
 All 21 findings were addressed; review 2 confirmed 20 closed and reopened one. Two rows below are superseded by
-§13.1: row 3 (the `candidates(...)` signature and the claim that reusing the selector was enough) is now finding 1,
+§13.2: row 3 (the `candidates(...)` signature and the claim that reusing the selector was enough) is now finding 1,
 and row 11's "`nullable: true`" is now finding 13's `required`-plus-union-type rule.
 
 | # | Severity | Response |
 |---|---|---|
 | 1 | HIGH | Fixed, taking the review's preferred option. The capacity rule is unchanged everywhere: `reserved + redeemed < maximum` in the reconciliation trigger, `PromotionQueryService.java:245-247` and `PromotionUsage.exhausted`, with `reversed_*` as a reporting counter only. D19 now states that the disjoint `REDEEMED` filter frees the slot by itself and that subtracting `reversed_*` would free it twice; §4.1 statement 8 says the four existing filters are untouched; §6.5 says the same in its own words. `PromotionRefundReversalIT` gains the `maximum_redemptions = 1` case, asserted through both the query path and the reserve path. |
 | 2 | HIGH | Fixed. §6.4 now carries a column-by-column table for a `REFUND_REMAINDER` row covering **every** `calculation_snapshots` column in both modes, with `eligible_gross` and `eligible_base` prorated by `f` with `round_half_up`, `non_eligible` derived last as `(gross - merchant) - eligible_gross` (never prorated, because the constraint compares it to a generated column), `eligible_gross` clamped down rather than `non_eligible`, `provisional = false`, and the claim and version columns copied. §4.1 statement 7 says a remainder row is an ordinary row of that table. `RefundCalculationPersistenceIT` gains the amount-mode case on a promoted, statutory-claimed order. |
-| 3 | HIGH | **Superseded by §13.1 finding 1**, which closes the `c > 0` half this row missed; the signature is now `candidates(SelectionFacts, StatutoryClaimType, Classification)` with the classification frozen. The rest of this response still stands, and is kept for the history. Fixed, taking the review's first option, and with a second line of defence. D44 adds a pure `candidates(SelectionInput)` method to `BestEligibleDiscountSelector` and the refund path reuses it, so `classify`'s exclusions (retained campaigns, `PROMOTION_REWARD` lines, `bundle_instance_id`) and `dropped`'s kept-versus-superseded split exist once. §6.4 gives the scaling table for `SelectionInput` including `bundleLine`, and the remainder is the candidate named by the stored `selected_option`, never a fresh decision. D45 then makes the property a runtime invariant: the calculator computes `remainder(c = 0)` first and refuses to proceed unless it equals the charged snapshot component for component. `RefundCalculatorTest` gets the review's property test over five order shapes, plus a corrupted-row case. |
+| 3 | HIGH | **Superseded by §13.2 finding 1**, which closes the `c > 0` half this row missed; the signature is now `candidates(SelectionFacts, StatutoryClaimType, Classification)` with the classification frozen. The rest of this response still stands, and is kept for the history. Fixed, taking the review's first option, and with a second line of defence. D44 adds a pure `candidates(SelectionInput)` method to `BestEligibleDiscountSelector` and the refund path reuses it, so `classify`'s exclusions (retained campaigns, `PROMOTION_REWARD` lines, `bundle_instance_id`) and `dropped`'s kept-versus-superseded split exist once. §6.4 gives the scaling table for `SelectionInput` including `bundleLine`, and the remainder is the candidate named by the stored `selected_option`, never a fresh decision. D45 then makes the property a runtime invariant: the calculator computes `remainder(c = 0)` first and refuses to proceed unless it equals the charged snapshot component for component. `RefundCalculatorTest` gets the review's property test over five order shapes, plus a corrupted-row case. |
 | 4 | HIGH | Fixed. §3.3 has a new subsection stating that a `FAILED` refund leaves the money chain: the previous remainder is the latest `REQUESTED`/`PENDING`/`SUCCEEDED` refund's snapshot, and `c(line)` counts non-`FAILED` refunds only. It also states why `cancelledQuantity` deliberately keeps counting failed refunds and names `refundableQuantity` as the second number, which §5.3 adds to the contract and §9.1 shows in the UI. D13 carries the reasoning. §6.4 repeats the rule where the chain is defined. `OrderRefundIT` gains the failed-then-retry case asserting a second non-zero refund reaches the gateway. |
 | 5 | HIGH | Fixed. §8 now opens with the `TestPaymentCompletionService` change, writing `provider_payment_id = "pay_fake_" + fingerprint(sessionId)` (conforming to `payments_provider_payment_id_format`), explains why the new unique index is satisfied by construction, and §4.2 seeds such a row in `MigrationOnPopulatedDataIT`. §10.4 notes that four of its steps depend on it. The fake refund id prefix moved from `rf_fake_` to `ref_fake_` to match what PayMongo actually issues (§7.3). |
 | 6 | MEDIUM | Fixed by removing the `503` rather than making it expressible. D38 chooses the review's second option, `202 Accepted` with the `OrderRefund` in `REQUESTED`: it needs no change to `ApiProblemException`, `ApiProblemHandler` or `ServiceUnavailableException`, and it is the only shape that can carry the refund the console must display. §5.1 lists the three success codes and what each means, §5.4 records that `refund-provider-unavailable` no longer exists, and §6.9 answers `202` for both the retryable failure and a transaction B that cannot commit. D39 settles the related question the review did not ask: a provider *rejection* on a cancel answers `200` with the cancelled order, because the cancel succeeded. |
@@ -2414,7 +2680,7 @@ and row 11's "`nullable: true`" is now finding 13's `required`-plus-union-type r
 | 8 | MEDIUM | Fixed, taking the review's suggested signature. §6.3 gives `expireUnpaidCheckout(TenantId, UUID, Closure, StaffCancel)` with the `StaffCancel` record, keeps the existing two-argument method as a delegate so no current caller changes, states that `PaymentExpiryService` owns all three steps, and the contradictory "the refund path does the inspect and the write" reading is gone. §6.1 lists the file. |
 | 9 | MEDIUM | Fixed with the review's constraint, verbatim in substance. §4.1 statement 3 now reads `(CANCEL_UNPAID and refund_id is null) or (action in (REFUND_FULL, REFUND_AMOUNT, REFUND_LINES) and refund_id is not null) or (action = CANCEL_PAID)`, with a comment that the last case is for an order with no payment row and that `RefundService` owns the rest of the rule. §6.11 is corrected to say so. |
 | 10 | MEDIUM | Fixed. D9 states that `FULL` is always allowed, establishes no mode and conflicts with neither, and why the cancel-paid flow needs that. §3.3 rule 8 says the same. §6.3 defines the lines a `FULL` refund writes — `quantity = q - c(line)`, `gross = (L/q) × quantity`, `amount` allocated by the same cumulative rule so the line amounts sum exactly to the refund — and notes that the definition works after `AMOUNT` refunds too because `c` is then zero, and says which number the staff screen shows. |
-| 11 | MEDIUM | **The contract wording here is superseded by §13.1 finding 13**: the omitted fields leave `required` and are typed `type: [..., 'null']`, not `nullable: true`. The rule itself is unchanged. Fixed as the review suggested, as a server rule. §5.3 states that for a `KITCHEN` caller `refunds` is empty and `refundState`, `refundedCentavos`, `refundableCentavos`, `refundPendingCentavos` and `lastAction` are omitted, while `cancelledAt`, `cancelledQuantity` and `refundableQuantity` stay; the fields are `nullable: true` in the contract and `.nullish()` in Zod so one schema serves both roles. `StaffOrderRefundAccessIT` asserts it field by field with a kitchen token, and §10.4 item 7 asserts it against the API as well as the UI. |
+| 11 | MEDIUM | **The contract wording here is superseded by §13.2 finding 13**: the omitted fields leave `required` and are typed `type: [..., 'null']`, not `nullable: true`. The rule itself is unchanged. Fixed as the review suggested, as a server rule. §5.3 states that for a `KITCHEN` caller `refunds` is empty and `refundState`, `refundedCentavos`, `refundableCentavos`, `refundPendingCentavos` and `lastAction` are omitted, while `cancelledAt`, `cancelledQuantity` and `refundableQuantity` stay; the fields are `nullable: true` in the contract and `.nullish()` in Zod so one schema serves both roles. `StaffOrderRefundAccessIT` asserts it field by field with a kitchen token, and §10.4 item 7 asserts it against the API as well as the UI. |
 | 12 | MEDIUM | Fixed. §6.7 writes `reconciliation_code = 'EXTERNAL_REFUND', reconciled_at = now` together, states the precedence (it overwrites an earlier note because a dashboard refund is more actionable) and the reason nothing is lost (a `PAID` payment is not a candidate for the stale or abandoned passes). `RefundWebhookIT` asserts both columns, including over an existing `STALE_UNPAID`. |
 | 13 | MEDIUM | Fixed by retrieving the documentation. §7 is rewritten as nine sourced subsections with nine URLs and a retrieval date, covering the endpoint, request, refund object, listing, idempotency, webhooks, the per-method table, every error code and the QR Ph flow. No waiver is needed. Three of the design's own defaults were wrong and are corrected (GCash and QR Ph both allow partial refunds, cards are capped at 60 days not 90), and five facts the earlier draft did not know produced new decisions: D6 (four provider statuses), D40 (refunds are serialised per payment), D41 (the 100-centavo minimum), D42 (QR Ph claim links) and D43 (`notes` and `metadata`). §11 is reduced from discovery to verification and names the three things the documentation itself leaves open. |
 | 14 | NIT | Fixed. §6.1 names the three refusals that become `public` on `OrderRules` (`orderChanged`, `orderCancelled`, `orderNotCancellable`) and adds a package-private `payment/RefundRules.java` for every `refund-*` code. |
