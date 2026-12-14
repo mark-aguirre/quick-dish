@@ -164,6 +164,22 @@ describe("OrderList", () => {
     expect(screen.getAllByRole("button", { name: "Clear filters" }).length).toBeGreaterThan(0);
   });
 
+  it("keeps an open order's dialog through a live refresh, so a refund result is not torn down", async () => {
+    // A refund answers, the list refetches, and the detail is read again. Blanking the detail while that is in
+    // flight unmounts the dialog tree - and with it the result panel carrying the amount and the claim link.
+    fetchMock.mockImplementation((input) => String(input).includes(`/api/orders/${id}`) ? json(detail) : json(page()));
+    render(<OrderList initialOrderId={id} />);
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("Chicken Adobo");
+
+    act(() => Events.instance.emit("order-status-changed", JSON.stringify({ orderId: id, status: "NEW", version: 2 })));
+    await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(2), { timeout: 2000 });
+
+    // The same dialog node is still mounted: it was never replaced by the loading state.
+    expect(screen.getByRole("dialog")).toBe(dialog);
+    expect(screen.getByRole("dialog")).toHaveTextContent("Order 20261127-0012");
+  });
+
   it("keeps the history page usable when order details fail and allows retry", async () => {
     fetchMock.mockImplementationOnce(() => json(page())).mockImplementationOnce(() => json({}, 503));
     render(<OrderList />);

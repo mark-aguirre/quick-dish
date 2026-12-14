@@ -80,10 +80,13 @@ export function OrderList({ initialOrderId, initialFilters = {} }: Readonly<{
   const loadRef = useRef(load);
   useEffect(() => { loadRef.current = load; }, [load]);
 
-  const loadDetail = useCallback(async (id: string) => {
+  const loadDetail = useCallback(async (id: string, refreshing = false) => {
     const requestVersion = ++detailRequestVersion.current;
     setDetailError(false);
-    setDetail(undefined);
+    // Only opening an order blanks the panel. A refresh of the order already shown keeps it, because the dialog
+    // is rendered from `detail` and blanking it would unmount whatever is open on top of it - which, just after a
+    // refund, is the result panel carrying the amount and the diner's claim link.
+    if (!refreshing) setDetail(undefined);
     try {
       const next = await adminRequest(`/api/orders/${id}`, staffOrderDetailSchema);
       if (requestVersion !== detailRequestVersion.current || detailId.current !== id) return;
@@ -98,7 +101,7 @@ export function OrderList({ initialOrderId, initialFilters = {} }: Readonly<{
     refreshTimer.current = window.setTimeout(() => {
       refreshTimer.current = undefined;
       void loadRef.current();
-      if (detailId.current) void loadDetail(detailId.current);
+      if (detailId.current) void loadDetail(detailId.current, true);
     }, LIVE_REFRESH_DELAY_MS);
   }, [loadDetail]);
 

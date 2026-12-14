@@ -1022,7 +1022,8 @@
 
 .qo-refund__modes legend {
   margin-bottom: 6px;
-  color: var(--color-text-muted);
+  /* The same contrast rule as the labels below: this names the choice the radios make. */
+  color: var(--color-text-secondary);
   font-size: 0.75rem;
   font-weight: 800;
 }
@@ -1124,7 +1125,8 @@
 .qo-refund__amount-field > span,
 .qo-refund__reason > span,
 .qo-refund__note > span {
-  color: var(--color-text-muted);
+  /* A form label is read, not skimmed: muted grey on white is under 4.5:1 at this size, which axe fails. */
+  color: var(--color-text-secondary);
   font-size: 0.75rem;
   font-weight: 800;
 }
