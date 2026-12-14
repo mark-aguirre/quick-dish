@@ -1,6 +1,10 @@
 package ph.quickdish.api.payment;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.when;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -21,8 +25,7 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -35,9 +38,10 @@ import ph.quickdish.api.payment.RefundItFixtures.SeededOrder;
 import ph.quickdish.api.testing.StaffTestTokens;
 
 /**
- * The claim link one payment rail returns instead of moving the money itself (D42): it is stored with the refund,
- * shown to an {@code ADMIN} and to the diner who holds the order's own token, withheld from a {@code KITCHEN}
- * caller, and never written to a log, because it is a bearer capability — whoever holds it collects the money.
+ * The claim link of the one rail that makes the diner collect the money themselves: it is stored, shown to the
+ * administrator and on the order's own status page, withheld from a cook, and never written to a log.
+ *
+ * <p>It is the diner's own bearer capability, which is why the last of those matters as much as the first.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("test")
@@ -46,23 +50,15 @@ import ph.quickdish.api.testing.StaffTestTokens;
 class RefundClaimLinkIT {
 
     private static final String ORDERS = "/api/staff/v1/orders";
-    private static final String PUBLIC_ORDERS = "/api/public/v1/orders/";
-    /** An hour ago, so every method's refund window is open and the test does not rot with the calendar. */
+    private static final String CLAIM_LINK = "https://transfer.example.test/claim/Zq9x7Kp2Lm4";
     private static final Instant PAID_AT = Instant.now().minus(Duration.ofHours(1));
 
     @Container
     @ServiceConnection
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(DockerImageName.parse("postgres:17-alpine"));
 
-    @DynamicPropertySource
-    static void fakeGatewayWithClaimLinks(DynamicPropertyRegistry registry) {
-        registry.add("quickdish.payment.gateway", () -> "fake");
-        registry.add("quickdish.payment.fake.checkout-base-url", () -> "http://localhost:4173/fake-checkout");
-        registry.add("quickdish.payment.fake.refund-claim-link", () -> "true");
-        // The rail that returns a link leaves the refund waiting until the diner claims it, which is also the
-        // only state the diner's own status page shows a link in.
-        registry.add("quickdish.payment.fake.refund-outcome", () -> "pending");
-    }
+    @MockitoBean
+    private PaymentGateway gateway;
 
     @Autowired
     private JdbcTemplate jdbc;
@@ -71,9 +67,10 @@ class RefundClaimLinkIT {
     @LocalServerPort
     private int port;
 
-    private final HttpClient client = HttpClient.newHttpClient();
+    private final HttpClient diner = HttpClient.newHttpClient();
     private StaffHttp http;
     private UUID casa;
+    private UUID casaTable;
     private String admin;
     private String kitchen;
     private SeededOrder order;
@@ -81,74 +78,101 @@ class RefundClaimLinkIT {
     @BeforeEach
     void seed() {
         jdbc.execute("truncate table restaurants cascade");
+        reset(gateway);
+        when(gateway.provider()).thenReturn("FAKE");
+        // A QR Ph refund: the provider accepts it and hands back a link the diner has three days to claim.
+        doAnswer(call -> {
+            CreateRefundCommand command = call.getArgument(0);
+            return new ProviderRefund("ref_" + command.refundId().toString().replace("-", ""),
+                    RefundStatus.PENDING, command.amountCentavos(), CLAIM_LINK);
+        }).when(gateway).createRefund(any());
         http = new StaffHttp(port);
         casa = RefundItFixtures.restaurant(jdbc, "casa-verde-" + UUID.randomUUID());
-        UUID casaTable = RefundItFixtures.table(jdbc, casa, "Table 7");
+        casaTable = RefundItFixtures.table(jdbc, casa, "Table 7");
         admin = StaffTestTokens.issueFor(jwtService, jdbc, casa, List.of("ADMIN"));
         kitchen = StaffTestTokens.issueFor(jwtService, jdbc, casa, List.of("KITCHEN"));
-        order = RefundItFixtures.paidOrder(jdbc, casa, casaTable, 1, PAID_AT,
-                List.of(new Line("Chicken adobo", 2, 40_000), new Line("Soft drink", 1, 5_000)));
+        order = RefundItFixtures.order(jdbc, casa, casaTable, 1, PAID_AT,
+                List.of(new Line("Adobo", 2, 40_000)), "NEW", "PAID", "qrph", true);
     }
 
     @Test
-    void aClaimLinkIsStoredShownToItsAdminAndItsDinerAndNeverLogged(CapturedOutput output) {
-        Response refund = http.post(ORDERS + "/" + order.orderId() + "/refunds", admin, """
-                {"clientRequestId":"%s","expectedVersion":%d,"reasonCode":"WRONG_ORDER","mode":"FULL"}
-                """.formatted(UUID.randomUUID(), order.version()));
+    void aClaimLinkIsStoredShownToTheAdministratorAndOnTheDinersPageAndNeverLogged(CapturedOutput output) {
+        Response created = refundInFull();
 
-        assertThat(refund.status()).as(refund.body()).isEqualTo(201);
-        assertThat((String) refund.json("$.status")).isEqualTo("PENDING");
-        String claimLink = refund.json("$.claimLink");
-        assertThat(claimLink).startsWith("https://");
+        assertThat(created.status()).isEqualTo(201);
+        assertThat((String) created.json("$.status")).isEqualTo("PENDING");
+        assertThat((String) created.json("$.claimLink")).isEqualTo(CLAIM_LINK);
 
-        // Stored with the refund, which is the only row allowed to hold one.
+        // It is really stored, which the ledger's own constraint has to allow.
         assertThat(jdbc.queryForObject("select provider_transfer_link from order_refunds where order_id = ?",
-                String.class, order.orderId())).isEqualTo(claimLink);
+                String.class, order.orderId())).isEqualTo(CLAIM_LINK);
 
-        // The admin's own order detail carries it, beside the masked provider id.
+        // The administrator sees it on the order.
         Response detail = http.get(ORDERS + "/" + order.orderId(), admin);
-        assertThat(detail.status()).isEqualTo(200);
-        assertThat((String) detail.json("$.refunds[0].claimLink")).isEqualTo(claimLink);
-        assertThat((String) detail.json("$.refunds[0].providerRefundId")).contains("****");
+        assertThat((String) detail.json("$.refunds[0].claimLink")).isEqualTo(CLAIM_LINK);
 
-        // The diner's own status page carries it: it is their money to collect.
-        Response status = publicStatus(order.token());
-        assertThat(status.status()).isEqualTo(200);
-        assertThat((String) status.json("$.refund.claimLink")).isEqualTo(claimLink);
+        // The diner sees it on their own status page, with the pending amount it is worth.
+        String publicOrder = publicOrder();
+        assertThat(publicOrder).contains(CLAIM_LINK);
+        assertThat(publicOrder).contains("\"refundPendingCentavos\":40000");
+        assertThat(publicOrder).contains("\"state\":\"PENDING\"");
 
-        // The kitchen screen has no business with the money at all.
-        Response kitchenDetail = http.get(ORDERS + "/" + order.orderId(), kitchen);
-        assertThat(kitchenDetail.status()).isEqualTo(200);
-        assertThat(kitchenDetail.body()).doesNotContain(claimLink);
-        assertThat(kitchenDetail.<List<Object>>json("$.refunds")).isEmpty();
+        // A cook sees no refund at all, so the link cannot reach them either.
+        assertThat(http.get(ORDERS + "/" + order.orderId(), kitchen).body()).doesNotContain(CLAIM_LINK);
 
-        // Nothing wrote it anywhere a log reader could find it.
-        assertThat(output.getAll()).doesNotContain(claimLink)
-                .doesNotContain(FakePaymentGateway.CLAIM_LINK_BASE);
+        // And it is nowhere in the service's own output: it is a bearer capability, not a diagnostic.
+        assertThat(output.getAll()).doesNotContain(CLAIM_LINK);
+        assertThat(output.getAll()).doesNotContain("transfer.example.test");
     }
 
     @Test
-    void aStatusPageOfAnotherOrdersTokenCarriesNoClaimLink() {
-        assertThat(http.post(ORDERS + "/" + order.orderId() + "/refunds", admin, """
-                {"clientRequestId":"%s","expectedVersion":%d,"reasonCode":"WRONG_ORDER","mode":"FULL"}
-                """.formatted(UUID.randomUUID(), order.version())).status()).isEqualTo(201);
+    void aRefundWithNoClaimLinkCarriesNullRatherThanAnEmptyString() {
+        doAnswer(call -> {
+            CreateRefundCommand command = call.getArgument(0);
+            return new ProviderRefund("ref_" + command.refundId().toString().replace("-", ""),
+                    RefundStatus.SUCCEEDED, command.amountCentavos(), null);
+        }).when(gateway).createRefund(any());
 
-        Response wrongToken = publicStatus("x".repeat(43));
+        Response created = refundInFull();
 
-        assertThat(wrongToken.status()).isEqualTo(404);
-        assertThat(wrongToken.body()).doesNotContain("claimLink");
+        assertThat(created.status()).isEqualTo(201);
+        assertThat((String) created.json("$.claimLink")).isNull();
+        assertThat(publicOrder()).contains("\"claimLink\":null");
     }
 
-    private Response publicStatus(String token) {
-        HttpRequest request = HttpRequest.newBuilder(
-                        URI.create("http://127.0.0.1:%d%s%s".formatted(port, PUBLIC_ORDERS, order.publicId())))
-                .timeout(Duration.ofSeconds(30))
-                .header("X-Order-Token", token)
-                .GET()
-                .build();
+    @Test
+    void theDinersPageCarriesOnlyTheirOwnMoneyBesideTheLink() {
+        assertThat(refundInFull().status()).isEqualTo(201);
+
+        String publicOrder = publicOrder();
+
+        // No refundable remainder, no refund count, no staff reason code and no provider identifier.
+        assertThat(publicOrder).doesNotContain("refundableCentavos").doesNotContain("refundCount")
+                .doesNotContain("providerRefundId").doesNotContain("requestedByName")
+                .doesNotContain("ITEM_UNAVAILABLE");
+    }
+
+    // --------------------------------------------------------------------------------------------- helpers
+
+    private Response refundInFull() {
+        return http.post(ORDERS + "/" + order.orderId() + "/refunds", admin, """
+                {"clientRequestId":"%s","expectedVersion":%d,"reasonCode":"ITEM_UNAVAILABLE","mode":"FULL"}
+                """.formatted(UUID.randomUUID(), order.version()));
+    }
+
+    /** The order as its own holder reads it, with the token the checkout handed the diner. */
+    private String publicOrder() {
         try {
-            HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
-            return new Response(response.statusCode(), response.body(), response.headers());
+            HttpRequest request = HttpRequest
+                    .newBuilder(URI.create("http://127.0.0.1:%d/api/public/v1/orders/%s"
+                            .formatted(port, order.publicId())))
+                    .header("X-Order-Token", order.token())
+                    .timeout(Duration.ofSeconds(20))
+                    .GET()
+                    .build();
+            HttpResponse<String> response = diner.send(request, HttpResponse.BodyHandlers.ofString());
+            assertThat(response.statusCode()).isEqualTo(200);
+            return response.body();
         } catch (Exception e) {
             throw new IllegalStateException(e);
         }

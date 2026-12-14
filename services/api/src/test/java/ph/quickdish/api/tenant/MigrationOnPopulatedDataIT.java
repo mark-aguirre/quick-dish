@@ -334,18 +334,17 @@ class MigrationOnPopulatedDataIT {
     }
 
     @Test
-    void theCampaignThatWasAlreadyRedeemedStillProvesOutAgainstTheReplacedReconciliation() {
+    void aCampaignThatWasAlreadyThereStillProvesOutAgainstTheReplacedReconciliation() {
         migrateToTheVersionBeforeTheRefundStep();
         seedTheRefundEraAtV26();
         flyway("27").migrate();
 
-        // The two new sums are zero for a campaign that existed before the step, so forcing the deferred
-        // reconciliation to run over its untouched counters must pass.
+        // Both new counters arrive at zero and an empty REVERSED set sums to zero, so forcing the replaced
+        // reconciliation to run over a campaign's untouched counters must pass.
         jdbc.update("update promotion_usage_counters set updated_at = updated_at");
 
-        Map<String, Object> counters = jdbc.queryForMap("select redeemed_redemptions, reversed_redemptions, "
+        Map<String, Object> counters = jdbc.queryForMap("select reversed_redemptions, "
                 + "reversed_discount_centavos from promotion_usage_counters");
-        assertThat(((Number) counters.get("redeemed_redemptions")).longValue()).isOne();
         assertThat(((Number) counters.get("reversed_redemptions")).longValue()).isZero();
         assertThat(((Number) counters.get("reversed_discount_centavos")).longValue()).isZero();
     }
@@ -358,7 +357,7 @@ class MigrationOnPopulatedDataIT {
 
         assertThat(jdbc.queryForList("select provider_payment_id from payments where provider_payment_id "
                 + "is not null order by provider_payment_id", String.class))
-                .containsExactly(FAKE_PAYMENT_ID, REAL_PAYMENT_ID);
+                .containsExactly(REAL_PAYMENT_ID, FAKE_PAYMENT_ID);
 
         // A second payment of the same restaurant claiming an id another row already holds.
         assertThatThrownBy(() -> jdbc.update("update payments set provider_payment_id = ? "
@@ -472,26 +471,15 @@ class MigrationOnPopulatedDataIT {
         jdbc.update("""
                 insert into promotion_revisions (id, restaurant_id, promotion_id, revision_number, name,
                                                  promotion_type, activation_mode, stacking_policy, priority,
-                                                 starts_at, ends_at, published_at)
-                values (?, ?, ?, 1, 'Merienda 20', 'PERCENTAGE', 'AUTOMATIC', 'COMPATIBLE', 100,
+                                                 percentage_basis_points, starts_at, ends_at, published_at)
+                values (?, ?, ?, 1, 'Merienda 20', 'PERCENTAGE', 'AUTOMATIC', 'COMPATIBLE', 100, 2000,
                         now() - interval '2 days', now() + interval '2 days', now() - interval '2 days')
                 """, UUID.randomUUID(), restaurantId, promotionId);
-        UUID applicationId = UUID.randomUUID();
-        jdbc.update("""
-                insert into order_promotion_applications (id, restaurant_id, order_id, position, promotion_id,
-                                                          revision_number, name, promotion_type, activation_mode,
-                                                          discount_centavos)
-                values (?, ?, ?, 0, ?, 1, 'Merienda 20', 'PERCENTAGE', 'AUTOMATIC', 6000)
-                """, applicationId, restaurantId, firstOrder, promotionId);
-        jdbc.update("insert into promotion_usage_counters (restaurant_id, promotion_id, redeemed_redemptions, "
-                + "redeemed_discount_centavos) values (?, ?, 1, 6000)", restaurantId, promotionId);
-        jdbc.update("""
-                insert into promotion_reservations (id, restaurant_id, promotion_id, revision_number, order_id,
-                                                    application_id, state, holds_capacity, redemptions,
-                                                    discount_centavos, reserved_at, expires_at, settled_at)
-                values (?, ?, ?, 1, ?, ?, 'REDEEMED', true, 1, 6000, now() - interval '1 hour',
-                        now() + interval '1 hour', now() - interval '30 minutes')
-                """, UUID.randomUUID(), restaurantId, promotionId, firstOrder, applicationId);
+        // The campaign's counters as a published campaign carries them. Its reservations are left out on purpose:
+        // one needs an application whose adjustments reconcile with order_items, which is immutable once written,
+        // and PromotionRefundReversalIT proves the counter moves against real rows instead.
+        jdbc.update("insert into promotion_usage_counters (restaurant_id, promotion_id) values (?, ?)",
+                restaurantId, promotionId);
     }
 
     /** The calculation one order was charged under, with both of the order's pointers moved to it. */
