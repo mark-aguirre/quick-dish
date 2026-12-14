@@ -40,6 +40,10 @@ class MigrationOnPopulatedDataIT {
             "product_images", "dining_tables", "dining_chairs", "orders", "order_items", "order_status_events",
             "payments", "promotions");
 
+    /** The provider's own payment id shape, and the one the fake gateway generates (§8); both must index. */
+    private static final String REAL_PAYMENT_ID = "pay_BeforeTheRefundStep01";
+    private static final String FAKE_PAYMENT_ID = "pay_fake_0123456789abcdef";
+
     @Container
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(DockerImageName.parse("postgres:17-alpine"));
 
@@ -305,6 +309,210 @@ class MigrationOnPopulatedDataIT {
 
     private void migrateToTheVersionBeforeTheStaffStep() {
         assertThat(flyway("25").migrate().migrationsExecuted).isEqualTo(1);
+    }
+
+    // ------------------------------------------------------- V26 to V27: refunds, voids and the paid cancel
+
+    @Test
+    void theRefundStepAddsItsColumnsAndTablesWithoutTouchingAnythingThatWasAlreadyThere() {
+        migrateToTheVersionBeforeTheRefundStep();
+        seedTheRefundEraAtV26();
+        Map<String, Integer> before = counts();
+
+        assertThat(flyway("27").migrate().migrationsExecuted).isEqualTo(1);
+
+        assertThat(counts()).isEqualTo(before);
+        // Both new payment counters arrive at zero, which is what payments_refund_within_amount needs.
+        assertThat(jdbc.queryForList("select refunded_centavos + refund_pending_centavos from payments",
+                Long.class)).containsOnly(0L);
+        // A constant default, so every snapshot that was already there is a charge.
+        assertThat(jdbc.queryForList("select distinct kind from calculation_snapshots", String.class))
+                .containsExactly("CHARGE");
+        assertThat(jdbc.queryForObject("select count(*) from order_refunds", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from order_refund_lines", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from order_staff_actions", Integer.class)).isZero();
+    }
+
+    @Test
+    void theCampaignThatWasAlreadyRedeemedStillProvesOutAgainstTheReplacedReconciliation() {
+        migrateToTheVersionBeforeTheRefundStep();
+        seedTheRefundEraAtV26();
+        flyway("27").migrate();
+
+        // The two new sums are zero for a campaign that existed before the step, so forcing the deferred
+        // reconciliation to run over its untouched counters must pass.
+        jdbc.update("update promotion_usage_counters set updated_at = updated_at");
+
+        Map<String, Object> counters = jdbc.queryForMap("select redeemed_redemptions, reversed_redemptions, "
+                + "reversed_discount_centavos from promotion_usage_counters");
+        assertThat(((Number) counters.get("redeemed_redemptions")).longValue()).isOne();
+        assertThat(((Number) counters.get("reversed_redemptions")).longValue()).isZero();
+        assertThat(((Number) counters.get("reversed_discount_centavos")).longValue()).isZero();
+    }
+
+    @Test
+    void theNewProviderPaymentKeyAcceptsBothIdShapesAndRefusesASecondClaimOnOne() {
+        migrateToTheVersionBeforeTheRefundStep();
+        seedTheRefundEraAtV26();
+        flyway("27").migrate();
+
+        assertThat(jdbc.queryForList("select provider_payment_id from payments where provider_payment_id "
+                + "is not null order by provider_payment_id", String.class))
+                .containsExactly(FAKE_PAYMENT_ID, REAL_PAYMENT_ID);
+
+        // A second payment of the same restaurant claiming an id another row already holds.
+        assertThatThrownBy(() -> jdbc.update("update payments set provider_payment_id = ? "
+                + "where provider_payment_id = ?", REAL_PAYMENT_ID, FAKE_PAYMENT_ID))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        // The many null ids are not indexed at all, so they do not collide with each other.
+        jdbc.update("update payments set provider_payment_id = null");
+        assertThat(jdbc.queryForObject("select count(*) from payments where provider_payment_id is null",
+                Integer.class)).isEqualTo(2);
+    }
+
+    @Test
+    void theAttributionIndexIsSwappedForOneThatAdmitsAReversedRow() {
+        migrateToTheVersionBeforeTheRefundStep();
+        seedTheRefundEraAtV26();
+        assertThat(indexNames()).contains("promotion_reservations_redeemed_idx");
+
+        flyway("27").migrate();
+
+        assertThat(indexNames()).contains("promotion_reservations_attributed_idx")
+                .doesNotContain("promotion_reservations_redeemed_idx");
+        assertThat(jdbc.queryForObject("select indexdef from pg_indexes "
+                + "where indexname = 'promotion_reservations_attributed_idx'", String.class))
+                .contains("(restaurant_id, promotion_id, settled_at)").contains("REDEEMED").contains("REVERSED");
+    }
+
+    @Test
+    void theNewRefundRulesAreEnforcedByTheDatabaseItselfFromTheFirstMoment() {
+        migrateToTheVersionBeforeTheRefundStep();
+        seedTheRefundEraAtV26();
+        flyway("27").migrate();
+
+        // More than the payment took can never be recorded, whatever wrote it.
+        assertThatThrownBy(() -> jdbc.update("update payments set refunded_centavos = amount_centavos + 1 "
+                + "where provider_payment_id = ?", REAL_PAYMENT_ID))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        // The order status set only grew: the new value is allowed and the one this product does not have is not.
+        jdbc.update("update orders set status = 'CANCELLED'");
+        assertThatThrownBy(() -> jdbc.update("update orders set status = 'REFUNDED'"))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void theInboxTakesARefundEventWithNoSessionAndRefusesOneThatNamesNothing() {
+        migrateToTheVersionBeforeTheRefundStep();
+        seedTheRefundEraAtV26();
+        flyway("27").migrate();
+        UUID paymentId = jdbc.queryForObject("select id from payments where provider_payment_id = ?", UUID.class,
+                REAL_PAYMENT_ID);
+
+        jdbc.update("""
+                insert into payment_webhook_events (id, restaurant_id, payment_id, environment, provider_event_id,
+                                                    event_type, provider_session_id, provider_payment_id,
+                                                    provider_refund_id, refund_status, refund_amount_centavos,
+                                                    payload_sha256, status, next_attempt_at, received_at)
+                values (?, ?, ?, 'TEST', 'evt_RefundAfterMigration1', 'payment.refunded', null, ?,
+                        'ref_AfterMigration01', 'succeeded', 1000, sha256('body'::bytea), 'PENDING', now(), now())
+                """, UUID.randomUUID(), restaurantId, paymentId, REAL_PAYMENT_ID);
+
+        assertThat(jdbc.queryForObject("select count(*) from payment_webhook_events", Integer.class)).isOne();
+        assertThatThrownBy(() -> jdbc.update("""
+                insert into payment_webhook_events (id, restaurant_id, payment_id, environment, provider_event_id,
+                                                    event_type, provider_session_id, provider_payment_id,
+                                                    payload_sha256, status, next_attempt_at, received_at)
+                values (?, ?, ?, 'TEST', 'evt_RefundNamesNothing01', 'payment.refunded', null, null,
+                        sha256('body'::bytea), 'PENDING', now(), now())
+                """, UUID.randomUUID(), restaurantId, paymentId))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void theRefundStepIsRepeatableOnAnAlreadyMigratedDatabase() {
+        migrateToTheVersionBeforeTheRefundStep();
+        seedTheRefundEraAtV26();
+        flyway("27").migrate();
+
+        assertThat(flyway("27").migrate().migrationsExecuted).isZero();
+        assertThat(flyway("27").info().current().getVersion().getVersion()).isEqualTo("27");
+        // And from nothing at all, which is what a fresh deployment does.
+        flyway("27").clean();
+        assertThat(flyway("27").migrate().targetSchemaVersion).isEqualTo("27");
+        assertThat(jdbc.queryForObject("select count(*) from order_refunds", Integer.class)).isZero();
+    }
+
+    private void migrateToTheVersionBeforeTheRefundStep() {
+        assertThat(flyway("26").migrate().migrationsExecuted).isEqualTo(2);
+    }
+
+    /**
+     * What a restaurant that has been taking money looks like the moment before the refund step: a paid order with
+     * the provider's own payment id, a second paid order whose fake payment carries the id shape the local stack
+     * generates, the calculation each was charged under, and a published campaign with one redeemed reservation
+     * and the counters that prove it.
+     */
+    private void seedTheRefundEraAtV26() {
+        UUID firstOrder = jdbc.queryForObject("select id from orders limit 1", UUID.class);
+        jdbc.update("update payments set provider_payment_id = ?, paid_at = now() where order_id = ?",
+                REAL_PAYMENT_ID, firstOrder);
+        chargeSnapshot(firstOrder, 31_000L);
+
+        UUID tableId = jdbc.queryForObject("select id from dining_tables limit 1", UUID.class);
+        KitchenFixtures.Seeded second = KitchenFixtures.order(jdbc, restaurantId, tableId, "Table 7", 2, "NEW",
+                15_000L, Instant.parse("2026-12-11T05:00:00Z"));
+        KitchenFixtures.payment(jdbc, second, "TEST", "PAID", 15_000L, Instant.parse("2026-12-11T05:01:00Z"));
+        jdbc.update("update payments set provider = 'FAKE', provider_payment_id = ?, paid_at = now(), "
+                + "checkout_url = 'http://localhost:4173/fake-checkout/' || provider_session_id where order_id = ?",
+                FAKE_PAYMENT_ID, second.orderId());
+        chargeSnapshot(second.orderId(), 15_000L);
+
+        UUID promotionId = jdbc.queryForObject("select id from promotions limit 1", UUID.class);
+        jdbc.update("""
+                insert into promotion_revisions (id, restaurant_id, promotion_id, revision_number, name,
+                                                 promotion_type, activation_mode, stacking_policy, priority,
+                                                 starts_at, ends_at, published_at)
+                values (?, ?, ?, 1, 'Merienda 20', 'PERCENTAGE', 'AUTOMATIC', 'COMPATIBLE', 100,
+                        now() - interval '2 days', now() + interval '2 days', now() - interval '2 days')
+                """, UUID.randomUUID(), restaurantId, promotionId);
+        UUID applicationId = UUID.randomUUID();
+        jdbc.update("""
+                insert into order_promotion_applications (id, restaurant_id, order_id, position, promotion_id,
+                                                          revision_number, name, promotion_type, activation_mode,
+                                                          discount_centavos)
+                values (?, ?, ?, 0, ?, 1, 'Merienda 20', 'PERCENTAGE', 'AUTOMATIC', 6000)
+                """, applicationId, restaurantId, firstOrder, promotionId);
+        jdbc.update("insert into promotion_usage_counters (restaurant_id, promotion_id, redeemed_redemptions, "
+                + "redeemed_discount_centavos) values (?, ?, 1, 6000)", restaurantId, promotionId);
+        jdbc.update("""
+                insert into promotion_reservations (id, restaurant_id, promotion_id, revision_number, order_id,
+                                                    application_id, state, holds_capacity, redemptions,
+                                                    discount_centavos, reserved_at, expires_at, settled_at)
+                values (?, ?, ?, 1, ?, ?, 'REDEEMED', true, 1, 6000, now() - interval '1 hour',
+                        now() + interval '1 hour', now() - interval '30 minutes')
+                """, UUID.randomUUID(), restaurantId, promotionId, firstOrder, applicationId);
+    }
+
+    /** The calculation one order was charged under, with both of the order's pointers moved to it. */
+    private void chargeSnapshot(UUID orderId, long payable) {
+        UUID id = UUID.randomUUID();
+        jdbc.update("""
+                insert into calculation_snapshots (id, restaurant_id, order_id, calculation_version,
+                                                   policy_version, provisional, gross_centavos,
+                                                   merchant_discount_centavos, eligible_gross_centavos,
+                                                   eligible_base_centavos, vat_exempt_centavos, discount_centavos,
+                                                   non_eligible_centavos, payable_centavos, created_at)
+                values (?, ?, ?, 'QUICKDISH_CALCULATION_3.0', 'PH_STATUTORY_DISCOUNT_1.0', false, ?, 0, 0, 0, 0, 0,
+                        ?, ?, now())
+                """, id, restaurantId, orderId, payable, payable, payable);
+        jdbc.update("update orders set current_calculation_snapshot_id = ?, frozen_calculation_snapshot_id = ?, "
+                + "calculation_frozen_at = now() where id = ?", id, id, orderId);
+    }
+
+    private List<String> indexNames() {
+        return jdbc.queryForList("select indexname from pg_indexes where tablename = 'promotion_reservations'",
+                String.class);
     }
 
     /**

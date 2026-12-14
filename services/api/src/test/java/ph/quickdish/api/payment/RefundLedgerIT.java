@@ -310,6 +310,50 @@ class RefundLedgerIT {
                 .isInstanceOf(DataIntegrityViolationException.class);
     }
 
+    @Test
+    void aRefundCannotNameAnotherRestaurantsOrderPaymentSnapshotOrStaffMember() {
+        UUID azul = RefundItFixtures.restaurant(jdbc, "casa-azul-" + UUID.randomUUID());
+        UUID azulTable = RefundItFixtures.table(jdbc, azul, "Table 9");
+        StaffTestTokens.issueFor(jwtService, jdbc, azul, List.of("ADMIN"));
+        UUID azulActor = jdbc.queryForObject("select id from staff_users where restaurant_id = ? limit 1",
+                UUID.class, azul);
+        SeededOrder azulOrder = RefundItFixtures.paidOrder(jdbc, azul, azulTable, 1, PAID_AT,
+                List.of(new Line("Adobo", 1, 20_000)));
+
+        // Each of the four composite foreign keys, one borrowed row at a time, under this restaurant's id.
+        List<Object[]> borrowed = List.of(
+                new Object[] {azulOrder.orderId(), order.paymentId(), order.snapshotId(), actor},
+                new Object[] {order.orderId(), azulOrder.paymentId(), order.snapshotId(), actor},
+                new Object[] {order.orderId(), order.paymentId(), azulOrder.snapshotId(), actor},
+                new Object[] {order.orderId(), order.paymentId(), order.snapshotId(), azulActor});
+        for (Object[] row : borrowed) {
+            assertThatThrownBy(() -> jdbc.update(insertRefundSql(), UUID.randomUUID(), casa, row[0], row[1],
+                    row[2], "AMOUNT", "SUCCEEDED", 10_000L, 10_000L, 0L, 0L, 0L, "WRONG_ORDER", row[3],
+                    UUID.randomUUID(), "FAKE", "TEST", "others", Timestamp.from(PAID_AT),
+                    Timestamp.from(PAID_AT)))
+                    .as("borrowed %s", row[0])
+                    .isInstanceOf(DataIntegrityViolationException.class);
+        }
+        assertThat(refundCount()).isZero();
+    }
+
+    @Test
+    void aRefundLineCannotNameAnotherRestaurantsOrderItemOrRefund() {
+        UUID azul = RefundItFixtures.restaurant(jdbc, "casa-azul-" + UUID.randomUUID());
+        UUID azulTable = RefundItFixtures.table(jdbc, azul, "Table 9");
+        StaffTestTokens.issueFor(jwtService, jdbc, azul, List.of("ADMIN"));
+        SeededOrder azulOrder = RefundItFixtures.paidOrder(jdbc, azul, azulTable, 1, PAID_AT,
+                List.of(new Line("Adobo", 1, 20_000)));
+        UUID ours = insertRefund(20_000, "SUCCEEDED");
+
+        assertThatThrownBy(() -> insertLine(casa, ours, azulOrder.orderId(), azulOrder.line(0)))
+                .as("another restaurant's order item")
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> insertLine(azul, ours, azulOrder.orderId(), azulOrder.line(0)))
+                .as("our refund under their restaurant id")
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
     // ------------------------------------------------------------------------------------- the lock order
 
     @Test
@@ -412,6 +456,15 @@ class RefundLedgerIT {
                 amountCentavos, amountCentavos, actor, UUID.randomUUID(),
                 settled ? Timestamp.from(Instant.now()) : null, order.paymentId());
         return refundId;
+    }
+
+    /** One line of a refund, written straight, so the composite foreign keys answer for themselves. */
+    private void insertLine(UUID restaurantId, UUID refundId, UUID orderId, UUID orderItemId) {
+        jdbc.update("""
+                insert into order_refund_lines (id, restaurant_id, order_id, refund_id, order_item_id, quantity,
+                                                gross_centavos, amount_centavos, created_at)
+                values (?, ?, ?, ?, ?, 1, 20000, 20000, now())
+                """, UUID.randomUUID(), restaurantId, orderId, refundId, orderItemId);
     }
 
     /** The insert alone, for the case that proves the deferred trigger refuses a refund with no counter move. */
