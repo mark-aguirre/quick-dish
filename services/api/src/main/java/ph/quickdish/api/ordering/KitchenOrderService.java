@@ -23,6 +23,7 @@ import ph.quickdish.api.common.tenant.TenantContext;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.ordering.KitchenOrderView.Item;
 import ph.quickdish.api.ordering.KitchenOrderView.Modifier;
+import ph.quickdish.api.payment.RefundLineQuery;
 
 /**
  * What the kitchen reads and does with orders: the board of paid, unfinished orders and the two-action workflow
@@ -68,15 +69,18 @@ public class KitchenOrderService {
     private final ApplicationEventPublisher events;
     private final Clock clock;
     private final QuickDishMetrics metrics;
+    private final RefundLineQuery refundLines;
 
     KitchenOrderService(JdbcClient jdbc, OrderRepository orders, OrderStatusEventRepository timeline,
-            ApplicationEventPublisher events, Clock clock, QuickDishMetrics metrics) {
+            ApplicationEventPublisher events, Clock clock, QuickDishMetrics metrics,
+            RefundLineQuery refundLines) {
         this.jdbc = jdbc;
         this.orders = orders;
         this.timeline = timeline;
         this.events = events;
         this.clock = clock;
         this.metrics = metrics;
+        this.refundLines = refundLines;
     }
 
     /** The signed-in restaurant's board, longest-waiting order first. */
@@ -180,6 +184,9 @@ public class KitchenOrderService {
                 .list()
                 .forEach(entry -> chosen.computeIfAbsent(entry.getKey(), key -> new ArrayList<>())
                         .add(entry.getValue()));
+        // One statement for the whole board: the units taken off every ticket, read through the money side's own
+        // port, which is the single source of that number.
+        Map<UUID, Integer> cancelled = refundLines.cancelledQuantities(tenant, ids);
         Map<UUID, List<Item>> lines = new HashMap<>();
         jdbc.sql("""
                 select id, order_id, product_name, quantity, note, reward_promotion_name,
@@ -193,7 +200,8 @@ public class KitchenOrderService {
                 .query((rs, n) -> Map.entry(rs.getObject("order_id", UUID.class),
                         new Item(rs.getString("product_name"), rs.getInt("quantity"), rs.getString("note"),
                                 rs.getString("reward_promotion_name"), rs.getString("bundle_promotion_name"),
-                                List.copyOf(chosen.getOrDefault(rs.getObject("id", UUID.class), List.of())))))
+                                List.copyOf(chosen.getOrDefault(rs.getObject("id", UUID.class), List.of())),
+                                cancelled.getOrDefault(rs.getObject("id", UUID.class), 0))))
                 .list()
                 .forEach(entry -> lines.computeIfAbsent(entry.getKey(), key -> new ArrayList<>())
                         .add(entry.getValue()));

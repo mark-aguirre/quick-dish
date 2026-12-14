@@ -11,7 +11,13 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.discount.StatutoryDiscountService;
+import ph.quickdish.api.ordering.OrderAction;
+import ph.quickdish.api.ordering.OrderActionReason;
+import ph.quickdish.api.ordering.OrderAmendment;
 import ph.quickdish.api.ordering.OrderPaymentRelease;
+import ph.quickdish.api.ordering.OrderRules;
+import ph.quickdish.api.promotion.PromotionReservationService;
+import ph.quickdish.api.promotion.PromotionReservationService.ReleaseReason;
 import ph.quickdish.api.tenant.PaymentEnvironment;
 
 /**
@@ -46,43 +52,108 @@ public class PaymentExpiryService {
         ONGOING
     }
 
+    /** What closing this checkout means for the order behind it. */
+    public enum Closure {
+        /** Nobody paid: the order becomes {@code PAYMENT_FAILED}, which the passes have always written. */
+        ABANDONED,
+        /** A named administrator decided against it: the order becomes {@code CANCELLED}. */
+        CANCELLED_BY_STAFF
+    }
+
+    /**
+     * What a staff cancel needs beyond the order id, so the act can be recorded with a person behind it.
+     *
+     * @param expectedVersion the order version the caller proved in step 1 and must still hold in step 3
+     * @param clientRequestId the caller's key, stored on the action row so a double tap is a replay
+     */
+    public record StaffCancel(long expectedVersion, UUID actorId, OrderActionReason reason, String note,
+            UUID clientRequestId) {
+    }
+
     private final PaymentRepository payments;
     private final PaymentGateway gateway;
     private final PaymentProperties properties;
     private final OrderPaymentRelease orders;
+    private final OrderAmendment amendments;
     private final StatutoryDiscountService claims;
+    private final PromotionReservationService reservations;
     private final TransactionTemplate transaction;
     private final Clock clock;
 
     PaymentExpiryService(PaymentRepository payments, PaymentGateway gateway, PaymentProperties properties,
-            OrderPaymentRelease orders, StatutoryDiscountService claims,
-            PlatformTransactionManager transactionManager, Clock clock) {
+            OrderPaymentRelease orders, OrderAmendment amendments, StatutoryDiscountService claims,
+            PromotionReservationService reservations, PlatformTransactionManager transactionManager, Clock clock) {
         this.payments = payments;
         this.gateway = gateway;
         this.properties = properties;
         this.orders = orders;
+        this.amendments = amendments;
         this.claims = claims;
+        this.reservations = reservations;
         this.transaction = new TransactionTemplate(transactionManager);
         this.clock = clock;
     }
 
-    /** Must be called without a transaction: it opens its own around the provider call. */
+    /**
+     * Must be called without a transaction: it opens its own around the provider call. This is the expiry pass's
+     * own entry point, which closes an abandoned checkout and names nobody.
+     */
     public Outcome expireUnpaidCheckout(TenantId tenant, UUID orderId) {
+        return expireUnpaidCheckout(tenant, orderId, Closure.ABANDONED, null);
+    }
+
+    /**
+     * Must be called without a transaction: it opens its own around the provider call.
+     *
+     * <p>The three steps are the reason a staff cancel comes through here rather than through a copy of them:
+     * nothing is closed on a guess, and a session the provider still reports as payable may be paid a second later.
+     * Step 3 therefore locks the payment and then the order again and re-asserts both the cancellable status set
+     * and {@code expectedVersion}, because the transaction that proved step 1 has committed and the kitchen can
+     * have tapped the ticket twice in between.
+     *
+     * @param closure {@link Closure#ABANDONED} writes {@code PAYMENT_FAILED}; {@link Closure#CANCELLED_BY_STAFF}
+     *        writes {@code CANCELLED}
+     * @param cancel null for {@link Closure#ABANDONED}; for a staff cancel it carries what the act needs
+     * @throws ph.quickdish.api.common.web.ApiProblemException on a staff cancel only: {@code 409 order-changed} or
+     *         {@code 409 order-not-cancellable} when the order moved under it, having changed nothing
+     */
+    public Outcome expireUnpaidCheckout(TenantId tenant, UUID orderId, Closure closure, StaffCancel cancel) {
         Objects.requireNonNull(tenant, "tenant");
         Objects.requireNonNull(orderId, "orderId");
-        Unpaid unpaid = transaction.execute(status -> inspect(tenant, orderId));
+        Objects.requireNonNull(closure, "closure");
+        if ((closure == Closure.CANCELLED_BY_STAFF) != (cancel != null)) {
+            throw new IllegalArgumentException("A staff cancel carries its actor, and only a staff cancel does");
+        }
+        Unpaid unpaid = transaction.execute(status -> {
+            if (cancel != null) {
+                requireCancellable(tenant, orderId, cancel);
+            }
+            return inspect(tenant, orderId);
+        });
         return switch (Objects.requireNonNull(unpaid, "unpaid")) {
             case Unpaid.Paid ignored -> Outcome.PAID;
             case Unpaid.Live ignored -> Outcome.ONGOING;
             case Unpaid.NoSession ignored -> {
-                close(tenant, orderId);
+                close(tenant, orderId, closure, cancel);
                 yield Outcome.CLOSED;
             }
-            case Unpaid.Session session -> closeAtProvider(tenant, orderId, session);
+            case Unpaid.Session session -> closeAtProvider(tenant, orderId, session, closure, cancel);
         };
     }
 
-    private Outcome closeAtProvider(TenantId tenant, UUID orderId, Unpaid.Session session) {
+    /** Refuses before the provider is called what step 3 would otherwise refuse after it. */
+    private void requireCancellable(TenantId tenant, UUID orderId, StaffCancel cancel) {
+        OrderAmendment.LockedOrder order = amendments.lockedState(tenant, orderId);
+        if (order.version() != cancel.expectedVersion()) {
+            throw OrderRules.orderChanged();
+        }
+        if (!order.status().isCancellable()) {
+            throw OrderRules.orderNotCancellable();
+        }
+    }
+
+    private Outcome closeAtProvider(TenantId tenant, UUID orderId, Unpaid.Session session, Closure closure,
+            StaffCancel cancel) {
         HostedCheckoutExpiry expiry;
         try {
             expiry = gateway.expireHostedCheckout(new ExpireHostedCheckoutCommand(tenant, session.environment(),
@@ -94,7 +165,7 @@ public class PaymentExpiryService {
         }
         return switch (expiry) {
             case EXPIRED -> {
-                close(tenant, orderId);
+                close(tenant, orderId, closure, cancel);
                 yield Outcome.CLOSED;
             }
             case PAID -> Outcome.PAID;
@@ -127,14 +198,31 @@ public class PaymentExpiryService {
         };
     }
 
-    /** The one write: the payment, the order and any pending claim are closed together or not at all. */
-    private void close(TenantId tenant, UUID orderId) {
+    /**
+     * The one write: the payment, the order and any pending claim are closed together or not at all. For a staff
+     * cancel the order's promotion holds go back to their campaigns in the same transaction, because the order can
+     * never be paid now and holding capacity for it would keep a deal unavailable to the next diner for nothing.
+     */
+    private void close(TenantId tenant, UUID orderId, Closure closure, StaffCancel cancel) {
         transaction.executeWithoutResult(status -> {
             Instant now = clock.instant();
+            // The payment is locked first and the order second, which is this product's one global lock order.
             payments.lockByRestaurantIdAndOrderId(tenant.value(), orderId)
                     .filter(payment -> payment.getStatus() == PaymentStatus.CREATING
                             || payment.getStatus() == PaymentStatus.PENDING)
                     .ifPresent(payment -> payment.markExpired(now));
+            if (closure == Closure.CANCELLED_BY_STAFF) {
+                // Re-asserts the status and the version under the lock, and rolls the whole step back otherwise.
+                amendments.cancel(tenant, orderId, cancel.expectedVersion(), now);
+                boolean claimCancelled = claims.cancelPendingClaim(tenant, orderId, now);
+                int released = reservations.release(tenant, orderId, ReleaseReason.CANCELLED, now);
+                amendments.recordAction(tenant, orderId, new OrderAmendment.StaffActionRecord(
+                        OrderAction.CANCEL_UNPAID, cancel.reason(), cancel.note(), cancel.actorId(), null,
+                        cancel.clientRequestId(), now));
+                LOG.info("Unpaid order cancelled by staff claimCancelled={} holdsReleased={}", claimCancelled,
+                        released);
+                return;
+            }
             boolean failed = orders.failPayment(tenant, orderId);
             boolean cancelled = claims.cancelPendingClaim(tenant, orderId, now);
             LOG.info("Unpaid checkout closed orderFailed={} claimCancelled={}", failed, cancelled);

@@ -113,6 +113,12 @@ class SecurityConfiguration {
                         // Staff catalog management is for restaurant administrators; the controllers and services repeat the check.
                         .requestMatchers("/api/staff/v1/categories/**", "/api/staff/v1/products/**",
                                 "/api/staff/v1/product-images/**").hasRole("ADMIN")
+                        // Cancelling an order and refunding its payment move money, which is financial
+                        // administration. These two matchers must stay ABOVE the orders rule below: the first
+                        // matching rule wins, so a more specific matcher placed after a broader one is dead
+                        // configuration that would silently grant kitchen staff the right to refund.
+                        .requestMatchers(HttpMethod.POST, "/api/staff/v1/orders/*/cancel",
+                                "/api/staff/v1/orders/*/refunds").hasRole("ADMIN")
                         // The kitchen board, its transitions and live stream, and the staff order list and detail, are for
                         // kitchen staff and administrators; the controllers and services repeat the check.
                         .requestMatchers("/api/staff/v1/kitchen/**", "/api/staff/v1/orders/**")

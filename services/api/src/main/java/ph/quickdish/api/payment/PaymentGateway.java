@@ -33,4 +33,29 @@ public interface PaymentGateway {
      *         treat both as "unknown" and keep whatever the session is still holding.
      */
     HostedCheckoutExpiry expireHostedCheckout(ExpireHostedCheckoutCommand command);
+
+    /**
+     * Creates a refund of one captured payment. Called without a transaction; safe to repeat for one refund id,
+     * which is what the command's idempotency key is for.
+     *
+     * <p>The port stops at these two methods: which methods may be refunded, and whether a partial refund is
+     * allowed, is {@link RefundPolicy}'s alone, so there is exactly one place that decides it and one way to test
+     * it.
+     *
+     * @return the provider's decision; never a request, because an answer this product cannot read is a failure
+     * @throws PaymentGatewayException {@link PaymentGatewayException.Kind#RETRYABLE} when the provider may answer
+     *         later (timeout, network error, 5xx, rate limit) or answered something unsafe, so the refund stays
+     *         requested for the safety net; {@link PaymentGatewayException.Kind#REJECTED} when repeating the same
+     *         request cannot succeed, so the refund is failed with a stable code
+     */
+    ProviderRefund createRefund(CreateRefundCommand command);
+
+    /**
+     * Every refund the provider holds for one payment. A read: it moves no money and is safe to repeat, which is
+     * why the safety net asks before it ever sends a request again.
+     *
+     * @throws PaymentGatewayException with the same two kinds as {@link #createRefund}; a listing that cannot be
+     *         read leaves every refund of that payment exactly as it was
+     */
+    RefundListing listRefunds(ListRefundsCommand command);
 }

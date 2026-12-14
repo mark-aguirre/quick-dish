@@ -14,11 +14,18 @@ public final class QuickDishMetrics {
     private static final Set<String> RATE_LIMIT_CATEGORIES =
             Set.of("public-read", "public-write", "auth", "staff", "other");
     private static final Set<String> EMAIL_KINDS = Set.of("STAFF_INVITE", "STAFF_PASSWORD_RESET");
+    private static final Set<String> REFUND_MODES = Set.of("FULL", "AMOUNT", "LINES");
+    private static final Set<String> REFUND_STATUSES = Set.of("REQUESTED", "PENDING", "SUCCEEDED", "FAILED");
+    private static final int FAILURE_CODE_MAX = 40;
     private final MeterRegistry registry;
     private final AtomicInteger webhookPending = new AtomicInteger();
     private final AtomicInteger webhookFailed = new AtomicInteger();
     private final AtomicInteger sseConnections = new AtomicInteger();
     private final AtomicInteger rateLimitTrackedKeys = new AtomicInteger();
+    private final AtomicInteger refundsPending = new AtomicInteger();
+    private final AtomicInteger refundsStuck = new AtomicInteger();
+    private final AtomicInteger refundsFailed = new AtomicInteger();
+    private final AtomicInteger refundsOwed = new AtomicInteger();
 
     public QuickDishMetrics(MeterRegistry registry) {
         this.registry = registry;
@@ -26,6 +33,54 @@ public final class QuickDishMetrics {
         registry.gauge("quickdish.webhook.failed", webhookFailed);
         registry.gauge("quickdish.sse.connections", sseConnections);
         registry.gauge("quickdish.ratelimit.tracked.keys", rateLimitTrackedKeys);
+        registry.gauge("quickdish.refund.pending", refundsPending);
+        registry.gauge("quickdish.refund.stuck", refundsStuck);
+        registry.gauge("quickdish.refund.failed.count", refundsFailed);
+        registry.gauge("quickdish.refund.owed", refundsOwed);
+    }
+
+    /** One refund committed. The mode is the only dimension; no tenant, order, amount or provider identifier. */
+    public void refundRequested(String mode) {
+        Counter.builder("quickdish.refund.requested")
+                .tag("mode", bounded(mode, REFUND_MODES))
+                .register(registry).increment();
+    }
+
+    /** One refund that reached a decision, whether the provider's or our own. */
+    public void refundSettled(String status) {
+        Counter.builder("quickdish.refund.settled")
+                .tag("status", bounded(status, REFUND_STATUSES))
+                .register(registry).increment();
+    }
+
+    /**
+     * One refund that failed, by its stable failure code. The codes are our own short constants, never a provider
+     * message, and an unexpectedly long one is replaced so the dimension stays bounded.
+     */
+    public void refundFailed(String failureCode) {
+        Counter.builder("quickdish.refund.failures")
+                .tag("code", shortCode(failureCode))
+                .register(registry).increment();
+    }
+
+    /**
+     * How the refunds in flight stand, as the safety net sees them on every pass.
+     *
+     * @param stuck refunds that have waited past their stale window
+     */
+    public void refundBacklog(long pending, long stuck, long failed) {
+        refundsPending.set(bounded(pending));
+        refundsStuck.set(bounded(stuck));
+        refundsFailed.set(bounded(failed));
+    }
+
+    /**
+     * Cancelled orders whose payment still has a refundable amount and no refund on its way: the money legs a
+     * provider rule left open. It should normally be zero, and a value that does not fall is a restaurant that
+     * cancelled orders and has not finished paying them back.
+     */
+    public void refundsOwed(long count) {
+        refundsOwed.set(bounded(count));
     }
 
     public void paymentStartFailed(String reason) {
@@ -95,5 +150,14 @@ public final class QuickDishMetrics {
 
     private static String bounded(String value, Set<String> allowed) {
         return allowed.contains(value) ? value : "other";
+    }
+
+    private static int bounded(long count) {
+        return (int) Math.min(Integer.MAX_VALUE, Math.max(0, count));
+    }
+
+    private static String shortCode(String failureCode) {
+        return failureCode == null || failureCode.isBlank() || failureCode.length() > FAILURE_CODE_MAX
+                ? "other" : failureCode;
     }
 }

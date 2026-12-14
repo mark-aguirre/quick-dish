@@ -1,0 +1,771 @@
+package ph.quickdish.api.payment;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.function.Supplier;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import ph.quickdish.api.common.observability.QuickDishMetrics;
+import ph.quickdish.api.common.tenant.TenantContext;
+import ph.quickdish.api.common.tenant.TenantId;
+import ph.quickdish.api.discount.RefundCalculator;
+import ph.quickdish.api.discount.StatutoryCalculation;
+import ph.quickdish.api.discount.StatutoryDiscountService;
+import ph.quickdish.api.identity.CurrentStaff;
+import ph.quickdish.api.ordering.OrderAction;
+import ph.quickdish.api.ordering.OrderActionReason;
+import ph.quickdish.api.ordering.OrderAmendment;
+import ph.quickdish.api.ordering.OrderAmendment.LockedOrder;
+import ph.quickdish.api.ordering.OrderAmendment.StaffActionRecord;
+import ph.quickdish.api.ordering.OrderRules;
+import ph.quickdish.api.ordering.OrderStatus;
+import ph.quickdish.api.payment.OrderRefundViews.Totals;
+import ph.quickdish.api.payment.RefundOutcome.Disposition;
+import ph.quickdish.api.payment.RefundStore.Counters;
+import ph.quickdish.api.payment.RefundStore.SoldLine;
+import ph.quickdish.api.promotion.PromotionReservationService;
+
+/**
+ * Cancelling an order and refunding its payment: the two acts that move money back to a diner.
+ *
+ * <p>Both are three steps and never one transaction around the provider call. Transaction A runs the eligibility
+ * gates under the payment's and then the order's row lock, prices the refund as the difference between two stored
+ * calculations, and commits the refund row before anything is sent, so an answer this product never hears is
+ * recoverable. The provider is then called with no transaction open. Transaction B records what it said.
+ *
+ * <p>The one global lock order is refund row, then payment, then order. Transaction A holds no refund-row lock
+ * because it inserts one, so it starts at the payment; transaction B takes the refund row and the payment and
+ * never touches the order. That is what keeps a staff refund and a webhook settling a payment from deadlocking.
+ *
+ * <p>A cancel has two legs and only the fulfilment one is unconditional. The order's own gates — the restaurant,
+ * the version, a cancellable status, the caps — refuse the whole operation. Every money gate instead drops the
+ * money leg: the order is still cancelled, the kitchen still stops, the promotion capacity still comes back, and
+ * the remaining refundable amount stays owed and visible rather than refused or waived. Tying the two together
+ * would mean a restaurant that has run out of a dish cannot stop the cook for as long as the money leg is
+ * impossible, which for a refund already in flight can be days.
+ */
+@Service
+@PreAuthorize("hasRole('ADMIN')")
+public class RefundService {
+
+    /** The reconciliation note that says a payment was refunded outside this product. */
+    static final String EXTERNAL_REFUND = "EXTERNAL_REFUND";
+
+    private static final Logger LOG = LoggerFactory.getLogger(RefundService.class);
+    private static final String CURRENCY = "PHP";
+    private static final String PROVIDER_FAILED = "PROVIDER_FAILED";
+    private static final int FAILURE_CODE_MAX = 40;
+    private static final long RETRY_AFTER_SECONDS = 300;
+
+    private final RefundRepository refunds;
+    private final RefundStore store;
+    private final RefundLineQuery lines;
+    private final OrderRefundQuery refundQuery;
+    private final PaymentRepository payments;
+    private final PaymentGateway gateway;
+    private final PaymentProperties paymentProperties;
+    private final RefundProperties properties;
+    private final RefundPolicy policy;
+    private final PaymentExpiryService expiry;
+    private final OrderAmendment orders;
+    private final StatutoryDiscountService calculations;
+    private final PromotionReservationService reservations;
+    private final QuickDishMetrics metrics;
+    private final TransactionTemplate transaction;
+    private final Clock clock;
+
+    RefundService(RefundRepository refunds, RefundStore store, RefundLineQuery lines, OrderRefundQuery refundQuery,
+            PaymentRepository payments, PaymentGateway gateway, PaymentProperties paymentProperties,
+            RefundProperties properties, RefundPolicy policy, PaymentExpiryService expiry, OrderAmendment orders,
+            StatutoryDiscountService calculations, PromotionReservationService reservations,
+            QuickDishMetrics metrics, PlatformTransactionManager transactionManager, Clock clock) {
+        this.refunds = refunds;
+        this.store = store;
+        this.lines = lines;
+        this.refundQuery = refundQuery;
+        this.payments = payments;
+        this.gateway = gateway;
+        this.paymentProperties = paymentProperties;
+        this.properties = properties;
+        this.policy = policy;
+        this.expiry = expiry;
+        this.orders = orders;
+        this.calculations = calculations;
+        this.reservations = reservations;
+        this.metrics = metrics;
+        this.transaction = new TransactionTemplate(transactionManager);
+        this.clock = clock;
+    }
+
+    // ------------------------------------------------------------------------------------------ cancel
+
+    /**
+     * Cancels one order, refunding the whole remaining refundable amount when it was paid. Must be called without
+     * a transaction: both paths open their own around the provider call.
+     *
+     * @return {@link Disposition#ACCEPTED} when the money leg is unfinished — its refund is still requested, or no
+     *         refund was created and an amount is still owed — and {@link Disposition#DECIDED} when the cancel is
+     *         done
+     * @throws ph.quickdish.api.common.web.ApiProblemException {@code 404} for an order this restaurant does not
+     *         have, {@code 409} for the refusals a cancel can reach, {@code 429} when the per-restaurant cap is
+     *         exhausted
+     */
+    public Disposition cancelOrder(UUID orderId, CancelOrderCommand command) {
+        Objects.requireNonNull(orderId, "orderId");
+        Objects.requireNonNull(command, "command");
+        TenantId tenant = TenantContext.requireTenantId();
+        UUID actor = CurrentStaff.current().userId();
+        Plan plan = transaction.execute(status -> planCancel(tenant, orderId, command));
+        return switch (Objects.requireNonNull(plan, "plan")) {
+            case Plan.Replayed replayed -> replayed.disposition();
+            case Plan.Unpaid ignored -> cancelUnpaid(tenant, orderId, command, actor);
+            case Plan.Paid ignored -> cancelPaid(tenant, orderId, command, actor);
+        };
+    }
+
+    /**
+     * Decides which shape this cancel is, answers a replay, and spends the per-restaurant cap. The per-order cap
+     * is deliberately not applied: an order that reached it must still be cancellable, or a live ticket would sit
+     * on the kitchen board that no staff action can remove.
+     */
+    private Plan planCancel(TenantId tenant, UUID orderId, CancelOrderCommand command) {
+        Optional<Disposition> replay = replayedCancel(tenant, orderId, command.clientRequestId());
+        if (replay.isPresent()) {
+            return new Plan.Replayed(replay.get());
+        }
+        requireCaps(tenant, orderId, false);
+        Optional<Payment> payment = payments.findByRestaurantIdAndOrderId(tenant.value(), orderId);
+        if (payment.isEmpty()) {
+            // No payment row at all. A zero-pay order a promotion covered completely takes the paid flow, because
+            // its reservations are redeemed and only a reversal gives that capacity back; an order that never
+            // reached the kitchen has nothing redeemed, so the unpaid flow, which releases live holds, is right.
+            return orders.lockedState(tenant, orderId).status() == OrderStatus.AWAITING_PAYMENT
+                    ? new Plan.Unpaid() : new Plan.Paid();
+        }
+        // Rule 4 routes a cancel by the payment row, not by its status: an order whose session may still be open
+        // has one to close, and closing it is the whole point of the unpaid flow.
+        return payment.get().getStatus() == PaymentStatus.PAID ? new Plan.Paid() : new Plan.Unpaid();
+    }
+
+    /** The unpaid cancel is the expiry service's three steps: nothing is closed until the provider confirms it. */
+    private Disposition cancelUnpaid(TenantId tenant, UUID orderId, CancelOrderCommand command, UUID actor) {
+        PaymentExpiryService.StaffCancel cancel = new PaymentExpiryService.StaffCancel(command.expectedVersion(),
+                actor, command.reasonCode(), command.note(), command.clientRequestId());
+        PaymentExpiryService.Outcome outcome = expiry.expireUnpaidCheckout(tenant, orderId,
+                PaymentExpiryService.Closure.CANCELLED_BY_STAFF, cancel);
+        return switch (outcome) {
+            case CLOSED -> Disposition.DECIDED;
+            case PAID -> throw RefundRules.orderAlreadyPaid();
+            case ONGOING -> throw RefundRules.orderPaymentLive();
+        };
+    }
+
+    /**
+     * The paid cancel: one decision, two effects, in one transaction plus the provider call. When a money gate
+     * says no the same transaction does everything except the money, and the answer says what is still owed.
+     */
+    private Disposition cancelPaid(TenantId tenant, UUID orderId, CancelOrderCommand command, UUID actor) {
+        Written written = transaction.execute(status -> {
+            Instant now = clock.instant();
+            Payment payment = payments.lockByRestaurantIdAndOrderId(tenant.value(), orderId).orElse(null);
+            Optional<Disposition> replay = replayedCancel(tenant, orderId, command.clientRequestId());
+            if (replay.isPresent()) {
+                return Written.replayed(replay.get());
+            }
+            LockedOrder order = orders.lockedState(tenant, orderId);
+            requireVersion(order, command.expectedVersion());
+            if (!order.status().isCancellable()) {
+                throw OrderRules.orderNotCancellable();
+            }
+            MoneyLeg leg = payment == null ? new MoneyLeg.None()
+                    : moneyLeg(tenant, orderId, payment, order, RefundMode.FULL, null, List.of(), now, true);
+            Refund refund = leg instanceof MoneyLeg.Requestable requestable
+                    ? write(tenant, orderId, payment, RefundMode.FULL, requestable.refund(), command.reasonCode(),
+                            actor, command.clientRequestId(), now)
+                    : null;
+            orders.cancel(tenant, orderId, command.expectedVersion(), now);
+            // A cancelled order did not consume a limited campaign, so its redemptions go back to it whether or
+            // not the money leg could run.
+            reservations.reverse(tenant, orderId, now);
+            orders.recordAction(tenant, orderId, new StaffActionRecord(OrderAction.CANCEL_PAID,
+                    command.reasonCode(), command.note(), actor, refund == null ? null : refund.getId(),
+                    command.clientRequestId(), now));
+            return Written.committed(leg, refund,
+                    providerCall(tenant, payment, order, refund, command.reasonCode()));
+        });
+        return finishCancel(tenant, Objects.requireNonNull(written, "written"));
+    }
+
+    private Disposition finishCancel(TenantId tenant, Written written) {
+        if (written.replay() != null) {
+            return written.replay();
+        }
+        if (written.leg() instanceof MoneyLeg.Dropped dropped) {
+            LOG.info("A cancel left its money leg owed code={} owedCentavos={}", dropped.problemCode(),
+                    dropped.owedCentavos());
+            return Disposition.ACCEPTED;
+        }
+        if (written.providerCall() == null) {
+            // Nothing to send: a zero-pay order, or a void that was settled on the spot.
+            return Disposition.DECIDED;
+        }
+        // A provider rejection still answers that the cancel is done: the order is cancelled, the kitchen has
+        // stopped, and the failed refund is loud in the order's own refund list.
+        return settle(tenant, written.refundId(), written.providerCall()) == Settlement.UNDECIDED
+                ? Disposition.ACCEPTED : Disposition.DECIDED;
+    }
+
+    // ------------------------------------------------------------------------------------------ refund
+
+    /**
+     * Refunds a paid order in full, by amount, or by line. Must be called without a transaction: it opens its own
+     * around the provider call.
+     *
+     * @throws ph.quickdish.api.common.web.ApiProblemException {@code 404} for an order this restaurant does not
+     *         have, {@code 409} for every refusal of the eligibility list, {@code 429} when either cap is exhausted
+     */
+    public RefundOutcome createRefund(UUID orderId, RefundRequestCommand command) {
+        Objects.requireNonNull(orderId, "orderId");
+        Objects.requireNonNull(command, "command");
+        TenantId tenant = TenantContext.requireTenantId();
+        UUID actor = CurrentStaff.current().userId();
+        Written written = transaction.execute(status -> {
+            Instant now = clock.instant();
+            Payment payment = payments.lockByRestaurantIdAndOrderId(tenant.value(), orderId).orElse(null);
+            Optional<UUID> replay = replayedRefund(tenant, orderId, command.clientRequestId());
+            if (replay.isPresent()) {
+                return Written.replayedRefund(replay.get());
+            }
+            LockedOrder order = orders.lockedState(tenant, orderId);
+            requireVersion(order, command.expectedVersion());
+            long refundable = payment == null ? 0 : store.counters(tenant, payment.getId()).refundableCentavos();
+            // A cancelled order that still owes money gets past this deliberately, so its money leg can be
+            // finished with a refund rather than with a second cancel.
+            if (order.status() == OrderStatus.CANCELLED && refundable == 0) {
+                throw OrderRules.orderCancelled();
+            }
+            if (payment == null) {
+                throw RefundRules.orderNotPaid();
+            }
+            MoneyLeg leg = moneyLeg(tenant, orderId, payment, order, command.mode(), command.amountCentavos(),
+                    command.lines(), now, false);
+            requireCaps(tenant, orderId, true);
+            if (!(leg instanceof MoneyLeg.Requestable requestable)) {
+                throw new IllegalStateException("A refund's money gates never drop its only leg");
+            }
+            Refund refund = write(tenant, orderId, payment, command.mode(), requestable.refund(),
+                    command.reasonCode(), actor, command.clientRequestId(), now);
+            if (command.mode() == RefundMode.LINES) {
+                // It writes no quantities of its own: the voided units live on this refund's own lines, so they
+                // have exactly one source, and the board refetches on the hint it publishes after commit.
+                orders.voidLines(tenant, orderId, command.expectedVersion(), now);
+            }
+            orders.recordAction(tenant, orderId, new StaffActionRecord(action(command.mode()), command.reasonCode(),
+                    command.note(), actor, refund.getId(), command.clientRequestId(), now));
+            return Written.committed(leg, refund,
+                    providerCall(tenant, payment, order, refund, command.reasonCode()));
+        });
+        return finishRefund(tenant, orderId, Objects.requireNonNull(written, "written"));
+    }
+
+    private RefundOutcome finishRefund(TenantId tenant, UUID orderId, Written written) {
+        if (written.replay() != null) {
+            return new RefundOutcome(Disposition.REPLAYED, view(tenant, orderId, written.refundId()));
+        }
+        if (written.providerCall() == null) {
+            // A refund of nothing is a void: it was settled on the spot and the provider is never called.
+            return new RefundOutcome(Disposition.DECIDED, view(tenant, orderId, written.refundId()));
+        }
+        Settlement settlement = settle(tenant, written.refundId(), written.providerCall());
+        if (settlement == Settlement.REJECTED) {
+            throw RefundRules.refundProviderRejected();
+        }
+        return new RefundOutcome(settlement == Settlement.UNDECIDED ? Disposition.ACCEPTED : Disposition.DECIDED,
+                view(tenant, orderId, written.refundId()));
+    }
+
+    // ------------------------------------------------------------------------------------------ the gates
+
+    /**
+     * The money gates: whether this payment can be refunded now, and for how much. On a refund a failure refuses
+     * the call, because the money <em>is</em> the request; on a cancel it drops the money leg instead, and the
+     * order is still cancelled.
+     */
+    private MoneyLeg moneyLeg(TenantId tenant, UUID orderId, Payment payment, LockedOrder order, RefundMode mode,
+            Long amountCentavos, List<RefundRequestCommand.Line> requested, Instant now, boolean cancelling) {
+        Counters counters = store.counters(tenant, payment.getId());
+        if (payment.getStatus() != PaymentStatus.PAID) {
+            return refuse(cancelling, RefundRules::orderNotPaid, "order-not-paid", counters);
+        }
+        if (payment.getProviderPaymentId() == null) {
+            LOG.error("A paid payment carries no provider payment id, so it cannot be refunded orderNumber={}",
+                    order.orderNumber());
+            return refuse(cancelling, RefundRules::refundUnavailable, "refund-unavailable", counters);
+        }
+        if (EXTERNAL_REFUND.equals(payment.getReconciliationCode())) {
+            LOG.warn("A payment refunded outside QuickDish cannot be refunded here providerPaymentId={}",
+                    ProviderIds.mask(payment.getProviderPaymentId()));
+            return refuse(cancelling, RefundRules::refundUnavailable, "refund-unavailable", counters);
+        }
+        if (payment.getEnvironment() != paymentProperties.environment()) {
+            LOG.error("A payment of the other payment environment cannot be refunded providerPaymentId={}",
+                    ProviderIds.mask(payment.getProviderPaymentId()));
+            return refuse(cancelling, RefundRules::refundUnavailable, "refund-unavailable", counters);
+        }
+        String method = payment.getPaymentMethod();
+        if (!policy.isWithinWindow(method, payment.getPaidAt(), now)) {
+            LOG.info("A refund was refused as too old method={}", method);
+            return refuse(cancelling, RefundRules::refundWindowClosed, "refund-window-closed", counters);
+        }
+        if (!policy.isRefundable(method)) {
+            LOG.info("A refund was refused for its method method={}", method);
+            return refuse(cancelling, RefundRules::refundNotSupportedForMethod, "refund-not-supported-for-method",
+                    counters);
+        }
+        // A cancel is always a full refund, and every stored method allows one immediately, so the partial rule
+        // can never block one.
+        if (!cancelling && mode != RefundMode.FULL && !policy.allowsPartial(method, payment.getPaidAt(), now)) {
+            LOG.info("A partial refund was refused for its method method={}", method);
+            throw RefundRules.partialRefundNotSupportedForMethod(
+                    "This payment method allows full refunds only right now. Refund it in full instead.");
+        }
+        if (store.hasWaitingRefund(tenant, payment.getId())) {
+            return refuse(cancelling, RefundRules::refundInProgress, "refund-in-progress", counters);
+        }
+        if (!cancelling) {
+            requireModeAgrees(tenant, payment.getId(), mode);
+        }
+        StatutoryCalculation charged = chargedCalculation(tenant, orderId, order);
+        if (charged.payableCentavos() > properties.maxOrderPayable()
+                || charged.grossCentavos() > properties.maxOrderGross()) {
+            LOG.error("An order is above the refund arithmetic guard orderNumber={} payableCentavos={}",
+                    order.orderNumber(), charged.payableCentavos());
+            return refuse(cancelling, RefundRules::refundOrderTooLarge, "refund-order-too-large", counters);
+        }
+        PricedRefund priced = price(tenant, orderId, payment, counters, mode, amountCentavos, requested, now);
+        if (priced.amountCentavos() > counters.refundableCentavos()) {
+            throw RefundRules.refundExceedsRefundable(counters.refundableCentavos());
+        }
+        if (priced.amountCentavos() > 0 && priced.amountCentavos() < RefundRules.PROVIDER_MINIMUM_CENTAVOS) {
+            LOG.info("A refund was refused below the provider minimum amountCentavos={}", priced.amountCentavos());
+            return refuse(cancelling, RefundRules::refundBelowProviderMinimum, "refund-below-provider-minimum",
+                    counters);
+        }
+        if (priced.amountCentavos() == 0 && mode == RefundMode.AMOUNT) {
+            // The request schema forbids a zero amount, so only stored data could produce one here.
+            throw RefundRules.refundBelowProviderMinimum();
+        }
+        return new MoneyLeg.Requestable(priced);
+    }
+
+    /** A money gate refused: a refund says so, a cancel drops the leg and leaves the amount owed and visible. */
+    private MoneyLeg refuse(boolean cancelling, Supplier<RuntimeException> refusal, String problemCode,
+            Counters counters) {
+        if (!cancelling) {
+            throw refusal.get();
+        }
+        return new MoneyLeg.Dropped(problemCode, counters.refundableCentavos());
+    }
+
+    private void requireModeAgrees(TenantId tenant, UUID paymentId, RefundMode mode) {
+        if (mode == RefundMode.FULL) {
+            // It needs no definition of which units, so it conflicts with no mode and establishes none.
+            return;
+        }
+        store.establishedMode(tenant, paymentId)
+                .filter(established -> established != mode)
+                .ifPresent(established -> {
+                    throw RefundRules.refundModeConflict(established == RefundMode.LINES
+                            ? "This order already has item refunds, so amounts aren't available."
+                            : "This order already has amount refunds, so items aren't available.");
+                });
+    }
+
+    /**
+     * Spends the money-action caps, counted from the order's own trail rather than from memory, so they are per
+     * restaurant rather than per process and survive a restart.
+     *
+     * @param includingPerOrder false for a cancel. The per-restaurant cap has a one-hour window, so "try again
+     *        later" is a real remedy; the per-order cap has none, and an order that reached it must still be
+     *        cancellable or a live ticket would sit on the board that no staff action can remove
+     */
+    private void requireCaps(TenantId tenant, UUID orderId, boolean includingPerOrder) {
+        OrderAmendment.ActionCounts counts = orders.actionCounts(tenant, orderId, hourAgo());
+        if (includingPerOrder && counts.forThisOrder() >= properties.caps().perOrder()) {
+            throw RefundRules.rateLimited(RETRY_AFTER_SECONDS);
+        }
+        if (counts.forThisRestaurantInWindow() >= properties.caps().perRestaurantPerHour()) {
+            LOG.warn("A restaurant's money-action cap is exhausted actionsInWindow={}",
+                    counts.forThisRestaurantInWindow());
+            throw RefundRules.rateLimited(RETRY_AFTER_SECONDS);
+        }
+    }
+
+    private Instant hourAgo() {
+        return clock.instant().minus(Duration.ofHours(1));
+    }
+
+    private static void requireVersion(LockedOrder order, long expectedVersion) {
+        if (order.version() != expectedVersion) {
+            throw OrderRules.orderChanged();
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------ pricing
+
+    /**
+     * Prices the refund as the difference between the order's current remainder and the one this refund leaves,
+     * and spreads that amount across the units it takes back. The remainder is written as its own calculation
+     * snapshot; the order's charged snapshot is never touched, because what was charged is history.
+     */
+    private PricedRefund price(TenantId tenant, UUID orderId, Payment payment, Counters counters, RefundMode mode,
+            Long amountCentavos, List<RefundRequestCommand.Line> requested, Instant now) {
+        UUID chainHead = store.chainHeadSnapshotId(tenant, payment.getId())
+                .orElseGet(() -> chargedSnapshotId(tenant, orderId));
+        List<SoldLine> sold = store.soldLines(tenant, orderId);
+        Map<UUID, Integer> refundable = lines.refundableQuantities(tenant, orderId);
+        Map<UUID, Integer> units = switch (mode) {
+            case FULL -> fullUnits(sold, refundable);
+            case AMOUNT -> Map.of();
+            case LINES -> requestedUnits(requested, refundable);
+        };
+        StatutoryDiscountService.RefundRemainder remainder = mode == RefundMode.LINES
+                ? calculations.recordRefundRemainder(tenant, orderId, chainHead, remaining(sold, refundable, units),
+                        null, now)
+                : calculations.recordRefundRemainder(tenant, orderId, chainHead, null,
+                        mode == RefundMode.FULL ? counters.refundableCentavos() : amountCentavos, now);
+        return new PricedRefund(remainder.amountCentavos(), remainder.grossCentavos(),
+                remainder.merchantDiscountCentavos(), remainder.vatExemptCentavos(),
+                remainder.statutoryDiscountCentavos(), remainder.snapshotId(),
+                refundLines(sold, units, remainder.amountCentavos()));
+    }
+
+    /** A full refund takes back every unit still refundable, whichever mode the earlier refunds used. */
+    private static Map<UUID, Integer> fullUnits(List<SoldLine> sold, Map<UUID, Integer> refundable) {
+        Map<UUID, Integer> units = new LinkedHashMap<>();
+        for (SoldLine line : sold) {
+            int left = refundable.getOrDefault(line.orderItemId(), 0);
+            if (left > 0) {
+                units.put(line.orderItemId(), left);
+            }
+        }
+        return units;
+    }
+
+    private static Map<UUID, Integer> requestedUnits(List<RefundRequestCommand.Line> requested,
+            Map<UUID, Integer> refundable) {
+        Map<UUID, Integer> units = new LinkedHashMap<>();
+        for (RefundRequestCommand.Line line : requested) {
+            int left = refundable.getOrDefault(line.orderItemId(), -1);
+            if (left < line.quantity()) {
+                throw RefundRules.refundLineUnknown();
+            }
+            units.put(line.orderItemId(), line.quantity());
+        }
+        return units;
+    }
+
+    /** What the diner keeps after this refund, every line of the order present, which is what prices a line mode. */
+    private static Map<UUID, Integer> remaining(List<SoldLine> sold, Map<UUID, Integer> refundable,
+            Map<UUID, Integer> units) {
+        Map<UUID, Integer> left = new HashMap<>();
+        for (SoldLine line : sold) {
+            left.put(line.orderItemId(), refundable.getOrDefault(line.orderItemId(), 0)
+                    - units.getOrDefault(line.orderItemId(), 0));
+        }
+        return left;
+    }
+
+    /**
+     * The units this refund takes back, priced by the one per-line rule: each line's gross is its sold unit amount
+     * times the units, and the refund's own amount is spread across them by one cumulative allocation, so the line
+     * amounts sum to it exactly by construction rather than by luck.
+     */
+    private static List<RefundStore.RefundLine> refundLines(List<SoldLine> sold, Map<UUID, Integer> units,
+            long amountCentavos) {
+        if (units.isEmpty()) {
+            return List.of();
+        }
+        List<SoldLine> taken = sold.stream().filter(line -> units.containsKey(line.orderItemId())).toList();
+        List<Long> gross = taken.stream()
+                .map(line -> RefundCalculator.lineGrossCentavos(line.lineTotalCentavos(), line.quantity(),
+                        units.get(line.orderItemId())))
+                .toList();
+        List<Long> amounts = RefundCalculator.lineAmountCentavos(amountCentavos, gross);
+        List<RefundStore.RefundLine> priced = new ArrayList<>(taken.size());
+        for (int index = 0; index < taken.size(); index++) {
+            SoldLine line = taken.get(index);
+            priced.add(new RefundStore.RefundLine(line.orderItemId(), units.get(line.orderItemId()),
+                    gross.get(index), amounts.get(index)));
+        }
+        return priced;
+    }
+
+    private StatutoryCalculation chargedCalculation(TenantId tenant, UUID orderId, LockedOrder order) {
+        return calculations.findCurrentCalculation(tenant, orderId)
+                .orElseThrow(() -> {
+                    LOG.error("An order has no stored calculation, so no refund can be priced orderNumber={}",
+                            order.orderNumber());
+                    return RefundRules.refundCalculationUnavailable();
+                })
+                .calculation();
+    }
+
+    /** A paid order's current snapshot is its charged one: the database requires the two pointers to be equal. */
+    private UUID chargedSnapshotId(TenantId tenant, UUID orderId) {
+        return calculations.findCurrentCalculation(tenant, orderId)
+                .orElseThrow(RefundRules::refundCalculationUnavailable)
+                .snapshotId();
+    }
+
+    // ------------------------------------------------------------------------------------------ writing
+
+    /**
+     * Commits the refund before anything is sent. A refund of nothing is still recorded, as a void: it never
+     * reaches the provider, is settled on the spot, and still takes its units off the ticket, because the cook has
+     * to stop making them and it is still a staff decision with an actor and a reason.
+     */
+    private Refund write(TenantId tenant, UUID orderId, Payment payment, RefundMode mode, PricedRefund priced,
+            OrderActionReason reasonCode, UUID actor, UUID clientRequestId, Instant now) {
+        String providerReason = policy.providerReason(reasonCode);
+        Refund refund = priced.amountCentavos() == 0
+                ? Refund.settledVoid(tenant, orderId, payment.getId(), priced.resultingSnapshotId(), mode,
+                        priced.grossCentavos(), priced.merchantDiscountCentavos(), priced.vatExemptCentavos(),
+                        priced.statutoryDiscountCentavos(), CURRENCY, reasonCode, actor, clientRequestId,
+                        payment.getProvider(), payment.getEnvironment(), providerReason, now)
+                : Refund.requested(tenant, orderId, payment.getId(), priced.resultingSnapshotId(), mode,
+                        priced.amountCentavos(), priced.grossCentavos(), priced.merchantDiscountCentavos(),
+                        priced.vatExemptCentavos(), priced.statutoryDiscountCentavos(), CURRENCY, reasonCode, actor,
+                        clientRequestId, payment.getProvider(), payment.getEnvironment(), providerReason, now,
+                        now.plus(properties.lease()), now.plus(properties.initialBackoff()));
+        Refund stored = refunds.saveAndFlush(refund);
+        store.insertLines(tenant, orderId, stored.getId(), priced.lines(), now);
+        if (priced.amountCentavos() == 0) {
+            store.recordVoid(tenant, payment.getId(), now);
+        } else {
+            store.addPending(tenant, payment.getId(), priced.amountCentavos(), now);
+        }
+        metrics.refundRequested(mode.name());
+        LOG.info("Refund committed refundId={} mode={} amountCentavos={}", stored.getId(), mode,
+                priced.amountCentavos());
+        return stored;
+    }
+
+    /** What the provider must be told, or null when there is nothing to send it. */
+    private CreateRefundCommand providerCall(TenantId tenant, Payment payment, LockedOrder order, Refund refund,
+            OrderActionReason reasonCode) {
+        if (refund == null || refund.getAmountCentavos() == 0) {
+            return null;
+        }
+        return new CreateRefundCommand(tenant, payment.getEnvironment(), refund.getId(),
+                payment.getProviderPaymentId(), payment.getPaymentMethod(), refund.getAmountCentavos(),
+                policy.providerReason(reasonCode), order.orderNumber());
+    }
+
+    // ------------------------------------------------------------------------------------------ settling
+
+    /** What the provider's answer, or the absence of one, did to the refund row. */
+    private enum Settlement {
+        /** The provider decided: the row is succeeded or pending. */
+        DECIDED,
+        /** The provider refused: the row is failed, and another refund may be created. */
+        REJECTED,
+        /** No decision was heard, or it could not be recorded: the row stays requested for the safety net. */
+        UNDECIDED
+    }
+
+    private Settlement settle(TenantId tenant, UUID refundId, CreateRefundCommand command) {
+        ProviderRefund answer;
+        try {
+            answer = gateway.createRefund(command);
+        } catch (PaymentGatewayException failure) {
+            LOG.warn("A refund could not be sent kind={} code={}", failure.kind(), failure.failureCode());
+            if (failure.kind() != PaymentGatewayException.Kind.REJECTED) {
+                // Committed and nothing is lost: the safety net reads the payment's refunds and finishes it.
+                return Settlement.UNDECIDED;
+            }
+            String code = shortCode(failure.failureCode());
+            transaction.executeWithoutResult(status -> fail(tenant, refundId, code, clock.instant()));
+            metrics.refundFailed(code);
+            metrics.refundSettled(RefundStatus.FAILED.name());
+            return Settlement.REJECTED;
+        }
+        try {
+            transaction.executeWithoutResult(status -> apply(tenant, refundId, answer, clock.instant()));
+        } catch (RuntimeException broken) {
+            LOG.error("A refund answer could not be recorded cause={}", broken.getClass().getSimpleName());
+            return Settlement.UNDECIDED;
+        }
+        metrics.refundSettled(answer.status().name());
+        if (answer.status() == RefundStatus.FAILED) {
+            metrics.refundFailed(PROVIDER_FAILED);
+            return Settlement.REJECTED;
+        }
+        return Settlement.DECIDED;
+    }
+
+    /** Transaction B: the refund row first, then the payment whose counters it moves. The order is never touched. */
+    private void apply(TenantId tenant, UUID refundId, ProviderRefund answer, Instant now) {
+        Refund refund = lockedRefund(tenant, refundId);
+        if (!refund.getStatus().isWaiting()) {
+            // A webhook or the safety net settled it while the provider was answering; both are authoritative.
+            return;
+        }
+        lockPayment(tenant, refund);
+        switch (answer.status()) {
+            case SUCCEEDED -> {
+                refund.markSucceeded(answer.providerRefundId(), answer.claimLink(), now);
+                store.settlePending(tenant, refund.getPaymentId(), refund.getAmountCentavos(), now);
+            }
+            case PENDING -> refund.markPending(answer.providerRefundId(), answer.claimLink(),
+                    now.plus(properties.initialBackoff()), now);
+            case FAILED -> {
+                refund.markFailed(PROVIDER_FAILED, now);
+                store.releasePending(tenant, refund.getPaymentId(), refund.getAmountCentavos(), now);
+            }
+            case REQUESTED -> throw new IllegalStateException("A provider answer is never a request");
+        }
+        refunds.saveAndFlush(refund);
+    }
+
+    private void fail(TenantId tenant, UUID refundId, String failureCode, Instant now) {
+        Refund refund = lockedRefund(tenant, refundId);
+        if (!refund.getStatus().isWaiting()) {
+            return;
+        }
+        lockPayment(tenant, refund);
+        refund.markFailed(failureCode, now);
+        store.releasePending(tenant, refund.getPaymentId(), refund.getAmountCentavos(), now);
+        refunds.saveAndFlush(refund);
+    }
+
+    private Refund lockedRefund(TenantId tenant, UUID refundId) {
+        return refunds.lockByRestaurantIdAndId(tenant.value(), refundId)
+                .orElseThrow(() -> new IllegalStateException("A refund disappeared between its own transactions"));
+    }
+
+    /** Takes the payment's row lock, which the counter move below needs and which comes after the refund's. */
+    private void lockPayment(TenantId tenant, Refund refund) {
+        payments.lockByRestaurantIdAndId(tenant.value(), refund.getPaymentId())
+                .orElseThrow(() -> new IllegalStateException("The payment a refund belongs to disappeared"));
+    }
+
+    private static String shortCode(String failureCode) {
+        return failureCode == null || failureCode.length() <= FAILURE_CODE_MAX ? failureCode
+                : failureCode.substring(0, FAILURE_CODE_MAX);
+    }
+
+    // ------------------------------------------------------------------------------------------ replays
+
+    /**
+     * A cancel whose caller key already named an act of this restaurant returns that act's order instead of
+     * acting. The key lives on the action row and not on the refund, because three of a cancel's four shapes write
+     * no refund row at all, and the replay has to work for them too.
+     */
+    private Optional<Disposition> replayedCancel(TenantId tenant, UUID orderId, UUID clientRequestId) {
+        return orders.findActionByClientRequestId(tenant, clientRequestId).map(action -> {
+            if (!action.orderId().equals(orderId)) {
+                throw RefundRules.requestKeyReused();
+            }
+            Totals totals = refundQuery.totalsForOrder(tenant, orderId);
+            return totals.refundableCentavos() > 0 ? Disposition.ACCEPTED : Disposition.DECIDED;
+        });
+    }
+
+    /**
+     * A refund whose caller key already named a refund of this order returns that refund, whichever operation
+     * created it: the key identifies the act, not the endpoint. A key naming only an action row, or a row on
+     * another order, is a reused key.
+     */
+    private Optional<UUID> replayedRefund(TenantId tenant, UUID orderId, UUID clientRequestId) {
+        return orders.findActionByClientRequestId(tenant, clientRequestId).map(action -> {
+            if (!action.orderId().equals(orderId) || action.refundId() == null) {
+                throw RefundRules.requestKeyReused();
+            }
+            return action.refundId();
+        });
+    }
+
+    private OrderRefundViews.Refund view(TenantId tenant, UUID orderId, UUID refundId) {
+        List<OrderRefundViews.Refund> all = transaction.execute(status ->
+                refundQuery.refundsForOrder(tenant, orderId));
+        return Objects.requireNonNull(all, "refunds").stream()
+                .filter(refund -> refund.id().equals(refundId))
+                .findFirst()
+                .orElseThrow(() -> new IllegalStateException("A refund is missing from its own order"));
+    }
+
+    private static OrderAction action(RefundMode mode) {
+        return switch (mode) {
+            case FULL -> OrderAction.REFUND_FULL;
+            case AMOUNT -> OrderAction.REFUND_AMOUNT;
+            case LINES -> OrderAction.REFUND_LINES;
+        };
+    }
+
+    // ------------------------------------------------------------------------------------------ shapes
+
+    /** Which of a cancel's shapes this call is. */
+    private sealed interface Plan {
+
+        record Replayed(Disposition disposition) implements Plan {
+        }
+
+        record Unpaid() implements Plan {
+        }
+
+        record Paid() implements Plan {
+        }
+    }
+
+    /** What the money gates decided. */
+    private sealed interface MoneyLeg {
+
+        /** The money can be asked for, and this is what it comes to. */
+        record Requestable(PricedRefund refund) implements MoneyLeg {
+        }
+
+        /** A money gate said no: the amount stays owed and visible on a cancelled order. */
+        record Dropped(String problemCode, long owedCentavos) implements MoneyLeg {
+        }
+
+        /** There is no payment at all, so there is nothing to refund and nothing owed. */
+        record None() implements MoneyLeg {
+        }
+    }
+
+    /** One refund's amount, its components, the remainder snapshot it wrote and the units it takes back. */
+    private record PricedRefund(long amountCentavos, long grossCentavos, long merchantDiscountCentavos,
+            long vatExemptCentavos, long statutoryDiscountCentavos, UUID resultingSnapshotId,
+            List<RefundStore.RefundLine> lines) {
+    }
+
+    /** What transaction A committed, and what the provider must now be told. */
+    private record Written(Disposition replay, MoneyLeg leg, UUID refundId, CreateRefundCommand providerCall) {
+
+        static Written replayed(Disposition disposition) {
+            return new Written(disposition, new MoneyLeg.None(), null, null);
+        }
+
+        static Written replayedRefund(UUID refundId) {
+            return new Written(Disposition.REPLAYED, new MoneyLeg.None(), refundId, null);
+        }
+
+        static Written committed(MoneyLeg leg, Refund refund, CreateRefundCommand providerCall) {
+            return new Written(null, leg, refund == null ? null : refund.getId(), providerCall);
+        }
+    }
+}

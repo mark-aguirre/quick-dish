@@ -113,6 +113,24 @@ final class PayMongoGateway implements PaymentGateway {
         return expiry;
     }
 
+    /**
+     * Not implemented yet: the refund create, list and retrieve calls arrive with the gateway work. Until then a
+     * refund asked of it is reported as retryable, so the refund row stays requested for the safety net instead of
+     * being recorded as a success or a failure that never happened.
+     */
+    @Override
+    public ProviderRefund createRefund(CreateRefundCommand command) {
+        throw new PaymentGatewayException(Kind.RETRYABLE, "REFUND_NOT_IMPLEMENTED",
+                "The PayMongo refund call is not implemented yet");
+    }
+
+    /** Not implemented yet, for the same reason as {@link #createRefund}. */
+    @Override
+    public RefundListing listRefunds(ListRefundsCommand command) {
+        throw new PaymentGatewayException(Kind.RETRYABLE, "REFUND_NOT_IMPLEMENTED",
+                "The PayMongo refund listing is not implemented yet");
+    }
+
     private Answer sendExpire(ExpireHostedCheckoutCommand command, PaymentGatewayCredential credential) {
         String authorization = "Basic " + Base64.getEncoder()
                 .encodeToString((credential.secretKey() + ":").getBytes(StandardCharsets.UTF_8));

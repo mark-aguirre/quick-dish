@@ -1,0 +1,237 @@
+package ph.quickdish.api.payment;
+
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import ph.quickdish.api.common.tenant.TenantId;
+import ph.quickdish.api.ordering.OrderActionReason;
+import ph.quickdish.api.payment.OrderRefundViews.Line;
+import ph.quickdish.api.payment.OrderRefundViews.PublicRefund;
+import ph.quickdish.api.payment.OrderRefundViews.Totals;
+
+/**
+ * What the order payloads read of one order's refunds. It is the read side of this feature: the order views need
+ * the refunds and the totals where they already load the order, and the diner's page needs the two numbers that
+ * are the diner's own money.
+ *
+ * <p>It carries no role of its own, because the roles are decided where the payloads are assembled: an
+ * administrator receives the refunds and the totals, a kitchen caller receives none of them, and a diner receives
+ * only what is theirs. The provider's refund identifier is masked here, inside this feature.
+ *
+ * <p>Every method runs inside the caller's transaction, which {@link Propagation#MANDATORY} enforces, and every
+ * statement is scoped by restaurant id.
+ */
+@Service
+public class OrderRefundQuery {
+
+    /** The per-order refund cap, which is also what bounds the list a payload may carry. */
+    static final int MAX_REFUNDS_PER_ORDER = 10;
+
+    private static final String CURRENCY = "PHP";
+
+    private final JdbcClient jdbc;
+
+    OrderRefundQuery(JdbcClient jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    /**
+     * This order's refunds, newest first. The note comes from the act that created the refund, the requester's
+     * name from the staff directory, and each line's name from the order line as it was sold.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public List<OrderRefundViews.Refund> refundsForOrder(TenantId tenant, UUID orderId) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(orderId, "orderId");
+        List<Row> rows = jdbc.sql("""
+                select r.id, r.order_id, r.payment_id, r.kind, r.status, r.reason_code, r.amount_centavos,
+                       r.gross_centavos, r.merchant_discount_centavos, r.vat_exempt_centavos,
+                       r.statutory_discount_centavos, r.currency, r.provider_refund_id, r.provider_transfer_link,
+                       r.failure_code, r.actor_id, u.display_name as actor_name, a.note, r.requested_at,
+                       r.settled_at, r.created_at, r.updated_at
+                  from order_refunds r
+                  left join staff_users u on u.restaurant_id = r.restaurant_id and u.id = r.actor_id
+                  left join order_staff_actions a on a.restaurant_id = r.restaurant_id and a.refund_id = r.id
+                 where r.restaurant_id = :tenant and r.order_id = :orderId
+                 order by r.created_at desc, r.id desc
+                 limit :limit
+                """)
+                .param("tenant", tenant.value())
+                .param("orderId", orderId)
+                .param("limit", MAX_REFUNDS_PER_ORDER)
+                .query(OrderRefundQuery::row)
+                .list();
+        if (rows.isEmpty()) {
+            return List.of();
+        }
+        Map<UUID, List<Line>> lines = linesByRefund(tenant, orderId);
+        return rows.stream()
+                .map(row -> new OrderRefundViews.Refund(row.id(), row.orderId(), row.paymentId(), row.mode(),
+                        row.status(), row.reasonCode(), row.note(), row.amountCentavos(), row.grossCentavos(),
+                        row.merchantDiscountCentavos(), row.vatExemptCentavos(), row.statutoryDiscountCentavos(),
+                        row.currency(), List.copyOf(lines.getOrDefault(row.id(), List.of())),
+                        ProviderIds.mask(row.providerRefundId()), row.claimLink(), row.failureCode(),
+                        row.actorId(), row.actorName(), row.requestedAt(), row.settledAt(), row.createdAt(),
+                        row.updatedAt()))
+                .toList();
+    }
+
+    /**
+     * One order's refund money, derived from its payment's amount and its two counters so it can never disagree
+     * with them. An order with no payment row has nothing to refund.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Totals totalsForOrder(TenantId tenant, UUID orderId) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(orderId, "orderId");
+        return jdbc.sql("""
+                select p.amount_centavos, p.refunded_centavos, p.refund_pending_centavos, p.status,
+                       p.provider_payment_id, p.reconciliation_code
+                  from payments p
+                 where p.restaurant_id = :tenant and p.order_id = :orderId
+                """)
+                .param("tenant", tenant.value())
+                .param("orderId", orderId)
+                .query((rs, row) -> {
+                    long amount = rs.getLong("amount_centavos");
+                    long refunded = rs.getLong("refunded_centavos");
+                    long pending = rs.getLong("refund_pending_centavos");
+                    return new Totals(RefundState.of(amount, refunded, pending), refunded,
+                            amount - refunded - pending, pending, unavailable(rs));
+                })
+                .optional()
+                .orElseGet(Totals::none);
+    }
+
+    /**
+     * The same money for a page of orders, in one statement, so a list of fifty does not become fifty queries.
+     * An order with no payment row is simply absent from the answer.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Map<UUID, Totals> totalsForOrders(TenantId tenant, Collection<UUID> orderIds) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(orderIds, "orderIds");
+        if (orderIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, Totals> totals = new HashMap<>();
+        jdbc.sql("""
+                select p.order_id, p.amount_centavos, p.refunded_centavos, p.refund_pending_centavos, p.status,
+                       p.provider_payment_id, p.reconciliation_code
+                  from payments p
+                 where p.restaurant_id = :tenant and p.order_id in (:orderIds)
+                """)
+                .param("tenant", tenant.value())
+                .param("orderIds", List.copyOf(orderIds))
+                .query((rs, row) -> {
+                    long amount = rs.getLong("amount_centavos");
+                    long refunded = rs.getLong("refunded_centavos");
+                    long pending = rs.getLong("refund_pending_centavos");
+                    return Map.entry(rs.getObject("order_id", UUID.class),
+                            new Totals(RefundState.of(amount, refunded, pending), refunded,
+                                    amount - refunded - pending, pending, unavailable(rs)));
+                })
+                .list()
+                .forEach(entry -> totals.put(entry.getKey(), entry.getValue()));
+        return Map.copyOf(totals);
+    }
+
+    /**
+     * What this order's holder is getting back. The claim link is the one a refund still on its way carries, which
+     * is the only one worth showing: a settled refund's link has already been used or has expired.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public PublicRefund publicRefund(TenantId tenant, UUID orderId) {
+        Totals totals = totalsForOrder(tenant, orderId);
+        String claimLink = jdbc.sql("""
+                select provider_transfer_link
+                  from order_refunds
+                 where restaurant_id = :tenant and order_id = :orderId
+                   and status in ('REQUESTED', 'PENDING') and provider_transfer_link is not null
+                 order by created_at desc, id desc
+                 limit 1
+                """)
+                .param("tenant", tenant.value())
+                .param("orderId", orderId)
+                .query(String.class)
+                .optional()
+                .orElse(null);
+        return new PublicRefund(totals.refundState(), totals.refundedCentavos(), totals.refundPendingCentavos(),
+                claimLink);
+    }
+
+    private Map<UUID, List<Line>> linesByRefund(TenantId tenant, UUID orderId) {
+        Map<UUID, List<Line>> lines = new HashMap<>();
+        jdbc.sql("""
+                select rl.refund_id, rl.order_item_id, oi.product_name, rl.quantity, rl.gross_centavos,
+                       rl.amount_centavos
+                  from order_refund_lines rl
+                  join order_items oi on oi.restaurant_id = rl.restaurant_id and oi.order_id = rl.order_id
+                   and oi.id = rl.order_item_id
+                 where rl.restaurant_id = :tenant and rl.order_id = :orderId
+                 order by oi.position
+                """)
+                .param("tenant", tenant.value())
+                .param("orderId", orderId)
+                .query((rs, row) -> Map.entry(rs.getObject("refund_id", UUID.class),
+                        new Line(rs.getObject("order_item_id", UUID.class), rs.getString("product_name"),
+                                rs.getInt("quantity"), rs.getLong("gross_centavos"),
+                                rs.getLong("amount_centavos"))))
+                .list()
+                .forEach(entry -> lines.computeIfAbsent(entry.getKey(), key -> new ArrayList<>())
+                        .add(entry.getValue()));
+        return lines;
+    }
+
+    private static RefundsUnavailableReason unavailable(ResultSet rs) throws SQLException {
+        if (RefundService.EXTERNAL_REFUND.equals(rs.getString("reconciliation_code"))) {
+            return RefundsUnavailableReason.EXTERNAL_REFUND;
+        }
+        if (PaymentStatus.PAID.name().equals(rs.getString("status")) && rs.getString("provider_payment_id") == null) {
+            return RefundsUnavailableReason.NO_PROVIDER_PAYMENT_ID;
+        }
+        return null;
+    }
+
+    private static Row row(ResultSet rs, int number) throws SQLException {
+        return new Row(rs.getObject("id", UUID.class), rs.getObject("order_id", UUID.class),
+                rs.getObject("payment_id", UUID.class), RefundMode.valueOf(rs.getString("kind")),
+                RefundStatus.valueOf(rs.getString("status")),
+                OrderActionReason.valueOf(rs.getString("reason_code")), rs.getString("note"),
+                rs.getLong("amount_centavos"), rs.getLong("gross_centavos"),
+                rs.getLong("merchant_discount_centavos"), rs.getLong("vat_exempt_centavos"),
+                rs.getLong("statutory_discount_centavos"), currency(rs), rs.getString("provider_refund_id"),
+                rs.getString("provider_transfer_link"), rs.getString("failure_code"),
+                rs.getObject("actor_id", UUID.class), rs.getString("actor_name"), instant(rs, "requested_at"),
+                instant(rs, "settled_at"), instant(rs, "created_at"), instant(rs, "updated_at"));
+    }
+
+    private static String currency(ResultSet rs) throws SQLException {
+        String stored = rs.getString("currency");
+        return stored == null ? CURRENCY : stored;
+    }
+
+    private static Instant instant(ResultSet rs, String column) throws SQLException {
+        OffsetDateTime value = rs.getObject(column, OffsetDateTime.class);
+        return value == null ? null : value.toInstant();
+    }
+
+    private record Row(UUID id, UUID orderId, UUID paymentId, RefundMode mode, RefundStatus status,
+            OrderActionReason reasonCode, String note, long amountCentavos, long grossCentavos,
+            long merchantDiscountCentavos, long vatExemptCentavos, long statutoryDiscountCentavos, String currency,
+            String providerRefundId, String claimLink, String failureCode, UUID actorId, String actorName,
+            Instant requestedAt, Instant settledAt, Instant createdAt, Instant updatedAt) {
+    }
+}

@@ -54,6 +54,24 @@ final class FakePaymentGateway implements PaymentGateway {
         return HostedCheckoutExpiry.EXPIRED;
     }
 
+    /**
+     * Not implemented yet: the fake's in-process refund memory and its configured outcome arrive with the gateway
+     * work. Until then a refund asked of it is reported as retryable, which leaves the refund row requested for
+     * the safety net rather than recording a success that never happened.
+     */
+    @Override
+    public ProviderRefund createRefund(CreateRefundCommand command) {
+        throw new PaymentGatewayException(PaymentGatewayException.Kind.RETRYABLE, "REFUND_NOT_IMPLEMENTED",
+                "The fake gateway cannot refund yet");
+    }
+
+    /** Not implemented yet, for the same reason as {@link #createRefund}. */
+    @Override
+    public RefundListing listRefunds(ListRefundsCommand command) {
+        throw new PaymentGatewayException(PaymentGatewayException.Kind.RETRYABLE, "REFUND_NOT_IMPLEMENTED",
+                "The fake gateway cannot list refunds yet");
+    }
+
     private static String fingerprint(String value) {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));

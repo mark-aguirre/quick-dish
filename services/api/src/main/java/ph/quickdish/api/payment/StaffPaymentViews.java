@@ -14,17 +14,33 @@ public final class StaffPaymentViews {
     private StaffPaymentViews() {
     }
 
-    /** One safe payment row with the immutable order context staff need to identify it. */
+    /**
+     * One safe payment row with the immutable order context staff need to identify it.
+     *
+     * @param refundState where this payment stands between nothing refunded and fully refunded, derived from its
+     *        amount and its two counters so it cannot disagree with them
+     * @param refundableCentavos what is still refundable, counting this product's own refunds. A payment noted as
+     *        refunded outside QuickDish overstates it, which is what the reconciliation code says
+     * @param refundCount how many refunds this payment has, of any status
+     */
     public record PaymentView(UUID id, UUID orderId, String orderNumber, String tableNumber, String chairNumber,
             String restaurantName,
             String provider, PaymentEnvironment environment, PaymentStatus status, long amountCentavos,
             String currency, String paymentMethod, String providerSessionId, String providerPaymentId, Instant paidAt,
-            String reconciliationCode, String lastFailureCode, Instant createdAt, Instant updatedAt) {
+            String reconciliationCode, String lastFailureCode, Instant createdAt, Instant updatedAt,
+            RefundState refundState, long refundedCentavos, long refundPendingCentavos, long refundableCentavos,
+            long refundCount) {
     }
 
-    /** Totals across the selected date and search scope, before an outcome-group filter is applied. */
+    /**
+     * Totals across the selected date and search scope, before an outcome-group filter is applied.
+     *
+     * @param refundedCentavos what went back to diners in this window
+     * @param netCollectedCentavos collected less refunded. It can be negative: a refund of an earlier window's
+     *        payment is counted here, where the money moved
+     */
     public record PaymentSummary(long totalCount, long successfulCount, long collectedCentavos, long pendingCount,
-            long pendingCentavos, long failedCount) {
+            long pendingCentavos, long failedCount, long refundedCentavos, long netCollectedCentavos) {
     }
 
     /** One page of payments, newest first (created time, then id). */

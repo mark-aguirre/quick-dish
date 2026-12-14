@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import ph.quickdish.api.discount.RecordedDiscountSelection;
+import ph.quickdish.api.payment.RefundState;
 
 /**
  * What the holder of an order token may see: the order as the customer placed it and how it is progressing. It has
@@ -24,7 +25,8 @@ public record PublicOrderView(
         List<TimelineEntry> timeline,
         List<Promotion> promotions,
         StatutoryClaim statutoryClaim,
-        Calculation calculation) {
+        Calculation calculation,
+        Refund refund) {
 
     public record Restaurant(String name) {
     }
@@ -44,10 +46,27 @@ public record PublicOrderView(
      * @param promotionLabel the campaign that gave the line, when a promotion added it, and null otherwise
      * @param bundleLabel the bundle this line was part of, when the customer chose it inside one, and null
      *        otherwise; it is the campaign's published name as it stood at checkout
+     * @param cancelledQuantity how many units of this line the restaurant took back and will not make. It is the
+     *        one refund-shaped number a diner and a cook both need, which is why it sits on the shared line
      */
     public record Item(String name, int quantity, long unitPriceCentavos, String note, long lineTotalCentavos,
             long merchantDiscountCentavos, long netLineTotalCentavos, String promotionLabel, String bundleLabel,
-            List<Modifier> modifiers) {
+            List<Modifier> modifiers, int cancelledQuantity) {
+    }
+
+    /**
+     * What this order's holder is getting back. It carries the diner's own money and nothing of the restaurant's:
+     * no refundable remainder, no refund count and no staff reason.
+     *
+     * @param refundedCentavos what has landed back with the diner, counting refunds that have succeeded
+     * @param refundPendingCentavos what is on its way back but has not landed, and for a claim-link refund what
+     *        that link is worth
+     * @param cancelledAt when the restaurant cancelled the order, or null for one it did not cancel
+     * @param reason one fixed sentence about why, or null. It is never the staff member's own note
+     * @param claimLink the link to claim the money with on one payment rail, and null for every other
+     */
+    public record Refund(RefundState state, long refundedCentavos,
+            long refundPendingCentavos, String currency, Instant cancelledAt, String reason, String claimLink) {
     }
 
     public record Modifier(String group, String name, long priceDeltaCentavos) {

@@ -41,9 +41,12 @@ public record KitchenOrderView(
      *        item belongs on the order; it is null for every line the customer chose and drives no behaviour
      * @param bundleLabel the bundle the customer chose this line inside, so the lines of one meal deal are
      *        prepared together; it is null for every other line and drives no behaviour either
+     * @param cancelledQuantity how many of these units the restaurant took back and the kitchen must not make. It
+     *        keeps counting a refund that failed: the cook stopped the moment the ticket changed, and a provider
+     *        timeout does not put the dish back
      */
     public record Item(String name, int quantity, String note, String promotionLabel, String bundleLabel,
-            List<Modifier> modifiers) {
+            List<Modifier> modifiers, int cancelledQuantity) {
     }
 
     /** One chosen option, with the group it belongs to. */

@@ -1,5 +1,6 @@
 package ph.quickdish.api.ordering;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -14,9 +15,18 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ph.quickdish.api.common.tenant.TenantContext;
 import ph.quickdish.api.common.tenant.TenantId;
+import ph.quickdish.api.identity.CurrentStaff;
+import ph.quickdish.api.identity.StaffRole;
+import ph.quickdish.api.ordering.StaffOrderViews.Item;
+import ph.quickdish.api.ordering.StaffOrderViews.LastAction;
 import ph.quickdish.api.ordering.StaffOrderViews.OrderDetail;
 import ph.quickdish.api.ordering.StaffOrderViews.OrderPage;
 import ph.quickdish.api.ordering.StaffOrderViews.OrderSummary;
+import ph.quickdish.api.payment.OrderRefundQuery;
+import ph.quickdish.api.payment.OrderRefundViews;
+import ph.quickdish.api.payment.OrderRefundViews.Totals;
+import ph.quickdish.api.payment.RefundLineQuery;
+import ph.quickdish.api.payment.RefundState;
 
 /**
  * Staff reads of the restaurant's orders for {@code ADMIN} and {@code KITCHEN} staff. The restaurant is the one bound
@@ -24,6 +34,11 @@ import ph.quickdish.api.ordering.StaffOrderViews.OrderSummary;
  * restaurant is a {@code 404} identical to an unknown id. Lists are paged with a bounded page size, filtered only by
  * the allowlisted {@code status} and order-date range, and always sorted newest first with the id as tie-breaker, so a
  * page never repeats or skips a row while nothing changes.
+ *
+ * <p>Refund money is for administrators alone. A kitchen token can reach these operations, so the omission is made
+ * here rather than trusted to the console: a kitchen caller receives no refund totals, no refund list and no action
+ * trail, while the cancelled and refundable quantities per line stay, because the kitchen has to know which units
+ * not to make. The refunds arrive from the payment side with the provider's identifier already masked.
  *
  * <p>The SQL text is fixed: filter values are only ever bound as parameters, never concatenated.
  */
@@ -37,7 +52,10 @@ public class StaffOrderService {
     private static final String CURRENCY = "PHP";
     private static final String SUMMARY_COLUMNS = """
             select o.id, o.order_number, o.table_label, o.chair_label, o.status, o.version, o.total_centavos, o.created_at,
-                   o.updated_at
+                   o.updated_at,
+                   (select max(e.occurred_at) from order_status_events e
+                     where e.restaurant_id = o.restaurant_id and e.order_id = o.id
+                       and e.status = 'CANCELLED') as cancelled_at
               from orders o
             """;
     /** Each optional filter is a fixed fragment; a value only ever reaches the database as a bound parameter. */
@@ -63,14 +81,21 @@ public class StaffOrderService {
     private final OrderItemRepository items;
     private final OrderItemModifierRepository modifiers;
     private final OrderStatusEventRepository timeline;
+    private final OrderStaffActionRepository actions;
+    private final RefundLineQuery refundLines;
+    private final OrderRefundQuery refunds;
 
     StaffOrderService(JdbcClient jdbc, OrderRepository orders, OrderItemRepository items,
-            OrderItemModifierRepository modifiers, OrderStatusEventRepository timeline) {
+            OrderItemModifierRepository modifiers, OrderStatusEventRepository timeline,
+            OrderStaffActionRepository actions, RefundLineQuery refundLines, OrderRefundQuery refunds) {
         this.jdbc = jdbc;
         this.orders = orders;
         this.items = items;
         this.modifiers = modifiers;
         this.timeline = timeline;
+        this.actions = actions;
+        this.refundLines = refundLines;
+        this.refunds = refunds;
     }
 
     /**
@@ -98,20 +123,35 @@ public class StaffOrderService {
                 .param("from", from).param("to", to)
                 .param("search", search).param("searchPattern", searchPattern)
                 .query(Long.class).single();
-        List<OrderSummary> rows = jdbc.sql(SUMMARY_COLUMNS + FILTERS
+        List<Row> rows = jdbc.sql(SUMMARY_COLUMNS + FILTERS
                         + " order by o.created_at desc, o.id desc limit :limit offset :offset")
                 .param("restaurantId", tenant.value()).param("status", statusName)
                 .param("from", from).param("to", to)
                 .param("search", search).param("searchPattern", searchPattern)
                 .param("limit", size).param("offset", (long) page * size)
-                .query((rs, n) -> new OrderSummary(rs.getObject("id", UUID.class), rs.getString("order_number"),
+                .query((rs, n) -> new Row(rs.getObject("id", UUID.class), rs.getString("order_number"),
                         rs.getString("table_label"), rs.getString("chair_label"),
                         OrderStatus.valueOf(rs.getString("status")),
-                        rs.getLong("version"), rs.getLong("total_centavos"), CURRENCY,
+                        rs.getLong("version"), rs.getLong("total_centavos"),
                         rs.getObject("created_at", OffsetDateTime.class).toInstant(),
-                        rs.getObject("updated_at", OffsetDateTime.class).toInstant()))
+                        rs.getObject("updated_at", OffsetDateTime.class).toInstant(),
+                        instant(rs, "cancelled_at")))
                 .list();
-        return new OrderPage(rows, page, size, total, (int) ((total + size - 1) / size));
+        Map<UUID, Totals> totals = forAdministrator()
+                ? refunds.totalsForOrders(tenant, rows.stream().map(Row::id).toList())
+                : Map.of();
+        List<OrderSummary> summaries = rows.stream()
+                .map(row -> summary(row, totals.get(row.id())))
+                .toList();
+        return new OrderPage(summaries, page, size, total, (int) ((total + size - 1) / size));
+    }
+
+    private OrderSummary summary(Row row, Totals totals) {
+        boolean administrator = forAdministrator();
+        return new OrderSummary(row.id(), row.orderNumber(), row.tableNumber(), row.chairNumber(), row.status(),
+                row.version(), row.totalCentavos(), CURRENCY, row.createdAt(), row.updatedAt(), row.cancelledAt(),
+                administrator ? state(totals) : null,
+                administrator ? refunded(totals) : null);
     }
 
     private static String normalize(String query) {
@@ -133,21 +173,80 @@ public class StaffOrderService {
                 .forEach(modifier -> chosen.computeIfAbsent(modifier.getOrderItemId(), key -> new ArrayList<>())
                         .add(new PublicOrderView.Modifier(modifier.getGroupName(), modifier.getOptionName(),
                                 modifier.getPriceDeltaCentavos())));
-        List<PublicOrderView.Item> lines = items.findByRestaurantIdAndOrderIdOrderByPositionAsc(tenant.value(), orderId)
+        // The voided units have exactly one source, the refund lines, which this feature reads only through the
+        // money side's own port.
+        Map<UUID, Integer> cancelled = refundLines.cancelledQuantities(tenant, orderId);
+        Map<UUID, Integer> refundable = refundLines.refundableQuantities(tenant, orderId);
+        List<Item> lines = items.findByRestaurantIdAndOrderIdOrderByPositionAsc(tenant.value(), orderId)
                 .stream()
-                .map(item -> new PublicOrderView.Item(item.getProductName(), item.getQuantity(),
+                .map(item -> new Item(item.getProductName(), item.getQuantity(),
                         item.getUnitPriceCentavos(), item.getNote(), item.getLineTotalCentavos(),
                         item.getMerchantDiscountCentavos(), item.getNetLineTotalCentavos(),
                         item.getRewardPromotionName(), item.getBundlePromotionName(),
-                        List.copyOf(chosen.getOrDefault(item.getId(), List.of()))))
+                        List.copyOf(chosen.getOrDefault(item.getId(), List.of())),
+                        cancelled.getOrDefault(item.getId(), 0), item.getId(),
+                        refundable.getOrDefault(item.getId(), item.getQuantity())))
                 .toList();
         List<PublicOrderView.TimelineEntry> entries = timeline
                 .findByRestaurantIdAndOrderIdOrderBySequenceAsc(tenant.value(), orderId).stream()
                 .map(event -> new PublicOrderView.TimelineEntry(event.getStatus(), event.getOccurredAt()))
                 .toList();
+        Instant cancelledAt = entries.stream()
+                .filter(entry -> entry.status() == OrderStatus.CANCELLED)
+                .map(PublicOrderView.TimelineEntry::at)
+                .reduce((first, second) -> second)
+                .orElse(null);
+        boolean administrator = forAdministrator();
+        Totals totals = administrator ? refunds.totalsForOrder(tenant, orderId) : null;
+        List<OrderRefundViews.Refund> history = administrator ? refunds.refundsForOrder(tenant, orderId) : List.of();
         return new OrderDetail(order.getId(), order.getOrderNumber(), order.getTableLabel(), order.getChairLabel(),
                 order.getStatus(),
                 order.getVersion(), order.getTotalCentavos(), CURRENCY, order.getCreatedAt(), order.getUpdatedAt(),
-                lines, entries);
+                lines, entries, cancelledAt, history,
+                administrator ? state(totals) : null,
+                administrator ? refunded(totals) : null,
+                administrator ? totals.refundableCentavos() : null,
+                administrator ? totals.refundPendingCentavos() : null,
+                administrator ? totals.refundsUnavailable() : null,
+                administrator ? lastAction(tenant, orderId) : null);
+    }
+
+    /** The newest act on this order, with the staff member who did it named by display name. */
+    private LastAction lastAction(TenantId tenant, UUID orderId) {
+        return actions.findFirstByRestaurantIdAndOrderIdOrderByCreatedAtDescIdDesc(tenant.value(), orderId)
+                .map(action -> new LastAction(action.getAction(), action.getReasonCode(), action.getNote(),
+                        actorName(tenant, action.getActorId()), action.getCreatedAt()))
+                .orElse(null);
+    }
+
+    private String actorName(TenantId tenant, UUID actorId) {
+        return jdbc.sql("select display_name from staff_users where restaurant_id = :tenant and id = :id")
+                .param("tenant", tenant.value())
+                .param("id", actorId)
+                .query(String.class)
+                .optional()
+                .orElse("");
+    }
+
+    private static boolean forAdministrator() {
+        return CurrentStaff.current().hasRole(StaffRole.ADMIN);
+    }
+
+    /** An order whose payment the list query found no row for has nothing refunded, which is still an answer. */
+    private static RefundState state(Totals totals) {
+        return totals == null ? RefundState.NONE : totals.refundState();
+    }
+
+    private static Long refunded(Totals totals) {
+        return totals == null ? 0L : totals.refundedCentavos();
+    }
+
+    private static Instant instant(java.sql.ResultSet rs, String column) throws java.sql.SQLException {
+        OffsetDateTime value = rs.getObject(column, OffsetDateTime.class);
+        return value == null ? null : value.toInstant();
+    }
+
+    private record Row(UUID id, String orderNumber, String tableNumber, String chairNumber, OrderStatus status,
+            long version, long totalCentavos, Instant createdAt, Instant updatedAt, Instant cancelledAt) {
     }
 }

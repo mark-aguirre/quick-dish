@@ -233,4 +233,23 @@ class Payment implements TenantScoped {
     String getCurrency() {
         return currency;
     }
+
+    /** The provider's own payment id, which a refund is addressed to, or null when the event carried none. */
+    String getProviderPaymentId() {
+        return providerPaymentId;
+    }
+
+    /** The allowlisted provider source type, or null when the provider never reported one. */
+    String getPaymentMethod() {
+        return paymentMethod;
+    }
+
+    Instant getPaidAt() {
+        return paidAt;
+    }
+
+    /** The reconciliation note, which also records a refund made outside this product. */
+    String getReconciliationCode() {
+        return reconciliationCode;
+    }
 }

@@ -1,5 +1,6 @@
 package ph.quickdish.api.ordering;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -18,6 +19,9 @@ import ph.quickdish.api.ordering.PublicOrderView.Item;
 import ph.quickdish.api.ordering.PublicOrderView.Modifier;
 import ph.quickdish.api.ordering.PublicOrderView.Promotion;
 import ph.quickdish.api.ordering.PublicOrderView.TimelineEntry;
+import ph.quickdish.api.payment.OrderRefundQuery;
+import ph.quickdish.api.payment.OrderRefundViews;
+import ph.quickdish.api.payment.RefundLineQuery;
 import ph.quickdish.api.promotion.PromotionApplicationService;
 
 /**
@@ -35,17 +39,24 @@ public class PublicOrderService {
     private final OrderItemRepository items;
     private final OrderItemModifierRepository modifiers;
     private final OrderStatusEventRepository events;
+    private final OrderStaffActionRepository actions;
     private final PromotionApplicationService promotions;
+    private final RefundLineQuery refundLines;
+    private final OrderRefundQuery refunds;
 
     PublicOrderService(JdbcClient jdbc, OrderRepository orders, OrderItemRepository items,
             OrderItemModifierRepository modifiers, OrderStatusEventRepository events,
-            PromotionApplicationService promotions) {
+            OrderStaffActionRepository actions, PromotionApplicationService promotions,
+            RefundLineQuery refundLines, OrderRefundQuery refunds) {
         this.jdbc = jdbc;
         this.orders = orders;
         this.items = items;
         this.modifiers = modifiers;
         this.events = events;
+        this.actions = actions;
         this.promotions = promotions;
+        this.refundLines = refundLines;
+        this.refunds = refunds;
     }
 
     /**
@@ -85,6 +96,10 @@ public class PublicOrderService {
                     .forEach(modifier -> chosen.computeIfAbsent(modifier.getOrderItemId(), key -> new ArrayList<>())
                             .add(new Modifier(modifier.getGroupName(), modifier.getOptionName(),
                                     modifier.getPriceDeltaCentavos())));
+            TenantId tenant = new TenantId(holder.restaurantId());
+            // The units taken off the ticket have exactly one source, the refund lines, which this feature reads
+            // only through the money side's own port.
+            Map<UUID, Integer> cancelled = refundLines.cancelledQuantities(tenant, holder.orderId());
             List<Item> lines = items
                     .findByRestaurantIdAndOrderIdOrderByPositionAsc(holder.restaurantId(), holder.orderId())
                     .stream()
@@ -92,7 +107,8 @@ public class PublicOrderService {
                             item.getNote(), item.getLineTotalCentavos(), item.getMerchantDiscountCentavos(),
                             item.getNetLineTotalCentavos(), item.getRewardPromotionName(),
                             item.getBundlePromotionName(),
-                            List.copyOf(chosen.getOrDefault(item.getId(), List.of()))))
+                            List.copyOf(chosen.getOrDefault(item.getId(), List.of())),
+                            cancelled.getOrDefault(item.getId(), 0)))
                     .toList();
             List<TimelineEntry> timeline = events
                     .findByRestaurantIdAndOrderIdOrderBySequenceAsc(holder.restaurantId(), holder.orderId())
@@ -108,8 +124,30 @@ public class PublicOrderService {
                     order.getTotalCentavos(), CURRENCY, new PublicOrderView.Restaurant(order.getRestaurantName()),
                     new PublicOrderView.Table(order.getTableLabel()),
                     order.getChairLabel() == null ? null : new PublicOrderView.Chair(order.getChairLabel()),
-                    order.getCreatedAt(), lines, timeline, applied, pricing.claim(), pricing.calculation());
+                    order.getCreatedAt(), lines, timeline, applied, pricing.claim(), pricing.calculation(),
+                    refund(tenant, holder.orderId(), order.getStatus(), timeline));
         });
+    }
+
+    /**
+     * What the diner is getting back, and why. The reason is one fixed sentence chosen from the reason code of the
+     * act that cancelled the order: free staff text written for colleagues is never rendered to a stranger, and
+     * neither is the actor or the code itself.
+     */
+    private PublicOrderView.Refund refund(TenantId tenant, UUID orderId, OrderStatus status,
+            List<TimelineEntry> timeline) {
+        OrderRefundViews.PublicRefund money = refunds.publicRefund(tenant, orderId);
+        Instant cancelledAt = status != OrderStatus.CANCELLED ? null : timeline.stream()
+                .filter(entry -> entry.status() == OrderStatus.CANCELLED)
+                .map(TimelineEntry::at)
+                .reduce((first, second) -> second)
+                .orElse(null);
+        String reason = status != OrderStatus.CANCELLED ? null
+                : actions.findFirstByRestaurantIdAndOrderIdOrderByCreatedAtDescIdDesc(tenant.value(), orderId)
+                        .map(action -> action.getReasonCode().dinerSentence())
+                        .orElse(null);
+        return new PublicOrderView.Refund(money.state(), money.refundedCentavos(), money.refundPendingCentavos(),
+                CURRENCY, cancelledAt, reason, money.claimLink());
     }
 
     private PricingView pricing(Holder holder) {

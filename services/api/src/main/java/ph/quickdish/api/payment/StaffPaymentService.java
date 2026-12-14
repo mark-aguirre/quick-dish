@@ -64,7 +64,9 @@ public class StaffPaymentService {
             select p.id, p.order_id, o.order_number, o.table_label, o.chair_label, o.restaurant_name, p.provider, p.environment,
                    p.status, p.amount_centavos, p.currency, p.payment_method, p.provider_session_id,
                    p.provider_payment_id, p.paid_at, p.reconciliation_code, p.last_failure_code,
-                   p.created_at, p.updated_at
+                   p.created_at, p.updated_at, p.refunded_centavos, p.refund_pending_centavos,
+                   (select count(*) from order_refunds r
+                     where r.restaurant_id = p.restaurant_id and r.payment_id = p.id) as refund_count
             """;
     private static final String SUMMARY = """
             select count(*) as total_count,
@@ -73,7 +75,8 @@ public class StaffPaymentService {
                    count(*) filter (where p.status in ('CREATING', 'PENDING')) as pending_count,
                    coalesce(sum(p.amount_centavos) filter (where p.status in ('CREATING', 'PENDING')), 0)
                        as pending_centavos,
-                   count(*) filter (where p.status in ('FAILED', 'EXPIRED')) as failed_count
+                   count(*) filter (where p.status in ('FAILED', 'EXPIRED')) as failed_count,
+                   coalesce(sum(p.refunded_centavos), 0) as refunded_centavos
             """;
 
     private final JdbcClient jdbc;
@@ -104,9 +107,13 @@ public class StaffPaymentService {
         PaymentSummary summary = jdbc.sql(SUMMARY + FROM + BASE_FILTERS)
                 .param("restaurantId", tenant.value()).param("from", start).param("until", until)
                 .param("search", search).param("searchPattern", searchPattern).param("referenceSuffix", referenceSuffix)
-                .query((rs, row) -> new PaymentSummary(rs.getLong("total_count"), rs.getLong("successful_count"),
-                        rs.getLong("collected_centavos"), rs.getLong("pending_count"),
-                        rs.getLong("pending_centavos"), rs.getLong("failed_count")))
+                .query((rs, row) -> {
+                    long collected = rs.getLong("collected_centavos");
+                    long refunded = rs.getLong("refunded_centavos");
+                    return new PaymentSummary(rs.getLong("total_count"), rs.getLong("successful_count"), collected,
+                            rs.getLong("pending_count"), rs.getLong("pending_centavos"),
+                            rs.getLong("failed_count"), refunded, collected - refunded);
+                })
                 .single();
 
         long total = jdbc.sql("select count(*)" + FROM + BASE_FILTERS + LIST_FILTERS)
@@ -121,16 +128,23 @@ public class StaffPaymentService {
                 .param("search", search).param("searchPattern", searchPattern).param("referenceSuffix", referenceSuffix)
                 .param("status", statusName).param("groupName", groupName)
                 .param("limit", size).param("offset", (long) page * size)
-                .query((rs, row) -> new PaymentView(rs.getObject("id", UUID.class),
-                        rs.getObject("order_id", UUID.class), rs.getString("order_number"),
-                        rs.getString("table_label"), rs.getString("chair_label"), rs.getString("restaurant_name"),
-                        rs.getString("provider"),
-                        PaymentEnvironment.valueOf(rs.getString("environment")),
-                        PaymentStatus.valueOf(rs.getString("status")), rs.getLong("amount_centavos"), CURRENCY,
-                        rs.getString("payment_method"), ProviderIds.mask(rs.getString("provider_session_id")),
-                        ProviderIds.mask(rs.getString("provider_payment_id")), instant(rs, "paid_at"),
-                        rs.getString("reconciliation_code"), rs.getString("last_failure_code"),
-                        instant(rs, "created_at"), instant(rs, "updated_at")))
+                .query((rs, row) -> {
+                    long amount = rs.getLong("amount_centavos");
+                    long refunded = rs.getLong("refunded_centavos");
+                    long refundPending = rs.getLong("refund_pending_centavos");
+                    return new PaymentView(rs.getObject("id", UUID.class),
+                            rs.getObject("order_id", UUID.class), rs.getString("order_number"),
+                            rs.getString("table_label"), rs.getString("chair_label"),
+                            rs.getString("restaurant_name"), rs.getString("provider"),
+                            PaymentEnvironment.valueOf(rs.getString("environment")),
+                            PaymentStatus.valueOf(rs.getString("status")), amount, CURRENCY,
+                            rs.getString("payment_method"), ProviderIds.mask(rs.getString("provider_session_id")),
+                            ProviderIds.mask(rs.getString("provider_payment_id")), instant(rs, "paid_at"),
+                            rs.getString("reconciliation_code"), rs.getString("last_failure_code"),
+                            instant(rs, "created_at"), instant(rs, "updated_at"),
+                            RefundState.of(amount, refunded, refundPending), refunded, refundPending,
+                            amount - refunded - refundPending, rs.getLong("refund_count"));
+                })
                 .list();
         return new PaymentPage(rows, page, size, total, (int) ((total + size - 1) / size), summary);
     }

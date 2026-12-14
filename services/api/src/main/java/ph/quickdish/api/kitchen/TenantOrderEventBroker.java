@@ -35,6 +35,7 @@ import ph.quickdish.api.common.tenant.TenantContext;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.common.web.TooManyRequestsException;
 import ph.quickdish.api.identity.StaffAccessRevokedEvent;
+import ph.quickdish.api.ordering.OrderAmendedEvent;
 import ph.quickdish.api.ordering.OrderReleasedEvent;
 import ph.quickdish.api.ordering.OrderStatus;
 import ph.quickdish.api.ordering.OrderStatusChangedEvent;
@@ -217,6 +218,17 @@ class TenantOrderEventBroker {
     void onOrderStatusChanged(OrderStatusChangedEvent event) {
         publishSafely(event.tenantId(), () -> KitchenEvent.orderStatusChanged(event.orderId(), event.orderNumber(),
                 event.tableLabel(), event.status(), event.version(), event.occurredAt()));
+    }
+
+    /**
+     * Units left an order's ticket. Runs only after the amending transaction committed, and publishes a hint with
+     * no line data on it: the board refetches, so the cancelled quantity reaches the screen from the board read
+     * rather than from the stream.
+     */
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    void onOrderAmended(OrderAmendedEvent event) {
+        publishSafely(event.tenantId(), () -> KitchenEvent.orderAmended(event.orderId(), event.orderNumber(),
+                event.tableLabel(), event.version(), event.occurredAt()));
     }
 
     /**

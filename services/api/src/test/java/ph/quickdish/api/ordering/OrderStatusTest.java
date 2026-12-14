@@ -68,8 +68,10 @@ class OrderStatusTest {
         if (target == OrderStatus.AWAITING_PAYMENT) {
             return;
         }
-        if (target == OrderStatus.PAYMENT_FAILED || target == OrderStatus.ACCEPTED || target == OrderStatus.READY) {
-            // These states are not produced by the new kitchen path; direct assignment keeps legacy-state rules tested.
+        if (target == OrderStatus.PAYMENT_FAILED || target == OrderStatus.ACCEPTED || target == OrderStatus.READY
+                || target == OrderStatus.CANCELLED) {
+            // None of these is produced by the kitchen path: the first two and READY are legacy states, and a
+            // cancel is a staff act. Direct assignment keeps every state's transition rules tested from it.
             org.springframework.test.util.ReflectionTestUtils.setField(order, "status", target);
             return;
         }

@@ -170,6 +170,27 @@ quickdish:
         batch-size: 100
         abandoned-after: 1h
         stale-after: 24h
+  # Refunds, cancels and staff order edits. The per-method capability table (quickdish.refund.methods.*) carries
+  # PayMongo's own published windows and lives in RefundProperties, so a provider change is a property change and
+  # needs nothing here; 'window-margin' is how much of each documented window QuickDish gives away, because the
+  # provider's clock decides whether a refund is too old, not ours. 'max-order-payable' and 'max-order-gross' are
+  # the arithmetic guard that keeps a refund's exact proration inside a long; the first is also the contract's
+  # declared maximum for a stated amount, and a value above either absolute bound stops the startup. The two caps
+  # are counted from the order action trail, not in memory, so they are per restaurant rather than per process.
+  refund:
+    window-margin: ${QUICKDISH_REFUND_WINDOW_MARGIN:2d}
+    max-order-payable: ${QUICKDISH_REFUND_MAX_ORDER_PAYABLE:2000000000}
+    max-order-gross: ${QUICKDISH_REFUND_MAX_ORDER_GROSS:2000000000}
+    initial-backoff: 5s
+    max-attempts: 8
+    pending-stale-after: 24h
+    lease: 30s
+    caps:
+      per-restaurant-per-hour: ${QUICKDISH_REFUND_CAP_PER_RESTAURANT_PER_HOUR:60}
+      per-order: ${QUICKDISH_REFUND_CAP_PER_ORDER:10}
+    reconciliation:
+      interval: PT2M
+      batch-size: 100
   # Live kitchen stream (GET /api/staff/v1/kitchen/events). Clients are held in this JVM's memory, which is correct for
   # the V1 deployment of ONE API replica; more replicas need a shared fan-out first (see TenantOrderEventBroker).
   kitchen:

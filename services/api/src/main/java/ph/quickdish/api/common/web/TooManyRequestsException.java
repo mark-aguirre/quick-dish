@@ -8,7 +8,15 @@ public class TooManyRequestsException extends ApiProblemException {
     private final long retryAfterSeconds;
 
     public TooManyRequestsException(String clientMessage, long retryAfterSeconds) {
-        super(HttpStatus.TOO_MANY_REQUESTS, clientMessage);
+        this(clientMessage, retryAfterSeconds, null);
+    }
+
+    /**
+     * @param problemCode the stable slug of this refusal, so a caller can tell one 429 from another, or null to
+     *        render the status slug {@code too-many-requests}
+     */
+    public TooManyRequestsException(String clientMessage, long retryAfterSeconds, String problemCode) {
+        super(HttpStatus.TOO_MANY_REQUESTS, clientMessage, problemCode);
         this.retryAfterSeconds = Math.max(1, retryAfterSeconds);
     }
 

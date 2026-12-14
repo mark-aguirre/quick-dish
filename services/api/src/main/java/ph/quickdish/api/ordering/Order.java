@@ -164,6 +164,27 @@ class Order implements TenantScoped {
     }
 
     /**
+     * The restaurant cancelled the order: it leaves the kitchen for good. Only a
+     * {@linkplain OrderStatus#isCancellable() cancellable} state may be cancelled, so a completed order and an
+     * already cancelled one are both refused and this cannot undo anything.
+     */
+    void cancel(Instant now) {
+        if (!status.isCancellable()) {
+            throw new IllegalStateException("Order is %s, it cannot be cancelled".formatted(status));
+        }
+        this.status = OrderStatus.CANCELLED;
+        this.updatedAt = now;
+    }
+
+    /**
+     * The order was amended without its status moving: units left its ticket. Nothing but the version and the
+     * change time moves, so a caller holding the version it read is refused on its next attempt.
+     */
+    void amend(Instant now) {
+        this.updatedAt = now;
+    }
+
+    /**
      * The kitchen moves the order one step: only to the {@linkplain OrderStatus#kitchenSuccessor() next state of its
      * workflow}. An order that is not paid has no successor, so it can never be moved here.
      */

@@ -8,7 +8,7 @@ import ph.quickdish.api.tenant.OrderingAvailability;
  * The limits of an order and the client-readable failures of ordering. Messages never repeat a rejected value and
  * never say which of several possible reasons applied when that would disclose another restaurant's data.
  */
-final class OrderRules {
+public final class OrderRules {
 
     static final int MIN_QUANTITY = 1;
     static final int MAX_QUANTITY = 99;
@@ -45,10 +45,31 @@ final class OrderRules {
         return new ApiProblemException(HttpStatus.NOT_FOUND, "The requested resource was not found.");
     }
 
-    /** Someone else changed the order since the caller read it. */
-    static ApiProblemException orderChanged() {
+    /**
+     * Someone else changed the order since the caller read it. Public because the money side raises the same
+     * order-shaped refusal from another feature package.
+     */
+    public static ApiProblemException orderChanged() {
         return new ApiProblemException(HttpStatus.CONFLICT,
-                "The order was changed since you loaded it. Refresh the board and try again.");
+                "The order was changed since you loaded it. Refresh the board and try again.", "order-changed");
+    }
+
+    /**
+     * The order is already cancelled and owes nothing, so there is nothing left to do to it. A cancelled order
+     * that still owes a refund deliberately gets past this one, so the money leg can still be finished.
+     */
+    public static ApiProblemException orderCancelled() {
+        return new ApiProblemException(HttpStatus.CONFLICT, "This order is already cancelled.", "order-cancelled");
+    }
+
+    /**
+     * The order's own state forbids a cancel: it is completed, closed unpaid, or already cancelled. A cancelled
+     * order that still owes money is finished with a refund rather than with a second cancel.
+     */
+    public static ApiProblemException orderNotCancellable() {
+        return new ApiProblemException(HttpStatus.CONFLICT,
+                "This order can no longer be cancelled. Refund it instead when money is still owed.",
+                "order-not-cancellable");
     }
 
     /** The requested status is not the next step of the kitchen workflow for this order. */
