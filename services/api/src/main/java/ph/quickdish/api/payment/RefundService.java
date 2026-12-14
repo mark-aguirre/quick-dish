@@ -355,6 +355,13 @@ public class RefundService {
                     order.orderNumber(), charged.payableCentavos());
             return refuse(cancelling, RefundRules::refundOrderTooLarge, "refund-order-too-large", counters);
         }
+        if (mode == RefundMode.AMOUNT && amountCentavos != null
+                && amountCentavos > counters.refundableCentavos()) {
+            // A stated amount is refused before the calculator is entered, because the remaining payable is what
+            // it would be priced against: handing the calculator more than that is a fault, not a refusal, and
+            // would surface as a 500 rather than as this order's own number.
+            throw RefundRules.refundExceedsRefundable(counters.refundableCentavos());
+        }
         PricedRefund priced = price(tenant, orderId, payment, counters, mode, amountCentavos, requested, now);
         if (priced.amountCentavos() > counters.refundableCentavos()) {
             throw RefundRules.refundExceedsRefundable(counters.refundableCentavos());

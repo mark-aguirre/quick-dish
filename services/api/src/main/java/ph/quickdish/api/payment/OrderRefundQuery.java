@@ -109,7 +109,7 @@ public class OrderRefundQuery {
                     long refunded = rs.getLong("refunded_centavos");
                     long pending = rs.getLong("refund_pending_centavos");
                     return new Totals(RefundState.of(amount, refunded, pending), refunded,
-                            amount - refunded - pending, pending, unavailable(rs));
+                            refundable(rs, amount, refunded, pending), pending, unavailable(rs));
                 })
                 .optional()
                 .orElseGet(Totals::none);
@@ -141,7 +141,7 @@ public class OrderRefundQuery {
                     long pending = rs.getLong("refund_pending_centavos");
                     return Map.entry(rs.getObject("order_id", UUID.class),
                             new Totals(RefundState.of(amount, refunded, pending), refunded,
-                                    amount - refunded - pending, pending, unavailable(rs)));
+                                    refundable(rs, amount, refunded, pending), pending, unavailable(rs)));
                 })
                 .list()
                 .forEach(entry -> totals.put(entry.getKey(), entry.getValue()));
@@ -193,6 +193,16 @@ public class OrderRefundQuery {
                 .forEach(entry -> lines.computeIfAbsent(entry.getKey(), key -> new ArrayList<>())
                         .add(entry.getValue()));
         return lines;
+    }
+
+    /**
+     * What is still refundable, which is nothing at all until the payment is {@code PAID}. An unpaid payment's
+     * amount is what the diner <em>would</em> owe, not money the restaurant holds, so reporting it as refundable
+     * would offer a staff member a refund of money nobody paid and would make the replay of an unpaid cancel say
+     * an amount is owed.
+     */
+    private static long refundable(ResultSet rs, long amount, long refunded, long pending) throws SQLException {
+        return PaymentStatus.PAID.name().equals(rs.getString("status")) ? amount - refunded - pending : 0;
     }
 
     private static RefundsUnavailableReason unavailable(ResultSet rs) throws SQLException {
