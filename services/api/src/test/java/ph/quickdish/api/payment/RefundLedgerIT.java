@@ -298,16 +298,25 @@ class RefundLedgerIT {
     @Test
     void anActionCannotNameARefundOfAnotherRestaurantOrAnActorWhoIsNotTheirs() {
         UUID azul = RefundItFixtures.restaurant(jdbc, "casa-azul-" + UUID.randomUUID());
+        UUID azulTable = RefundItFixtures.table(jdbc, azul, "Table 11");
         StaffTestTokens.issueFor(jwtService, jdbc, azul, List.of("ADMIN"));
         UUID azulActor = jdbc.queryForObject("select id from staff_users where restaurant_id = ? limit 1",
                 UUID.class, azul);
+        SeededOrder azulOrder = RefundItFixtures.paidOrder(jdbc, azul, azulTable, 91, PAID_AT,
+                List.of(new Line("Adobo", 1, 20_000)));
 
         assertThatThrownBy(() -> jdbc.update("""
                 insert into order_staff_actions (id, restaurant_id, order_id, action, reason_code, note, actor_id,
                                                  refund_id, client_request_id, created_at)
                 values (?, ?, ?, 'CANCEL_UNPAID', 'WRONG_ORDER', null, ?, null, ?, now())
                 """, UUID.randomUUID(), casa, order.orderId(), azulActor, UUID.randomUUID()))
-                .isInstanceOf(DataIntegrityViolationException.class);
+                .as("an actor from another restaurant").isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update("""
+                insert into order_staff_actions (id, restaurant_id, order_id, action, reason_code, note, actor_id,
+                                                 refund_id, client_request_id, created_at)
+                values (?, ?, ?, 'CANCEL_UNPAID', 'WRONG_ORDER', null, ?, null, ?, now())
+                """, UUID.randomUUID(), casa, azulOrder.orderId(), actor, UUID.randomUUID()))
+                .as("an order from another restaurant").isInstanceOf(DataIntegrityViolationException.class);
     }
 
     @Test

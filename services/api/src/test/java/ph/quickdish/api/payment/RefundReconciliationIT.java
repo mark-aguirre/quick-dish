@@ -8,6 +8,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.when;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
@@ -62,7 +63,7 @@ class RefundReconciliationIT {
     @Autowired
     private RefundReconciliationJob job;
     @Autowired
-    private RefundStore store;
+    private MeterRegistry meters;
 
     private UUID casa;
     private UUID casaTable;
@@ -227,12 +228,11 @@ class RefundReconciliationIT {
 
     @Test
     void aStalePendingRefundIsLeasedAndSettledAndNoTerminalRowKeepsALease() {
-        Stuck stuck = requested(20_000);
-        // Accepted by the provider a long time ago and never finished, which is what pending-stale-after is for.
-        jdbc.update("update order_refunds set status = 'PENDING', provider_refund_id = 'ref_LongPending00001', "
-                + "next_attempt_at = ?, updated_at = ? where id = ?",
-                Timestamp.from(PAID_AT.minus(Duration.ofDays(3))),
-                Timestamp.from(PAID_AT.minus(Duration.ofDays(3))), stuck.refundId());
+        // Accepted by the provider three days ago and never finished, which is what pending-stale-after is for:
+        // the window is measured from when the refund was requested, not from when it was last looked at.
+        Stuck stuck = requested(20_000, PAID_AT.minus(Duration.ofDays(3)));
+        jdbc.update("update order_refunds set status = 'PENDING', provider_refund_id = 'ref_LongPending00001' "
+                + "where id = ?", stuck.refundId());
         listingHolds(new RefundListing.Entry(
                 new ProviderRefund("ref_LongPending00001", RefundStatus.SUCCEEDED, 20_000, null),
                 stuck.refundId()));
@@ -287,11 +287,20 @@ class RefundReconciliationIT {
     @Test
     void theBacklogGaugesAreReadOnEveryPass() {
         requested(20_000);
+        // A cancelled order whose payment still holds a refundable amount is what the owed gauge counts.
+        SeededOrder owed = RefundItFixtures.paidOrder(jdbc, casa, casaTable, ++sequence, PAID_AT,
+                List.of(new Line("Sinigang", 1, 30_000)));
+        jdbc.update("update orders set status = 'CANCELLED' where id = ?", owed.orderId());
+        // The provider cannot be read, so the pass decides nothing and the gauges are all this pass does.
+        doThrow(new PaymentGatewayException(Kind.RETRYABLE, "TIMEOUT", "PayMongo did not answer in time"))
+                .when(gateway).listRefunds(any());
 
-        RefundStore.Backlog backlog = store.backlog(Instant.now().minus(Duration.ofHours(24)));
+        job.reconcile(Instant.now());
 
-        assertThat(backlog.pending()).isEqualTo(1);
-        assertThat(backlog.failed()).isZero();
+        assertThat(gauge("quickdish.refund.pending")).isEqualTo(1);
+        assertThat(gauge("quickdish.refund.stuck")).isZero();
+        assertThat(gauge("quickdish.refund.failed.count")).isZero();
+        assertThat(gauge("quickdish.refund.owed")).isEqualTo(1);
     }
 
     // --------------------------------------------------------------------------------------------- helpers
@@ -301,7 +310,12 @@ class RefundReconciliationIT {
     }
 
     private Stuck requested(long amountCentavos) {
-        SeededOrder order = RefundItFixtures.paidOrder(jdbc, casa, casaTable, ++sequence, PAID_AT,
+        return requested(amountCentavos, PAID_AT);
+    }
+
+    /** What a refund records cannot change, so a refund that has waited is committed as having waited. */
+    private Stuck requested(long amountCentavos, Instant requestedAt) {
+        SeededOrder order = RefundItFixtures.paidOrder(jdbc, casa, casaTable, ++sequence, requestedAt,
                 List.of(new Line("Adobo", 2, amountCentavos)));
         UUID refundId = UUID.randomUUID();
         // The row and the pending counter it explains, in one statement: the reconciliation check is deferred.
@@ -321,12 +335,16 @@ class RefundReconciliationIT {
                   from written w
                  where p.id = w.payment_id
                 """, refundId, casa, order.orderId(), order.paymentId(), order.snapshotId(), amountCentavos,
-                amountCentavos, actor, Timestamp.from(PAID_AT), Timestamp.from(PAID_AT));
+                amountCentavos, actor, Timestamp.from(requestedAt), Timestamp.from(requestedAt));
         return new Stuck(refundId, order.paymentId());
     }
 
     private void listingHolds(RefundListing.Entry... entries) {
         doReturn(new RefundListing(List.of(entries), false)).when(gateway).listRefunds(any());
+    }
+
+    private long gauge(String name) {
+        return (long) meters.get(name).gauge().value();
     }
 
     private String statusOf(UUID refundId) {
