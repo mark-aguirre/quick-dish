@@ -915,4 +915,105 @@ class OpenApiContractTest {
                 .contains("masked");
         assertThat(String.valueOf(at(schemas, "StaffPayment", "description"))).contains("masked");
     }
+
+    // ---------------------------------------------------------------------------- the refund contract (§5.3)
+
+    @Test
+    void documentsTheTwoAdminOnlyMoneyOperationsWithTheirThreeSuccessCodes() {
+        Map<String, Object> cancel = map(at(document, "paths", "/api/staff/v1/orders/{orderId}/cancel", "post"));
+        Map<String, Object> refund = map(at(document, "paths", "/api/staff/v1/orders/{orderId}/refunds", "post"));
+
+        assertThat(at(cancel, "operationId")).isEqualTo("cancelStaffOrder");
+        assertThat(at(refund, "operationId")).isEqualTo("createOrderRefund");
+        for (Map<String, Object> operation : List.of(cancel, refund)) {
+            assertThat((List<Object>) at(operation, "security")).as("the staff bearer token")
+                    .isEqualTo(List.of(Map.of("StaffBearer", List.of())));
+            assertThat(at(operation, "requestBody", "required")).isEqualTo(true);
+        }
+        // A cancel is 200 when nothing is left open and 202 when the money leg is unfinished.
+        assertThat(map(at(cancel, "responses")).keySet()).contains("200", "202", "401", "403", "404", "409", "429");
+        // A refund is 200 on a replay, 201 when the provider decided and 202 when no decision has been heard.
+        assertThat(map(at(refund, "responses")).keySet())
+                .contains("200", "201", "202", "400", "401", "403", "404", "409", "429");
+        assertThat(map(at(refund, "responses", "201", "headers")).keySet())
+                .as("a refund has no URL of its own, so no Location header points at one")
+                .containsExactly("Cache-Control");
+    }
+
+    @Test
+    void theMoneyFieldsAKitchenCallerNeverReceivesAreAbsentFromEveryRequiredList() {
+        Map<String, Object> schemas = map(at(document, "components", "schemas"));
+
+        // "Absent" is a missing key rather than a null, which is why these stay out of required (§5.3).
+        assertThat((List<Object>) at(schemas, "StaffOrderSummary", "required"))
+                .doesNotContain("refundState", "refundedCentavos")
+                .contains("cancelledAt");
+        assertThat((List<Object>) at(schemas, "StaffOrderDetail", "required"))
+                .doesNotContain("refundState", "refundedCentavos", "refundableCentavos", "refundPendingCentavos",
+                        "refundsUnavailable", "lastAction")
+                .contains("cancelledAt", "refunds");
+        // The four a cook does receive are required, because the ticket cannot be read without them. A staff line
+        // is the public one plus its two staff fields, so its own required list names only those two.
+        List<?> composed = (List<?>) at(schemas, "StaffOrderItem", "allOf");
+        List<Object> staffItem = (List<Object>) at(composed.get(1), "required");
+        assertThat(staffItem).contains("orderItemId", "refundableQuantity");
+        assertThat((List<Object>) at(schemas, "KitchenOrderItem", "required")).contains("cancelledQuantity");
+        assertThat((List<Object>) at(schemas, "PublicOrderItem", "required")).contains("cancelledQuantity");
+    }
+
+    @Test
+    void theRefundSchemasAreCompleteStrictAndCarryNoProviderPayload() {
+        Map<String, Object> schemas = map(at(document, "components", "schemas"));
+
+        assertThat(at(schemas, "RefundMode", "enum")).isEqualTo(List.of("FULL", "AMOUNT", "LINES"));
+        assertThat(at(schemas, "RefundStatus", "enum"))
+                .isEqualTo(List.of("REQUESTED", "PENDING", "SUCCEEDED", "FAILED"));
+        assertThat(at(schemas, "RefundState", "enum"))
+                .isEqualTo(List.of("NONE", "PENDING", "PARTIALLY_REFUNDED", "FULLY_REFUNDED"));
+        assertThat(at(schemas, "RefundsUnavailableReason", "enum"))
+                .isEqualTo(List.of("EXTERNAL_REFUND", "NO_PROVIDER_PAYMENT_ID"));
+        assertThat(at(schemas, "OrderActionReason", "enum")).isEqualTo(List.of("CUSTOMER_CANCELLED",
+                "ITEM_UNAVAILABLE", "WRONG_ORDER", "KITCHEN_ERROR", "DUPLICATE_ORDER", "PRICE_DISPUTE", "OTHER"));
+        assertThat(at(schemas, "OrderAction", "enum")).isEqualTo(List.of("CANCEL_UNPAID", "CANCEL_PAID",
+                "REFUND_FULL", "REFUND_AMOUNT", "REFUND_LINES"));
+
+        // Every field of a refund is required: a reader never has to guess whether a number was omitted.
+        assertThat((List<Object>) at(schemas, "OrderRefund", "required"))
+                .containsExactlyInAnyOrderElementsOf(map(at(schemas, "OrderRefund", "properties")).keySet());
+        assertThat((List<Object>) at(schemas, "OrderRefundLine", "required"))
+                .containsExactlyInAnyOrderElementsOf(map(at(schemas, "OrderRefundLine", "properties")).keySet());
+        assertThat(String.valueOf(at(schemas, "OrderRefund", "properties", "providerRefundId", "description")))
+                .contains("masked");
+        assertThat(map(at(schemas, "OrderRefund", "properties")).keySet()).noneMatch(property -> property
+                .toLowerCase().matches(".*(token|hash|secret|credential|payload|signature|restaurantid).*"));
+
+        // The two requests are strict and name exactly what they need.
+        assertThat(at(schemas, "CancelOrderRequest", "additionalProperties")).isEqualTo(false);
+        assertThat(at(schemas, "CancelOrderRequest", "required"))
+                .isEqualTo(List.of("clientRequestId", "expectedVersion", "reasonCode"));
+        assertThat(map(at(schemas, "CancelOrderRequest", "properties")).keySet())
+                .as("a cancel cannot name an amount")
+                .containsExactlyInAnyOrder("clientRequestId", "expectedVersion", "reasonCode", "note");
+        assertThat(at(schemas, "RefundRequest", "additionalProperties")).isEqualTo(false);
+        assertThat(at(schemas, "RefundRequest", "required"))
+                .isEqualTo(List.of("clientRequestId", "expectedVersion", "reasonCode", "mode"));
+        assertThat(at(schemas, "RefundRequest", "properties", "amountCentavos", "minimum")).isEqualTo(100);
+        assertThat(((Number) at(schemas, "RefundRequest", "properties", "amountCentavos", "maximum")).longValue())
+                .as("the contract maximum equals the arithmetic guard's default")
+                .isEqualTo(2_000_000_000L);
+        assertThat(at(schemas, "RefundLineRequest", "additionalProperties")).isEqualTo(false);
+        assertThat(at(schemas, "RefundLineRequest", "required")).isEqualTo(List.of("orderItemId", "quantity"));
+    }
+
+    @Test
+    void theDinersRefundCarriesOnlyTheirOwnMoneyAndNothingOfTheRestaurants() {
+        Map<String, Object> schemas = map(at(document, "components", "schemas"));
+
+        assertThat(map(at(schemas, "PublicOrderRefund", "properties")).keySet())
+                .as("no refundable remainder, no refund count, no staff reason code")
+                .doesNotContain("refundableCentavos", "refundCount", "reasonCode", "note", "providerRefundId",
+                        "requestedBy", "requestedByName");
+        assertThat(map(at(schemas, "PublicOrderRefund", "properties")).keySet())
+                .contains("state", "refundedCentavos", "refundPendingCentavos", "claimLink");
+    }
 }
