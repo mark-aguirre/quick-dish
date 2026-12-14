@@ -572,3 +572,154 @@ it("reuses one opted-in audio context for later new-order notifications and clos
   fireEvent.click(screen.getByRole("button", { name: "Sound on" }));
   expect(close).toHaveBeenCalledOnce();
 });
+
+// ----------------------------------------------------------------- a cancelled ticket leaves the board (D46)
+
+it("removes a cancelled ticket from the live list", async () => {
+  fetchMock.mockImplementation(() => response(board([order("NEW"), order("PREPARING")])));
+  render(<KitchenBoard />);
+  await screen.findByText("Order #20261123-NEW");
+
+  act(() => Events.instance.emit("order-status-changed", JSON.stringify({
+    orderId: ids.NEW,
+    status: "CANCELLED",
+    version: 2,
+  })));
+
+  await waitFor(() => expect(screen.queryByText("Order #20261123-NEW")).not.toBeInTheDocument());
+  expect(screen.getByText("Order #20261123-PREPARING")).toBeInTheDocument();
+  expect(document.querySelector(".qk-sr-live")).toHaveTextContent("Order 20261123-NEW was cancelled.");
+});
+
+it("keeps a cancelled ticket off the board across a refetch that still contains it", async () => {
+  // The hint is newer than the snapshot, which is the one case a board read can bring a dead ticket back.
+  fetchMock.mockImplementation(() => response(board([order("NEW"), order("PREPARING")])));
+  render(<KitchenBoard />);
+  await screen.findByText("Order #20261123-NEW");
+
+  act(() => Events.instance.emit("order-status-changed", JSON.stringify({
+    orderId: ids.NEW,
+    status: "CANCELLED",
+    version: 9,
+  })));
+  await waitFor(() => expect(screen.queryByText("Order #20261123-NEW")).not.toBeInTheDocument());
+
+  await act(async () => {
+    Events.instance.emit("snapshot-required");
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+
+  expect(screen.queryByText("Order #20261123-NEW")).not.toBeInTheDocument();
+  expect(screen.getByText("Order #20261123-PREPARING")).toBeInTheDocument();
+});
+
+it("settles a queued completion when the order is cancelled, without restoring the ticket", async () => {
+  fetchMock.mockImplementationOnce(() => response(board([order("PREPARING")])));
+  render(<KitchenBoard />);
+
+  const complete = await screen.findByRole("button", { name: /Complete order/ });
+  vi.useFakeTimers();
+  fireEvent.click(complete);
+  act(() => Events.instance.emit("order-status-changed", JSON.stringify({
+    orderId: ids.PREPARING,
+    status: "CANCELLED",
+    version: 2,
+  })));
+
+  // The queued completion is dropped rather than sent: the order is terminal and the request would earn a 409.
+  expect(screen.queryByRole("button", { name: "Undo completion for 20261123-PREPARING" })).not.toBeInTheDocument();
+  expect(screen.queryByText("Order #20261123-PREPARING")).not.toBeInTheDocument();
+  act(() => vi.advanceTimersByTime(COMPLETION_GRACE_MS));
+  expect(fetchMock).toHaveBeenCalledOnce();
+  expect(document.querySelector(".qk-sr-live")).toHaveTextContent("was cancelled");
+});
+
+it("refills a truncated board after a cancellation", async () => {
+  fetchMock
+    .mockImplementationOnce(() => response(board([order("NEW"), order("PREPARING")], true)))
+    .mockImplementationOnce(() => response(board([order("PREPARING"), order("READY")], false)));
+  render(<KitchenBoard />);
+  await screen.findByText("Order #20261123-NEW");
+
+  await act(async () => {
+    Events.instance.emit("order-status-changed", JSON.stringify({
+      orderId: ids.NEW,
+      status: "CANCELLED",
+      version: 2,
+    }));
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  await waitFor(() => expect(screen.getByText("Order #20261123-READY")).toBeInTheDocument());
+  expect(screen.queryByText("Order #20261123-NEW")).not.toBeInTheDocument();
+});
+
+it("refetches the board when an order is amended, without moving any status", async () => {
+  fetchMock
+    .mockImplementationOnce(() => response(board([order("NEW")])))
+    .mockImplementationOnce(() => response(board([order("NEW", {
+      version: 2,
+      items: [{ name: "Sinigang", quantity: 2, note: "No onions", cancelledQuantity: 1, modifiers: [] }],
+    })])));
+  render(<KitchenBoard />);
+  await screen.findByText("Order #20261123-NEW");
+
+  await act(async () => {
+    Events.instance.emit("order-amended");
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(await screen.findByText("(1 cancelled)")).toBeInTheDocument();
+  expect(screen.getByText("Order #20261123-NEW")).toBeInTheDocument();
+});
+
+it("renders a line's cancelled units as text on the ticket", async () => {
+  fetchMock.mockImplementation(() => response(board([order("NEW", {
+    items: [
+      { name: "Sinigang", quantity: 2, note: null, cancelledQuantity: 1, modifiers: [] },
+      { name: "Lumpia", quantity: 3, note: null, cancelledQuantity: 0, modifiers: [] },
+    ],
+  })])));
+  render(<KitchenBoard />);
+  await screen.findByText("Order #20261123-NEW");
+
+  expect(screen.getByText("(1 cancelled)")).toBeInTheDocument();
+  expect(screen.getByText("Lumpia")).toBeInTheDocument();
+  expect(screen.queryByText("(0 cancelled)")).not.toBeInTheDocument();
+  // Nothing about money is on a kitchen ticket.
+  expect(document.body.textContent).not.toMatch(/refund|₱/i);
+});
+
+it("still runs the whole two-tap sequence, undo included, with the cancel predicate in place", async () => {
+  fetchMock
+    .mockImplementationOnce(() => response(board([order("NEW")])))
+    .mockImplementationOnce(() => response(order("PREPARING", { id: ids.NEW, version: 2 })))
+    .mockImplementationOnce(() => response(order("PREPARING", { id: ids.NEW, version: 3 })));
+  render(<KitchenBoard />);
+
+  fireEvent.click(await screen.findByRole("button", { name: /Start order/ }));
+  await waitFor(() => expect(screen.getByRole("button", { name: /Complete order/ })).toBeInTheDocument());
+  expect(String(fetchMock.mock.calls[1]?.[0])).toContain(ids.NEW);
+
+  vi.useFakeTimers();
+  act(() => { fireEvent.click(screen.getByRole("button", { name: /Complete order/ })); });
+  expect(screen.queryByText("Order #20261123-NEW")).not.toBeInTheDocument();
+
+  // Undo inside the grace period restores the ticket and sends nothing.
+  const undo = screen.getByRole("button", { name: /^Undo completion for / });
+  act(() => { fireEvent.click(undo); });
+  act(() => vi.advanceTimersByTime(COMPLETION_GRACE_MS));
+  expect(screen.getByRole("button", { name: /Complete order/ })).toBeInTheDocument();
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+
+  // Completing it again after the grace period does send the transition.
+  act(() => { fireEvent.click(screen.getByRole("button", { name: /Complete order/ })); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(COMPLETION_GRACE_MS); });
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+  expect(screen.queryByRole("button", { name: /Complete order/ })).not.toBeInTheDocument();
+});

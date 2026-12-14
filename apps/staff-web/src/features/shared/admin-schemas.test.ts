@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { orderingStateSchema, restaurantSettingsSchema, staffMemberPageSchema, staffMemberSchema } from "./admin-schemas";
+import {
+  orderRefundSchema,
+  orderingStateSchema,
+  restaurantSettingsSchema,
+  staffMemberPageSchema,
+  staffMemberSchema,
+  staffOrderDetailSchema,
+  staffOrderPageSchema,
+  staffPaymentPageSchema,
+} from "./admin-schemas";
 
 /**
  * Zod strips what it does not know, so a field the contract gained but a schema missed would disappear at
@@ -126,5 +135,253 @@ describe("the staff page schema", () => {
     expect(staffMemberPageSchema.safeParse({ ...page, size: 101 }).success).toBe(false);
     expect(staffMemberPageSchema.safeParse({ ...page, size: 0 }).success).toBe(false);
     expect(staffMemberPageSchema.safeParse({ ...page, page: -1 }).success).toBe(false);
+  });
+});
+
+const REFUND = {
+  id: "9f3b1c7e-1111-4111-8111-111111111111",
+  orderId: "9f3b1c7e-2222-4222-8222-222222222222",
+  paymentId: "9f3b1c7e-3333-4333-8333-333333333333",
+  mode: "LINES",
+  status: "SUCCEEDED",
+  reasonCode: "ITEM_UNAVAILABLE",
+  note: "Sisig ran out.",
+  amountCentavos: 14286,
+  grossCentavos: 20000,
+  merchantDiscountCentavos: 0,
+  vatExemptCentavos: 2142,
+  statutoryDiscountCentavos: 3572,
+  currency: "PHP",
+  lines: [{ orderItemId: "9f3b1c7e-4444-4444-8444-444444444444", name: "Chicken adobo", quantity: 1, grossCentavos: 20000, amountCentavos: 14286 }],
+  providerRefundId: "ref_…7890",
+  claimLink: "https://transfer.paymongo.test/claim/abc",
+  failureCode: null,
+  requestedBy: "9f3b1c7e-5555-4555-8555-555555555555",
+  requestedByName: "Ana Reyes",
+  requestedAt: "2026-03-23T12:00:00Z",
+  settledAt: "2026-03-23T12:00:05Z",
+  createdAt: "2026-03-23T12:00:00Z",
+  updatedAt: "2026-03-23T12:00:05Z",
+} as const;
+
+const ORDER_ITEM = {
+  name: "Chicken adobo",
+  quantity: 2,
+  unitPriceCentavos: 20000,
+  note: "No garlic",
+  lineTotalCentavos: 40000,
+  merchantDiscountCentavos: 0,
+  netLineTotalCentavos: 40000,
+  cancelledQuantity: 1,
+  orderItemId: "9f3b1c7e-4444-4444-8444-444444444444",
+  refundableQuantity: 1,
+  promotionLabel: null,
+  bundleLabel: null,
+  modifiers: [{ group: "Rice", name: "Garlic rice", priceDeltaCentavos: 2000 }],
+} as const;
+
+const ORDER_DETAIL = {
+  id: "9f3b1c7e-2222-4222-8222-222222222222",
+  orderNumber: "20260323-0007",
+  tableNumber: "Table 7",
+  chairNumber: "Chair 01",
+  status: "CANCELLED",
+  version: 4,
+  totalCentavos: 32143,
+  currency: "PHP",
+  createdAt: "2026-03-23T11:00:00Z",
+  updatedAt: "2026-03-23T12:00:05Z",
+  cancelledAt: "2026-03-23T12:00:00Z",
+  refundState: "PARTIALLY_REFUNDED",
+  refundedCentavos: 14286,
+  items: [ORDER_ITEM],
+  timeline: [{ status: "NEW", at: "2026-03-23T11:00:00Z" }, { status: "CANCELLED", at: "2026-03-23T12:00:00Z" }],
+  refunds: [REFUND],
+  refundableCentavos: 17857,
+  refundPendingCentavos: 0,
+  refundsUnavailable: "EXTERNAL_REFUND",
+  lastAction: { action: "CANCEL_PAID", reasonCode: "ITEM_UNAVAILABLE", note: "Sisig ran out.", actorName: "Ana Reyes", at: "2026-03-23T12:00:00Z" },
+} as const;
+
+describe("the order refund schema", () => {
+  it("keeps every field of a complete refund, components and lines included", () => {
+    const parsed = orderRefundSchema.parse(structuredClone(REFUND));
+
+    expect(parsed).toEqual(REFUND);
+    expect(Object.keys(parsed).sort()).toEqual([
+      "amountCentavos", "claimLink", "createdAt", "currency", "failureCode", "grossCentavos", "id", "lines",
+      "merchantDiscountCentavos", "mode", "note", "orderId", "paymentId", "providerRefundId", "reasonCode",
+      "requestedAt", "requestedBy", "requestedByName", "settledAt", "status", "statutoryDiscountCentavos",
+      "updatedAt", "vatExemptCentavos",
+    ].sort());
+    expect(Object.keys(parsed.lines[0]).sort()).toEqual(["amountCentavos", "grossCentavos", "name", "orderItemId", "quantity"]);
+  });
+
+  it("keeps a failed refund's code and a void's missing provider id", () => {
+    const failed = { ...REFUND, status: "FAILED", providerRefundId: null, claimLink: null, settledAt: null, failureCode: "BALANCE_INSUFFICIENT" };
+
+    expect(orderRefundSchema.parse(structuredClone(failed))).toEqual(failed);
+  });
+
+  it("refuses a refund that is not the contract's", () => {
+    expect(orderRefundSchema.safeParse({ ...REFUND, mode: "PARTIAL" }).success).toBe(false);
+    expect(orderRefundSchema.safeParse({ ...REFUND, status: "CANCELLED" }).success).toBe(false);
+    expect(orderRefundSchema.safeParse({ ...REFUND, reasonCode: "BECAUSE" }).success).toBe(false);
+    expect(orderRefundSchema.safeParse({ ...REFUND, currency: "USD" }).success).toBe(false);
+    expect(orderRefundSchema.safeParse({ ...REFUND, amountCentavos: -1 }).success).toBe(false);
+    expect(orderRefundSchema.safeParse({ ...REFUND, requestedByName: undefined }).success).toBe(false);
+  });
+});
+
+describe("the staff order detail schema", () => {
+  it("keeps every refund field an administrator receives", () => {
+    const parsed = staffOrderDetailSchema.parse(structuredClone(ORDER_DETAIL));
+
+    expect(parsed).toEqual(ORDER_DETAIL);
+    expect(parsed.refunds).toHaveLength(1);
+    expect(parsed.refunds[0]).toEqual(REFUND);
+    expect(parsed.refundableCentavos).toBe(17857);
+    expect(parsed.refundPendingCentavos).toBe(0);
+    expect(parsed.refundsUnavailable).toBe("EXTERNAL_REFUND");
+    expect(parsed.lastAction).toEqual(ORDER_DETAIL.lastAction);
+    expect(parsed.cancelledAt).toBe("2026-03-23T12:00:00Z");
+  });
+
+  it("keeps orderItemId through parsing, because a stripped id makes the line mode unbuildable", () => {
+    const parsed = staffOrderDetailSchema.parse(structuredClone(ORDER_DETAIL));
+
+    expect(parsed.items[0].orderItemId).toBe(ORDER_ITEM.orderItemId);
+    expect(parsed.items[0].refundableQuantity).toBe(1);
+    expect(parsed.items[0].cancelledQuantity).toBe(1);
+    expect(Object.keys(parsed.items[0]).sort()).toEqual([
+      "bundleLabel", "cancelledQuantity", "lineTotalCentavos", "merchantDiscountCentavos", "modifiers", "name",
+      "netLineTotalCentavos", "note", "orderItemId", "promotionLabel", "quantity", "refundableQuantity",
+      "unitPriceCentavos",
+    ]);
+  });
+
+  it("parses a kitchen-shaped payload whose refund keys are genuinely absent rather than null", () => {
+    const kitchen = structuredClone(ORDER_DETAIL) as Record<string, unknown>;
+    for (const key of ["refundState", "refundedCentavos", "refundableCentavos", "refundPendingCentavos", "refundsUnavailable", "lastAction"]) {
+      delete kitchen[key];
+    }
+    kitchen.refunds = [];
+
+    const parsed = staffOrderDetailSchema.parse(kitchen);
+
+    expect(parsed.refunds).toEqual([]);
+    expect(parsed.refundableCentavos).toBeUndefined();
+    expect(parsed.refundPendingCentavos).toBeUndefined();
+    expect(parsed.refundState).toBeUndefined();
+    expect(parsed.refundedCentavos).toBeUndefined();
+    expect(parsed.refundsUnavailable).toBeUndefined();
+    expect(parsed.lastAction).toBeUndefined();
+    // The four a cook does receive are still there.
+    expect(parsed.cancelledAt).toBe("2026-03-23T12:00:00Z");
+    expect(parsed.items[0].orderItemId).toBe(ORDER_ITEM.orderItemId);
+    expect(parsed.items[0].refundableQuantity).toBe(1);
+    expect(parsed.items[0].cancelledQuantity).toBe(1);
+  });
+
+  it("defaults the fields an older payload omits rather than dropping the order", () => {
+    const older = structuredClone(ORDER_DETAIL) as Record<string, unknown>;
+    delete older.cancelledAt;
+    delete older.refunds;
+    (older.items as Record<string, unknown>[])[0].cancelledQuantity = undefined;
+
+    const parsed = staffOrderDetailSchema.parse(older);
+
+    expect(parsed.cancelledAt).toBeNull();
+    expect(parsed.refunds).toEqual([]);
+    expect(parsed.items[0].cancelledQuantity).toBe(0);
+  });
+
+  it("keeps the summary's refund fields on a page and accepts a cancelled order", () => {
+    const { items, timeline, refunds, refundableCentavos, refundPendingCentavos, refundsUnavailable, lastAction, ...summary } = ORDER_DETAIL;
+    expect(items).toHaveLength(1);
+    expect(timeline).toHaveLength(2);
+    expect(refunds).toHaveLength(1);
+    expect(refundableCentavos).toBe(17857);
+    expect(refundPendingCentavos).toBe(0);
+    expect(refundsUnavailable).toBe("EXTERNAL_REFUND");
+    expect(lastAction.action).toBe("CANCEL_PAID");
+
+    const page = staffOrderPageSchema.parse({ items: [structuredClone(summary)], page: 0, size: 50, totalElements: 1, totalPages: 1 });
+
+    expect(page.items[0]).toEqual(summary);
+    expect(page.items[0].status).toBe("CANCELLED");
+    expect(page.items[0].refundState).toBe("PARTIALLY_REFUNDED");
+    expect(page.items[0].refundedCentavos).toBe(14286);
+  });
+});
+
+const PAYMENT = {
+  id: "8a1b2c3d-1111-4111-8111-111111111111",
+  orderId: "8a1b2c3d-2222-4222-8222-222222222222",
+  orderNumber: "20260323-0007",
+  tableNumber: "Table 7",
+  chairNumber: "Chair 01",
+  restaurantName: "Casa Verde",
+  provider: "PAYMONGO",
+  environment: "TEST",
+  status: "PAID",
+  amountCentavos: 32143,
+  currency: "PHP",
+  paymentMethod: "gcash",
+  providerSessionId: "cs_…7890",
+  providerPaymentId: "pay_…7890",
+  paidAt: "2026-03-23T11:30:00Z",
+  reconciliationCode: "EXTERNAL_REFUND",
+  lastFailureCode: null,
+  createdAt: "2026-03-23T11:00:00Z",
+  updatedAt: "2026-03-23T12:00:05Z",
+  refundState: "PARTIALLY_REFUNDED",
+  refundedCentavos: 14286,
+  refundPendingCentavos: 0,
+  refundableCentavos: 17857,
+  refundCount: 1,
+} as const;
+
+describe("the staff payment page schema", () => {
+  it("keeps every new refund field on a payment and in the summary", () => {
+    const page = staffPaymentPageSchema.parse({
+      items: [structuredClone(PAYMENT)],
+      page: 0,
+      size: 50,
+      totalElements: 1,
+      totalPages: 1,
+      summary: { totalCount: 1, successfulCount: 1, collectedCentavos: 32143, pendingCount: 0, pendingCentavos: 0, failedCount: 0, refundedCentavos: 14286, netCollectedCentavos: 17857 },
+    });
+
+    expect(page.items[0]).toEqual(PAYMENT);
+    expect(page.summary.refundedCentavos).toBe(14286);
+    expect(page.summary.netCollectedCentavos).toBe(17857);
+    expect(Object.keys(page.summary).sort()).toEqual([
+      "collectedCentavos", "failedCount", "netCollectedCentavos", "pendingCentavos", "pendingCount",
+      "refundedCentavos", "successfulCount", "totalCount",
+    ]);
+  });
+
+  it("accepts the new reconciliation code and defaults the refund fields of an older payment", () => {
+    const older = structuredClone(PAYMENT) as Record<string, unknown>;
+    for (const key of ["refundState", "refundedCentavos", "refundPendingCentavos", "refundableCentavos", "refundCount"]) {
+      delete older[key];
+    }
+
+    const page = staffPaymentPageSchema.parse({
+      items: [older],
+      page: 0,
+      size: 50,
+      totalElements: 1,
+      totalPages: 1,
+      summary: { totalCount: 1, successfulCount: 1, collectedCentavos: 32143, pendingCount: 0, pendingCentavos: 0, failedCount: 0 },
+    });
+
+    expect(page.items[0].refundState).toBe("NONE");
+    expect(page.items[0].refundedCentavos).toBe(0);
+    expect(page.items[0].refundableCentavos).toBe(0);
+    expect(page.items[0].refundCount).toBe(0);
+    expect(page.items[0].reconciliationCode).toBe("EXTERNAL_REFUND");
+    expect(page.summary.netCollectedCentavos).toBe(0);
   });
 });

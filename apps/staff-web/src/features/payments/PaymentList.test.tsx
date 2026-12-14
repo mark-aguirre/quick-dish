@@ -40,7 +40,8 @@ function makePayment(overrides: Partial<Payment>): Payment {
     refundedCentavos: 0,
     refundPendingCentavos: 0,
     refundableCentavos: 0,
-    refundCount: 0,    ...overrides,
+    refundCount: 0,
+    ...overrides,
   };
 }
 
@@ -247,5 +248,104 @@ describe("PaymentWorkspace", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("No payments found")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Clear filters" })).toBeInTheDocument();
+  });
+});
+
+describe("the refund money on the payments screen", () => {
+  const refunded = makePayment({
+    refundState: "PARTIALLY_REFUNDED",
+    refundedCentavos: 14286,
+    refundPendingCentavos: 0,
+    refundableCentavos: 63714,
+    refundCount: 1,
+  });
+
+  it("shows a refunded total and net collected on the summary cards", async () => {
+    respondWith({
+      ...paymentPage,
+      items: [refunded, pending, failed],
+      summary: { ...paymentPage.summary, refundedCentavos: 14286, netCollectedCentavos: 174714 },
+    });
+    render(<PaymentWorkspace />);
+    await screen.findByRole("button", { name: /20261127-1042/ });
+
+    const cards = screen.getByRole("region", { name: "Payment summary" });
+    expect(cards).toHaveTextContent("₱142.86");
+    expect(cards).toHaveTextContent("Net collected ₱1,747.14");
+    expect(cards).not.toHaveTextContent("No refunds₱0.00");
+  });
+
+  it("says No refunds on the cards when nothing has gone back", async () => {
+    respondWith();
+    render(<PaymentWorkspace />);
+    await screen.findByRole("button", { name: /20261127-1042/ });
+
+    const cards = screen.getByRole("region", { name: "Payment summary" });
+    expect(cards).toHaveTextContent("Net collected ₱1,890.00");
+  });
+
+  it("names each payment's refund state in the restaurant's own words", async () => {
+    respondWith({
+      ...paymentPage,
+      items: [
+        refunded,
+        makePayment({ id: ids.pending, orderId: ids.pendingOrder, orderNumber: "20261127-1043", refundState: "PENDING", refundPendingCentavos: 5000, refundCount: 1 }),
+        makePayment({ id: ids.failed, orderId: ids.failedOrder, orderNumber: "20261127-1039", refundState: "FULLY_REFUNDED", refundedCentavos: 78000, refundCount: 2 }),
+      ],
+    });
+    render(<PaymentWorkspace />);
+    await screen.findByRole("button", { name: /20261127-1042/ });
+
+    const transactions = screen.getByRole("list", { name: "Payment transactions" });
+    expect(transactions).toHaveTextContent("Partly refunded");
+    expect(transactions).toHaveTextContent("Refund pending");
+    expect(transactions).toHaveTextContent("Refunded");
+    expect(within(transactions).getByText("₱142.86")).toBeInTheDocument();
+    // The internal enum name never reaches a screen.
+    expect(transactions.textContent).not.toMatch(/PARTIALLY_REFUNDED|FULLY_REFUNDED/);
+  });
+
+  it("says No refunds on a payment that has none", async () => {
+    respondWith();
+    render(<PaymentWorkspace />);
+    await screen.findByRole("button", { name: /20261127-1042/ });
+
+    expect(within(screen.getByRole("list", { name: "Payment transactions" })).getAllByText("No refunds").length)
+      .toBeGreaterThan(0);
+  });
+
+  it("breaks the refunds down on the selected payment and nets what was kept", async () => {
+    respondWith({ ...paymentPage, items: [{ ...refunded, refundPendingCentavos: 5000 }, pending, failed] });
+    render(<PaymentWorkspace />);
+    fireEvent.click(await screen.findByRole("button", { name: /20261127-1042/ }));
+
+    const block = await screen.findByRole("region", { name: "Refunds" });
+    expect(block).toHaveTextContent("Refunded₱142.86");
+    expect(block).toHaveTextContent("On its way₱50.00");
+    expect(block).toHaveTextContent("Net collected₱637.14");
+    expect(block).toHaveTextContent("Refunds1");
+  });
+
+  it("shows no refund block on a payment with no refunds", async () => {
+    respondWith();
+    render(<PaymentWorkspace />);
+    fireEvent.click(await screen.findByRole("button", { name: /20261127-1042/ }));
+    await screen.findByText(/Chicken Adobo/);
+
+    expect(screen.queryByRole("region", { name: "Refunds" })).not.toBeInTheDocument();
+  });
+
+  it("notes a payment refunded outside QuickDish and links to its order", async () => {
+    respondWith({
+      ...paymentPage,
+      items: [{ ...refunded, reconciliationCode: "EXTERNAL_REFUND" }, pending, failed],
+    });
+    render(<PaymentWorkspace />);
+    fireEvent.click(await screen.findByRole("button", { name: /20261127-1042/ }));
+
+    const note = await screen.findByText(/Refunded outside QuickDish/);
+    expect(note).toHaveTextContent("Check your PayMongo dashboard.");
+    expect(within(note).getByRole("link", { name: "View order" }))
+      .toHaveAttribute("href", `/orders?order=${ids.paidOrder}`);
   });
 });

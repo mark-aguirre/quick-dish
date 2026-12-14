@@ -591,3 +591,120 @@ describe("polling", () => {
     expect(orderCalls(fetchMock)).toHaveLength(1);
   });
 });
+
+describe("what the diner is getting back", () => {
+  const refund = (extra: Record<string, unknown> = {}) => ({
+    state: "PARTIALLY_REFUNDED",
+    refundedCentavos: 14286,
+    refundPendingCentavos: 0,
+    currency: "PHP",
+    cancelledAt: null,
+    reason: null,
+    claimLink: null,
+    ...extra,
+  });
+
+  it("shows no refund card at all on an order with no refunds", async () => {
+    stubApi({ order: ok("NEW") });
+    renderOrder();
+    await flush();
+
+    expect(screen.queryByText(/Refunded/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Partly refunded/)).not.toBeInTheDocument();
+  });
+
+  it("says how much was partly refunded, of how much", async () => {
+    stubApi({ order: ok("NEW", { refund: refund() }) });
+    renderOrder();
+    await flush();
+
+    const card = screen.getByRole("region", { name: /Partly refunded/ });
+    expect(card).toHaveTextContent("₱142.86");
+    expect(card).toHaveTextContent("₱400.00");
+  });
+
+  it("says the whole order was refunded", async () => {
+    stubApi({ order: ok("CANCELLED", { refund: refund({ state: "FULLY_REFUNDED", refundedCentavos: 40000 }) }) });
+    renderOrder();
+    await flush();
+
+    expect(screen.getByRole("region", { name: /Refunded/ })).toHaveTextContent("₱400.00");
+  });
+
+  it("says a refund is on its way and how it is coming back", async () => {
+    stubApi({ order: ok("CANCELLED", { refund: refund({ state: "PENDING", refundedCentavos: 0, refundPendingCentavos: 40000 }) }) });
+    renderOrder();
+    await flush();
+
+    const card = screen.getByRole("region", { name: "Refund on its way" });
+    expect(card).toHaveTextContent("We’re returning ₱400.00 to the way you paid.");
+    expect(card).toHaveTextContent("Banks and e-wallets can take a few days.");
+  });
+
+  it("leads with the claim link when the diner has to collect the money themselves", async () => {
+    const claimLink = "https://transfer.paymongo.test/claim/abc";
+    stubApi({ order: ok("CANCELLED", { refund: refund({ state: "PENDING", refundedCentavos: 0, refundPendingCentavos: 40000, claimLink }) }) });
+    renderOrder();
+    await flush();
+
+    const link = screen.getByRole("link", { name: /Claim your .* refund/ });
+    expect(link).toHaveAttribute("href", claimLink);
+    expect(link).toHaveAttribute("rel", expect.stringContaining("noreferrer"));
+    expect(link).toHaveTextContent("₱400.00");
+    expect(screen.getByText("Open this link and fill in where to send the money. The link works for 3 days."))
+      .toBeInTheDocument();
+    // The link replaces the "we're returning it" sentence rather than sitting beside it.
+    expect(screen.queryByText(/We’re returning/)).not.toBeInTheDocument();
+  });
+
+  it("shows the restaurant's public reason and never a staff note", async () => {
+    stubApi({ order: ok("CANCELLED", { refund: refund({ state: "FULLY_REFUNDED", refundedCentavos: 40000, reason: "An item wasn't available." }) }) });
+    renderOrder();
+    await flush();
+
+    expect(screen.getByText("An item wasn't available.")).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/ITEM_UNAVAILABLE|staff note/i);
+  });
+
+  it("tells a cancelled order's diner what happened and how to order again", async () => {
+    stubApi({ order: ok("CANCELLED", { refund: refund({ state: "FULLY_REFUNDED", refundedCentavos: 40000 }), timeline: [{ status: "NEW", at: "2026-11-24T04:20:00Z" }, { status: "CANCELLED", at: "2026-11-24T05:00:00Z" }] }) });
+    renderOrder();
+    await flush();
+
+    expect(screen.getByRole("heading", { name: "Order cancelled" })).toBeInTheDocument();
+    expect(screen.getByText("The restaurant cancelled this order. Nothing more will be prepared.")).toBeInTheDocument();
+    expect(screen.getByText("Scan the QR code on your table to order again.")).toBeInTheDocument();
+  });
+
+  it("offers a cancelled order's own diner the way back to the menu", async () => {
+    placeOrderHere();
+    stubApi({ order: ok("CANCELLED", { refund: refund({ state: "FULLY_REFUNDED", refundedCentavos: 40000 }) }) });
+    renderOrder();
+    await flush();
+
+    expect(screen.getByRole("link", { name: "Order again" })).toHaveAttribute("href", `/t/${SCENE}`);
+  });
+
+  it("names a line's cancelled units on the diner's own copy of the order", async () => {
+    const cancelledLine = ok("CANCELLED", {
+      refund: refund({ state: "FULLY_REFUNDED", refundedCentavos: 40000 }),
+      items: publicOrder("CANCELLED").items.map((item, index) => index === 0 ? { ...item, cancelledQuantity: 1 } : item),
+    });
+    stubApi({ order: cancelledLine });
+    renderOrder();
+    await flush();
+
+    expect(screen.getByText("1 cancelled")).toBeInTheDocument();
+  });
+
+  it("stops polling once the order is cancelled", async () => {
+    const fetchMock = stubApi({ order: ok("CANCELLED", { refund: refund({ state: "FULLY_REFUNDED", refundedCentavos: 40000 }) }) });
+    renderOrder();
+    await flush();
+    const before = orderCalls(fetchMock).length;
+
+    await flush(60_000);
+
+    expect(orderCalls(fetchMock).length).toBe(before);
+  });
+});

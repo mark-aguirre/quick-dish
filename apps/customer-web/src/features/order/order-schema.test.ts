@@ -56,3 +56,68 @@ describe("the public order schema", () => {
     expect(publicOrderSchema.safeParse({ ...order(claimed()), promotions: [{ ...promotion, granted: false }] }).success).toBe(true);
   });
 });
+
+describe("the refund fields on a public order", () => {
+  const refund = {
+    state: "PARTIALLY_REFUNDED",
+    refundedCentavos: 14286,
+    refundPendingCentavos: 0,
+    currency: "PHP",
+    cancelledAt: "2026-11-24T05:00:00Z",
+    reason: "An item wasn't available.",
+    claimLink: "https://transfer.paymongo.test/claim/abc",
+  } as const;
+
+  it("keeps every refund field through parsing", () => {
+    const parsed = publicOrderSchema.parse({ ...order(null), refund: structuredClone(refund) });
+
+    expect(parsed.refund).toEqual(refund);
+  });
+
+  it("defaults to no refund at all when the server sends none", () => {
+    const parsed = publicOrderSchema.parse(order(null));
+
+    expect(parsed.refund).toEqual({
+      state: "NONE",
+      refundedCentavos: 0,
+      refundPendingCentavos: 0,
+      currency: "PHP",
+      cancelledAt: null,
+      reason: null,
+      claimLink: null,
+    });
+  });
+
+  it("accepts a cancelled order and a cancelled timeline entry", () => {
+    const cancelled = { ...publicOrder("CANCELLED"), timeline: [{ status: "NEW", at: "2026-11-24T04:20:00Z" }, { status: "CANCELLED", at: "2026-11-24T05:00:00Z" }] };
+
+    const parsed = publicOrderSchema.parse(cancelled);
+
+    expect(parsed.status).toBe("CANCELLED");
+    expect(parsed.timeline.at(-1)?.status).toBe("CANCELLED");
+  });
+
+  it("keeps a line's cancelled units and defaults them to none", () => {
+    const withCancelled = publicOrder("CANCELLED") as Record<string, unknown>;
+    const items = structuredClone(withCancelled.items) as Record<string, unknown>[];
+    items[0].cancelledQuantity = 1;
+
+    const parsed = publicOrderSchema.parse({ ...withCancelled, items });
+
+    expect(parsed.items[0].cancelledQuantity).toBe(1);
+    expect(parsed.items[1].cancelledQuantity).toBe(0);
+  });
+
+  it("refuses a refund that is not the contract's", () => {
+    for (const broken of [
+      { state: "REFUNDING" },
+      { currency: "USD" },
+      { refundedCentavos: -1 },
+      { refundPendingCentavos: 1.5 },
+      { claimLink: "x".repeat(513) },
+    ]) {
+      expect(publicOrderSchema.safeParse({ ...order(null), refund: { ...refund, ...broken } }).success,
+        JSON.stringify(broken)).toBe(false);
+    }
+  });
+});
