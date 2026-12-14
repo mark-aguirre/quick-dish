@@ -163,7 +163,7 @@
 .qp-section-heading p { margin: 2px 0 0; color: var(--qd-muted); font-size: 0.8125rem; }
 
 .qp-list-heading,
-.qp-row { display: grid; grid-template-columns: minmax(190px, 1.45fr) minmax(100px, 0.8fr) minmax(95px, 0.65fr) minmax(112px, 0.8fr) 24px; align-items: center; gap: var(--qd-space-2); }
+.qp-row { display: grid; grid-template-columns: minmax(170px, 1.35fr) minmax(90px, 0.7fr) minmax(95px, 0.6fr) minmax(100px, 0.7fr) minmax(112px, 0.8fr) 24px; align-items: center; gap: var(--qd-space-2); }
 .qp-list-heading { margin: 0 var(--qd-space-3); padding: var(--qd-space-2) var(--qd-space-3); border-radius: 8px; background: var(--qd-mint); color: var(--qd-muted); font-size: 0.75rem; font-weight: 800; }
 .qp-list { margin: 0; padding: 0 var(--qd-space-3); list-style: none; }
 .qp-list li + li { border-top: 1px solid var(--qd-line); }
@@ -181,6 +181,19 @@
 .qp-row__method { display: flex; align-items: center; gap: var(--qd-space-2); min-width: 0; font-size: 0.8125rem; font-weight: 700; }
 .qp-row__method svg { flex: none; width: 18px; height: 18px; color: var(--qd-green); }
 .qp-row__method span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* What went back to the diner, beside what was taken. A state is named in words, never by colour alone. */
+.qp-row__refunded { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: 0.8125rem; }
+.qp-row__refunded strong { font-size: 0.875rem; }
+.qp-row__refunded small { color: var(--qd-muted); font-size: 0.75rem; }
+.qp-refund-state { color: var(--qd-muted); font-size: 0.6875rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.02em; }
+.qp-refund-state--pending { color: var(--color-warning-text, var(--qd-muted)); }
+.qp-refund-block { margin: var(--qd-space-3) 0 0; padding: var(--qd-space-3); border: 1px solid var(--qd-line); border-radius: 10px; background: var(--qd-mint); }
+.qp-refund-block h3 { margin: 0 0 var(--qd-space-2); font-size: 0.9375rem; font-weight: 800; }
+.qp-refund-block dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--qd-space-2); margin: 0; }
+.qp-refund-block dt { color: var(--qd-muted); font-size: 0.75rem; font-weight: 800; }
+.qp-refund-block dd { margin: 0; font-weight: 700; }
+.qp-refund-block__amount { font-size: 1.0625rem; }
+.qp-refund-note { display: flex; flex-wrap: wrap; align-items: center; gap: var(--qd-space-2); margin: var(--qd-space-3) 0 0; padding: var(--qd-space-2) var(--qd-space-3); border-radius: 10px; background: var(--qd-warning-bg, var(--qd-mint)); color: var(--qd-ink); font-size: 0.8125rem; font-weight: 700; }
 .qp-row__amount { font-size: 0.9rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .qp-row__chevron { width: 18px; height: 18px; color: var(--qd-green); }
 
@@ -291,10 +304,11 @@
   .qp-list { padding: var(--qd-space-2); }
   .qp-list li { border: 0 !important; }
   .qp-list li + li { margin-top: var(--qd-space-2); }
-  .qp-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "order chevron" "method amount" "status status"; gap: var(--qd-space-2); min-height: 116px; padding: var(--qd-space-3); border-color: var(--qd-line); background: var(--qd-surface); }
+  .qp-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "order chevron" "method amount" "refunded refunded" "status status"; gap: var(--qd-space-2); min-height: 116px; padding: var(--qd-space-3); border-color: var(--qd-line); background: var(--qd-surface); }
   .qp-row__order { grid-area: order; }
   .qp-row__method { grid-area: method; }
   .qp-row__amount { grid-area: amount; text-align: right; }
+  .qp-row__refunded { grid-area: refunded; flex-direction: row; align-items: center; gap: var(--qd-space-2); }
   .qp-row .qp-status { grid-area: status; }
   .qp-row__chevron { grid-area: chevron; }
   .qp-provider-notice { margin: 0 var(--qd-space-2) var(--qd-space-2); }

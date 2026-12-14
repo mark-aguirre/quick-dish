@@ -51,6 +51,24 @@ export function PaymentDetailsPanel({ payment, detail, detailLoading, detailErro
         <span className="qp-amount-card__mark"><ReceiptText aria-hidden="true" />{outcome === "successful" && <CircleCheck aria-hidden="true" />}</span>
       </section>
 
+      {payment.refundState !== "NONE" && (
+        <section className="qp-refund-block" aria-labelledby="payment-refund-title">
+          <h3 id="payment-refund-title">Refunds</h3>
+          <dl>
+            <div><dt>Refunded</dt><dd className="qp-refund-block__amount">{formatPhp(payment.refundedCentavos)}</dd></div>
+            {payment.refundPendingCentavos > 0 && <div><dt>On its way</dt><dd>{formatPhp(payment.refundPendingCentavos)}</dd></div>}
+            <div><dt>Net collected</dt><dd>{formatPhp(payment.amountCentavos - payment.refundedCentavos)}</dd></div>
+            <div><dt>Refunds</dt><dd>{payment.refundCount}</dd></div>
+          </dl>
+        </section>
+      )}
+
+      {payment.reconciliationCode === "EXTERNAL_REFUND" && (
+        <p className="qp-refund-note" role="status">
+          Refunded outside QuickDish. Check your PayMongo dashboard. <Link className="qd-focusable" href={`/orders?order=${payment.orderId}`}>View order</Link>
+        </p>
+      )}
+
       <dl className="qp-transaction-info">
         <div><dt>Payment method</dt><dd>{paymentMethodLabel(payment.paymentMethod)}</dd></div>
         <div><dt>Transaction reference</dt><dd><span>{reference}</span>{reference !== "Unavailable" && <button type="button" className="qp-icon-button qd-focusable" aria-label="Copy transaction reference" onClick={onCopy}><Copy aria-hidden="true" /></button>}</dd></div>

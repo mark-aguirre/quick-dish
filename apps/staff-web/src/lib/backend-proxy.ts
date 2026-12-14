@@ -69,6 +69,8 @@ export const STAFF_OPERATIONS = {
   streamKitchenEvents: operation({ method: "get", path: "/api/staff/v1/kitchen/events", roles: ADMIN_OR_KITCHEN, body: "none", response: "stream" }),
   listStaffOrders: operation({ method: "get", path: "/api/staff/v1/orders", roles: ADMIN, body: "none", response: "json" }),
   getStaffOrder: operation({ method: "get", path: "/api/staff/v1/orders/{orderId}", roles: ADMIN, body: "none", response: "json" }),
+  cancelStaffOrder: operation({ method: "post", path: "/api/staff/v1/orders/{orderId}/cancel", roles: ADMIN, body: "json", response: "json" }),
+  createOrderRefund: operation({ method: "post", path: "/api/staff/v1/orders/{orderId}/refunds", roles: ADMIN, body: "json", response: "json" }),
   listDiscountClaims: operation({ method: "get", path: "/api/staff/v1/discount-claims", roles: ADMIN, body: "none", response: "json" }),
   getDiscountClaim: operation({ method: "get", path: "/api/staff/v1/discount-claims/{claimId}", roles: ADMIN, body: "none", response: "json" }),
   verifyDiscountClaim: operation({ method: "post", path: "/api/staff/v1/discount-claims/{claimId}/verify", roles: ADMIN, body: "json", response: "json" }),

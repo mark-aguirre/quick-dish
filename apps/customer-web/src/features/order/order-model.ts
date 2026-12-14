@@ -30,7 +30,7 @@ export function isPaidStatus(status: OrderStatusName): boolean {
 
 /** Statuses that never change again, so polling can stop. */
 export function isFinalStatus(status: OrderStatusName): boolean {
-  return status === "COMPLETED" || status === "PAYMENT_FAILED";
+  return status === "COMPLETED" || status === "PAYMENT_FAILED" || status === "CANCELLED";
 }
 
 export interface StatusCopy {

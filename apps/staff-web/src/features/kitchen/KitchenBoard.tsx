@@ -16,6 +16,14 @@ import { useKitchenEvents } from "./useKitchenEvents";
 let sessionSoundPreference = false;
 type ViewState = "loading" | "ready" | "error";
 
+/**
+ * A status that is not a kitchen board status: the server's OrderStatus.isOnKitchenBoard, client side. One
+ * predicate serves all four places that decide an order has left the board, so a cancelled ticket cannot stay on
+ * a screen because one comparison was missed. For any status other than CANCELLED it is the old comparison.
+ */
+const leavesBoard = (status: KitchenEventHint["status"]): status is "COMPLETED" | "CANCELLED" =>
+  status === "COMPLETED" || status === "CANCELLED";
+
 const stageLabels: Record<string, string> = {
   PREPARING: "Preparing",
   COMPLETED: "Completed",
@@ -180,7 +188,7 @@ export function KitchenBoard() {
       if (isCompletionPending(snapshot.id)) return [];
       const hint = latestEvents.current.get(snapshot.id);
       if (hint && hint.version > snapshot.version) {
-        if (hint.status === "COMPLETED") return [];
+        if (leavesBoard(hint.status)) return [];
         const hinted = { ...snapshot, status: hint.status, version: hint.version };
         const current = currentById.get(snapshot.id);
         return [current && current.version > hinted.version ? current : hinted];
@@ -254,8 +262,12 @@ export function KitchenBoard() {
 
     latestEvents.current.set(event.orderId, event);
     if (loadInFlight.current) loadDirty.current = true;
-    if (pendingCompletion && event.status === "COMPLETED") {
+    // A cancel while a completion is queued settles that completion without restoring the ticket: the cook has
+    // already tapped twice, the order is terminal, and the queued completion would earn a 409 nobody can act on.
+    if (pendingCompletion && leavesBoard(event.status)) {
+      const queued = pendingCompletionsRef.current.find((completion) => completion.order.id === event.orderId)?.order;
       settleScheduledCompletion(event.orderId);
+      if (event.status === "CANCELLED" && queued) setAnnouncement(`Order ${queued.orderNumber} was cancelled.`);
       setLastUpdatedAt(Date.now());
       if (truncatedRef.current) void load();
       return;
@@ -268,8 +280,9 @@ export function KitchenBoard() {
     const focusIndex = preparingActionIndex(event.orderId);
     const restoreFocus = document.activeElement === document.querySelector(`[data-order-action="${event.orderId}"]`);
     let next: KitchenOrder[];
-    if (event.status === "COMPLETED") {
+    if (leavesBoard(event.status)) {
       next = ordersRef.current.filter((order) => order.id !== event.orderId);
+      if (event.status === "CANCELLED") setAnnouncement(`Order ${current.orderNumber} was cancelled.`);
     } else {
       const status: KitchenOrder["status"] = event.status;
       next = ordersRef.current.map((order) => order.id === event.orderId
@@ -280,7 +293,7 @@ export function KitchenBoard() {
     setOrders(next);
     setLastUpdatedAt(Date.now());
 
-    if (event.status === "COMPLETED") {
+    if (leavesBoard(event.status)) {
       const refreshed = truncatedRef.current ? load() : Promise.resolve(undefined);
       if (restoreFocus) void refreshed.then(() => focusPreparingAfterRemoval(focusIndex));
     }

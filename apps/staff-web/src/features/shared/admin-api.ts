@@ -38,13 +38,22 @@ async function refusal(response: Response): Promise<AdminApiError> {
   }
 }
 
-export async function adminRequest<T>(path: string, schema: z.ZodType<T>, init: RequestInit = {}): Promise<T> {
+/**
+ * The same request as {@link adminRequest} with the HTTP status kept. A refund answers 200, 201 and 202 with
+ * the same document and three different meanings (the refund already existed, the provider decided, no decision
+ * has been heard yet), so the screen branches on the status as well as on the body.
+ */
+export async function adminRequestWithStatus<T>(path: string, schema: z.ZodType<T>, init: RequestInit = {}): Promise<{ status: number; data: T }> {
   const response = await fetch(path, { ...init, cache: "no-store", headers: init.body instanceof FormData ? init.headers : { "Content-Type": "application/json", ...init.headers } });
   if (!response.ok) throw await refusal(response);
   const data: unknown = await response.json();
   const parsed = schema.safeParse(data);
   if (!parsed.success) throw new AdminApiError(502);
-  return parsed.data;
+  return { status: response.status, data: parsed.data };
+}
+
+export async function adminRequest<T>(path: string, schema: z.ZodType<T>, init: RequestInit = {}): Promise<T> {
+  return (await adminRequestWithStatus(path, schema, init)).data;
 }
 
 export async function adminVoid(path: string, init: RequestInit): Promise<void> {

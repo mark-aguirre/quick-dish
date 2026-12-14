@@ -66,6 +66,7 @@ export function OrderTicket({
               <strong>{item.quantity}</strong>
               <span aria-hidden="true">×</span>
               <span>{item.name}</span>
+              {item.cancelledQuantity > 0 ? <s className="qk-item__cancelled">({item.cancelledQuantity} cancelled)</s> : null}
             </p>
             {item.promotionLabel ? <p className="qk-item__promotion">Promotion item: {item.promotionLabel}</p> : null}
             {item.bundleLabel ? <p className="qk-item__promotion">Bundle: {item.bundleLabel}</p> : null}

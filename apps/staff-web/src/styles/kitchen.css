@@ -461,6 +461,14 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Units a refund took back. The strike-through is decoration; the words carry the meaning on their own. */
+.qk-item__cancelled {
+  grid-column: 3;
+  color: var(--color-text-secondary);
+  font-size: 0.8125rem;
+  font-weight: 700;
+}
+
 .qk-modifiers {
   display: grid;
   gap: 2px;

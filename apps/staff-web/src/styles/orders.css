@@ -872,6 +872,334 @@
   color: var(--color-text-secondary);
 }
 
+/* Money that went back, and the acts that can still move it. A state is always named in words. */
+.qo-detail__notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--color-border);
+  font-size: 0.875rem;
+  font-weight: 700;
+}
+
+.qo-detail__notice svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+
+.qo-detail__notice--danger {
+  background: var(--color-danger-soft);
+  color: var(--color-danger-text);
+}
+
+.qo-detail__notice--warning {
+  background: var(--color-surface-warm);
+  color: var(--color-text-primary);
+}
+
+.qo-detail__notice button {
+  padding: 6px 12px;
+  border: 1px solid currentcolor;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.qo-detail__cancelled {
+  color: var(--color-danger-text);
+  font-weight: 800;
+}
+
+.qo-detail__refunds {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.qo-detail__refunds li {
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+}
+
+.qo-detail__refunds p {
+  margin: 2px 0 0;
+  color: var(--color-text-secondary);
+  font-size: 0.8125rem;
+}
+
+.qo-detail__refunds .qo-detail__notice {
+  margin-top: 10px;
+  padding: 10px;
+  border: 0;
+  border-radius: 8px;
+}
+
+.qo-detail__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 16px 20px;
+  border-top: 1px solid var(--color-border);
+  background: var(--color-surface-warm);
+}
+
+.qo-detail__action {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-surface);
+  color: var(--color-text-primary);
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.qo-detail__action svg {
+  width: 18px;
+  height: 18px;
+}
+
+.qo-detail__action--primary {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+  color: var(--color-surface);
+}
+
+.qo-detail__action:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+/* The refund dialog sits above the order it belongs to and keeps the same overlay shape. */
+.qo-refund {
+  gap: 0 !important;
+  padding: 0 !important;
+  overflow: hidden !important;
+}
+
+.qo-refund .qo-detail__section {
+  display: grid;
+  gap: 14px;
+}
+
+.qo-refund__error,
+.qo-refund__result {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-weight: 700;
+}
+
+.qo-refund__error {
+  background: var(--color-danger-soft);
+  color: var(--color-danger-text);
+}
+
+.qo-refund__result {
+  background: var(--color-surface-mint);
+  color: var(--color-text-primary);
+}
+
+.qo-refund__modes {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.qo-refund__modes legend {
+  margin-bottom: 6px;
+  color: var(--color-text-muted);
+  font-size: 0.75rem;
+  font-weight: 800;
+}
+
+.qo-refund__mode {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 4px 10px;
+  font-weight: 700;
+}
+
+.qo-refund__mode small {
+  grid-column: 2;
+  color: var(--color-text-secondary);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.qo-refund__lines h3 {
+  margin: 0 0 8px;
+  font-size: 1rem;
+  font-weight: 800;
+}
+
+.qo-refund__lines ul {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.qo-refund__lines li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+}
+
+.qo-refund__stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.qo-refund__stepper button {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-surface);
+  color: var(--color-primary);
+  cursor: pointer;
+}
+
+.qo-refund__stepper button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.qo-refund__stepper svg {
+  width: 16px;
+  height: 16px;
+}
+
+.qo-refund__stepper output {
+  min-width: 20px;
+  font-weight: 800;
+  text-align: center;
+}
+
+.qo-refund__total {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0;
+  font-weight: 800;
+}
+
+.qo-refund__amount {
+  margin: 8px 0 0;
+  font-family: var(--qs-font-display);
+  font-size: 1.5rem;
+  font-weight: 800;
+}
+
+.qo-refund__amount-field,
+.qo-refund__reason,
+.qo-refund__note {
+  display: grid;
+  gap: 6px;
+}
+
+.qo-refund__amount-field > span,
+.qo-refund__reason > span,
+.qo-refund__note > span {
+  color: var(--color-text-muted);
+  font-size: 0.75rem;
+  font-weight: 800;
+}
+
+.qo-refund__amount-field input,
+.qo-refund__reason select,
+.qo-refund__note textarea {
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-surface);
+  color: var(--color-text-primary);
+  font: inherit;
+}
+
+.qo-refund__note textarea {
+  min-height: 72px;
+  resize: vertical;
+}
+
+.qo-refund__amount-field small {
+  color: var(--color-text-secondary);
+  font-size: 0.75rem;
+}
+
+.qo-refund__claim {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+}
+
+.qo-refund__claim p {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: 0.8125rem;
+}
+
+.qo-refund__claim button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  border: 1px solid var(--color-primary);
+  border-radius: 10px;
+  background: var(--color-primary);
+  color: var(--color-surface);
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.qo-refund__claim svg {
+  width: 16px;
+  height: 16px;
+}
+
+.qo-refund__confirm {
+  min-height: 48px;
+  padding: 0 18px;
+  border: 1px solid var(--color-primary);
+  border-radius: 10px;
+  background: var(--color-primary);
+  color: var(--color-surface);
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.qo-refund__confirm:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
 .qo-clear:focus-visible,
 .qo-view:focus-visible,
 .qo-empty__action:focus-visible,

@@ -22,7 +22,7 @@ export function PaymentSummaryCards({ summary, today }: Readonly<{ summary: Summ
       </article>
       <article className="qp-summary-card qp-summary-card--refunded">
         <span className="qp-summary-card__icon"><Undo2 aria-hidden="true" /></span>
-        <div><p>Refunded {period}</p><strong>{formatPhp(0)}</strong><span>No refunds</span></div>
+        <div><p>Refunded {period}</p><strong>{formatPhp(summary.refundedCentavos)}</strong><span>Net collected {formatPhp(summary.netCollectedCentavos)}</span></div>
       </article>
     </section>
   );

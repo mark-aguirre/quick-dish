@@ -222,7 +222,7 @@ export function OrderList({ initialOrderId, initialFilters = {} }: Readonly<{
         onClear={clearFilters}
         onPageChange={setPage}
       />
-      {detail ? <OrderDetailsDialog detail={detail} onClose={closeDetail} /> : null}
+      {detail ? <OrderDetailsDialog detail={detail} onClose={closeDetail} onRefreshed={scheduleRefresh} /> : null}
     </section>
   );
 }

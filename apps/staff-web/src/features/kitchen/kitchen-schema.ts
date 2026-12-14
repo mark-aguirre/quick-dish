@@ -1,12 +1,14 @@
 import { z } from "zod";
 
 export const kitchenStatusSchema = z.enum(["NEW", "ACCEPTED", "PREPARING", "READY"]);
-const kitchenEventStatusSchema = z.enum(["NEW", "ACCEPTED", "PREPARING", "READY", "COMPLETED"]);
+const kitchenEventStatusSchema = z.enum(["NEW", "ACCEPTED", "PREPARING", "READY", "COMPLETED", "CANCELLED"]);
 const modifier = z.object({ group: z.string(), name: z.string() });
 const item = z.object({
   name: z.string(),
   quantity: z.number().int().positive(),
   note: z.string().nullable(),
+  // How many units of this line a refund took back. The cook must not make them; nothing about money is sent here.
+  cancelledQuantity: z.number().int().nonnegative().default(0),
   // Present only on a line a promotion added; it names the campaign and changes nothing about preparing the item.
   promotionLabel: z.string().nullable().optional(),
   // Present only on a line a guest chose inside a bundle; it groups the lines of one meal deal on the ticket.

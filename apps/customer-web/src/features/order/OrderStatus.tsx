@@ -108,6 +108,7 @@ export function OrderStatus({ orderId, variant, policy, navigate }: OrderStatusP
         <OrderActions order={order} record={record} policy={policy} navigate={navigate} refresh={refresh} />
       </section>
       <StatutoryDiscountStatus order={order} />
+      <RefundCard order={order} />
       <section className="cm-order__card" aria-labelledby="cm-progress-title">
         <h2 id="cm-progress-title" className="cm-order__subhead">
           Progress
@@ -127,6 +128,7 @@ export function OrderStatus({ orderId, variant, policy, navigate }: OrderStatusP
                 {item.promotionLabel ? <p className="cm-line__detail">Added by {item.promotionLabel}</p> : null}
                 {item.bundleLabel ? <p className="cm-line__detail">Part of {item.bundleLabel}</p> : null}
                 {item.modifiers.length > 0 ? <p className="cm-line__detail">{item.modifiers.map((modifier) => modifier.name).join(", ")}</p> : null}
+                {item.cancelledQuantity > 0 ? <p className="cm-line__detail">{item.cancelledQuantity} cancelled</p> : null}
                 {item.note ? <p className="cm-line__detail">Note: {item.note}</p> : null}
               </div>
               <Money centavos={item.lineTotalCentavos} className="cm-co__price" />
@@ -190,6 +192,41 @@ function MerchantSavings({ order }: Readonly<{ order: PublicOrder }>) {
         </div>
       ) : null}
     </dl>
+  );
+}
+
+/**
+ * What is coming back, in the diner's own terms. The in-flight amount is the pending total and not the refunded
+ * one, because a refund that has not landed yet counts for nothing in the refunded figure, and a QR Ph refund
+ * stays pending until the diner claims it. When a claim link exists the card leads with it: for QR Ph nothing at
+ * all happens until the diner opens it, and it stops working after three days.
+ */
+function RefundCard({ order }: Readonly<{ order: PublicOrder }>) {
+  const refund = order.refund;
+  if (refund.state === "NONE") return null;
+  const pending = refund.refundPendingCentavos;
+  const title = refund.state === "FULLY_REFUNDED"
+    ? <>Refunded <Money centavos={refund.refundedCentavos} /></>
+    : refund.state === "PARTIALLY_REFUNDED"
+      ? <>Partly refunded: <Money centavos={refund.refundedCentavos} /> of <Money centavos={order.totalCentavos} /></>
+      : <>Refund on its way</>;
+
+  return (
+    <section className="cm-order__card" aria-labelledby="cm-refund-title">
+      <h2 id="cm-refund-title" className="cm-order__subhead">{title}</h2>
+      {refund.claimLink ? (
+        <>
+          <a className="qd-button qd-button--primary qd-focusable cm-order__action" href={refund.claimLink} target="_blank" rel="noreferrer noopener">
+            Claim your <Money centavos={pending} /> refund
+          </a>
+          <p className="cm-order__body">Open this link and fill in where to send the money. The link works for 3 days.</p>
+        </>
+      ) : null}
+      {pending > 0 && !refund.claimLink ? (
+        <p className="cm-order__body">We’re returning <Money centavos={pending} /> to the way you paid. Banks and e-wallets can take a few days.</p>
+      ) : null}
+      {refund.reason ? <p className="cm-line__detail">{refund.reason}</p> : null}
+    </section>
   );
 }
 
@@ -268,6 +305,14 @@ function OrderActions({ order, record, policy, navigate, refresh }: OrderActions
           Order again
         </Link>
       ) : null;
+    case "CANCELLED":
+      return record ? (
+        <Link className="qd-button qd-button--secondary qd-focusable cm-order__action" href={`/t/${record.scene}`} prefetch={false}>
+          Order again
+        </Link>
+      ) : (
+        <p className="cm-order__body">Scan the QR code on your table to order again.</p>
+      );
     default:
       return null;
   }

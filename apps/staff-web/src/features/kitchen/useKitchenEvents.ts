@@ -36,6 +36,7 @@ export function useKitchenEvents(
 
     source.addEventListener("snapshot-required", snapshot);
     source.addEventListener("order-released", snapshot);
+    source.addEventListener("order-amended", snapshot);
     source.addEventListener("order-status-changed", changed);
     source.onerror = () => setState(navigator.onLine ? "reconnecting" : "offline");
     window.addEventListener("offline", offline);
