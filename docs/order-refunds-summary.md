@@ -18,6 +18,34 @@ on five existing payloads, one Flyway migration (`V27__order_refunds.sql`) addin
 `order_refunds` and `order_refund_lines`, a gateway refund port with a PayMongo adapter and a fake, webhook
 settlement, and a reconciliation pass that finishes a refund whose answer was lost.
 
+## How it is tested
+
+The money logic is tested directly rather than through the screens. `RefundCalculatorTest` and
+`RefundCalculationPersistenceIT` take the arithmetic apart — every mode, the frozen classification, the component
+bounds, and the two identities no constraint covers (`vat_exempt = eligible_gross - eligible_base`,
+`eligible_base >= 0`) on the hardest case, an amount refund of an order carrying both a promotion and a verified
+statutory claim. `RefundLedgerIT` proves the database refuses what the service is not supposed to be able to do:
+rewriting a refund's money, actor or reason, moving a status backwards, deleting a row, over-refunding a payment,
+and counters that disagree with the rows they describe. `RefundWebhookIT` and `RefundReconciliationIT` cover the
+two ways a refund finishes without the caller: the provider's verified event, and the pass that reads the
+provider's own listing when no event ever arrived. `PromotionRefundReversalIT` covers what a refund gives back to
+a campaign, including the analytics and index decisions of D48. `OrderRefundIT`, `OrderCancellationIT` and
+`StaffOrderRefundAccessIT` cover the API: every refusal of the eligibility list, both caps, the replay in all its
+shapes, and what a `KITCHEN` token may not see. `e2e/order-refunds.spec.ts` drives the whole stack in a browser.
+
+Three facts about the suite are worth knowing before changing it:
+
+- The cross-tenant cases for `order_refunds`, `order_refund_lines` and `order_staff_actions` live in
+  `RefundLedgerIT` rather than in `TenantIsolationIT`, because a refund needs an order, a payment and a charged
+  snapshot to exist at all, and those fixtures are private to the `payment` test package.
+- `MigrationOnPopulatedDataIT`'s V26-to-V27 group seeds a published campaign with its counters but no redeemed
+  reservation: a reservation needs an application whose adjustments reconcile with `order_items`, which is
+  immutable once written, inside one deferred transaction. The redeemed-to-reversed counter move is proved
+  against real rows in `PromotionRefundReversalIT` instead.
+- The attribution index is proved by its definition and by an `explain` taken with sequential scans turned off. A
+  table holding two reservations is read whole whatever indexes it has, so the measurement answers "is there an
+  index this query can use" rather than "would the planner pick it on a year of data".
+
 ## Design decisions
 
 **A refund is priced as the difference between two exact calculation snapshots.** The order's charged snapshot is
@@ -43,6 +71,12 @@ the order is still cancelled, the kitchen still stops, the capacity still comes 
 stays owed and visible rather than refused or waived. Tying the two together would mean a restaurant that has run
 out of a dish cannot stop the cook for as long as the money leg is impossible, which for a refund already in
 flight can be days.
+
+**Promotion capacity comes back when the order's money does, cancel or no cancel.** A refund that leaves nothing
+refundable moves every redeemed reservation of that order to `REVERSED`, so the unchanged limit rule
+(`reserved + redeemed < maximum`) admits exactly one more order and no more. A partial refund gives nothing back,
+and a refund the provider later rejects does not take the capacity away again: a campaign may admit one order too
+many, never one too few. `reversed_*` is a reporting counter and is subtracted nowhere.
 
 **The provider is never called inside a transaction.** Transaction A runs the gates under the payment's and then
 the order's row lock, prices the refund and commits the row before anything is sent. The provider is then called
@@ -170,6 +204,24 @@ cancellable, or a live ticket would sit on the kitchen board that no staff actio
   refund by itself, because every money move here has an actor and a reason.
 - **A residue below the provider's 100-centavo minimum**, a diner refund email, a BIR credit note, refund-aware
   sales and promotion reporting, and a staff-facing view of the action trail. All recorded, none built.
+- **Three end-to-end checks fail for reasons this work did not cause.** `pnpm e2e` ends with
+  `staff-management.spec.ts:57` (an axe `color-contrast` finding on `--color-text-muted: #718a84`, which is
+  byte-identical at `origin/main` and was last touched by commit `a80ec80`), `scan-order-pay-kitchen.spec.ts`
+  (`:135` on one run, where the staff list holds the restaurant code `compose.yaml` fixes while
+  `e2e/global-setup.ts` seeds a new slug on every run, and `:185` on the next, where a paid order's row stayed on
+  `Awaiting payment` past the ten-second bound) and `security.spec.ts:150` (the flood test, which times out
+  intermittently). All three fail the same way on a clean checkout of the same commit, none of them touches a
+  refund, and the two in `scan-order-pay-kitchen.spec.ts` are the suite's own live-projection races rather than a
+  stable failure. The colour token is a product decision and is deliberately left alone here; fixing the three
+  belongs to its own change.
+- **A failing test takes the two refund specs after it down with it.** The last full run ended 64 passed, 19
+  skipped (the two gateway-configured scenarios on each browser, and the specs each browser does not own), 5
+  failed: the three above plus `order-refunds.spec.ts:273` and `:313` on webkit, both of which failed inside
+  Playwright's own artifact handling (`ENOENT ... .playwright-artifacts-2\traces\...`) rather than on an
+  assertion. A worker that is restarted after a failure leaves the next test addressing the artifact directory of
+  the worker that died, which is a Playwright-on-Windows behaviour and not a product fault: run on its own,
+  `playwright test e2e/order-refunds.spec.ts` is 7 passed and 2 skipped on both chromium and webkit, with every
+  refund axe check included.
 
 ## Manual PayMongo sandbox checklist
 
