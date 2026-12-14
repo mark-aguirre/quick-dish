@@ -115,6 +115,66 @@ final class WebhookTestSupport {
                 providerPaymentIdOf(sessionId), amount, currency)).getBytes(StandardCharsets.UTF_8);
     }
 
+    /**
+     * The documented {@code payment.refunded} event: the resource is the <em>payment</em> and the refund is the
+     * newest entry of its {@code refunds} array, which is how the provider carries it.
+     */
+    static byte[] refundedEvent(String eventId, String providerPaymentId, String providerRefundId, String status,
+            long amountCentavos, boolean livemode) {
+        return ("""
+                {
+                  "data": {
+                    "id": "%s",
+                    "type": "event",
+                    "attributes": {
+                      "type": "payment.refunded",
+                      "livemode": %s,
+                      "created_at": 1700000000,
+                      "data": {
+                        "id": "%s",
+                        "type": "payment",
+                        "attributes": {
+                          "amount": 100000, "currency": "PHP", "status": "paid",
+                          "billing": {"name": "Juan Dela Cruz", "email": "%s"},
+                          "refunds": [
+                            {"id": "%s", "type": "refund",
+                             "attributes": {"amount": %d, "currency": "PHP", "status": "%s",
+                                            "payment_id": "%s", "reason": "others"}}
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+                """.formatted(eventId, livemode, providerPaymentId, BILLING_EMAIL, providerRefundId,
+                amountCentavos, status, providerPaymentId)).getBytes(StandardCharsets.UTF_8);
+    }
+
+    /** The documented {@code payment.refund.updated} event, whose resource is the refund itself. */
+    static byte[] refundUpdatedEvent(String eventId, String providerPaymentId, String providerRefundId,
+            String status, long amountCentavos, boolean livemode) {
+        return ("""
+                {
+                  "data": {
+                    "id": "%s",
+                    "type": "event",
+                    "attributes": {
+                      "type": "payment.refund.updated",
+                      "livemode": %s,
+                      "created_at": 1700000000,
+                      "data": {
+                        "id": "%s",
+                        "type": "refund",
+                        "attributes": {"amount": %d, "currency": "PHP", "status": "%s", "payment_id": "%s",
+                                       "reason": "others"}
+                      }
+                    }
+                  }
+                }
+                """.formatted(eventId, livemode, providerRefundId, amountCentavos, status, providerPaymentId))
+                .getBytes(StandardCharsets.UTF_8);
+    }
+
     /** A signed-by-PayMongo event of a type this service does not act on, still naming the checkout session. */
     static byte[] otherEvent(String type, String eventId, String sessionId, boolean livemode) {
         return ("""

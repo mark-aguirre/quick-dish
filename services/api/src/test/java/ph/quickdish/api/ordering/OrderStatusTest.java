@@ -26,6 +26,28 @@ class OrderStatusTest {
     }
 
     @Test
+    void aCancelledOrderHasNoKitchenSuccessorAndIsNotOnTheBoard() {
+        assertThat(OrderStatus.CANCELLED.kitchenSuccessor()).isEqualTo(Optional.empty());
+        assertThat(OrderStatus.CANCELLED.isOnKitchenBoard()).isFalse();
+        // It is also its own ending: a cancel of a cancelled order has nothing left to do.
+        assertThat(OrderStatus.CANCELLED.isCancellable()).isFalse();
+        assertThat(OrderStatus.COMPLETED.isCancellable()).isFalse();
+        assertThat(OrderStatus.PAYMENT_FAILED.isCancellable()).isFalse();
+    }
+
+    @Test
+    void everyStateTheBoardShowsAndEveryStateACancelMayActOnIsNamedOnce() {
+        Set<OrderStatus> cancellable = EnumSet.noneOf(OrderStatus.class);
+        for (OrderStatus status : OrderStatus.values()) {
+            if (status.isCancellable()) {
+                cancellable.add(status);
+            }
+        }
+        assertThat(cancellable).containsExactlyInAnyOrder(OrderStatus.AWAITING_PAYMENT, OrderStatus.NEW,
+                OrderStatus.ACCEPTED, OrderStatus.PREPARING, OrderStatus.READY);
+    }
+
+    @Test
     void theBoardShowsPaidUnfinishedOrdersOnly() {
         Set<OrderStatus> board = EnumSet.noneOf(OrderStatus.class);
         for (OrderStatus status : OrderStatus.values()) {

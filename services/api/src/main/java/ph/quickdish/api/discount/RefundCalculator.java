@@ -168,7 +168,7 @@ public final class RefundCalculator {
      * The order's priced facts scaled to the units it still has, which is the only new arithmetic a line-mode
      * refund performs. The classification flags are copied unchanged, a line total is its exact unit amount times
      * the units left, and a line's adjustments are each scaled from the cumulative refunded quantity and then
-     * clamped so their sum never exceeds the scaled line total.
+     * reconciled so that their sum is exactly what that line keeps.
      */
     private static SelectionFacts scale(OrderFacts order, Map<Integer, Integer> refundedByPosition) {
         List<SelectionInput.SelectionAdjustment> adjustments = order.facts().adjustments();
@@ -190,7 +190,8 @@ public final class RefundCalculator {
             int refunded = refunded(refundedByPosition, line.position());
             long lineTotal = lineGrossCentavos(line.lineTotalCentavos(), quantity, quantity - refunded);
             List<Integer> indexes = byLine.getOrDefault(line.position(), List.of());
-            clampToLineTotal(adjustments, scaled, indexes, lineTotal);
+            reconcileToLineTarget(adjustments, scaled, indexes, lineTarget(adjustments, indexes, refunded,
+                    quantity), lineTotal);
             long merchantDiscount = 0;
             for (int index : indexes) {
                 merchantDiscount = Math.addExact(merchantDiscount, scaled[index]);
@@ -219,37 +220,64 @@ public final class RefundCalculator {
     }
 
     /**
-     * Keeps a line's scaled adjustments within its scaled total. One line can carry several adjustments, each
-     * rounded on its own, and the roundings can together keep more than the line does, which would make the line's
-     * net negative. The surplus comes off the largest scaled adjustment first, ties broken by application id, and
-     * it can never exceed half a centavo per adjustment.
+     * What a line's scaled adjustments must add up to: its charged discount scaled by <strong>one</strong>
+     * allocation, rather than by one per adjustment. It is never more than the line's own scaled total, because
+     * the charged discount is never more than the charged line total and both are scaled the same way.
      */
-    private static void clampToLineTotal(List<SelectionInput.SelectionAdjustment> adjustments, long[] scaled,
-            List<Integer> indexes, long lineTotalCentavos) {
+    private static long lineTarget(List<SelectionInput.SelectionAdjustment> adjustments, List<Integer> indexes,
+            int refunded, int quantity) {
+        long charged = 0;
+        for (int index : indexes) {
+            charged = Math.addExact(charged, adjustments.get(index).discountCentavos());
+        }
+        return Math.subtractExact(charged, allocate(charged, refunded, quantity));
+    }
+
+    /**
+     * Brings a line's scaled adjustments to exactly what that line keeps. One line can carry several adjustments,
+     * each rounded on its own, and the roundings can together keep more than the line does — which would make the
+     * line's net negative — or less, which would leave a fully discounted line owing a centavo nobody was charged.
+     * Both are the same fault and both are corrected here, against the line's own single-allocation target: a
+     * surplus comes off the largest scaled adjustment first and a shortfall goes on the largest one with room
+     * left, ties broken by application id, so the result is deterministic and independent of the order the
+     * adjustments arrived in. Neither move can exceed half a centavo per adjustment.
+     */
+    private static void reconcileToLineTarget(List<SelectionInput.SelectionAdjustment> adjustments, long[] scaled,
+            List<Integer> indexes, long targetCentavos, long lineTotalCentavos) {
+        if (targetCentavos > lineTotalCentavos) {
+            throw new IllegalStateException("scaled adjustment target: a line keeps more than it is worth");
+        }
         long total = 0;
         for (int index : indexes) {
             total = Math.addExact(total, scaled[index]);
         }
-        long surplus = Math.subtractExact(total, lineTotalCentavos);
-        if (surplus <= 0) {
+        long difference = Math.subtractExact(total, targetCentavos);
+        if (difference == 0) {
             return;
         }
-        if (Math.multiplyExact(2L, surplus) > indexes.size()) {
-            throw new IllegalStateException("scaled adjustment clamp: the surplus is larger than the roundings");
+        if (Math.multiplyExact(2L, Math.abs(difference)) > indexes.size()) {
+            throw new IllegalStateException("scaled adjustment target: the difference is larger than the roundings");
         }
         List<Integer> largestFirst = new ArrayList<>(indexes);
         largestFirst.sort(Comparator.comparingLong((Integer index) -> -scaled[index])
                 .thenComparing(index -> adjustments.get(index).applicationId()));
         for (int index : largestFirst) {
-            if (surplus == 0) {
+            if (difference == 0) {
                 break;
             }
-            long taken = Math.min(surplus, scaled[index]);
-            scaled[index] -= taken;
-            surplus -= taken;
+            if (difference > 0) {
+                long taken = Math.min(difference, scaled[index]);
+                scaled[index] -= taken;
+                difference -= taken;
+            } else {
+                long room = Math.subtractExact(adjustments.get(index).discountCentavos(), scaled[index]);
+                long given = Math.min(-difference, Math.max(room, 0));
+                scaled[index] += given;
+                difference += given;
+            }
         }
-        if (surplus != 0) {
-            throw new IllegalStateException("scaled adjustment clamp: the surplus could not be taken off");
+        if (difference != 0) {
+            throw new IllegalStateException("scaled adjustment target: the difference could not be settled");
         }
     }
 

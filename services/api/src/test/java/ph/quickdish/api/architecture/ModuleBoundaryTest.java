@@ -4,6 +4,7 @@ import static com.tngtech.archunit.lang.SimpleConditionEvent.violated;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.methods;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+import static org.assertj.core.api.Assertions.assertThat;
 
 import com.tngtech.archunit.core.domain.Dependency;
 import com.tngtech.archunit.core.domain.JavaClass;
@@ -14,8 +15,14 @@ import com.tngtech.archunit.lang.ArchCondition;
 import com.tngtech.archunit.lang.ArchRule;
 import com.tngtech.archunit.lang.ConditionEvents;
 import jakarta.persistence.Entity;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.Test;
 import org.springframework.data.repository.CrudRepository;
 import org.springframework.data.repository.PagingAndSortingRepository;
 import org.springframework.data.repository.Repository;
@@ -74,6 +81,51 @@ class ModuleBoundaryTest {
                     .and().doNotHaveName("saveAndFlush")
                     .should().haveNameMatching(".*(RestaurantId|InCurrentTenant).*")
                     .because("every tenant-owned repository query is scoped by restaurant_id");
+
+    @ArchTest
+    static final ArchRule paymentReachesTheActionTrailOnlyThroughOrderAmendment =
+            noClasses().that().resideInAPackage(ROOT + "payment..")
+                    .should().dependOnClassesThat().haveFullyQualifiedName(ROOT + "ordering.OrderStaffAction")
+                    .orShould().dependOnClassesThat()
+                    .haveFullyQualifiedName(ROOT + "ordering.OrderStaffActionRepository")
+                    .because("RefundService and PaymentExpiryService reach the action trail only through "
+                            + "OrderAmendment.recordAction and actionCounts");
+
+    /**
+     * The one assertion §6.11 needs that a type-level rule cannot give: {@code ModuleBoundaryTest} catches a class
+     * that <em>imports</em> another feature's entity, but hand-written SQL naming another feature's table is just
+     * a string, and the refund tables belong to {@code payment}. So the source of {@code ordering} is read.
+     */
+    @Test
+    void noClassInOrderingNamesTheRefundTablesInSql() throws IOException {
+        Path ordering = Path.of("src/main/java/ph/quickdish/api/ordering");
+        assertThat(ordering).as("the ordering feature's source").isDirectory();
+
+        try (Stream<Path> sources = Files.walk(ordering)) {
+            List<String> offenders = sources
+                    .filter(path -> path.getFileName().toString().endsWith(".java"))
+                    .filter(path -> namesARefundTable(read(path)))
+                    .map(path -> path.getFileName().toString())
+                    .toList();
+
+            assertThat(offenders)
+                    .as("payment owns order_refunds and order_refund_lines; ordering reads them through "
+                            + "OrderRefundQuery and RefundLineQuery")
+                    .isEmpty();
+        }
+    }
+
+    private static boolean namesARefundTable(String source) {
+        return source.contains("order_refund_lines") || source.contains("order_refunds");
+    }
+
+    private static String read(Path path) {
+        try {
+            return Files.readString(path);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
 
     private static ArchCondition<JavaClass> notDependOnAnotherFeaturesPersistenceTypes() {
         return new ArchCondition<>("not depend on entities or repositories owned by another feature") {

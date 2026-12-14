@@ -400,6 +400,135 @@ class BestEligibleDiscountSelectorTest {
                 .isInstanceOf(ArithmeticException.class);
     }
 
+    // ------------------------------------------------------------------- the three-step split (D44, §6.1)
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("workedExamples")
+    void selectReturnsExactlyWhatItReturnedBeforeTheSplitOnEveryFixture(Example example) {
+        // The assertion that makes the extraction provably a refactor: every recorded amount of every fixture is
+        // still the one the approved outcome names, with no selector method of its own consulted.
+        DiscountSelection selection = selector.select(example.input());
+
+        assertThat(selection.selectedOption()).isEqualTo(example.option());
+        assertThat(selection.reason()).isEqualTo(example.reason());
+        assertThat(selection.merchantCandidate().payableCentavos()).isEqualTo(example.merchantPayable());
+        assertThat(selection.statutoryCandidate().payableCentavos()).isEqualTo(example.statutoryPayable());
+        assertThat(selection.supersededApplicationIds()).isEqualTo(example.superseded());
+        assertThat(selection.keptMerchantDiscountCentavos()).isEqualTo(example.keptMerchantDiscount());
+        assertThat(selection.excludedRewardLineCount()).isEqualTo(example.excludedRewardLines());
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("workedExamples")
+    void candidatesReturnsTheSameTwoCandidatesSelectCompares(Example example) {
+        SelectionInput input = example.input();
+        SelectionFacts facts = new SelectionFacts(input.lines(), input.applications(), input.adjustments());
+
+        DiscountSelection selection = selector.select(input);
+        BestEligibleDiscountSelector.Candidates candidates = selector.candidates(facts, input.claimType(),
+                selector.classification(facts));
+
+        assertThat(candidates.merchant()).isEqualTo(selection.merchantCandidate());
+        assertThat(candidates.statutory()).isEqualTo(selection.statutoryCandidate());
+        assertThat(candidates.keptMerchantDiscountCentavos())
+                .isEqualTo(selection.keptMerchantDiscountCentavos());
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("workedExamples")
+    void classificationReportsTheEligiblePositionsAndSupersededIdsTheSelectionAlreadyImplies(Example example) {
+        SelectionInput input = example.input();
+        SelectionFacts facts = new SelectionFacts(input.lines(), input.applications(), input.adjustments());
+
+        BestEligibleDiscountSelector.Classification classification = selector.classification(facts);
+
+        if (example.option() == DiscountSelectionOption.STATUTORY) {
+            // A statutory selection publishes the same set the classification decided.
+            assertThat(classification.supersededApplicationIds()).isEqualTo(example.superseded());
+        } else {
+            // A merchant selection forgoes nothing, so the published set is empty while the facts still name
+            // whichever comparable applications the statutory candidate would have had to give up.
+            assertThat(selector.select(input).supersededApplicationIds()).isEmpty();
+            assertThat(classification.supersededApplicationIds())
+                    .isSubsetOf(input.applications().stream()
+                            .map(SelectionApplication::applicationId).toList());
+        }
+        assertThat(classification.excludedRewardLineCount()).isEqualTo(example.excludedRewardLines());
+        // Every position it calls eligible is an eligible line the statutory candidate priced as such.
+        for (int position : classification.eligiblePositions()) {
+            assertThat(input.lines().get(position).statutoryDiscountEligible()).isTrue();
+            assertThat(input.lines().get(position).promotionRewardLine()).isFalse();
+            assertThat(input.lines().get(position).bundleLine()).isFalse();
+        }
+    }
+
+    @Test
+    void aSelectionWithOneKeptAndOneSupersededComparableApplicationAgreesAcrossBothPaths() {
+        // The division of labour of §6.4: the partition is frozen, every peso is recomputed from the facts.
+        SelectionInput input = verified(
+                List.of(line(0, 100_000, 10_000, true), line(1, 50_000, 5_000, false)),
+                List.of(application(CAMPAIGN, PromotionType.PERCENTAGE, 10_000),
+                        application(OTHER_CAMPAIGN, PromotionType.FIXED_AMOUNT, 5_000)),
+                List.of(adjustment(CAMPAIGN, 0, 10_000), adjustment(OTHER_CAMPAIGN, 1, 5_000)));
+        SelectionFacts facts = new SelectionFacts(input.lines(), input.applications(), input.adjustments());
+
+        DiscountSelection selection = selector.select(input);
+        BestEligibleDiscountSelector.Classification classification = selector.classification(facts);
+        BestEligibleDiscountSelector.Candidates candidates = selector.candidates(facts, input.claimType(),
+                classification);
+
+        // One competes with the statutory benefit and is forgone; the other lands only on a line it cannot reach.
+        assertThat(classification.supersededApplicationIds()).containsExactly(CAMPAIGN);
+        assertThat(selection.selectedOption()).isEqualTo(DiscountSelectionOption.STATUTORY);
+        assertThat(selection.supersededApplicationIds()).containsExactly(CAMPAIGN);
+        assertThat(selection.keptMerchantDiscountCentavos()).isEqualTo(5_000);
+        // The kept application's footprint is reproduced from the facts rather than read off the classification.
+        assertThat(candidates.keptMerchantDiscountCentavos()).isEqualTo(5_000);
+        assertThat(candidates.statutory()).isEqualTo(selection.statutoryCandidate());
+        assertThat(candidates.statutory().merchantDiscountCentavos()).isEqualTo(5_000);
+        assertThat(candidates.statutory().eligibleGrossCentavos()).isEqualTo(100_000);
+    }
+
+    @Test
+    void aKeptComparableApplicationOnANonEligibleLineIsPricedFromTheFactsHandedIn() {
+        // The mirror of RefundCalculatorTest's recomputed-half case: the same partition over smaller facts must
+        // give the smaller discount, which is what makes a fully refunded line contribute zero rather than -10.
+        List<SelectionLine> sold = List.of(
+                new SelectionLine(0, 300, 0, TaxTreatment.VATABLE, true, false, false),
+                new SelectionLine(1, 100, 10, TaxTreatment.VATABLE, false, false, false));
+        List<SelectionApplication> applications =
+                List.of(application(CAMPAIGN, PromotionType.PERCENTAGE, 10));
+        SelectionFacts asSold = new SelectionFacts(sold, applications, List.of(adjustment(CAMPAIGN, 1, 10)));
+        BestEligibleDiscountSelector.Classification classification = selector.classification(asSold);
+        assertThat(classification.supersededApplicationIds()).isEmpty();
+
+        // The same classification over the facts of an order whose non-eligible line is gone.
+        List<SelectionLine> scaled = List.of(sold.get(0),
+                new SelectionLine(1, 0, 0, TaxTreatment.VATABLE, false, false, false));
+        SelectionFacts scaledFacts = new SelectionFacts(scaled,
+                List.of(application(CAMPAIGN, PromotionType.PERCENTAGE, 0)),
+                List.of(adjustment(CAMPAIGN, 1, 0)));
+
+        BestEligibleDiscountSelector.Candidates candidates = selector.candidates(scaledFacts,
+                StatutoryClaimType.SENIOR_CITIZEN, classification);
+
+        assertThat(candidates.keptMerchantDiscountCentavos()).isZero();
+        assertThat(candidates.statutory().merchantDiscountCentavos()).isZero();
+        assertThat(candidates.statutory().grossCentavos()).isEqualTo(300);
+    }
+
+    @Test
+    void theQuotePathNeedsNeitherALineIdNorAQuantityAndIsUnchanged() {
+        // SelectionInput gained no accessor and no field: its own components are still the six it had.
+        assertThat(SelectionInput.class.getRecordComponents())
+                .extracting(java.lang.reflect.RecordComponent::getName)
+                .containsExactly("claimType", "claimStatus", "preference", "lines", "applications",
+                        "adjustments");
+        assertThat(SelectionInput.SelectionLine.class.getRecordComponents())
+                .extracting(java.lang.reflect.RecordComponent::getName)
+                .doesNotContain("orderItemId", "quantity");
+    }
+
     // ------------------------------------------------------------------------------------------ helpers
 
     /** One approved outcome: the facts, the option, the reason and every amount the selection records. */
