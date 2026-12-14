@@ -549,6 +549,23 @@ class CheckoutIT {
     }
 
     @Test
+    void aReplayIsRefusedOnceTheRestaurantCancelledTheOrder() {
+        PendingCheckout first = start(casaTable, "req-0000001", new Line(adobo, 1, null, List.of()));
+        cancel(first.orderId());
+
+        ApiProblemException problem = rejection(() ->
+                start(casaTable, "req-0000001", new Line(adobo, 1, null, List.of())));
+
+        assertThat(problem.status()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(problem.problemCode()).isEqualTo("order-cancelled");
+        assertThat(problem.getMessage()).doesNotContain(first.orderToken());
+        // A fresh request key is the remedy: it starts a real order of its own.
+        PendingCheckout fresh = start(casaTable, "req-0000002", new Line(adobo, 1, null, List.of()));
+        assertThat(fresh.orderId()).isNotEqualTo(first.orderId());
+        assertThat(fresh.replayed()).isFalse();
+    }
+
+    @Test
     void theSameKeyWithDifferentContentIsAConflict() {
         start(casaTable, "req-0000001", new Line(sisig, 1, "a", List.of(plain)));
         TableResolution otherTable = table(casaId, "Casa Verde", "casa-verde", "Table 8");
@@ -1139,6 +1156,15 @@ class CheckoutIT {
 
     private Response status(UUID publicId, String token) {
         return api.get(STATUS_PATH + publicId, Map.of(TOKEN_HEADER, token));
+    }
+
+    /** Cancels one order the way the staff route leaves it: the status and one more timeline entry. */
+    private void cancel(UUID orderId) {
+        jdbc.update("update orders set status = 'CANCELLED', version = version + 1, updated_at = now() "
+                + "where id = ?", orderId);
+        jdbc.update("insert into order_status_events (id, restaurant_id, order_id, sequence, status, occurred_at) "
+                + "select ?, restaurant_id, id, (select count(*) + 1 from order_status_events where order_id = ?), "
+                + "'CANCELLED', now() from orders where id = ?", UUID.randomUUID(), orderId, orderId);
     }
 
     private static ApiProblemException rejection(Runnable action) {

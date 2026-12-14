@@ -43,6 +43,8 @@ const allowedFakeFixtures = new Set([
   fixture("services/api/src/test/java/ph/quickdish/api/payment/ProviderIdsTest.java", secretKey("live", "0123456789abcdef")),
   fixture("services/api/src/test/java/ph/quickdish/api/payment/ProviderRefundTest.java", secretKey("test", "AAAAAAAAAAAAAAAAAAAAAAAAAAAA")),
   fixture("services/api/src/test/java/ph/quickdish/api/payment/RefundFailureClassificationTest.java", secretKey("test", "AAAAAAAAAAAAAAAAAAAAAAAAAAAA")),
+  fixture("services/api/src/test/java/ph/quickdish/api/payment/RefundWebhookIT.java", secretKey("test", "AzulRefundKey00000000001")),
+  fixture("services/api/src/test/java/ph/quickdish/api/payment/RefundWebhookIT.java", secretKey("test", "CasaRefundKey00000000001")),
   fixture("services/api/src/test/java/ph/quickdish/api/tenant/RestaurantProvisioningIT.java", secretKey("live", "LiveSecretKey0123456789")),
   fixture("services/api/src/test/java/ph/quickdish/api/tenant/RestaurantProvisioningIT.java", secretKey("live", "WrongEnvironmentKey0123")),
   fixture("services/api/src/test/java/ph/quickdish/api/tenant/RestaurantProvisioningIT.java", secretKey("test", "AbCdEf0123456789SecretKey")),

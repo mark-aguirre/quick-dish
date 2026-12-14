@@ -223,6 +223,12 @@ public class CheckoutService {
         if (!MessageDigest.isEqual(earlier.getRequestFingerprint(), fingerprint)) {
             throw OrderRules.requestKeyReused();
         }
+        if (earlier.getStatus() == OrderStatus.CANCELLED) {
+            // A replay must not hand back an order the restaurant cancelled: the diner would be looking at a
+            // dead order and its closed checkout session. A fresh request key starts a real order instead.
+            LOG.info("Checkout replay refused: the order was cancelled orderNumber={}", earlier.getOrderNumber());
+            throw OrderRules.orderCancelled();
+        }
         String token = sealer.open(earlier.sealedAccessToken(), earlier.getAccessTokenHash(), earlier.tenantId(),
                 earlier.getId());
         CurrentCalculation current = discounts.findCurrentCalculation(earlier.tenantId(), earlier.getId())

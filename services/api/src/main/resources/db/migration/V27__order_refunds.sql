@@ -181,8 +181,16 @@ create table order_refunds (
     -- A claim link belongs to a refund that reached the provider, and only ever to one that did.
     constraint order_refunds_transfer_link_needs_provider check (
         provider_transfer_link is null or provider_refund_id is not null),
+    -- Printable ASCII only, which is the same rule ProviderRefund applies: absolute https, no space, no control
+    -- character and nothing outside ASCII. The URL's own punctuation is not spelled out as a bracket expression,
+    -- because '[' and ']' cannot be escaped inside one and the attempt produces a regex Postgres refuses outright.
+    -- The length is checked with char_length rather than a repetition count: Postgres caps a regex repetition at
+    -- 255, so '{3,500}' is not a large bound but an invalid expression, and the first claim link stored would have
+    -- failed with 'invalid regular expression' instead of being accepted.
     constraint order_refunds_transfer_link_is_https check (
-        provider_transfer_link is null or provider_transfer_link ~ '^https://[A-Za-z0-9._~:/?#\[\]@!$&''()*+,;=%-]{3,500}$'),
+        provider_transfer_link is null
+        or (char_length(provider_transfer_link) between 11 and 512
+            and provider_transfer_link ~ '^https://[!-~]+$')),
     -- The same identity the calculation snapshots reconcile by, read as a difference.
     constraint order_refunds_components_reconcile check (
         amount_centavos = gross_centavos - merchant_discount_centavos - vat_exempt_centavos

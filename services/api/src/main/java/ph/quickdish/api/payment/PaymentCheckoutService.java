@@ -14,6 +14,7 @@ import ph.quickdish.api.common.web.ApiProblemException;
 import ph.quickdish.api.common.web.ServiceUnavailableException;
 import ph.quickdish.api.diningtable.CustomerLinks;
 import ph.quickdish.api.ordering.CheckoutService;
+import ph.quickdish.api.ordering.OrderRules;
 import ph.quickdish.api.ordering.OrderStatus;
 import ph.quickdish.api.ordering.PayableOrder;
 import ph.quickdish.api.ordering.PayableOrderService;
@@ -127,6 +128,13 @@ public class PaymentCheckoutService {
     }
 
     private CheckoutStart startPayment(PendingCheckout pending, PayableOrder order) {
+        if (order.status() == OrderStatus.CANCELLED) {
+            // Checked before anything else, and explicitly rather than through the payment row: a zero-pay order
+            // a campaign covered completely has no payment row at all, so the closed-payment branch below would
+            // never see it and the zero-pay branch would cheerfully confirm it a second time.
+            LOG.info("Checkout refused: the order was cancelled orderNumber={}", order.orderNumber());
+            throw OrderRules.orderCancelled();
+        }
         if (order.totalCentavos() == 0 && order.merchantDiscountCentavos() > 0) {
             // A promotion covered the whole order. PayMongo is never called for it; the order is released on its
             // own frozen zero-pay calculation, and a repeat of this request finds it already confirmed.

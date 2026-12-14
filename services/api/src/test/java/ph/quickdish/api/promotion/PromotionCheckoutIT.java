@@ -49,6 +49,7 @@ import ph.quickdish.api.ordering.PayableOrderService;
 import ph.quickdish.api.ordering.PendingCheckout;
 import ph.quickdish.api.ordering.StartCheckoutCommand;
 import ph.quickdish.api.ordering.ZeroPayOrderRelease;
+import ph.quickdish.api.payment.PaymentCheckoutService;
 import ph.quickdish.api.testing.StaffTestTokens;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -90,6 +91,8 @@ class PromotionCheckoutIT {
     private PayableOrderService payableOrders;
     @Autowired
     private ZeroPayOrderRelease zeroPay;
+    @Autowired
+    private PaymentCheckoutService payments;
     @Autowired
     private PromotionReservationService reservations;
     @Autowired
@@ -631,6 +634,26 @@ class PromotionCheckoutIT {
     }
 
     @Test
+    void aCancelledZeroPayOrderIsRefusedByThePaymentStartRatherThanConfirmedAgain() {
+        publish(percentage("Buong Order", 10_000, null));
+        PendingCheckout pending = start("req-zero-pay-cancelled", new Line(adobo, 1, null, List.of()));
+        payableOrders.freezeForPayment(new TenantId(casaId), pending.orderId());
+        cancelOrder(pending.orderId());
+
+        // Nothing else would catch it: a zero-pay order has no payment row for the closed-payment branch to read.
+        ApiProblemException refused = rejection(() ->
+                payments.startExisting(new TenantId(casaId), pending.orderId()));
+
+        assertThat(refused.status()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(refused.problemCode()).isEqualTo("order-cancelled");
+        assertThat(jdbc.queryForObject("select status from orders where id = ?", String.class, pending.orderId()))
+                .isEqualTo("CANCELLED");
+        assertThat(count("select count(*) from payments")).isZero();
+        assertThat(jdbc.queryForList("select status from order_status_events where order_id = ? order by sequence",
+                String.class, pending.orderId())).containsExactly("AWAITING_PAYMENT", "CANCELLED");
+    }
+
+    @Test
     void anOrderThatIsFreeWithoutAnyPromotionIsNotReleasedThroughTheZeroPayPath() {
         UUID water = product(casaId, drinks, "Water", 0);
         PendingCheckout pending = start("req-free-catalog", new Line(water, 1, null, List.of()));
@@ -915,6 +938,15 @@ class PromotionCheckoutIT {
 
     private int count(String sql, Object... args) {
         return jdbc.queryForObject(sql, Integer.class, args);
+    }
+
+    /** Cancels one order the way the staff route leaves it: the status and one more timeline entry. */
+    private void cancelOrder(UUID orderId) {
+        jdbc.update("update orders set status = 'CANCELLED', version = version + 1, updated_at = now() "
+                + "where id = ?", orderId);
+        jdbc.update("insert into order_status_events (id, restaurant_id, order_id, sequence, status, occurred_at) "
+                + "select ?, restaurant_id, id, (select count(*) + 1 from order_status_events where order_id = ?), "
+                + "'CANCELLED', now() from orders where id = ?", UUID.randomUUID(), orderId, orderId);
     }
 
     private UUID restaurant(String slug, String name) {
