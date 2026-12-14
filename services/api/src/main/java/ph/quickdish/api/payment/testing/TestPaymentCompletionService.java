@@ -2,9 +2,11 @@ package ph.quickdish.api.payment.testing;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.HexFormat;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -72,8 +74,11 @@ public class TestPaymentCompletionService {
         }
         Instant now = Instant.now();
         OffsetDateTime databaseNow = OffsetDateTime.ofInstant(now, ZoneOffset.UTC);
-        jdbc.update("update payments set status='PAID', paid_at=?, updated_at=?, version=version+1 where id=?",
-                databaseNow, databaseNow, row.get("payment_id"));
+        // The provider payment id is what a refund is addressed to, so without one every refund of a fake payment
+        // would be refused. It is derived from the session, which belongs to exactly one payment row.
+        jdbc.update("update payments set status='PAID', paid_at=?, provider_payment_id=?, updated_at=?, "
+                        + "version=version+1 where id=?",
+                databaseNow, "pay_fake_" + fingerprint(sessionId), databaseNow, row.get("payment_id"));
         jdbc.update("update orders set status='NEW', updated_at=?, version=version+1 where id=? and status='AWAITING_PAYMENT'",
                 databaseNow, row.get("order_id"));
         Integer sequence = jdbc.queryForObject(
@@ -98,6 +103,16 @@ public class TestPaymentCompletionService {
         byte[] supplied = suppliedSecret == null ? new byte[0] : suppliedSecret.getBytes(StandardCharsets.UTF_8);
         if (!MessageDigest.isEqual(expectedSecret, supplied)) {
             throw new SecurityException("Invalid E2E server secret");
+        }
+    }
+
+    /** pay_fake_&lt;first 12 bytes of sha256(sessionId) in hex&gt;: 24 hex characters, stable, one per session. */
+    private static String fingerprint(String sessionId) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(sessionId.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest, 0, 12);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 is required to run the fake payment gateway", e);
         }
     }
 

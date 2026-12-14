@@ -27,11 +27,11 @@ class PaymentWiringTest {
     private static final String FAKE_BASE = "http://localhost:4173/fake-checkout";
 
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
-            .withUserConfiguration(FakePaymentGateway.class, PayMongoGateway.class)
+            .withUserConfiguration(FakePaymentGateway.class, PayMongoGateway.class, FakeRefundLedger.class)
             .withBean(PaymentCredentialService.class, () -> mock(PaymentCredentialService.class))
             .withBean(PaymentProperties.class, () -> new PaymentProperties(PaymentEnvironment.TEST,
-                    new PayMongo("https://api.paymongo.com", Duration.ofSeconds(3), Duration.ofSeconds(10)),
-                    Reservation.defaults(), new Fake(FAKE_BASE)));
+                    PayMongo.of("https://api.paymongo.com", Duration.ofSeconds(3), Duration.ofSeconds(10)),
+                    Reservation.defaults(), Fake.of(FAKE_BASE)));
 
     @Test
     void productionRunsTheRealGatewayByDefault() {
@@ -85,7 +85,7 @@ class PaymentWiringTest {
 
     @Test
     void theFakeGivesTheSameLocalSessionForTheSameOrderAndADifferentOneForAnother() {
-        FakePaymentGateway fake = new FakePaymentGateway(properties(new Fake(FAKE_BASE)));
+        FakePaymentGateway fake = new FakePaymentGateway(properties(Fake.of(FAKE_BASE)), new FakeRefundLedger());
         UUID order = UUID.randomUUID();
 
         HostedCheckoutSession first = fake.createHostedCheckout(command(order));
@@ -107,7 +107,7 @@ class PaymentWiringTest {
             "http://127.0.0.1:4173", "http://[::1]:4173/pay", "https://localhost/pay",
             "https://checkout.local.example/pay"})
     void theFakeUsesTheConfiguredBaseAndAppendsTheSessionId(String base) {
-        HostedCheckoutSession session = new FakePaymentGateway(properties(new Fake(base)))
+        HostedCheckoutSession session = new FakePaymentGateway(properties(Fake.of(base)), new FakeRefundLedger())
                 .createHostedCheckout(command(UUID.randomUUID()));
 
         assertThat(session.checkoutUrl()).isEqualTo(base.replaceAll("/+$", "") + "/" + session.providerSessionId());
@@ -117,7 +117,7 @@ class PaymentWiringTest {
     @ValueSource(strings = {"test", "local-e2e"})
     void theFakeRefusesToStartWithoutACheckoutBase(String profile) {
         new ApplicationContextRunner()
-                .withUserConfiguration(FakePaymentGateway.class)
+                .withUserConfiguration(FakePaymentGateway.class, FakeRefundLedger.class)
                 .withBean(PaymentProperties.class, () -> properties(Fake.none()))
                 .withPropertyValues("quickdish.payment.gateway=fake")
                 .withInitializer(context -> activate(context, profile))
@@ -141,7 +141,7 @@ class PaymentWiringTest {
     @ValueSource(strings = {"http://localhost:4173/p", "HTTP://LOCALHOST:4173", "http://127.0.0.1", "http://[::1]:1/x",
             "https://pay.example.com/checkout", "https://10.0.0.5:8443/x"})
     void aFakeCheckoutBaseMustBeHttpsOrHttpOnLoopback(String base) {
-        assertThat(new Fake(base).checkoutBaseUrl()).isNotNull().doesNotEndWith("/");
+        assertThat(Fake.of(base).checkoutBaseUrl()).isNotNull().doesNotEndWith("/");
     }
 
     @ParameterizedTest
@@ -151,15 +151,15 @@ class PaymentWiringTest {
             "http://localhost:4173/pay?x=1", "http://localhost:4173/pay#f", "https://", "http://localhost/ pay",
             "http://localhost/p\u00e4y"})
     void anUnsafeFakeCheckoutBaseStopsTheStartupWithoutEchoingTheValue(String base) {
-        assertThatThrownBy(() -> new Fake(base)).isInstanceOf(IllegalArgumentException.class)
+        assertThatThrownBy(() -> Fake.of(base)).isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("quickdish.payment.fake.checkout-base-url")
                 .message().doesNotContain("pass").doesNotContain(base);
     }
 
     @Test
     void anAbsentFakeCheckoutBaseIsAllowedUntilTheFakeGatewayIsAskedFor() {
-        assertThat(new Fake(null).checkoutBaseUrl()).isNull();
-        assertThat(new Fake("  ").checkoutBaseUrl()).isNull();
+        assertThat(Fake.of(null).checkoutBaseUrl()).isNull();
+        assertThat(Fake.of("  ").checkoutBaseUrl()).isNull();
         assertThat(properties(Fake.none()).fake().checkoutBaseUrl()).isNull();
     }
 
@@ -190,7 +190,7 @@ class PaymentWiringTest {
 
     @Test
     void theEnvironmentIsRequiredSoADeploymentCannotRunInTheWrongModeByOmission() {
-        assertThatThrownBy(() -> new PaymentProperties(null, new PayMongo("https://api.paymongo.com",
+        assertThatThrownBy(() -> new PaymentProperties(null, PayMongo.of("https://api.paymongo.com",
                 Duration.ofSeconds(3), Duration.ofSeconds(10)), Reservation.defaults(), Fake.none()))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("quickdish.payment.environment");
     }
@@ -199,7 +199,7 @@ class PaymentWiringTest {
     @ValueSource(strings = {"https://api.paymongo.com", "https://api.paymongo.com/", "http://localhost:8089",
             "http://127.0.0.1:8089", "http://[::1]:8089"})
     void theProviderOriginMustBeHttpsOrLoopback(String base) {
-        assertThat(new PayMongo(base, Duration.ofSeconds(3), Duration.ofSeconds(10)).baseUrl())
+        assertThat(PayMongo.of(base, Duration.ofSeconds(3), Duration.ofSeconds(10)).baseUrl())
                 .doesNotEndWith("/").startsWith(base.substring(0, 9));
     }
 
@@ -208,14 +208,14 @@ class PaymentWiringTest {
             "https://user:pass@api.paymongo.com", "https://api.paymongo.com/v1", "https://api.paymongo.com?x=1",
             "https://api.paymongo.com#f", "https://", "https://bad host", "javascript:alert(1)"})
     void anUnsafeProviderOriginStopsTheStartupWithoutEchoingTheValue(String base) {
-        assertThatThrownBy(() -> new PayMongo(base, Duration.ofSeconds(3), Duration.ofSeconds(10)))
+        assertThatThrownBy(() -> PayMongo.of(base, Duration.ofSeconds(3), Duration.ofSeconds(10)))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("quickdish.payment.paymongo.base-url")
                 .message().doesNotContain("pass");
     }
 
     @Test
     void theReservationMustOutlastTheProviderCall() {
-        PayMongo slow = new PayMongo("https://api.paymongo.com", Duration.ofSeconds(3), Duration.ofSeconds(10));
+        PayMongo slow = PayMongo.of("https://api.paymongo.com", Duration.ofSeconds(3), Duration.ofSeconds(10));
 
         assertThatThrownBy(() -> new PaymentProperties(PaymentEnvironment.TEST, slow,
                 new Reservation(Duration.ofSeconds(13), Duration.ofMillis(100), Duration.ofSeconds(5)), Fake.none()))
@@ -227,20 +227,20 @@ class PaymentWiringTest {
 
     @Test
     void timeoutsAndReservationDurationsMustBePositive() {
-        assertThatThrownBy(() -> new PayMongo("https://api.paymongo.com", Duration.ZERO, Duration.ofSeconds(1)))
+        assertThatThrownBy(() -> PayMongo.of("https://api.paymongo.com", Duration.ZERO, Duration.ofSeconds(1)))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new PayMongo("https://api.paymongo.com", Duration.ofSeconds(1), Duration.ofSeconds(-1)))
+        assertThatThrownBy(() -> PayMongo.of("https://api.paymongo.com", Duration.ofSeconds(1), Duration.ofSeconds(-1)))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new Reservation(Duration.ZERO, Duration.ofMillis(10), Duration.ofSeconds(1)))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThat(Reservation.defaults().lease()).isGreaterThan(
-                new PayMongo("https://api.paymongo.com", Duration.ofSeconds(3), Duration.ofSeconds(10))
+                PayMongo.of("https://api.paymongo.com", Duration.ofSeconds(3), Duration.ofSeconds(10))
                         .connectTimeout().plus(Duration.ofSeconds(10)));
     }
 
     private static PaymentProperties properties(Fake fake) {
         return new PaymentProperties(PaymentEnvironment.TEST,
-                new PayMongo("https://api.paymongo.com", Duration.ofSeconds(3), Duration.ofSeconds(10)),
+                PayMongo.of("https://api.paymongo.com", Duration.ofSeconds(3), Duration.ofSeconds(10)),
                 Reservation.defaults(), fake);
     }
 

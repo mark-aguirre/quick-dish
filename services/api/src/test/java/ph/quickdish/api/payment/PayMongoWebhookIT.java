@@ -164,7 +164,8 @@ class PayMongoWebhookIT {
         assertThat(((Number) row.get("amount_centavos")).longValue()).isEqualTo(59_000L);
         assertThat(row.get("currency")).isEqualTo("PHP");
         assertThat(row.get("reference_number")).isEqualTo(order.orderNumber());
-        assertThat(row.get("provider_payment_id")).isEqualTo("pay_Payment0000000001");
+        assertThat(row.get("provider_payment_id"))
+                .isEqualTo(WebhookTestSupport.providerPaymentIdOf(order.sessionId()));
         assertThat(row.get("payment_method")).isEqualTo("gcash");
         assertThat(row.get("payload_sha256")).isEqualTo(WebhookTestSupport.sha256(body));
         assertThat(paymentStatus(order)).isEqualTo("PENDING");
@@ -182,7 +183,8 @@ class PayMongoWebhookIT {
         Map<String, Object> payment = only(jdbc.queryForList("select * from payments where order_id = ?",
                 order.orderId()));
         assertThat(payment.get("paid_at")).isNotNull();
-        assertThat(payment.get("provider_payment_id")).isEqualTo("pay_Payment0000000001");
+        assertThat(payment.get("provider_payment_id"))
+                .isEqualTo(WebhookTestSupport.providerPaymentIdOf(order.sessionId()));
         assertThat(payment.get("payment_method")).isEqualTo("gcash");
         Map<String, Object> done = only(inbox());
         assertThat(done.get("status")).isEqualTo("PROCESSED");

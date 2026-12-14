@@ -15,11 +15,11 @@ import ph.quickdish.api.payment.PaymentSettlement.Outcome;
 import ph.quickdish.api.payment.WebhookInboxStore.InboxEvent;
 
 /**
- * Turns stored, verified webhook events into released orders, one event per transaction.
+ * Turns stored, verified webhook events into released orders and settled refunds, one event per transaction.
  *
  * <p>Each step claims the oldest due event with {@code FOR UPDATE SKIP LOCKED} (so any number of workers, on one or
  * several instances, take different rows and never wait for each other), settles it with {@link PaymentSettlement}
- * and records the outcome, all in one transaction. A business outcome (released, already paid, or a mismatch kept
+ * or {@link RefundSettlement} according to its stored event type, and records the outcome, all in one transaction. A business outcome (released, already paid, or a mismatch kept
  * for an operator) is final and committed. An unexpected exception rolls the whole transaction back, so nothing is
  * half-applied, and a second short transaction then counts the attempt and schedules a retry: after the initial
  * backoff, doubling up to the cap, until the attempts are used up and the event is kept as {@code FAILED}
@@ -34,26 +34,28 @@ class PaymentWebhookWorker {
 
     private final WebhookInboxStore store;
     private final PaymentSettlement settlement;
+    private final RefundSettlement refundSettlement;
     private final TransactionTemplate transaction;
     private final PaymentWebhookProperties.Worker settings;
     private final Clock clock;
     private final QuickDishMetrics metrics;
 
     @Autowired
-    PaymentWebhookWorker(WebhookInboxStore store, PaymentSettlement settlement,
+    PaymentWebhookWorker(WebhookInboxStore store, PaymentSettlement settlement, RefundSettlement refundSettlement,
             PlatformTransactionManager transactionManager, PaymentWebhookProperties properties, Clock clock,
             QuickDishMetrics metrics) {
         this.store = store;
         this.settlement = settlement;
+        this.refundSettlement = refundSettlement;
         this.transaction = new TransactionTemplate(transactionManager);
         this.settings = properties.worker();
         this.clock = clock;
         this.metrics = metrics;
     }
 
-    PaymentWebhookWorker(WebhookInboxStore store, PaymentSettlement settlement,
+    PaymentWebhookWorker(WebhookInboxStore store, PaymentSettlement settlement, RefundSettlement refundSettlement,
             PlatformTransactionManager transactionManager, PaymentWebhookProperties properties, Clock clock) {
-        this(store, settlement, transactionManager, properties, clock,
+        this(store, settlement, refundSettlement, transactionManager, properties, clock,
                 new QuickDishMetrics(new io.micrometer.core.instrument.simple.SimpleMeterRegistry()));
     }
 
@@ -92,7 +94,7 @@ class PaymentWebhookWorker {
                     return Boolean.FALSE;
                 }
                 claimed.set(event);
-                Outcome outcome = settlement.settle(event);
+                Outcome outcome = dispatch(event);
                 store.finish(event, outcome.processed() ? "PROCESSED" : "FAILED", outcome.code(), now);
                 log(event, outcome);
                 return Boolean.TRUE;
@@ -108,6 +110,18 @@ class PaymentWebhookWorker {
             recordFailure(event, now);
             return true;
         }
+    }
+
+    /**
+     * Which settlement a claimed row goes to, decided by its <em>stored</em> event type: the row is the record of
+     * what was verified, so the choice cannot depend on the request that produced it.
+     */
+    private Outcome dispatch(InboxEvent event) {
+        return switch (event.eventType() == null ? "" : event.eventType()) {
+            case PayMongoEvent.PAID_TYPE -> settlement.settle(event);
+            case PayMongoEvent.REFUNDED_TYPE, PayMongoEvent.REFUND_UPDATED_TYPE -> refundSettlement.settle(event);
+            default -> Outcome.failed("EVENT_TYPE_NOT_ACTED_ON");
+        };
     }
 
     private void recordFailure(InboxEvent event, Instant now) {

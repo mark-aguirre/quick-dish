@@ -71,7 +71,8 @@ class SecurityConfiguration {
                 .authorizeHttpRequests(requests -> {
                     if (environment.matchesProfiles("local-e2e")
                             && !environment.matchesProfiles("prod", "production")) {
-                        requests.requestMatchers(HttpMethod.POST, "/api/test/v1/payments/*/complete").permitAll();
+                        requests.requestMatchers(HttpMethod.POST, "/api/test/v1/payments/*/complete",
+                                "/api/test/v1/refunds/*/complete").permitAll();
                     }
                     requests
                         // Guarded by OperatorKeyFilter, which runs before this chain.

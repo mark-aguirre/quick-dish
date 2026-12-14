@@ -25,4 +25,13 @@ interface RefundRepository extends Repository<Refund, UUID> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select r from Refund r where r.restaurantId = :restaurantId and r.id = :id")
     Optional<Refund> lockByRestaurantIdAndId(@Param("restaurantId") UUID restaurantId, @Param("id") UUID id);
+
+    /**
+     * The refund the provider's own id names, locked. A refund webhook knows that id and not ours, and a refund it
+     * does not match is a refund this product never created.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select r from Refund r where r.restaurantId = :restaurantId and r.providerRefundId = :providerRefundId")
+    Optional<Refund> lockByRestaurantIdAndProviderRefundId(@Param("restaurantId") UUID restaurantId,
+            @Param("providerRefundId") String providerRefundId);
 }

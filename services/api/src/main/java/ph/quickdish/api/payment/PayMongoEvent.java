@@ -8,8 +8,9 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * The few fields of a PayMongo webhook that this service reads, taken from the documented shape
  * ({@code data.id}, {@code data.attributes.type}, {@code livemode}, and the checkout session under
- * {@code data.attributes.data}). Nothing else of the payload is kept: it also holds customer details this service has
- * no use for.
+ * {@code data.attributes.data}). A refund event carries a refund there instead of a session, either as the resource
+ * itself or in the resource's {@code refunds} array. Nothing else of the payload is kept: it also holds customer
+ * details this service has no use for.
  *
  * <p>Parsing is lenient about what is missing (a missing or unusable value becomes {@code null}) and strict about what
  * it keeps: ids and codes are accepted only in their documented formats, so whatever is stored fits the database's own
@@ -27,16 +28,27 @@ import tools.jackson.databind.json.JsonMapper;
  * @param currency the paid payment's three-letter currency, or null
  * @param providerPaymentId the paid payment's id ({@code pay_...}), or null
  * @param paymentMethod the allowlisted payment source type, or null
+ * @param refundId the refund's id ({@code ref_...}), or null
+ * @param refundStatus the provider's own refund status, one of the four it documents, or null. The waiting value
+ *        {@code processing} is in the allowlist on purpose: it is where a claim-link refund sits for up to three
+ *        days, so dropping it would store no status and settle the commonest such event as a malformed one
+ * @param refundAmountCentavos the refund's amount in centavos, or null when absent or not a positive integer
+ * @param refundPaymentId the id of the payment the refund belongs to ({@code pay_...}), or null
  */
 record PayMongoEvent(String eventId, String type, Boolean livemode, String sessionId, String reference,
-        Long amountCentavos, String currency, String providerPaymentId, String paymentMethod) {
+        Long amountCentavos, String currency, String providerPaymentId, String paymentMethod, String refundId,
+        String refundStatus, Long refundAmountCentavos, String refundPaymentId) {
 
     static final String PAID_TYPE = "checkout_session.payment.paid";
+    static final String REFUNDED_TYPE = "payment.refunded";
+    static final String REFUND_UPDATED_TYPE = "payment.refund.updated";
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final Pattern EVENT_ID = Pattern.compile("evt_[A-Za-z0-9_]{8,100}");
     private static final Pattern SESSION_ID = Pattern.compile("cs_[A-Za-z0-9_]{8,100}");
     private static final Pattern PAYMENT_ID = Pattern.compile("pay_[A-Za-z0-9_]{8,100}");
+    private static final Pattern REFUND_ID = Pattern.compile("(rf|ref)_[A-Za-z0-9_]{8,100}");
+    private static final Pattern REFUND_STATUS = Pattern.compile("pending|processing|succeeded|failed");
     private static final Pattern CURRENCY = Pattern.compile("[A-Z]{3}");
     private static final Pattern TYPE = Pattern.compile("[a-z][a-z0-9_.]{2,79}");
     private static final Pattern PAYMENT_METHOD = Pattern.compile("card|gcash|paymaya|qrph");
@@ -57,12 +69,28 @@ record PayMongoEvent(String eventId, String type, Boolean livemode, String sessi
         return text(root.path("data").path("attributes").path("data").path("id"), SESSION_ID);
     }
 
+    /**
+     * The payment a refund in an <em>unverified</em> body claims to belong to; used only to locate the restaurant's
+     * secret, exactly like {@link #sessionIdOf}, because a refund event names no checkout session.
+     */
+    static Optional<String> refundPaymentIdOf(JsonNode root) {
+        JsonNode resource = root.path("data").path("attributes").path("data");
+        return text(refundResource(resource).path("attributes").path("payment_id"), PAYMENT_ID)
+                .or(() -> text(resource.path("id"), PAYMENT_ID));
+    }
+
+    /** The refund an <em>unverified</em> body names, as a second try for a refund this service already knows. */
+    static Optional<String> refundIdOf(JsonNode root) {
+        return text(refundResource(root.path("data").path("attributes").path("data")).path("id"), REFUND_ID);
+    }
+
     /** Extracts the fields; call only after the signature has been verified. */
     static PayMongoEvent from(JsonNode root) {
         JsonNode data = root.path("data");
         JsonNode attributes = data.path("attributes");
         JsonNode session = attributes.path("data");
         JsonNode paid = paidPayment(session.path("attributes").path("payments"));
+        JsonNode refund = refundResource(session);
         JsonNode livemode = attributes.path("livemode");
         return new PayMongoEvent(
                 text(data.path("id"), EVENT_ID).orElse(null),
@@ -73,7 +101,33 @@ record PayMongoEvent(String eventId, String type, Boolean livemode, String sessi
                 amount(paid.path("attributes").path("amount")),
                 text(paid.path("attributes").path("currency"), CURRENCY).orElse(null),
                 text(paid.path("id"), PAYMENT_ID).orElse(null),
-                text(paid.path("attributes").path("source").path("type"), PAYMENT_METHOD).orElse(null));
+                text(paid.path("attributes").path("source").path("type"), PAYMENT_METHOD).orElse(null),
+                text(refund.path("id"), REFUND_ID).orElse(null),
+                text(refund.path("attributes").path("status"), REFUND_STATUS).orElse(null),
+                amount(refund.path("attributes").path("amount")),
+                text(refund.path("attributes").path("payment_id"), PAYMENT_ID)
+                        .or(() -> text(session.path("id"), PAYMENT_ID)).orElse(null));
+    }
+
+    /**
+     * The refund a refund event is about: the event's own resource when that is a refund, and otherwise the newest
+     * entry of the resource's {@code refunds} array, which is how an event about the <em>payment</em> carries it.
+     * Missing node when the body names no refund at all.
+     */
+    private static JsonNode refundResource(JsonNode resource) {
+        if (text(resource.path("id"), REFUND_ID).isPresent()) {
+            return resource;
+        }
+        JsonNode refunds = resource.path("attributes").path("refunds");
+        if (refunds.isArray()) {
+            for (int index = refunds.size() - 1; index >= 0; index--) {
+                JsonNode refund = refunds.get(index);
+                if (refund.isObject() && text(refund.path("id"), REFUND_ID).isPresent()) {
+                    return refund;
+                }
+            }
+        }
+        return resource.path("none");
     }
 
     /** The payment entry with status {@code paid}; PayMongo documents at most one. Missing node when there is none. */

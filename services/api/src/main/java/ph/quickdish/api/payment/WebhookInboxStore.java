@@ -27,10 +27,15 @@ class WebhookInboxStore {
         this.jdbc = jdbc;
     }
 
-    /** A claimed row: what the settlement needs, and how many times it has been attempted before. */
+    /**
+     * A claimed row: what the settlement needs, and how many times it has been attempted before. The stored
+     * {@code eventType} is what decides which settlement a claimed row goes to, so the choice is made from the row
+     * rather than from the request that produced it.
+     */
     record InboxEvent(UUID id, UUID restaurantId, UUID paymentId, PaymentEnvironment environment,
-            String providerEventId, String sessionId, String providerPaymentId, String paymentMethod, String reference,
-            Long amountCentavos, String currency, int attemptCount) {
+            String providerEventId, String eventType, String sessionId, String providerPaymentId,
+            String paymentMethod, String reference, Long amountCentavos, String currency, String providerRefundId,
+            String refundStatus, Long refundAmountCentavos, int attemptCount) {
 
         /** Identifiers only: the amount, reference and payment id stay out of any message built from this. */
         @Override
@@ -40,18 +45,23 @@ class WebhookInboxStore {
     }
 
     /**
-     * Stores a verified paid event unless this restaurant already has that provider event id.
+     * Stores a verified event this service acts on, unless this restaurant already has that provider event id. A
+     * refund event's payment id goes in the same {@code provider_payment_id} column as a paid event's, so one row
+     * names both the payment and, when there is one, the refund.
      *
      * @return true when a new row was stored; false when the event was already there (a repeat)
      */
     boolean insertIfNew(UUID restaurantId, UUID paymentId, PaymentEnvironment environment, PayMongoEvent event,
             byte[] payloadSha256, Instant now) {
+        boolean refund = event.refundId() != null;
         return jdbc.sql("insert into payment_webhook_events (id, restaurant_id, payment_id, environment, "
                         + "provider_event_id, event_type, provider_session_id, provider_payment_id, payment_method, "
-                        + "reference_number, amount_centavos, currency, payload_sha256, status, attempt_count, "
+                        + "reference_number, amount_centavos, currency, provider_refund_id, refund_status, "
+                        + "refund_amount_centavos, payload_sha256, status, attempt_count, "
                         + "next_attempt_at, received_at) values (:id, :restaurantId, :paymentId, :environment, "
                         + ":eventId, :type, :sessionId, :providerPaymentId, :paymentMethod, :reference, :amount, "
-                        + ":currency, :hash, 'PENDING', 0, :now, :now) "
+                        + ":currency, :refundId, :refundStatus, :refundAmount, "
+                        + ":hash, 'PENDING', 0, :now, :now) "
                         + "on conflict (restaurant_id, provider_event_id) do nothing")
                 .param("id", UUID.randomUUID())
                 .param("restaurantId", restaurantId)
@@ -60,11 +70,14 @@ class WebhookInboxStore {
                 .param("eventId", event.eventId())
                 .param("type", event.type())
                 .param("sessionId", event.sessionId())
-                .param("providerPaymentId", event.providerPaymentId())
+                .param("providerPaymentId", refund ? event.refundPaymentId() : event.providerPaymentId())
                 .param("paymentMethod", event.paymentMethod())
                 .param("reference", event.reference())
                 .param("amount", event.amountCentavos())
                 .param("currency", event.currency())
+                .param("refundId", event.refundId())
+                .param("refundStatus", event.refundStatus())
+                .param("refundAmount", event.refundAmountCentavos())
                 .param("hash", payloadSha256)
                 .param("now", utc(now))
                 .update() == 1;
@@ -72,8 +85,9 @@ class WebhookInboxStore {
 
     /** The oldest due row, locked; rows other workers hold are skipped, not waited for. */
     Optional<InboxEvent> claimNextDue(Instant now) {
-        return jdbc.sql("select id, restaurant_id, payment_id, environment, provider_event_id, provider_session_id, "
-                        + "provider_payment_id, payment_method, reference_number, amount_centavos, currency, "
+        return jdbc.sql("select id, restaurant_id, payment_id, environment, provider_event_id, event_type, "
+                        + "provider_session_id, provider_payment_id, payment_method, reference_number, "
+                        + "amount_centavos, currency, provider_refund_id, refund_status, refund_amount_centavos, "
                         + "attempt_count from payment_webhook_events where status = 'PENDING' "
                         + "and next_attempt_at <= :now "
                         + "order by next_attempt_at, received_at, id limit 1 for update skip locked")
@@ -84,12 +98,16 @@ class WebhookInboxStore {
                         rs.getObject("payment_id", UUID.class),
                         PaymentEnvironment.parse(rs.getString("environment")),
                         rs.getString("provider_event_id"),
+                        rs.getString("event_type"),
                         rs.getString("provider_session_id"),
                         rs.getString("provider_payment_id"),
                         rs.getString("payment_method"),
                         rs.getString("reference_number"),
                         rs.getObject("amount_centavos", Long.class),
                         rs.getString("currency"),
+                        rs.getString("provider_refund_id"),
+                        rs.getString("refund_status"),
+                        rs.getObject("refund_amount_centavos", Long.class),
                         rs.getInt("attempt_count")))
                 .optional();
     }

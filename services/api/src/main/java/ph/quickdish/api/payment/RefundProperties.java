@@ -29,6 +29,8 @@ import ph.quickdish.api.ordering.OrderActionReason;
  *        the payable
  * @param initialBackoff how long after a refund is committed the safety net may first act on it, and the first
  *        step of its exponential backoff
+ * @param maxBackoff the longest that backoff grows to, so a refund the provider keeps refusing is still looked at
+ *        on a schedule an operator can predict
  * @param maxAttempts how many times the safety net sends one refund before it is kept as failed
  * @param pendingStaleAfter how long a refund the provider accepted may wait before the net reads it again
  * @param lease how long a worker holds a refund it is acting on
@@ -43,6 +45,7 @@ public record RefundProperties(
         @DefaultValue("2000000000") long maxOrderPayable,
         @DefaultValue("2000000000") long maxOrderGross,
         @DefaultValue("5s") Duration initialBackoff,
+        @DefaultValue("5m") Duration maxBackoff,
         @DefaultValue("8") int maxAttempts,
         @DefaultValue("24h") Duration pendingStaleAfter,
         @DefaultValue("30s") Duration lease,
@@ -70,6 +73,11 @@ public record RefundProperties(
         requireBound(maxOrderPayable, "quickdish.refund.max-order-payable");
         requireBound(maxOrderGross, "quickdish.refund.max-order-gross");
         requirePositive(initialBackoff, "quickdish.refund.initial-backoff");
+        requirePositive(maxBackoff, "quickdish.refund.max-backoff");
+        if (maxBackoff.compareTo(initialBackoff) < 0) {
+            throw new IllegalArgumentException(
+                    "quickdish.refund.max-backoff must be at least quickdish.refund.initial-backoff");
+        }
         requirePositive(pendingStaleAfter, "quickdish.refund.pending-stale-after");
         requirePositive(lease, "quickdish.refund.lease");
         if (maxAttempts < 1) {
@@ -79,6 +87,15 @@ public record RefundProperties(
         Objects.requireNonNull(reconciliation, "reconciliation");
         methods = mergedMethods(methods, windowMargin);
         providerReasons = mergedProviderReasons(providerReasons);
+    }
+
+    /** How long the safety net waits before attempt number {@code failedAttempts + 1}: doubling, capped. */
+    Duration backoffAfter(int failedAttempts) {
+        Duration delay = initialBackoff;
+        for (int attempt = 1; attempt < failedAttempts && delay.compareTo(maxBackoff) < 0; attempt++) {
+            delay = delay.multipliedBy(2);
+        }
+        return delay.compareTo(maxBackoff) > 0 ? maxBackoff : delay;
     }
 
     /**

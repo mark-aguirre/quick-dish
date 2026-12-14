@@ -73,7 +73,7 @@ class PayMongoGatewayTest {
                 new PaymentGatewayCredential(AZUL.value(), PaymentEnvironment.TEST, SECRET_B,
                         List.of("gcash", "qrph"))));
         gateway = new PayMongoGateway(credentials, new PaymentProperties(PaymentEnvironment.TEST,
-                new PayMongo("http://localhost:" + provider.port(), Duration.ofSeconds(2), Duration.ofMillis(1500)),
+                PayMongo.of("http://localhost:" + provider.port(), Duration.ofSeconds(2), Duration.ofMillis(1500)),
                 Reservation.defaults(), PaymentProperties.Fake.none()));
         provider.stubFor(post(urlEqualTo(PATH)).willReturn(created(CHECKOUT_URL, "cs_AbCdEf1234567890")));
     }

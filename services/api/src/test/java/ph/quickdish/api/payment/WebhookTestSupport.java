@@ -66,6 +66,15 @@ final class WebhookTestSupport {
 
     // ------------------------------------------------------------------------------------------------ payloads
 
+    /**
+     * The provider payment id a paid event of one session reports. It is derived from the session because one
+     * provider payment settles exactly one session, which is what {@code payments_provider_payment_key} requires:
+     * a fixed id would make two paid orders of one restaurant collide on that unique index.
+     */
+    static String providerPaymentIdOf(String sessionId) {
+        return "pay_" + sessionId.substring(sessionId.indexOf('_') + 1);
+    }
+
     /** The documented paid event, plus customer details that must never be stored or logged. */
     static byte[] paidEvent(String eventId, String sessionId, String reference, Object amount, String currency,
             boolean livemode) {
@@ -92,7 +101,7 @@ final class WebhookTestSupport {
                             "attributes": {"amount": %s, "currency": "%s", "status": "succeeded"}
                           },
                           "payments": [
-                            {"id": "pay_Payment0000000001", "type": "payment",
+                            {"id": "%s", "type": "payment",
                              "attributes": {"amount": %s, "fee": 200, "net_amount": 9800, "currency": "%s",
                                             "status": "paid", "payment_intent_id": "pi_Intent000000000001",
                                             "source": {"type": "gcash"}}}
@@ -102,8 +111,8 @@ final class WebhookTestSupport {
                     }
                   }
                 }
-                """.formatted(eventId, livemode, sessionId, reference, BILLING_EMAIL, amount, currency, amount,
-                currency)).getBytes(StandardCharsets.UTF_8);
+                """.formatted(eventId, livemode, sessionId, reference, BILLING_EMAIL, amount, currency,
+                providerPaymentIdOf(sessionId), amount, currency)).getBytes(StandardCharsets.UTF_8);
     }
 
     /** A signed-by-PayMongo event of a type this service does not act on, still naming the checkout session. */

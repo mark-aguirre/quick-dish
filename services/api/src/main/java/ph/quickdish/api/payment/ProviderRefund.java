@@ -37,6 +37,23 @@ public record ProviderRefund(String providerRefundId, RefundStatus status, long 
         }
     }
 
+    /**
+     * The provider's four documented refund statuses as this product's three. Both waiting values carry the same
+     * instruction here (wait, then read again), so both become {@link RefundStatus#PENDING}; a fifth value is not
+     * an answer this product can act on and comes back as null, which every caller turns into an unsafe answer.
+     */
+    static RefundStatus statusOf(String providerStatus) {
+        if (providerStatus == null) {
+            return null;
+        }
+        return switch (providerStatus.toLowerCase(Locale.ROOT)) {
+            case "succeeded" -> RefundStatus.SUCCEEDED;
+            case "pending", "processing" -> RefundStatus.PENDING;
+            case "failed" -> RefundStatus.FAILED;
+            default -> null;
+        };
+    }
+
     private static boolean isSafeClaimLink(String link) {
         return link.length() <= CLAIM_LINK_MAX
                 && link.toLowerCase(Locale.ROOT).startsWith("https://")

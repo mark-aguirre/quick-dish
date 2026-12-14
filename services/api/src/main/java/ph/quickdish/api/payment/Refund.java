@@ -212,6 +212,30 @@ class Refund implements TenantScoped {
         this.updatedAt = now;
     }
 
+    /**
+     * One more request was sent to the provider and no decision was heard. The attempt is counted, the row keeps
+     * its status, the lease is given up and the next attempt is scheduled; the safety net stops sending once the
+     * attempts are used up.
+     */
+    void markAttempted(Instant nextAttemptAt, Instant now) {
+        requireWaiting();
+        this.attemptCount++;
+        this.leaseExpiresAt = null;
+        this.nextAttemptAt = nextAttemptAt;
+        this.updatedAt = now;
+    }
+
+    /**
+     * The provider was read and said nothing new, so the row is left exactly as it is for the next pass. No attempt
+     * is counted: a listing is a read, and only a request that moves money is an attempt.
+     */
+    void releaseLease(Instant nextAttemptAt, Instant now) {
+        requireWaiting();
+        this.leaseExpiresAt = null;
+        this.nextAttemptAt = nextAttemptAt;
+        this.updatedAt = now;
+    }
+
     /** The provider refused it, or it was given up on: terminal, with the reason kept as a stable code. */
     void markFailed(String failureCode, Instant now) {
         requireWaiting();
@@ -266,6 +290,10 @@ class Refund implements TenantScoped {
 
     long getAmountCentavos() {
         return amountCentavos;
+    }
+
+    int getAttemptCount() {
+        return attemptCount;
     }
 
     String getProviderRefundId() {

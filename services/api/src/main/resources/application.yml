@@ -149,10 +149,19 @@ quickdish:
     environment: ${QUICKDISH_PAYMENT_ENVIRONMENT:}
     # 'paymongo' (default). 'fake' exists only under the test and local-e2e profiles and cannot load in production.
     gateway: ${QUICKDISH_PAYMENT_GATEWAY:paymongo}
+    # PayMongo's own pages write the refunds collection three different ways, and one payment rail is documented on a
+    # host of its own, so both are properties: the create, the listing and a single read all come off 'refund-url'.
+    paymongo:
+      refund-url: ${QUICKDISH_PAYMENT_PAYMONGO_REFUND_URL:https://api.paymongo.com/v1/refunds}
+      qrph-refund-url: ${QUICKDISH_PAYMENT_PAYMONGO_QRPH_REFUND_URL:https://refunds-api.paymongo.com/v1/refunds}
     # Required only when gateway=fake: where the fake sends the customer, as <base>/<sessionId>. https, or http on
-    # localhost/127.0.0.1/[::1] only. PayMongo's checkout host is fixed and never read from here.
+    # localhost/127.0.0.1/[::1] only. PayMongo's checkout host is fixed and never read from here. 'refund-outcome'
+    # and 'refund-claim-link' decide what a refund asked of the fake answers, which is how the waiting state and the
+    # diner's claim ticket are exercised without the provider.
     fake:
       checkout-base-url: ${QUICKDISH_PAYMENT_FAKE_CHECKOUT_BASE_URL:}
+      refund-outcome: ${QUICKDISH_PAYMENT_FAKE_REFUND_OUTCOME:succeeded}
+      refund-claim-link: ${QUICKDISH_PAYMENT_FAKE_REFUND_CLAIM_LINK:false}
     # Verified webhook inbox. PayMongo posts to /api/webhooks/paymongo/test and /live (public routes; every request is
     # verified with the restaurant's own webhook secret). A worker settles stored events; a reconciliation job only leaves
     # notes on payments that wait too long, and never marks anything paid. Durations: ISO-8601 for the timers (PT2S),
@@ -182,6 +191,7 @@ quickdish:
     max-order-payable: ${QUICKDISH_REFUND_MAX_ORDER_PAYABLE:2000000000}
     max-order-gross: ${QUICKDISH_REFUND_MAX_ORDER_GROSS:2000000000}
     initial-backoff: 5s
+    max-backoff: 5m
     max-attempts: 8
     pending-stale-after: 24h
     lease: 30s

@@ -4,6 +4,8 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -18,16 +20,18 @@ import ph.quickdish.api.tenant.WebhookSigningSecret;
 import tools.jackson.databind.JsonNode;
 
 /**
- * Receives a PayMongo webhook: proves it came from PayMongo, then stores the one kind of event that pays an order in
- * the durable inbox, before the caller answers 200. It never releases an order itself; {@link PaymentWebhookWorker}
- * does that later, once, from the stored row.
+ * Receives a PayMongo webhook: proves it came from PayMongo, then stores the kinds of event this service acts on —
+ * the one that pays an order and the two that settle a refund — in the durable inbox, before the caller answers 200.
+ * It never releases an order or settles a refund itself; {@link PaymentWebhookWorker} does that later, once, from the
+ * stored row.
  *
  * <p>Order of work, so that nothing in the request is trusted before it is proven:
  * <ol>
- *   <li>Read the body as JSON and take only the checkout session id from it. That id is untrusted; it is used to
- *       look up one candidate payment for this endpoint's environment ({@link WebhookCandidateLocator}), and through it
- *       the restaurant whose signing secret to verify with. Nothing is stored, changed or logged from the payload
- *       during this step.</li>
+ *   <li>Read the body as JSON and take only one identifier from it: the checkout session id, or, for a refund event
+ *       (which names no session), the refund's payment id and failing that the refund's own id. That identifier is
+ *       untrusted; it is used to look up one candidate payment for this endpoint's environment
+ *       ({@link WebhookCandidateLocator}), and through it the restaurant whose signing secret to verify with.
+ *       Nothing is stored, changed or logged from the payload during this step.</li>
  *   <li>Verify {@code Paymongo-Signature} over the exact raw bytes with that restaurant's secret for this
  *       endpoint's environment ({@link PayMongoSignatureVerifier}: test endpoint reads only {@code te}, live only
  *       {@code li}, timestamp within five minutes, constant-time compare).</li>
@@ -35,8 +39,10 @@ import tools.jackson.databind.JsonNode;
  *       environment ({@link PaymentProperties#environment()}) is acknowledged as ignored and nothing is stored: a
  *       test-mode event must never release an order in a live deployment, nor the other way round. Then read the
  *       event. A {@code livemode} flag that disagrees with the endpoint, or any type other than
- *       {@code checkout_session.payment.paid}, is acknowledged and ignored. A paid event is stored (unique per
- *       restaurant and event id) and acknowledged.</li>
+ *       {@code checkout_session.payment.paid}, {@code payment.refunded} and {@code payment.refund.updated}, is
+ *       acknowledged and ignored, as is a signed body whose own identifier disagrees with the one the candidate
+ *       lookup was made with. An event of those three types is stored (unique per restaurant and event id) and
+ *       acknowledged.</li>
  * </ol>
  * Every failure before verification looks the same to the sender: one {@code 401} that says nothing about whether the
  * session, the restaurant or the secret exists. Failures are logged by reason code only.
@@ -46,6 +52,11 @@ class PaymentWebhookInboxService {
 
     private static final Logger LOG = LoggerFactory.getLogger(PaymentWebhookInboxService.class);
     private static final String REJECTED_DETAIL = "The webhook could not be verified.";
+    private static final String PROVIDER = "PAYMONGO";
+
+    /** The three event types this service stores; every other verified type is acknowledged and ignored. */
+    private static final Set<String> ACTED_ON = Set.of(PayMongoEvent.PAID_TYPE, PayMongoEvent.REFUNDED_TYPE,
+            PayMongoEvent.REFUND_UPDATED_TYPE);
 
     /** What happened to a verified event; the label is the one word returned to PayMongo. */
     enum Receipt {
@@ -96,9 +107,8 @@ class PaymentWebhookInboxService {
         Objects.requireNonNull(environment, "environment");
         Objects.requireNonNull(rawBody, "rawBody");
         JsonNode root = PayMongoEvent.parse(rawBody).orElseThrow(() -> rejected(environment, "UNREADABLE_BODY"));
-        String sessionId = PayMongoEvent.sessionIdOf(root).orElseThrow(() -> rejected(environment, "NO_SESSION"));
-        Candidate candidate = locator.find(environment, sessionId)
-                .orElseThrow(() -> rejected(environment, "NO_CANDIDATE"));
+        Lookup lookup = locate(environment, root);
+        Candidate candidate = lookup.candidate();
         WebhookSigningSecret secret = credentials
                 .findWebhookSigningSecret(candidate.tenant().value(), environment)
                 .orElseThrow(() -> rejected(environment, "NO_SECRET"));
@@ -122,13 +132,14 @@ class PaymentWebhookInboxService {
             LOG.warn("Webhook ignored: its livemode flag does not match the endpoint environment={}", environment);
             return Receipt.IGNORED;
         }
-        if (!PayMongoEvent.PAID_TYPE.equals(event.type())) {
+        if (!ACTED_ON.contains(event.type())) {
             LOG.debug("Webhook ignored: event type is not acted on environment={}", environment);
             return Receipt.IGNORED;
         }
-        if (event.eventId() == null || !sessionId.equals(event.sessionId())) {
-            // Signed by PayMongo but not usable: no event id to deduplicate on, or an inconsistent session.
-            LOG.warn("Webhook ignored: a verified paid event could not be used environment={}", environment);
+        if (event.eventId() == null || !lookup.agreesWith(event)) {
+            // Signed by PayMongo but not usable: no event id to deduplicate on, or the signed body names a
+            // different identifier than the one the candidate lookup was made with.
+            LOG.warn("Webhook ignored: a verified event could not be used environment={}", environment);
             return Receipt.IGNORED;
         }
         boolean stored = store.insertIfNew(candidate.tenant().value(), candidate.paymentId(), environment, event,
@@ -136,6 +147,51 @@ class PaymentWebhookInboxService {
         LOG.info("Webhook {} environment={} eventId={}", stored ? "stored" : "repeat", environment,
                 event.eventId());
         return stored ? Receipt.ACCEPTED : Receipt.DUPLICATE;
+    }
+
+    /**
+     * Which identifier of the unverified body found the candidate payment, and therefore which identifier of the
+     * <em>signed</em> body has to agree with it before anything is stored. Without that comparison an unverified
+     * lookup key could be written beside a verified body.
+     */
+    private record Lookup(Candidate candidate, Key key, String value) {
+
+        private enum Key { SESSION, REFUND_PAYMENT, REFUND }
+
+        boolean agreesWith(PayMongoEvent event) {
+            return switch (key) {
+                case SESSION -> value.equals(event.sessionId());
+                case REFUND_PAYMENT -> value.equals(event.refundPaymentId());
+                case REFUND -> value.equals(event.refundId());
+            };
+        }
+    }
+
+    /**
+     * Finds the candidate payment from the unverified body: by its checkout session, or, for a body that names no
+     * session, by the payment its refund belongs to, and failing that by a refund this service already knows.
+     * Nothing is stored, changed or logged from the payload here, and every failure is the same {@code 401}.
+     */
+    private Lookup locate(PaymentEnvironment environment, JsonNode root) {
+        Optional<String> sessionId = PayMongoEvent.sessionIdOf(root);
+        if (sessionId.isPresent()) {
+            return locator.find(environment, sessionId.get())
+                    .map(candidate -> new Lookup(candidate, Lookup.Key.SESSION, sessionId.get()))
+                    .orElseThrow(() -> rejected(environment, "NO_CANDIDATE"));
+        }
+        Optional<String> refundPaymentId = PayMongoEvent.refundPaymentIdOf(root);
+        if (refundPaymentId.isPresent()) {
+            Optional<Candidate> byPayment =
+                    locator.findByProviderPaymentId(PROVIDER, environment, refundPaymentId.get());
+            if (byPayment.isPresent()) {
+                return new Lookup(byPayment.get(), Lookup.Key.REFUND_PAYMENT, refundPaymentId.get());
+            }
+        }
+        String refundId = PayMongoEvent.refundIdOf(root)
+                .orElseThrow(() -> rejected(environment, "NO_SESSION"));
+        return locator.findByProviderRefundId(PROVIDER, environment, refundId)
+                .map(candidate -> new Lookup(candidate, Lookup.Key.REFUND, refundId))
+                .orElseThrow(() -> rejected(environment, "NO_CANDIDATE"));
     }
 
     private static ApiProblemException rejected(PaymentEnvironment environment, String reason) {

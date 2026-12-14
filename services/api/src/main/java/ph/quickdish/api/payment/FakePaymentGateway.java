@@ -3,7 +3,9 @@ package ph.quickdish.api.payment;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.List;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
@@ -27,10 +29,19 @@ final class FakePaymentGateway implements PaymentGateway {
 
     static final String PROVIDER = "FAKE";
 
-    private final String checkoutBaseUrl;
+    /** Where a fake claim link points: a host that resolves nowhere, so nothing can follow it by accident. */
+    static final String CLAIM_LINK_BASE = "https://transfer.example.test/";
 
-    FakePaymentGateway(PaymentProperties properties) {
+    private final String checkoutBaseUrl;
+    private final String refundOutcome;
+    private final boolean refundClaimLink;
+    private final FakeRefundLedger refunds;
+
+    FakePaymentGateway(PaymentProperties properties, FakeRefundLedger refunds) {
         this.checkoutBaseUrl = properties.fake().checkoutBaseUrl();
+        this.refundOutcome = properties.fake().refundOutcome();
+        this.refundClaimLink = properties.fake().refundClaimLink();
+        this.refunds = refunds;
         if (checkoutBaseUrl == null) {
             throw new IllegalStateException("quickdish.payment.fake.checkout-base-url is required when "
                     + "quickdish.payment.gateway=fake");
@@ -55,21 +66,47 @@ final class FakePaymentGateway implements PaymentGateway {
     }
 
     /**
-     * Not implemented yet: the fake's in-process refund memory and its configured outcome arrive with the gateway
-     * work. Until then a refund asked of it is reported as retryable, which leaves the refund row requested for
-     * the safety net rather than recording a success that never happened.
+     * A refund of a fake payment: the same refund always gets the same provider id, and what it answers is the
+     * configured outcome. It uses no credentials, so a restaurant with no PayMongo keys can be exercised end to
+     * end.
+     *
+     * <p>It deliberately does not enforce the provider's minimum amount, its one-refund-at-a-time rule or its
+     * per-method windows. Those are this product's own refusals, and a test that wants to prove one must see it
+     * come from {@link RefundService}, not from a fake pretending to be a provider.
      */
     @Override
     public ProviderRefund createRefund(CreateRefundCommand command) {
-        throw new PaymentGatewayException(PaymentGatewayException.Kind.RETRYABLE, "REFUND_NOT_IMPLEMENTED",
-                "The fake gateway cannot refund yet");
+        String providerRefundId = "ref_fake_" + fingerprint(command.refundId().toString());
+        if ("rejected".equals(refundOutcome)) {
+            throw new PaymentGatewayException(PaymentGatewayException.Kind.REJECTED, "FAKE_REJECTED",
+                    "The fake gateway is configured to refuse refunds");
+        }
+        RefundStatus status = "pending".equals(refundOutcome) ? RefundStatus.PENDING : RefundStatus.SUCCEEDED;
+        String claimLink = refundClaimLink ? CLAIM_LINK_BASE + command.refundId() : null;
+        ProviderRefund refund = new ProviderRefund(providerRefundId, status, command.amountCentavos(), claimLink);
+        refunds.remember(command.providerPaymentId(), new FakeRefundLedger.Entry(providerRefundId,
+                command.refundId(), status, command.amountCentavos(), claimLink, 0));
+        return refund;
     }
 
-    /** Not implemented yet, for the same reason as {@link #createRefund}. */
+    /** The refunds this process created for that payment, which is exactly the scope a fake should have. */
     @Override
     public RefundListing listRefunds(ListRefundsCommand command) {
-        throw new PaymentGatewayException(PaymentGatewayException.Kind.RETRYABLE, "REFUND_NOT_IMPLEMENTED",
-                "The fake gateway cannot list refunds yet");
+        List<FakeRefundLedger.Entry> remembered = refunds.forPayment(command.providerPaymentId());
+        List<RefundListing.Entry> page = new ArrayList<>();
+        boolean after = command.after() == null || command.after().isBlank();
+        for (FakeRefundLedger.Entry entry : remembered) {
+            if (!after) {
+                after = entry.providerRefundId().equals(command.after());
+                continue;
+            }
+            if (page.size() == command.limit()) {
+                return new RefundListing(page, true);
+            }
+            page.add(new RefundListing.Entry(new ProviderRefund(entry.providerRefundId(), entry.status(),
+                    entry.amountCentavos(), entry.claimLink()), entry.refundId()));
+        }
+        return new RefundListing(page, false);
     }
 
     private static String fingerprint(String value) {
