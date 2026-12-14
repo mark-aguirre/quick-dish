@@ -359,8 +359,9 @@ class MigrationOnPopulatedDataIT {
                 + "is not null order by provider_payment_id", String.class))
                 .containsExactly(REAL_PAYMENT_ID, FAKE_PAYMENT_ID);
 
-        // A second payment of the same restaurant claiming an id another row already holds.
-        assertThatThrownBy(() -> jdbc.update("update payments set provider_payment_id = ? "
+        // A second payment claiming an id another row of the same provider and environment already holds.
+        assertThatThrownBy(() -> jdbc.update("update payments set provider = 'PAYMONGO', provider_payment_id = ?, "
+                + "checkout_url = 'https://checkout.paymongo.com/' || provider_session_id "
                 + "where provider_payment_id = ?", REAL_PAYMENT_ID, FAKE_PAYMENT_ID))
                 .isInstanceOf(DataIntegrityViolationException.class);
         // The many null ids are not indexed at all, so they do not collide with each other.

@@ -1,6 +1,10 @@
 package ph.quickdish.api.kitchen;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.when;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -18,6 +22,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -31,6 +36,10 @@ import ph.quickdish.api.kitchen.KitchenFixtures.Seeded;
 import ph.quickdish.api.kitchen.StaffHttp.Frame;
 import ph.quickdish.api.kitchen.StaffHttp.SseStream;
 import ph.quickdish.api.ordering.OrderPaymentRelease;
+import ph.quickdish.api.payment.CreateRefundCommand;
+import ph.quickdish.api.payment.PaymentGateway;
+import ph.quickdish.api.payment.ProviderRefund;
+import ph.quickdish.api.payment.RefundStatus;
 import ph.quickdish.api.testing.StaffTestTokens;
 
 /**
@@ -55,6 +64,8 @@ class KitchenSseIT {
     @ServiceConnection
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(DockerImageName.parse("postgres:17-alpine"));
 
+    @MockitoBean
+    private PaymentGateway gateway;
     @Autowired
     private JdbcTemplate jdbc;
     @Autowired
@@ -83,6 +94,13 @@ class KitchenSseIT {
     void seed() {
         jdbc.execute("truncate table restaurants cascade");
         http = new StaffHttp(port);
+        reset(gateway);
+        when(gateway.provider()).thenReturn("PAYMONGO");
+        doAnswer(call -> {
+            CreateRefundCommand command = call.getArgument(0);
+            return new ProviderRefund("ref_" + command.refundId().toString().replace("-", ""),
+                    RefundStatus.SUCCEEDED, command.amountCentavos(), null);
+        }).when(gateway).createRefund(any());
         casaId = KitchenFixtures.restaurant(jdbc, "casa-verde");
         azulId = KitchenFixtures.restaurant(jdbc, "casa-azul");
         casaTable = KitchenFixtures.table(jdbc, casaId, "Table 7");
@@ -358,7 +376,82 @@ class KitchenSseIT {
         assertThat(ids).hasSize(4);
     }
 
+    // ---------------------------------------------------------------------- the money actions (§6.1, D33)
+
+    @Test
+    void aCancelClosesTheTicketForEveryConnectedScreen() {
+        Seeded order = paidOrder();
+        SseStream casa = track(http.stream(EVENTS, casaKitchen));
+        SseStream azul = track(http.stream(EVENTS, azulKitchen));
+        casa.nextEvent(WAIT);
+        azul.nextEvent(WAIT);
+
+        var response = http.post("/api/staff/v1/orders/%s/cancel".formatted(order.orderId()), casaAdmin, """
+                {"clientRequestId":"%s","expectedVersion":%d,"reasonCode":"KITCHEN_ERROR"}
+                """.formatted(UUID.randomUUID(), order.version()));
+        assertThat(response.status()).as(response.body()).isIn(200, 202);
+
+        Frame frame = casa.nextEvent(WAIT);
+        assertThat(frame).isNotNull();
+        assertThat(frame.event()).isEqualTo("order-status-changed");
+        assertThat((String) frame.json("$.orderId")).isEqualTo(order.orderId().toString());
+        assertThat((String) frame.json("$.status")).isEqualTo("CANCELLED");
+        assertThat(casa.nextEvent(QUIET)).as("only the one frame").isNull();
+        assertThat(azul.nextEvent(QUIET)).as("another restaurant's stream").isNull();
+    }
+
+    @Test
+    void aLineVoidPushesExactlyOneAmendmentAndNoStatusChange() {
+        Seeded order = paidOrder();
+        UUID itemId = jdbc.queryForObject("select id from order_items where order_id = ? order by position limit 1",
+                UUID.class, order.orderId());
+        SseStream casa = track(http.stream(EVENTS, casaKitchen));
+        SseStream azul = track(http.stream(EVENTS, azulKitchen));
+        casa.nextEvent(WAIT);
+        azul.nextEvent(WAIT);
+
+        var response = http.post("/api/staff/v1/orders/%s/refunds".formatted(order.orderId()), casaAdmin, """
+                {"clientRequestId":"%s","expectedVersion":%d,"reasonCode":"ITEM_UNAVAILABLE","mode":"LINES",
+                 "lines":[{"orderItemId":"%s","quantity":1}]}
+                """.formatted(UUID.randomUUID(), order.version(), itemId));
+        assertThat(response.status()).as(response.body()).isEqualTo(201);
+
+        // The board refetches on a hint: one amendment frame, naming the order and nothing of the lines.
+        Frame frame = casa.nextEvent(WAIT);
+        assertThat(frame).isNotNull();
+        assertThat(frame.event()).isEqualTo("order-amended");
+        assertThat((String) frame.json("$.orderId")).isEqualTo(order.orderId().toString());
+        assertThat(JsonKeys.of(frame.data())).doesNotContain("lines", "items", "amountCentavos");
+        // An amendment is not a transition: the status path was not reused for it.
+        assertThat(casa.nextEvent(QUIET)).as("no second frame of any kind").isNull();
+        assertThat(azul.nextEvent(QUIET)).as("another restaurant's stream").isNull();
+        assertThat(jdbc.queryForObject("select status from orders where id = ?", String.class, order.orderId()))
+                .isEqualTo("NEW");
+    }
+
     // ------------------------------------------------------------------------------------------ helpers
+
+    /** A paid order a money action can be taken on: the charged snapshot, and a payment the provider named. */
+    private Seeded paidOrder() {
+        Seeded order = KitchenFixtures.order(jdbc, casaId, casaTable, "Table 7", ++sequence, "NEW", 31_000, BASE);
+        KitchenFixtures.payment(jdbc, order, "TEST", "PAID", 31_000, BASE);
+        // Paid an hour ago under a method with an open window, whatever the seeded order's own date is.
+        jdbc.update("update payments set payment_method = 'gcash', paid_at = now() - interval '1 hour' "
+                + "where order_id = ?", order.orderId());
+        UUID snapshotId = UUID.randomUUID();
+        jdbc.update("""
+                insert into calculation_snapshots (id, restaurant_id, order_id, calculation_version, policy_version,
+                                                   provisional, gross_centavos, merchant_discount_centavos,
+                                                   eligible_gross_centavos, eligible_base_centavos,
+                                                   vat_exempt_centavos, discount_centavos, non_eligible_centavos,
+                                                   payable_centavos, created_at)
+                values (?, ?, ?, 'QUICKDISH_CALCULATION_3.0', 'PH_STATUTORY_DISCOUNT_1.0', false, 31000, 0, 0, 0, 0,
+                        0, 31000, 31000, now())
+                """, snapshotId, casaId, order.orderId());
+        jdbc.update("update orders set current_calculation_snapshot_id = ?, frozen_calculation_snapshot_id = ?, "
+                + "calculation_frozen_at = now() where id = ?", snapshotId, snapshotId, order.orderId());
+        return order;
+    }
 
     private Seeded pending() {
         return KitchenFixtures.order(jdbc, casaId, casaTable, "Table 7", ++sequence, "AWAITING_PAYMENT", 31_000,
