@@ -76,6 +76,10 @@ services:
       QUICKDISH_MAIL_SENDER: capture
       QUICKDISH_PAYMENT_GATEWAY: fake
       QUICKDISH_PAYMENT_FAKE_CHECKOUT_BASE_URL: "${E2E_CUSTOMER_BASE_URL:-https://order.localtest.me:8443}/test-payments"
+      # What a refund asked of the fake answers. The defaults are what the suite normally runs against; the two
+      # refund scenarios that need the waiting state or a claim link are skipped unless these are changed.
+      QUICKDISH_PAYMENT_FAKE_REFUND_OUTCOME: ${QUICKDISH_PAYMENT_FAKE_REFUND_OUTCOME:-succeeded}
+      QUICKDISH_PAYMENT_FAKE_REFUND_CLAIM_LINK: ${QUICKDISH_PAYMENT_FAKE_REFUND_CLAIM_LINK:-false}
       QUICKDISH_E2E_SERVER_SECRET: ${QUICKDISH_E2E_SERVER_SECRET:-e2e-server-secret-at-least-24-characters}
     depends_on:
       postgres-e2e: { condition: service_healthy }
