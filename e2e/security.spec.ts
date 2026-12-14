@@ -53,6 +53,9 @@ test("emitted browser chunks and service logs contain no secret canaries or raw 
   const logs = execFileSync("docker", ["compose", "--profile", "e2e", "logs", "--no-color"], {
     cwd: process.cwd(),
     encoding: "utf8",
+    // The whole stack's logs, which grow with every spec that runs before this one. The default 1 MiB buffer
+    // overflows with ENOBUFS once the suite is large enough, and a check that cannot read the logs proves nothing.
+    maxBuffer: 256 * 1024 * 1024,
   });
   assertAbsent(logs, [
     ...secretCanaries(),

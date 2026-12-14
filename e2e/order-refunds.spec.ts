@@ -84,13 +84,19 @@ async function noAxeViolations(page: Page, selector: string, label: string, also
 /** One order as the API reports it to an administrator. */
 async function staffOrder(request: APIRequestContext, orderNumber: string) {
   const { tenantA } = fixture();
-  const list = await request.get(`${apiUrl}/api/staff/v1/orders?query=${orderNumber}`, {
-    headers: { Authorization: `Bearer ${tenantA.token}` },
-  });
-  expect(list.status()).toBe(200);
-  const page = await list.json() as { items: Array<{ id: string; orderNumber: string; version: number }> };
-  const summary = page.items.find((item) => item.orderNumber === orderNumber);
-  expect(summary, `order ${orderNumber} in the staff list`).toBeTruthy();
+  // The diner's page shows the order number as soon as the payment returns, and the staff list reads its own
+  // projection, so the two can be a moment apart. Polling removes that race without weakening the assertion: the
+  // order has to appear, and the failure names what the list did hold.
+  let summary: { id: string; orderNumber: string; version: number } | undefined;
+  await expect.poll(async () => {
+    const list = await request.get(`${apiUrl}/api/staff/v1/orders?query=${orderNumber}`, {
+      headers: { Authorization: `Bearer ${tenantA.token}` },
+    });
+    expect(list.status()).toBe(200);
+    const page = await list.json() as { items: Array<{ id: string; orderNumber: string; version: number }> };
+    summary = page.items.find((item) => item.orderNumber === orderNumber);
+    return summary ? orderNumber : page.items.map((item) => item.orderNumber).join(", ");
+  }, { message: `order ${orderNumber} in the staff list`, timeout: 15_000 }).toBe(orderNumber);
   const detail = await request.get(`${apiUrl}/api/staff/v1/orders/${summary!.id}`, {
     headers: { Authorization: `Bearer ${tenantA.token}` },
   });
@@ -221,6 +227,9 @@ test("cancelling an unpaid order closes its checkout and refuses a later replay"
   await expect(confirmCancel).toBeEnabled();
   await confirmCancel.click();
   await expect(cancel.locator('[role="status"]')).toContainText("Order cancelled", { timeout: 15_000 });
+  // The console has done its part, so the context goes before the API assertions: a context still recording a
+  // trace while the request fixture is also writing one is what makes Playwright trip over its own artefacts.
+  await context.close();
 
   // The order is cancelled and nothing was refunded: there was nothing to refund.
   const order = await staffOrder(request, orderNumber!);
@@ -232,8 +241,6 @@ test("cancelling an unpaid order closes its checkout and refuses a later replay"
   await page.getByRole("button", { name: "Complete payment" }).click();
   const after = await staffOrder(request, orderNumber!);
   expect(after.status).toBe("CANCELLED");
-
-  await context.close();
 });
 
 // The over-refund rejection, where the rule lives: the API refuses more than what is left.
