@@ -204,24 +204,17 @@ cancellable, or a live ticket would sit on the kitchen board that no staff actio
   refund by itself, because every money move here has an actor and a reason.
 - **A residue below the provider's 100-centavo minimum**, a diner refund email, a BIR credit note, refund-aware
   sales and promotion reporting, and a staff-facing view of the action trail. All recorded, none built.
-- **Three end-to-end checks fail for reasons this work did not cause.** `pnpm e2e` ends with
-  `staff-management.spec.ts:57` (an axe `color-contrast` finding on `--color-text-muted: #718a84`, which is
-  byte-identical at `origin/main` and was last touched by commit `a80ec80`), `scan-order-pay-kitchen.spec.ts`
-  (`:135` on one run, where the staff list holds the restaurant code `compose.yaml` fixes while
-  `e2e/global-setup.ts` seeds a new slug on every run, and `:185` on the next, where a paid order's row stayed on
-  `Awaiting payment` past the ten-second bound) and `security.spec.ts:150` (the flood test, which times out
-  intermittently). All three fail the same way on a clean checkout of the same commit, none of them touches a
-  refund, and the two in `scan-order-pay-kitchen.spec.ts` are the suite's own live-projection races rather than a
-  stable failure. The colour token is a product decision and is deliberately left alone here; fixing the three
-  belongs to its own change.
-- **A failing test takes the two refund specs after it down with it.** The last full run ended 64 passed, 19
-  skipped (the two gateway-configured scenarios on each browser, and the specs each browser does not own), 5
-  failed: the three above plus `order-refunds.spec.ts:273` and `:313` on webkit, both of which failed inside
-  Playwright's own artifact handling (`ENOENT ... .playwright-artifacts-2\traces\...`) rather than on an
-  assertion. A worker that is restarted after a failure leaves the next test addressing the artifact directory of
-  the worker that died, which is a Playwright-on-Windows behaviour and not a product fault: run on its own,
-  `playwright test e2e/order-refunds.spec.ts` is 7 passed and 2 skipped on both chromium and webkit, with every
-  refund axe check included.
+- **One end-to-end check fails for a reason this work did not cause.** `pnpm e2e` ends 67 passed, 19 skipped and
+  2 failed: `staff-management.spec.ts:57` on both browsers, an axe `color-contrast` finding on the staff list's
+  `--color-text-muted: #718a84`, which is byte-identical at `origin/main` and was last touched by commit
+  `a80ec80`. It fails the same way on a clean checkout of the same commit. The colour token is a product decision
+  and is deliberately left alone here; raising it belongs to its own change. Every refund spec passes, including
+  both of its axe checks. The 19 skips are the two scenarios that need the fake gateway configured for a pending
+  outcome or a claim link, on each browser, and the specs each browser does not own.
+- **Run the browser suite alone.** Two `pnpm e2e` runs against one stack share `test-results` and one rate-limit
+  budget, and the second run sees failures that belong to neither: `ENOENT ... .playwright-artifacts-N\traces`,
+  `TypeError: fetch failed`, and live projections that never arrive. A run measured beside another run is not a
+  measurement.
 
 ## Manual PayMongo sandbox checklist
 
