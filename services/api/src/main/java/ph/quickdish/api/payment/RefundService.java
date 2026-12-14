@@ -268,6 +268,13 @@ public class RefundService {
             }
             Refund refund = write(tenant, orderId, payment, command.mode(), requestable.refund(),
                     command.reasonCode(), actor, command.clientRequestId(), now);
+            if (store.counters(tenant, payment.getId()).refundableCentavos() == 0) {
+                // Nothing of this order's money is left here, so the campaign did not sell it after all and its
+                // redemptions go back (§6.5). A partial refund never reaches this line, and the reversal is
+                // conditional on each row still being REDEEMED, so a later refund of the same order, or a cancel
+                // after this one, changes nothing.
+                reservations.reverse(tenant, orderId, now);
+            }
             if (command.mode() == RefundMode.LINES) {
                 // It writes no quantities of its own: the voided units live on this refund's own lines, so they
                 // have exactly one source, and the board refetches on the hint it publishes after commit.
