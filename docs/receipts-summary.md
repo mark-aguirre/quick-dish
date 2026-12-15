@@ -208,4 +208,27 @@ reads it.
 
 ## Review findings
 
-_To be filled in by the review of this branch._
+The review of `feat/receipts` (diff `319cff7...HEAD`) returned **APPROVED** with no HIGH findings. The three
+MEDIUM findings below are not fixed on this branch and are left as follow-up items; none of them blocks the
+merge and each would change behaviour the design already approved.
+
+- **MEDIUM — the issue sweep can be permanently occupied by orders it can never issue.** `ReceiptIssueJob.due`
+  (`ReceiptIssueJob.java:98-118`) selects paid orders with no receipt by `paid_at` ascending, limited to
+  `sweep-batch-size`, while `ReceiptIssuer.issue` refuses an order with no frozen `CHARGE` snapshot
+  (`predatesReceipts()`, `ReceiptIssuer.java:72-77`) without marking it, so such an order is re-selected on every
+  pass. With as many pre-`V16` paid orders as the batch size (200 by default) the sweep never reaches newer
+  orders and logs a `WARN` per order per pass; the on-demand path still issues on first read, so no receipt is
+  unreachable. Adding `and o.frozen_calculation_snapshot_id is not null` to the `due(...)` predicate would remove
+  both effects.
+- **MEDIUM — the browser accepts a TIN the server refuses.** `taxError` in
+  `apps/staff-web/src/features/settings/settings-view.ts` allows 9 digits or 12–14, and the contract pattern
+  allows a 3–5 digit branch suffix, while `TaxSettings.normalizedTin` accepts only 9 or 12 digits and `tin` is
+  `varchar(12)`. A 13- or 14-digit TIN passes the inline check and returns a 400 instead of an inline message.
+  Narrowing the browser rule and the contract pattern to 9 or 12 digits fixes it.
+- **MEDIUM — the tax block does not round-trip for a restaurant that entered no registered name.**
+  `RestaurantSettings.tax.registeredName` is nullable in the response (`quickdish.yaml:6988`) while
+  `TaxSettingsRequest.registeredName` is required with `minLength: 1` and `TaxSettings.of` rejects a blank one, so
+  a tenant that never opened the Tax and BIR card cannot send back what the `GET` returned. Only the console's own
+  fallback (`taxDraftFromSettings` substituting `settings.name`) keeps the Settings save working, and it silently
+  writes the display name into `tax_registered_name` on the next unrelated save. Returning the same fallback from
+  the settings `GET`, or stating `registeredName` as non-null in `TaxSettings`, would make the two halves agree.
