@@ -11,12 +11,6 @@ public final class ReceiptNotice {
             + "receipt or invoice. Register the invoice format, your CAS or POS permit and have your accountant "
             + "sign off before you rely on it for tax filing.";
 
-    /** The heading of a receipt whose restaurant entered permit information. */
-    public static final String OFFICIAL_HEADING = "Official receipt";
-
-    /** The heading of every other receipt. */
-    public static final String SYSTEM_GENERATED_HEADING = "System-generated receipt";
-
     private ReceiptNotice() {
     }
 
@@ -28,10 +22,5 @@ public final class ReceiptNotice {
      */
     public static boolean official(String birPermit) {
         return birPermit != null && !birPermit.isBlank();
-    }
-
-    /** The heading the document carries, which says plainly which of the two it is. */
-    public static String heading(boolean official) {
-        return official ? OFFICIAL_HEADING : SYSTEM_GENERATED_HEADING;
     }
 }
