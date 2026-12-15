@@ -1920,6 +1920,192 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/staff/v1/reports/sales": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the daily sales report for a date range
+         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. The restaurant is taken only from the access token. One row
+         *     per restaurant-local day (Asia/Manila) of the day the payment was confirmed, plus the window's totals. Only
+         *     orders whose payment reached `PAID` are counted, each exactly once. Gross, discounts, refunds, net and the
+         *     order counts come from the frozen calculation the payment was bound to; the VAT block comes from the frozen
+         *     receipt rows, so `receiptedOrderCount` can be lower than `paidOrderCount` for a few minutes after a sale and
+         *     `pendingReceiptCount` says by how many. A successful refund is subtracted on the day of the original sale.
+         *     Responses are never cached.
+         */
+        get: operations["getSalesReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/reports/sales/export.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download the daily sales report as CSV
+         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. The same numbers as `getSalesReport`, streamed as UTF-8 CSV
+         *     with a byte-order mark so a spreadsheet opens it correctly, CRLF line endings, and amounts as decimal pesos
+         *     with two places. Any cell beginning with `=`, `+`, `-`, `@`, a tab or a carriage return is prefixed with an
+         *     apostrophe so a spreadsheet cannot read it as a formula. Over 50000 rows answers `409`
+         *     `urn:quickdish:problem:report-export-too-large`; narrow the range. Responses are never cached.
+         */
+        get: operations["exportSalesReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/reports/breakdown": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read one cut of the sales for a date range
+         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. The same window as `getSalesReport`, grouped by one
+         *     dimension: item, category, hour of day, table, chair or payment method. Rows are ordered by net sales,
+         *     highest first. Table and chair group on the labels frozen on the order, so a later rename does not restate
+         *     history; category uses the product's current category, so re-categorising the menu does restate history by
+         *     category (never by item or by total). Responses are never cached.
+         */
+        get: operations["getSalesBreakdown"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/reports/breakdown/export.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download one cut of the sales as CSV
+         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. Every row of the chosen dimension, not just one page, with
+         *     the same CSV rules and the same 50000-row cap as `exportSalesReport`. Responses are never cached.
+         */
+        get: operations["exportSalesBreakdown"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/reports/payments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the payment and reconciliation report for a date range
+         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. Payment attempts by provider status and confirmed payments
+         *     by method over the window, with what was refunded against them and what is still on its way back. Payment
+         *     rows are counted by the day the attempt was created; the method, refund and net figures count confirmed
+         *     payments by the day they were confirmed, which is the basis the sales report uses. `providerFeesAvailable`
+         *     and `payoutDataAvailable` are always false: QuickDish holds no fee, settlement or payout data, and this
+         *     report states nothing it does not have. Responses are never cached.
+         */
+        get: operations["getPaymentReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/reports/payments/export.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download the payment and reconciliation report as CSV
+         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. The same numbers as `getPaymentReport` with the same CSV
+         *     rules and the same 50000-row cap as `exportSalesReport`. Responses are never cached.
+         */
+        get: operations["exportPaymentReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/reports/statutory-discounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the Senior and PWD discount report for a date range
+         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. The statutory discounts granted on confirmed payments in the
+         *     window: claim counts, discount totals and VAT-exempt totals per claim type and verification status, plus one
+         *     row per restaurant-local day. Aggregate only, deliberately: no customer name and no ID reference, masked or
+         *     otherwise, appears anywhere in this report or its export. Responses are never cached.
+         */
+        get: operations["getStatutoryReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/reports/statutory-discounts/export.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download the Senior and PWD discount report as CSV
+         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. The same numbers as `getStatutoryReport` with the same CSV
+         *     rules and the same 50000-row cap as `exportSalesReport`, and the same rule that no personal data is in it.
+         *     Responses are never cached.
+         */
+        get: operations["exportStatutoryReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -4349,6 +4535,244 @@ export interface components {
             printedByName: string | null;
             reprint: boolean;
         };
+        /** @description The window the report covers, echoed back so a stored or shared file states its own scope. */
+        ReportRange: {
+            /** Format: date */
+            from: string;
+            /** Format: date */
+            to: string;
+            /** @constant */
+            timeZone: "Asia/Manila";
+            /** @description Days in the range */
+            days: number;
+        };
+        /**
+         * @description Which cut of a window a breakdown groups by. HOUR is the hour of the restaurant-local day the payment was confirmed in, labelled as a 24-hour range. TABLE and CHAIR group on the labels frozen on the order.
+         * @enum {string}
+         */
+        SalesDimension: "ITEM" | "CATEGORY" | "HOUR" | "TABLE" | "CHAIR" | "PAYMENT_METHOD";
+        /** @description Every amount is whole PHP centavos and is read from frozen rows, never recomputed from the live catalog. The VAT amounts cover the receipted orders only (see SalesReport.pendingReceiptCount); everything else covers every confirmed payment in the window. */
+        SalesTotals: {
+            /**
+             * Format: int64
+             * @description Menu value of everything sold
+             */
+            grossCentavos: number;
+            /**
+             * Format: int64
+             * @description What the restaurant's own promotions took off
+             */
+            merchantDiscountCentavos: number;
+            /**
+             * Format: int64
+             * @description The Senior and PWD benefit granted
+             */
+            statutoryDiscountCentavos: number;
+            /** Format: int64 */
+            seniorDiscountCentavos: number;
+            /** Format: int64 */
+            pwdDiscountCentavos: number;
+            /** Format: int64 */
+            vatableSalesCentavos: number;
+            /**
+             * Format: int64
+             * @description VAT collected
+             */
+            vatAmountCentavos: number;
+            /** Format: int64 */
+            vatExemptSalesCentavos: number;
+            /** Format: int64 */
+            zeroRatedSalesCentavos: number;
+            /**
+             * Format: int64
+             * @description Sales of a non-VAT-registered restaurant. Zero while the restaurant is VAT-registered.
+             */
+            nonVatSalesCentavos: number;
+            /**
+             * Format: int64
+             * @description Successfully refunded against these sales
+             */
+            refundedCentavos: number;
+            /**
+             * Format: int64
+             * @description Refunds requested or accepted by the provider and not yet settled. Not subtracted from net sales.
+             */
+            refundPendingCentavos: number;
+            /**
+             * Format: int64
+             * @description What was charged less successful refunds. Negative only if a refund exceeded the charge
+             */
+            netSalesCentavos: number;
+            /** Format: int64 */
+            paidOrderCount: number;
+            /**
+             * Format: int64
+             * @description Net sales divided by paid orders
+             */
+            averageOrderValueCentavos: number;
+        };
+        /** @description One restaurant-local day of the window. Days with no confirmed payment are present with zeros. */
+        SalesDay: {
+            /** Format: date */
+            date: string;
+            totals: components["schemas"]["SalesTotals"];
+        };
+        SalesReport: {
+            range: components["schemas"]["ReportRange"];
+            totals: components["schemas"]["SalesTotals"];
+            days: components["schemas"]["SalesDay"][];
+            /**
+             * Format: int64
+             * @description Paid orders whose receipt is issued, which is what the VAT amounts are summed from.
+             */
+            receiptedOrderCount: number;
+            /**
+             * Format: int64
+             * @description Paid orders with no receipt yet. Normally zero: a receipt is issued on the first read and the sweep issues any that nobody opened, so this only counts the last few minutes of trading.
+             */
+            pendingReceiptCount: number;
+            /**
+             * @description Always false. QuickDish has no service charge, so this report has no service-charge column rather than a zero one that would read as a feature.
+             * @constant
+             */
+            serviceChargeSupported: false;
+            /** @constant */
+            currency: "PHP";
+        };
+        SalesBreakdownRow: {
+            /** @description The item */
+            label: string;
+            /** Format: int64 */
+            paidOrderCount: number;
+            /**
+             * Format: int64
+             * @description Units sold. Only the ITEM dimension counts units; every other dimension is null.
+             */
+            quantity: number | null;
+            /** Format: int64 */
+            grossCentavos: number;
+            /** Format: int64 */
+            discountCentavos: number;
+            /** Format: int64 */
+            netCentavos: number;
+            /** @description This row's share of the window's net sales, in hundredths of a percent. Zero when net sales are zero. */
+            shareBasisPoints: number;
+        };
+        SalesBreakdownPage: {
+            range: components["schemas"]["ReportRange"];
+            dimension: components["schemas"]["SalesDimension"];
+            rows: components["schemas"]["SalesBreakdownRow"][];
+            page: number;
+            size: number;
+            /** Format: int64 */
+            totalRows: number;
+            totalPages: number;
+            /**
+             * Format: int64
+             * @description Net sales of the whole window
+             */
+            netCentavos: number;
+            /** @constant */
+            currency: "PHP";
+        };
+        /** @description Payment attempts in one provider status, counted by the day the attempt was created. */
+        PaymentStatusRow: {
+            status: components["schemas"]["StaffPaymentStatus"];
+            /** Format: int64 */
+            count: number;
+            /** Format: int64 */
+            amountCentavos: number;
+        };
+        /** @description Confirmed payments of one method, counted by the day they were confirmed. */
+        PaymentMethodRow: {
+            /** @description The method's wire spelling (card, gcash, paymaya, qrph), or null for a payment confirmed before QuickDish recorded the method. */
+            method: string | null;
+            /** Format: int64 */
+            paidCount: number;
+            /** Format: int64 */
+            collectedCentavos: number;
+            /** Format: int64 */
+            refundedCentavos: number;
+            /** Format: int64 */
+            netCentavos: number;
+        };
+        /** @description Refunds against the window's confirmed payments, in one refund status. */
+        RefundStatusRow: {
+            status: components["schemas"]["RefundStatus"];
+            /** Format: int64 */
+            count: number;
+            /** Format: int64 */
+            amountCentavos: number;
+        };
+        PaymentReport: {
+            range: components["schemas"]["ReportRange"];
+            statuses: components["schemas"]["PaymentStatusRow"][];
+            methods: components["schemas"]["PaymentMethodRow"][];
+            refunds: components["schemas"]["RefundStatusRow"][];
+            /**
+             * Format: int64
+             * @description Payment attempts created in the window
+             */
+            attemptCount: number;
+            /** Format: int64 */
+            collectedCentavos: number;
+            /** Format: int64 */
+            refundedCentavos: number;
+            /** Format: int64 */
+            refundPendingCentavos: number;
+            /** Format: int64 */
+            netCollectedCentavos: number;
+            /**
+             * @description Always false. QuickDish stores no provider fee, so reconciliation against a PayMongo payout has to be done in the provider's own dashboard.
+             * @constant
+             */
+            providerFeesAvailable: false;
+            /**
+             * @description Always false. QuickDish stores no settlement or payout record; PayMongo pays each restaurant directly.
+             * @constant
+             */
+            payoutDataAvailable: false;
+            /** @constant */
+            currency: "PHP";
+        };
+        /** @description One claim type in one verification status. Aggregate only: no customer name and no ID reference, masked or otherwise, appears in this report. */
+        StatutoryClaimRow: {
+            claimType: components["schemas"]["StatutoryClaimType"];
+            status: components["schemas"]["StatutoryClaimStatus"];
+            /** Format: int64 */
+            claimCount: number;
+            /** Format: int64 */
+            discountCentavos: number;
+            /** Format: int64 */
+            vatExemptCentavos: number;
+        };
+        StatutoryTotals: {
+            /** Format: int64 */
+            claimCount: number;
+            /** Format: int64 */
+            verifiedCount: number;
+            /** Format: int64 */
+            pendingCount: number;
+            /** Format: int64 */
+            rejectedCount: number;
+            /** Format: int64 */
+            discountCentavos: number;
+            /** Format: int64 */
+            vatExemptCentavos: number;
+        };
+        StatutoryDay: {
+            /** Format: date */
+            date: string;
+            totals: components["schemas"]["StatutoryTotals"];
+        };
+        StatutoryReport: {
+            range: components["schemas"]["ReportRange"];
+            totals: components["schemas"]["StatutoryTotals"];
+            claims: components["schemas"]["StatutoryClaimRow"][];
+            days: components["schemas"]["StatutoryDay"][];
+            /** @constant */
+            currency: "PHP";
+        };
     };
     responses: {
         /**
@@ -4828,6 +5252,31 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
+        /** @description The report as a CSV file. UTF-8 with a byte-order mark, CRLF line endings, one header row, amounts as decimal pesos with two places, and every cell that could be read as a spreadsheet formula prefixed with an apostrophe. */
+        ReportCsv: {
+            headers: {
+                "Cache-Control"?: "no-store";
+                /** @description `attachment` with the generated filename, for example `quickdish-sales-2026-01-01_2026-01-31.csv`. */
+                "Content-Disposition"?: string;
+                [name: string]: unknown;
+            };
+            content: {
+                "text/csv": string;
+            };
+        };
+        /**
+         * @description The export would hold more rows than the 50000-row cap, so nothing was generated: a truncated financial file
+         *     would look complete and would not be. The problem `type` is
+         *     `urn:quickdish:problem:report-export-too-large`; narrow the date range or choose a coarser dimension.
+         */
+        ReportExportTooLarge: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
     };
     parameters: {
         /**
@@ -4846,6 +5295,12 @@ export interface components {
         From: string;
         /** @description Only rows on or before this date (inclusive, ISO `YYYY-MM-DD`, in the restaurant's local time, Asia/Manila). Must not be before `from`. */
         To: string;
+        /** @description First day of the report, inclusive (ISO `YYYY-MM-DD`, in the restaurant's local time, Asia/Manila). Required: an unbounded report would be the expensive one by default. */
+        ReportFrom: string;
+        /** @description Last day of the report, inclusive (ISO `YYYY-MM-DD`, in the restaurant's local time, Asia/Manila). Must not be before `from`, and the range must not span more than 366 days. */
+        ReportTo: string;
+        /** @description Which cut of the window to group by. */
+        ReportDimension: components["schemas"]["SalesDimension"];
         /** @description A staff member of the signed-in restaurant. A member of another restaurant looks exactly like one that does not exist. */
         StaffId: string;
         /** @description Zero-based page number. */
@@ -7526,6 +7981,222 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["StaffMemberNotFound"];
             409: components["responses"]["StaffConflict"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    getSalesReport: {
+        parameters: {
+            query: {
+                /** @description First day of the report, inclusive (ISO `YYYY-MM-DD`, in the restaurant's local time, Asia/Manila). Required: an unbounded report would be the expensive one by default. */
+                from: components["parameters"]["ReportFrom"];
+                /** @description Last day of the report, inclusive (ISO `YYYY-MM-DD`, in the restaurant's local time, Asia/Manila). Must not be before `from`, and the range must not span more than 366 days. */
+                to: components["parameters"]["ReportTo"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sales report for the range. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SalesReport"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    exportSalesReport: {
+        parameters: {
+            query: {
+                /** @description First day of the report, inclusive (ISO `YYYY-MM-DD`, in the restaurant's local time, Asia/Manila). Required: an unbounded report would be the expensive one by default. */
+                from: components["parameters"]["ReportFrom"];
+                /** @description Last day of the report, inclusive (ISO `YYYY-MM-DD`, in the restaurant's local time, Asia/Manila). Must not be before `from`, and the range must not span more than 366 days. */
+                to: components["parameters"]["ReportTo"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["ReportCsv"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["ReportExportTooLarge"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    getSalesBreakdown: {
+        parameters: {
+            query: {
+                /** @description First day of the report, inclusive (ISO `YYYY-MM-DD`, in the restaurant's local time, Asia/Manila). Required: an unbounded report would be the expensive one by default. */
+                from: components["parameters"]["ReportFrom"];
+                /** @description Last day of the report, inclusive (ISO `YYYY-MM-DD`, in the restaurant's local time, Asia/Manila). Must not be before `from`, and the range must not span more than 366 days. */
+                to: components["parameters"]["ReportTo"];
+                /** @description Which cut of the window to group by. */
+                dimension: components["parameters"]["ReportDimension"];
+                /** @description Zero-based page number. */
+                page?: components["parameters"]["Page"];
+                /** @description Items per page. */
+                size?: components["parameters"]["PageSize"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of breakdown rows. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SalesBreakdownPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    exportSalesBreakdown: {
+        parameters: {
+            query: {
+                /** @description First day of the report, inclusive (ISO `YYYY-MM-DD`, in the restaurant's local time, Asia/Manila). Required: an unbounded report would be the expensive one by default. */
+                from: components["parameters"]["ReportFrom"];
+                /** @description Last day of the report, inclusive (ISO `YYYY-MM-DD`, in the restaurant's local time, Asia/Manila). Must not be before `from`, and the range must not span more than 366 days. */
+                to: components["parameters"]["ReportTo"];
+                /** @description Which cut of the window to group by. */
+                dimension: components["parameters"]["ReportDimension"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["ReportCsv"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["ReportExportTooLarge"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    getPaymentReport: {
+        parameters: {
+            query: {
+                /** @description First day of the report, inclusive (ISO `YYYY-MM-DD`, in the restaurant's local time, Asia/Manila). Required: an unbounded report would be the expensive one by default. */
+                from: components["parameters"]["ReportFrom"];
+                /** @description Last day of the report, inclusive (ISO `YYYY-MM-DD`, in the restaurant's local time, Asia/Manila). Must not be before `from`, and the range must not span more than 366 days. */
+                to: components["parameters"]["ReportTo"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The payment report for the range. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentReport"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    exportPaymentReport: {
+        parameters: {
+            query: {
+                /** @description First day of the report, inclusive (ISO `YYYY-MM-DD`, in the restaurant's local time, Asia/Manila). Required: an unbounded report would be the expensive one by default. */
+                from: components["parameters"]["ReportFrom"];
+                /** @description Last day of the report, inclusive (ISO `YYYY-MM-DD`, in the restaurant's local time, Asia/Manila). Must not be before `from`, and the range must not span more than 366 days. */
+                to: components["parameters"]["ReportTo"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["ReportCsv"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["ReportExportTooLarge"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    getStatutoryReport: {
+        parameters: {
+            query: {
+                /** @description First day of the report, inclusive (ISO `YYYY-MM-DD`, in the restaurant's local time, Asia/Manila). Required: an unbounded report would be the expensive one by default. */
+                from: components["parameters"]["ReportFrom"];
+                /** @description Last day of the report, inclusive (ISO `YYYY-MM-DD`, in the restaurant's local time, Asia/Manila). Must not be before `from`, and the range must not span more than 366 days. */
+                to: components["parameters"]["ReportTo"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The statutory discount report for the range. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatutoryReport"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    exportStatutoryReport: {
+        parameters: {
+            query: {
+                /** @description First day of the report, inclusive (ISO `YYYY-MM-DD`, in the restaurant's local time, Asia/Manila). Required: an unbounded report would be the expensive one by default. */
+                from: components["parameters"]["ReportFrom"];
+                /** @description Last day of the report, inclusive (ISO `YYYY-MM-DD`, in the restaurant's local time, Asia/Manila). Must not be before `from`, and the range must not span more than 366 days. */
+                to: components["parameters"]["ReportTo"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["ReportCsv"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["ReportExportTooLarge"];
             429: components["responses"]["RateLimited"];
         };
     };

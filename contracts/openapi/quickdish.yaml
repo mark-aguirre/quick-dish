@@ -115,6 +115,15 @@ tags:
       `staff-invitation-invalid` (401, the invitation link is unknown, expired, used or withdrawn),
       `staff-reset-invalid` (401, the reset link is unknown, expired, used or revoked), and
       `session-ended` (401, the access token's account is no longer active or its roles changed).
+  - name: Reports
+    description: >-
+      Read-only sales, payment and statutory reporting for a bounded date range, and a server-generated CSV export of
+      each report. Restaurant administrators (ADMIN) only; kitchen staff have no access, not even read. A sale is a
+      confirmed payment: only an order whose payment reached PAID is counted, and every amount is read from the
+      frozen calculation the payment was bound to and the receipt printed from, so a report total equals the sum of
+      the receipts it covers. Successful refunds are subtracted on the day of the original sale, not the day they
+      settled. There is no provider fee, settlement or payout data anywhere in QuickDish, so no report states any;
+      service charge does not exist yet either.
 paths:
   /api/internal/v1/restaurants:
     post:
@@ -3262,6 +3271,212 @@ paths:
         '404': { $ref: '#/components/responses/StaffMemberNotFound' }
         '409': { $ref: '#/components/responses/StaffConflict' }
         '429': { $ref: '#/components/responses/RateLimited' }
+  /api/staff/v1/reports/sales:
+    get:
+      tags: [Reports]
+      operationId: getSalesReport
+      summary: Read the daily sales report for a date range
+      description: |
+        Requires the `ADMIN` role; `KITCHEN` gets `403`. The restaurant is taken only from the access token. One row
+        per restaurant-local day (Asia/Manila) of the day the payment was confirmed, plus the window's totals. Only
+        orders whose payment reached `PAID` are counted, each exactly once. Gross, discounts, refunds, net and the
+        order counts come from the frozen calculation the payment was bound to; the VAT block comes from the frozen
+        receipt rows, so `receiptedOrderCount` can be lower than `paidOrderCount` for a few minutes after a sale and
+        `pendingReceiptCount` says by how many. A successful refund is subtracted on the day of the original sale.
+        Responses are never cached.
+      security:
+        - StaffBearer: []
+      parameters:
+        - $ref: '#/components/parameters/ReportFrom'
+        - $ref: '#/components/parameters/ReportTo'
+      responses:
+        '200':
+          description: The sales report for the range.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SalesReport' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/staff/v1/reports/sales/export.csv:
+    get:
+      tags: [Reports]
+      operationId: exportSalesReport
+      summary: Download the daily sales report as CSV
+      description: |
+        Requires the `ADMIN` role; `KITCHEN` gets `403`. The same numbers as `getSalesReport`, streamed as UTF-8 CSV
+        with a byte-order mark so a spreadsheet opens it correctly, CRLF line endings, and amounts as decimal pesos
+        with two places. Any cell beginning with `=`, `+`, `-`, `@`, a tab or a carriage return is prefixed with an
+        apostrophe so a spreadsheet cannot read it as a formula. Over 50000 rows answers `409`
+        `urn:quickdish:problem:report-export-too-large`; narrow the range. Responses are never cached.
+      security:
+        - StaffBearer: []
+      parameters:
+        - $ref: '#/components/parameters/ReportFrom'
+        - $ref: '#/components/parameters/ReportTo'
+      responses:
+        '200': { $ref: '#/components/responses/ReportCsv' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/ReportExportTooLarge' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/staff/v1/reports/breakdown:
+    get:
+      tags: [Reports]
+      operationId: getSalesBreakdown
+      summary: Read one cut of the sales for a date range
+      description: |
+        Requires the `ADMIN` role; `KITCHEN` gets `403`. The same window as `getSalesReport`, grouped by one
+        dimension: item, category, hour of day, table, chair or payment method. Rows are ordered by net sales,
+        highest first. Table and chair group on the labels frozen on the order, so a later rename does not restate
+        history; category uses the product's current category, so re-categorising the menu does restate history by
+        category (never by item or by total). Responses are never cached.
+      security:
+        - StaffBearer: []
+      parameters:
+        - $ref: '#/components/parameters/ReportFrom'
+        - $ref: '#/components/parameters/ReportTo'
+        - $ref: '#/components/parameters/ReportDimension'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: One page of breakdown rows.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SalesBreakdownPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/staff/v1/reports/breakdown/export.csv:
+    get:
+      tags: [Reports]
+      operationId: exportSalesBreakdown
+      summary: Download one cut of the sales as CSV
+      description: |
+        Requires the `ADMIN` role; `KITCHEN` gets `403`. Every row of the chosen dimension, not just one page, with
+        the same CSV rules and the same 50000-row cap as `exportSalesReport`. Responses are never cached.
+      security:
+        - StaffBearer: []
+      parameters:
+        - $ref: '#/components/parameters/ReportFrom'
+        - $ref: '#/components/parameters/ReportTo'
+        - $ref: '#/components/parameters/ReportDimension'
+      responses:
+        '200': { $ref: '#/components/responses/ReportCsv' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/ReportExportTooLarge' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/staff/v1/reports/payments:
+    get:
+      tags: [Reports]
+      operationId: getPaymentReport
+      summary: Read the payment and reconciliation report for a date range
+      description: |
+        Requires the `ADMIN` role; `KITCHEN` gets `403`. Payment attempts by provider status and confirmed payments
+        by method over the window, with what was refunded against them and what is still on its way back. Payment
+        rows are counted by the day the attempt was created; the method, refund and net figures count confirmed
+        payments by the day they were confirmed, which is the basis the sales report uses. `providerFeesAvailable`
+        and `payoutDataAvailable` are always false: QuickDish holds no fee, settlement or payout data, and this
+        report states nothing it does not have. Responses are never cached.
+      security:
+        - StaffBearer: []
+      parameters:
+        - $ref: '#/components/parameters/ReportFrom'
+        - $ref: '#/components/parameters/ReportTo'
+      responses:
+        '200':
+          description: The payment report for the range.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentReport' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/staff/v1/reports/payments/export.csv:
+    get:
+      tags: [Reports]
+      operationId: exportPaymentReport
+      summary: Download the payment and reconciliation report as CSV
+      description: |
+        Requires the `ADMIN` role; `KITCHEN` gets `403`. The same numbers as `getPaymentReport` with the same CSV
+        rules and the same 50000-row cap as `exportSalesReport`. Responses are never cached.
+      security:
+        - StaffBearer: []
+      parameters:
+        - $ref: '#/components/parameters/ReportFrom'
+        - $ref: '#/components/parameters/ReportTo'
+      responses:
+        '200': { $ref: '#/components/responses/ReportCsv' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/ReportExportTooLarge' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/staff/v1/reports/statutory-discounts:
+    get:
+      tags: [Reports]
+      operationId: getStatutoryReport
+      summary: Read the Senior and PWD discount report for a date range
+      description: |
+        Requires the `ADMIN` role; `KITCHEN` gets `403`. The statutory discounts granted on confirmed payments in the
+        window: claim counts, discount totals and VAT-exempt totals per claim type and verification status, plus one
+        row per restaurant-local day. Aggregate only, deliberately: no customer name and no ID reference, masked or
+        otherwise, appears anywhere in this report or its export. Responses are never cached.
+      security:
+        - StaffBearer: []
+      parameters:
+        - $ref: '#/components/parameters/ReportFrom'
+        - $ref: '#/components/parameters/ReportTo'
+      responses:
+        '200':
+          description: The statutory discount report for the range.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StatutoryReport' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/staff/v1/reports/statutory-discounts/export.csv:
+    get:
+      tags: [Reports]
+      operationId: exportStatutoryReport
+      summary: Download the Senior and PWD discount report as CSV
+      description: |
+        Requires the `ADMIN` role; `KITCHEN` gets `403`. The same numbers as `getStatutoryReport` with the same CSV
+        rules and the same 50000-row cap as `exportSalesReport`, and the same rule that no personal data is in it.
+        Responses are never cached.
+      security:
+        - StaffBearer: []
+      parameters:
+        - $ref: '#/components/parameters/ReportFrom'
+        - $ref: '#/components/parameters/ReportTo'
+      responses:
+        '200': { $ref: '#/components/responses/ReportCsv' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/ReportExportTooLarge' }
+        '429': { $ref: '#/components/responses/RateLimited' }
 components:
   securitySchemes:
     OperatorKey:
@@ -3336,6 +3551,33 @@ components:
       schema:
         type: string
         format: date
+    ReportFrom:
+      name: from
+      in: query
+      required: true
+      description: >-
+        First day of the report, inclusive (ISO `YYYY-MM-DD`, in the restaurant's local time, Asia/Manila). Required:
+        an unbounded report would be the expensive one by default.
+      schema:
+        type: string
+        format: date
+    ReportTo:
+      name: to
+      in: query
+      required: true
+      description: >-
+        Last day of the report, inclusive (ISO `YYYY-MM-DD`, in the restaurant's local time, Asia/Manila). Must not be
+        before `from`, and the range must not span more than 366 days.
+      schema:
+        type: string
+        format: date
+    ReportDimension:
+      name: dimension
+      in: query
+      required: true
+      description: Which cut of the window to group by.
+      schema:
+        $ref: '#/components/schemas/SalesDimension'
     StaffId:
       name: staffId
       in: path
@@ -3755,6 +3997,29 @@ components:
         payment, one whose payment failed, and one cancelled before it was ever paid: a receipt states that money
         arrived, so only the payment record can open it. The same code answers an order placed before this product
         kept calculation snapshots, whose charged amounts cannot be reproduced honestly.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    ReportCsv:
+      description: >-
+        The report as a CSV file. UTF-8 with a byte-order mark, CRLF line endings, one header row, amounts as decimal
+        pesos with two places, and every cell that could be read as a spreadsheet formula prefixed with an apostrophe.
+      headers:
+        Cache-Control:
+          schema: { type: string, const: no-store }
+        Content-Disposition:
+          description: '`attachment` with the generated filename, for example `quickdish-sales-2026-01-01_2026-01-31.csv`.'
+          schema: { type: string }
+      content:
+        text/csv:
+          schema:
+            type: string
+    ReportExportTooLarge:
+      description: |
+        The export would hold more rows than the 50000-row cap, so nothing was generated: a truncated financial file
+        would look complete and would not be. The problem `type` is
+        `urn:quickdish:problem:report-export-too-large`; narrow the date range or choose a coarser dimension.
       content:
         application/problem+json:
           schema:
@@ -7637,3 +7902,235 @@ components:
           description: The staff display name as it stood when the print was made, or null for a diner print.
         reprint:
           type: boolean
+    ReportRange:
+      type: object
+      additionalProperties: false
+      description: The window the report covers, echoed back so a stored or shared file states its own scope.
+      required: [from, to, timeZone, days]
+      properties:
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        timeZone: { type: string, const: Asia/Manila }
+        days: { type: integer, minimum: 1, maximum: 366, description: Days in the range, both ends included. }
+    SalesDimension:
+      type: string
+      enum: [ITEM, CATEGORY, HOUR, TABLE, CHAIR, PAYMENT_METHOD]
+      description: >-
+        Which cut of a window a breakdown groups by. HOUR is the hour of the restaurant-local day the payment was
+        confirmed in, labelled as a 24-hour range. TABLE and CHAIR group on the labels frozen on the order.
+    SalesTotals:
+      type: object
+      additionalProperties: false
+      description: >-
+        Every amount is whole PHP centavos and is read from frozen rows, never recomputed from the live catalog. The
+        VAT amounts cover the receipted orders only (see SalesReport.pendingReceiptCount); everything else covers
+        every confirmed payment in the window.
+      required: [grossCentavos, merchantDiscountCentavos, statutoryDiscountCentavos, seniorDiscountCentavos,
+                 pwdDiscountCentavos, vatableSalesCentavos, vatAmountCentavos, vatExemptSalesCentavos,
+                 zeroRatedSalesCentavos, nonVatSalesCentavos, refundedCentavos, refundPendingCentavos,
+                 netSalesCentavos, paidOrderCount, averageOrderValueCentavos]
+      properties:
+        grossCentavos: { type: integer, format: int64, minimum: 0, description: Menu value of everything sold, before any discount. }
+        merchantDiscountCentavos: { type: integer, format: int64, minimum: 0, description: What the restaurant's own promotions took off, as the charged calculation kept it. }
+        statutoryDiscountCentavos: { type: integer, format: int64, minimum: 0, description: The Senior and PWD benefit granted, the sum of the two fields below. }
+        seniorDiscountCentavos: { type: integer, format: int64, minimum: 0 }
+        pwdDiscountCentavos: { type: integer, format: int64, minimum: 0 }
+        vatableSalesCentavos: { type: integer, format: int64, minimum: 0 }
+        vatAmountCentavos: { type: integer, format: int64, minimum: 0, description: VAT collected, as printed on the receipts. }
+        vatExemptSalesCentavos: { type: integer, format: int64, minimum: 0 }
+        zeroRatedSalesCentavos: { type: integer, format: int64, minimum: 0 }
+        nonVatSalesCentavos: { type: integer, format: int64, minimum: 0, description: Sales of a non-VAT-registered restaurant. Zero while the restaurant is VAT-registered. }
+        refundedCentavos: { type: integer, format: int64, minimum: 0, description: Successfully refunded against these sales, whenever the refund settled. }
+        refundPendingCentavos: { type: integer, format: int64, minimum: 0, description: Refunds requested or accepted by the provider and not yet settled. Not subtracted from net sales. }
+        netSalesCentavos: { type: integer, format: int64, description: What was charged less successful refunds. Negative only if a refund exceeded the charge, which the refund rules prevent. }
+        paidOrderCount: { type: integer, format: int64, minimum: 0 }
+        averageOrderValueCentavos: { type: integer, format: int64, minimum: 0, description: Net sales divided by paid orders, rounded half up. Zero when there were none. }
+    SalesDay:
+      type: object
+      additionalProperties: false
+      description: One restaurant-local day of the window. Days with no confirmed payment are present with zeros.
+      required: [date, totals]
+      properties:
+        date: { type: string, format: date }
+        totals: { $ref: '#/components/schemas/SalesTotals' }
+    SalesReport:
+      type: object
+      additionalProperties: false
+      required: [range, totals, days, receiptedOrderCount, pendingReceiptCount, serviceChargeSupported, currency]
+      properties:
+        range: { $ref: '#/components/schemas/ReportRange' }
+        totals: { $ref: '#/components/schemas/SalesTotals' }
+        days:
+          type: array
+          maxItems: 366
+          items: { $ref: '#/components/schemas/SalesDay' }
+        receiptedOrderCount:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Paid orders whose receipt is issued, which is what the VAT amounts are summed from.
+        pendingReceiptCount:
+          type: integer
+          format: int64
+          minimum: 0
+          description: >-
+            Paid orders with no receipt yet. Normally zero: a receipt is issued on the first read and the sweep
+            issues any that nobody opened, so this only counts the last few minutes of trading.
+        serviceChargeSupported:
+          type: boolean
+          const: false
+          description: >-
+            Always false. QuickDish has no service charge, so this report has no service-charge column rather than a
+            zero one that would read as a feature.
+        currency: { type: string, const: PHP }
+    SalesBreakdownRow:
+      type: object
+      additionalProperties: false
+      required: [label, paidOrderCount, quantity, grossCentavos, discountCentavos, netCentavos, shareBasisPoints]
+      properties:
+        label: { type: string, maxLength: 160, description: The item, category, hour range, table, chair or payment method. Never a database id. }
+        paidOrderCount: { type: integer, format: int64, minimum: 0 }
+        quantity:
+          type: [integer, 'null']
+          format: int64
+          description: Units sold. Only the ITEM dimension counts units; every other dimension is null.
+        grossCentavos: { type: integer, format: int64, minimum: 0 }
+        discountCentavos: { type: integer, format: int64, minimum: 0 }
+        netCentavos: { type: integer, format: int64 }
+        shareBasisPoints:
+          type: integer
+          minimum: 0
+          maximum: 10000
+          description: This row's share of the window's net sales, in hundredths of a percent. Zero when net sales are zero.
+    SalesBreakdownPage:
+      type: object
+      additionalProperties: false
+      required: [range, dimension, rows, page, size, totalRows, totalPages, netCentavos, currency]
+      properties:
+        range: { $ref: '#/components/schemas/ReportRange' }
+        dimension: { $ref: '#/components/schemas/SalesDimension' }
+        rows:
+          type: array
+          maxItems: 100
+          items: { $ref: '#/components/schemas/SalesBreakdownRow' }
+        page: { type: integer, minimum: 0 }
+        size: { type: integer, minimum: 1, maximum: 100 }
+        totalRows: { type: integer, format: int64, minimum: 0 }
+        totalPages: { type: integer, minimum: 0 }
+        netCentavos: { type: integer, format: int64, description: Net sales of the whole window, which every row's share is measured against. }
+        currency: { type: string, const: PHP }
+    PaymentStatusRow:
+      type: object
+      additionalProperties: false
+      description: Payment attempts in one provider status, counted by the day the attempt was created.
+      required: [status, count, amountCentavos]
+      properties:
+        status: { $ref: '#/components/schemas/StaffPaymentStatus' }
+        count: { type: integer, format: int64, minimum: 0 }
+        amountCentavos: { type: integer, format: int64, minimum: 0 }
+    PaymentMethodRow:
+      type: object
+      additionalProperties: false
+      description: Confirmed payments of one method, counted by the day they were confirmed.
+      required: [method, paidCount, collectedCentavos, refundedCentavos, netCentavos]
+      properties:
+        method:
+          type: [string, 'null']
+          description: >-
+            The method's wire spelling (card, gcash, paymaya, qrph), or null for a payment confirmed before QuickDish
+            recorded the method.
+        paidCount: { type: integer, format: int64, minimum: 0 }
+        collectedCentavos: { type: integer, format: int64, minimum: 0 }
+        refundedCentavos: { type: integer, format: int64, minimum: 0 }
+        netCentavos: { type: integer, format: int64 }
+    RefundStatusRow:
+      type: object
+      additionalProperties: false
+      description: Refunds against the window's confirmed payments, in one refund status.
+      required: [status, count, amountCentavos]
+      properties:
+        status: { $ref: '#/components/schemas/RefundStatus' }
+        count: { type: integer, format: int64, minimum: 0 }
+        amountCentavos: { type: integer, format: int64, minimum: 0 }
+    PaymentReport:
+      type: object
+      additionalProperties: false
+      required: [range, statuses, methods, refunds, attemptCount, collectedCentavos, refundedCentavos,
+                 refundPendingCentavos, netCollectedCentavos, providerFeesAvailable, payoutDataAvailable, currency]
+      properties:
+        range: { $ref: '#/components/schemas/ReportRange' }
+        statuses:
+          type: array
+          maxItems: 5
+          items: { $ref: '#/components/schemas/PaymentStatusRow' }
+        methods:
+          type: array
+          maxItems: 5
+          items: { $ref: '#/components/schemas/PaymentMethodRow' }
+        refunds:
+          type: array
+          maxItems: 4
+          items: { $ref: '#/components/schemas/RefundStatusRow' }
+        attemptCount: { type: integer, format: int64, minimum: 0, description: Payment attempts created in the window, whatever their outcome. }
+        collectedCentavos: { type: integer, format: int64, minimum: 0 }
+        refundedCentavos: { type: integer, format: int64, minimum: 0 }
+        refundPendingCentavos: { type: integer, format: int64, minimum: 0 }
+        netCollectedCentavos: { type: integer, format: int64 }
+        providerFeesAvailable:
+          type: boolean
+          const: false
+          description: >-
+            Always false. QuickDish stores no provider fee, so reconciliation against a PayMongo payout has to be done
+            in the provider's own dashboard.
+        payoutDataAvailable:
+          type: boolean
+          const: false
+          description: Always false. QuickDish stores no settlement or payout record; PayMongo pays each restaurant directly.
+        currency: { type: string, const: PHP }
+    StatutoryClaimRow:
+      type: object
+      additionalProperties: false
+      description: >-
+        One claim type in one verification status. Aggregate only: no customer name and no ID reference, masked or
+        otherwise, appears in this report.
+      required: [claimType, status, claimCount, discountCentavos, vatExemptCentavos]
+      properties:
+        claimType: { $ref: '#/components/schemas/StatutoryClaimType' }
+        status: { $ref: '#/components/schemas/StatutoryClaimStatus' }
+        claimCount: { type: integer, format: int64, minimum: 0 }
+        discountCentavos: { type: integer, format: int64, minimum: 0 }
+        vatExemptCentavos: { type: integer, format: int64, minimum: 0 }
+    StatutoryTotals:
+      type: object
+      additionalProperties: false
+      required: [claimCount, verifiedCount, pendingCount, rejectedCount, discountCentavos, vatExemptCentavos]
+      properties:
+        claimCount: { type: integer, format: int64, minimum: 0 }
+        verifiedCount: { type: integer, format: int64, minimum: 0 }
+        pendingCount: { type: integer, format: int64, minimum: 0 }
+        rejectedCount: { type: integer, format: int64, minimum: 0 }
+        discountCentavos: { type: integer, format: int64, minimum: 0 }
+        vatExemptCentavos: { type: integer, format: int64, minimum: 0 }
+    StatutoryDay:
+      type: object
+      additionalProperties: false
+      required: [date, totals]
+      properties:
+        date: { type: string, format: date }
+        totals: { $ref: '#/components/schemas/StatutoryTotals' }
+    StatutoryReport:
+      type: object
+      additionalProperties: false
+      required: [range, totals, claims, days, currency]
+      properties:
+        range: { $ref: '#/components/schemas/ReportRange' }
+        totals: { $ref: '#/components/schemas/StatutoryTotals' }
+        claims:
+          type: array
+          maxItems: 8
+          items: { $ref: '#/components/schemas/StatutoryClaimRow' }
+        days:
+          type: array
+          maxItems: 366
+          items: { $ref: '#/components/schemas/StatutoryDay' }
+        currency: { type: string, const: PHP }
