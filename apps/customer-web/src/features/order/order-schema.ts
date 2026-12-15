@@ -103,4 +103,5 @@ export const publicOrderSchema: z.ZodType<PublicOrder> = z.object({
       claimLink: z.string().max(512).nullable(),
     })
     .default({ state: "NONE", refundedCentavos: 0, refundPendingCentavos: 0, currency: "PHP", cancelledAt: null, reason: null, claimLink: null }),
+  receiptAvailable: z.boolean().optional(),
 });

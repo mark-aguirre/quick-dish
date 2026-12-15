@@ -91,8 +91,16 @@ tags:
       Cancelling an order and refunding a payment. Restaurant administrators (ADMIN) only; kitchen staff have no
       access, not even read. Every refund is a difference between two stored calculations, so the VAT, promotion and
       statutory components of what went back are recorded beside the amount.
+  - name: Receipts
+    description: >-
+      The receipt for a paid order, built from the order's frozen calculation, promotion and refund snapshots. Not a
+      BIR-accredited document: official registration of the invoice format, a CAS or POS permit and an accountant's
+      sign-off are required before relying on it legally. The diner reads and prints it with the order's own access
+      token; a restaurant administrator (ADMIN) reads it and records a reprint. Kitchen staff have no access.
   - name: Restaurant Settings
-    description: A restaurant's own profile, opening hours, payment methods and the accepting-orders switch. Restaurant administrators (ADMIN) only.
+    description: >-
+      A restaurant's own profile, opening hours, payment methods, the accepting-orders switch and its tax identity
+      (VAT registration, TIN, registered business name and BIR permit text). Restaurant administrators (ADMIN) only.
   - name: Staff Management
     description: |
       A restaurant's own team: the staff list, invitations, roles, deactivation and password-reset mails. Restaurant
@@ -1676,6 +1684,48 @@ paths:
         '423': { $ref: '#/components/responses/OrderingPaused' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '503': { $ref: '#/components/responses/CheckoutUnavailable' }
+  /api/public/v1/orders/{publicId}/receipt:
+    parameters:
+      - name: publicId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - name: X-Order-Token
+        in: header
+        required: true
+        schema: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+        description: The order access token. Missing, malformed, or wrong tokens receive the same non-disclosing 404.
+    get:
+      tags: [Receipts]
+      operationId: getOrderReceipt
+      summary: Read the receipt for a paid order
+      description: |
+        No staff authentication: the same token capability that guards order status guards the receipt. The receipt
+        is issued on the first call, which allocates its immutable, gap-free per-restaurant receipt number; every
+        later call returns the same document. The amounts are the ones the order was charged, taken from its frozen
+        calculation, promotion and refund snapshots, so a later settings or menu edit never reprices a receipt
+        already handed over.
+
+        The document is not a BIR-accredited receipt. Until the restaurant enters its permit information it is
+        headed "System-generated receipt", `official` is false, and the standing `notice` says so.
+
+        It carries no restaurant, table, product, claim or payment identifier, and never the claim holder's name: a
+        token is a bearer capability, so the public copy withholds what the staff copy shows. A missing, malformed
+        or wrong token, another order's token, an unknown order and a malformed id all get the same 404. An order
+        with no confirmed payment gets `409`. Responses are never cached.
+      security: []
+      responses:
+        '200':
+          description: The receipt.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Receipt' }
+        '404': { $ref: '#/components/responses/OrderNotFound' }
+        '409': { $ref: '#/components/responses/ReceiptNotAvailable' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /api/webhooks/paymongo/test:
     post:
       tags: [Webhooks]
@@ -2142,6 +2192,88 @@ paths:
         '404': { $ref: '#/components/responses/StaffOrderNotFound' }
         '409': { $ref: '#/components/responses/OrderRefundConflict' }
         '429': { $ref: '#/components/responses/RefundRateLimited' }
+  /api/staff/v1/orders/{orderId}/receipt:
+    parameters:
+      - name: orderId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      tags: [Receipts]
+      operationId: getStaffOrderReceipt
+      summary: Read one paid order's receipt with its print history
+      description: |
+        Requires the `ADMIN` role; `KITCHEN` gets `403`. The same document the diner reads, plus the prints already
+        recorded, whether this copy is a reprint, and the claim holder's name for a verified statutory claim. The
+        receipt is issued on the first call, exactly as it is for the diner, so reading it never changes its
+        amounts or its number.
+
+        An order of another restaurant and an unknown id get the same `404`. An order with no confirmed payment
+        gets `409`. Responses are never cached.
+      security:
+        - StaffBearer: []
+      responses:
+        '200':
+          description: The receipt, its print history and the staff-only claim name.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffReceipt' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/StaffOrderNotFound' }
+        '409': { $ref: '#/components/responses/ReceiptNotAvailable' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/staff/v1/orders/{orderId}/receipt/prints:
+    parameters:
+      - name: orderId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      tags: [Receipts]
+      operationId: recordReceiptPrint
+      summary: Record that the receipt was printed
+      description: |
+        Requires the `ADMIN` role; `KITCHEN` gets `403`. BIR practice tells an original from a reprint, so every
+        staff print is recorded with who made it and when, and the answer says whether this one is a reprint: it is
+        whenever a print of this receipt already existed. The console calls it before it prints, so a print that
+        was never recorded was never made. A diner reading the receipt records nothing.
+
+        A paid order whose receipt has not been issued yet has it issued first, so this operation never answers
+        `404` for an order the restaurant was paid for. The body is empty and carries no field. An order with no
+        confirmed payment gets `409`. Nothing about the receipt itself changes: it is immutable once issued.
+      security:
+        - StaffBearer: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReceiptPrintRequest' }
+      responses:
+        '201':
+          description: |
+            The print was recorded. No `Location` header: a print has no URL of its own, and the receipt's own `GET`
+            carries it in `prints` afterwards.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReceiptPrint' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/StaffOrderNotFound' }
+        '409': { $ref: '#/components/responses/ReceiptNotAvailable' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /api/staff/v1/promotions:
     get:
       tags: [Promotions]
@@ -2563,8 +2695,9 @@ paths:
       description: |
         Requires the `ADMIN` role; `KITCHEN` gets `403`. The restaurant is taken only from the access token. Returns
         the display name, the read-only slug, the logo image id, the published opening hours, the payment methods the
-        restaurant's PayMongo setup supports and the subset it offers, and the accepting-orders switch. No secret,
-        storage key, credential or provider identifier is ever returned. Responses are never cached.
+        restaurant's PayMongo setup supports and the subset it offers, the accepting-orders switch, and the tax
+        identity receipts are printed with. No secret, storage key, credential or provider identifier is ever
+        returned. Responses are never cached.
       security:
         - StaffBearer: []
       responses:
@@ -2586,9 +2719,15 @@ paths:
       summary: Replace the signed-in restaurant's editable settings
       description: |
         Requires the `ADMIN` role; `KITCHEN` gets `403`. A whole-document replace of the editable fields: the name,
-        the logo, the opening hours and the chosen payment methods. The accepting-orders switch is deliberately not
-        part of this document, so saving a form that was loaded minutes ago can never resume ordering someone else
-        paused; use the pause and resume operations for that.
+        the logo, the opening hours, the chosen payment methods and the tax identity. The accepting-orders switch is
+        deliberately not part of this document, so saving a form that was loaded minutes ago can never resume
+        ordering someone else paused; use the pause and resume operations for that.
+
+        `tax` is required and is replaced whole: an explicit null on `tin`, `businessAddress`, `branchCode`,
+        `birPermit` or `invoiceSeries` clears it. A TIN that does not fit the format, or a blank registered name
+        beside one, is a `400` carrying `urn:quickdish:problem:tax-settings-invalid`; the value is never echoed
+        back. Switching `vatRegistration` changes how later orders are priced and is always allowed: orders already
+        placed and the calculations frozen on them never change.
 
         `logoImageId` must be an image this same restaurant uploaded with `uploadProductImage`; a null clears the
         logo. Opening hours are local Asia/Manila clock times, at most two windows a day, no window crossing
@@ -3392,6 +3531,18 @@ components:
         when it set one, otherwise a fixed sentence. The same refusal applies to the cart quote and to starting
         payment for an order that has no hosted checkout session yet. An order that already has a session, or that
         is already paid, is never affected: a verified webhook still settles it and releases it to the kitchen.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    ReceiptNotAvailable:
+      description: |
+        No receipt exists for this order and none was issued. Nothing was created or changed. The problem `type` is
+        `urn:quickdish:problem:receipt-not-available`, which a client branches on; `detail` is a short sentence
+        meant for a person. It means the order carries no confirmed payment, which covers an order still awaiting
+        payment, one whose payment failed, and one cancelled before it was ever paid: a receipt states that money
+        arrived, so only the payment record can open it. The same code answers an order placed before this product
+        kept calculation snapshots, whose charged amounts cannot be reproduced honestly.
       content:
         application/problem+json:
           schema:
@@ -4795,6 +4946,11 @@ components:
       properties:
         restaurant:
           $ref: '#/components/schemas/PublicRestaurant'
+        tax:
+          $ref: '#/components/schemas/PublicTax'
+          description: >-
+            Whether the prices on this menu carry VAT, so the diner's price breakdown says VAT-inclusive or Non-VAT
+            truthfully. Optional only until the server returns it; it becomes required in the same release.
         table:
           $ref: '#/components/schemas/PublicTable'
         chair:
@@ -5565,6 +5721,11 @@ components:
           description: |
             What has been returned to the holder of this order, and what is still on its way. Never null: an order
             with no refunds carries state NONE and zero amounts.
+        receiptAvailable:
+          type: boolean
+          description: >-
+            True once the order is paid and its receipt can be read with the same token. Optional only until the
+            server returns it; it becomes required in the same release.
     PublicStatutoryClaim:
       type: object
       additionalProperties: false
@@ -6011,6 +6172,11 @@ components:
           description: |
             The most recent staff act on this order, or null when there has been none. Omitted for a KITCHEN
             caller.
+        receiptNumber:
+          type: [string, 'null']
+          description: >-
+            The order's receipt number, or null until the receipt is issued. Optional only until the server returns
+            it; it becomes required in the same release.
     StaffOrderItem:
       allOf:
         - $ref: '#/components/schemas/PublicOrderItem'
@@ -6491,12 +6657,18 @@ components:
       description: |
         The editable settings, as a whole document. The accepting-orders switch is deliberately absent: it has its
         own pause and resume operations, so saving a stale form cannot resume ordering.
-      required: [name, openingHours]
+      required: [name, openingHours, tax]
       properties:
         name:
           type: string
           minLength: 1
           maxLength: 120
+        tax:
+          $ref: '#/components/schemas/TaxSettingsRequest'
+          description: >-
+            Required, because this document is a whole-document replace: exempting the tax object from replace
+            semantics would leave the TIN, the permit and the series text unclearable. The settings GET always
+            returns a populated tax object, so a client round-trips it unchanged.
         logoImageId:
           type: [string, 'null']
           format: uuid
@@ -6599,6 +6771,11 @@ components:
           $ref: '#/components/schemas/PaymentMethodSettings'
         ordering:
           $ref: '#/components/schemas/OrderingState'
+        tax:
+          $ref: '#/components/schemas/TaxSettings'
+          description: >-
+            The restaurant's tax identity. Optional only until the server returns it; it becomes required in the
+            same release, and a restaurant that has entered nothing reads VAT_REGISTERED with the rest null.
         updatedAt:
           type: string
           format: date-time
@@ -6758,3 +6935,429 @@ components:
           minLength: 12
           maxLength: 128
           description: Stored only as an Argon2id hash and never returned.
+    VatRegistration:
+      type: string
+      enum: [VAT_REGISTERED, NON_VAT]
+      description: >-
+        Whether the restaurant is VAT-registered. VAT_REGISTERED means menu prices are VAT-inclusive at the national
+        rate; NON_VAT means they carry no VAT, so a receipt reports the whole sale as non-VAT sales. Every
+        restaurant that existed before tax settings reads VAT_REGISTERED, which is how it was already priced.
+    TaxSettingsRequest:
+      type: object
+      additionalProperties: false
+      description: |
+        The restaurant's tax identity, as a whole document inside the settings replace. An explicit null clears
+        `tin`, `businessAddress`, `branchCode`, `birPermit` or `invoiceSeries`. A TIN is accepted with dashes,
+        spaces or neither and is stored as digits only; there is no check-digit rule, because the BIR's 9+3 TIN
+        publishes no checksum and inventing one would reject valid numbers. A format that does not fit is a `400`
+        carrying `urn:quickdish:problem:tax-settings-invalid`, and the value is never echoed back.
+      required: [vatRegistration, registeredName]
+      properties:
+        vatRegistration:
+          $ref: '#/components/schemas/VatRegistration'
+        registeredName:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: The business name as the BIR Certificate of Registration (Form 2303) states it.
+        tin:
+          type: [string, 'null']
+          pattern: '^[0-9]{3}[- ]?[0-9]{3}[- ]?[0-9]{3}([- ]?[0-9]{3,5})?$'
+          description: Nine digits, or twelve with the branch suffix. Null clears it.
+        businessAddress:
+          type: [string, 'null']
+          maxLength: 300
+        branchCode:
+          type: [string, 'null']
+          pattern: '^[0-9]{3,5}$'
+        birPermit:
+          type: [string, 'null']
+          maxLength: 300
+          description: The permit information to print verbatim, as free text. Null clears it.
+        invoiceSeries:
+          type: [string, 'null']
+          maxLength: 300
+          description: The authorized invoice-series information to print verbatim, as free text. Null clears it.
+    TaxSettings:
+      type: object
+      description: |
+        The restaurant's tax identity as it now stands. `tin` is rendered `NNN-NNN-NNN` or `NNN-NNN-NNN-NNN`, which
+        is a presentation of the digits stored. It carries no secret and no restaurant id.
+      required: [vatRegistration, registeredName, tin, businessAddress, branchCode, birPermit, invoiceSeries, official]
+      properties:
+        vatRegistration:
+          $ref: '#/components/schemas/VatRegistration'
+        registeredName:
+          type: [string, 'null']
+          description: Null until an administrator enters it. A receipt then falls back to the display name.
+        tin:
+          type: [string, 'null']
+        businessAddress:
+          type: [string, 'null']
+        branchCode:
+          type: [string, 'null']
+        birPermit:
+          type: [string, 'null']
+        invoiceSeries:
+          type: [string, 'null']
+        official:
+          type: boolean
+          description: >-
+            True only once permit information is entered. False heads every receipt "System-generated receipt". It
+            never claims BIR accreditation of the format itself.
+    PublicTax:
+      type: object
+      additionalProperties: false
+      description: What a diner has to be told about the restaurant's prices, and nothing else about its tax identity.
+      required: [vatRegistered]
+      properties:
+        vatRegistered:
+          type: boolean
+          description: False means prices carry no VAT and the receipt reads Non-VAT.
+    Receipt:
+      type: object
+      additionalProperties: false
+      description: |
+        One paid order's receipt. The number is immutable and gap-free per restaurant; the legal identity and the
+        amounts are frozen when it is issued, and the lines, promotions and credit notes are rendered from rows
+        that are themselves append-only. It carries no restaurant, table, product, claim or payment identifier, no
+        token, and never the claim holder's name.
+      required: [receiptNumber, issuedAt, official, notice, restaurant, order, payment, amounts, lines, statutoryDiscount, promotions, creditNotes, currency]
+      properties:
+        receiptNumber:
+          type: string
+          pattern: '^[0-9]{10,}$'
+          description: >-
+            The per-restaurant sequence, zero-padded to ten digits. It carries no invented series prefix: the real
+            series belongs to the restaurant's own BIR permit, which is printed beside it when it entered one.
+          examples: ['0000000001']
+        issuedAt:
+          type: string
+          format: date-time
+          description: >-
+            When the number was allocated, which is the first time the receipt was asked for rather than when the
+            order was paid. The payment's own settledAt is printed beside it.
+        official:
+          type: boolean
+          description: False unless the restaurant entered BIR permit information. False prints "System-generated receipt".
+        notice:
+          type: string
+          minLength: 1
+          description: The fixed non-accreditation sentence to print. Never empty.
+        restaurant:
+          $ref: '#/components/schemas/ReceiptRestaurant'
+        order:
+          $ref: '#/components/schemas/ReceiptOrder'
+        payment:
+          $ref: '#/components/schemas/ReceiptPayment'
+        amounts:
+          $ref: '#/components/schemas/ReceiptAmounts'
+        lines:
+          type: array
+          maxItems: 200
+          items:
+            $ref: '#/components/schemas/ReceiptLine'
+        statutoryDiscount:
+          oneOf:
+            - $ref: '#/components/schemas/ReceiptStatutoryDiscount'
+            - type: 'null'
+          description: The Senior or PWD claim as it was charged, or null for an order with no claim.
+        promotions:
+          type: array
+          maxItems: 50
+          description: The merchant promotions the order received, as the snapshot taken at checkout recorded them.
+          items:
+            $ref: '#/components/schemas/ReceiptPromotion'
+        creditNotes:
+          type: array
+          maxItems: 50
+          description: >-
+            One entry per refund of this order that moved or may still move money, oldest first. A refund the
+            provider refused is absent, because printing it would state money went back that did not.
+          items:
+            $ref: '#/components/schemas/ReceiptCreditNote'
+        currency:
+          type: string
+          const: PHP
+    ReceiptRestaurant:
+      type: object
+      additionalProperties: false
+      description: The legal identity frozen on the receipt, so a later settings edit never rewrites a receipt already handed over.
+      required: [registeredName, tradeName, tin, businessAddress, branchCode, birPermit, invoiceSeries, vatRegistration]
+      properties:
+        registeredName:
+          type: string
+          description: The registered business name, or the restaurant's display name when it has entered none.
+        tradeName:
+          type: string
+          description: The name diners know the restaurant by.
+        tin:
+          type: [string, 'null']
+          description: Rendered NNN-NNN-NNN or NNN-NNN-NNN-NNN. Null when the restaurant has entered none.
+        businessAddress:
+          type: [string, 'null']
+        branchCode:
+          type: [string, 'null']
+        birPermit:
+          type: [string, 'null']
+        invoiceSeries:
+          type: [string, 'null']
+        vatRegistration:
+          $ref: '#/components/schemas/VatRegistration'
+    ReceiptOrder:
+      type: object
+      additionalProperties: false
+      description: The sale this receipt is for, by the labels and the number the diner already holds.
+      required: [orderNumber, placedAt, tableLabel, chairLabel, status, cancelledAt]
+      properties:
+        orderNumber:
+          type: string
+          pattern: '^[0-9]{8}-[0-9]{4,}$'
+        placedAt:
+          type: string
+          format: date-time
+        tableLabel:
+          type: string
+        chairLabel:
+          type: [string, 'null']
+          description: Null for a legacy table order placed before chair ordering.
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+        cancelledAt:
+          type: [string, 'null']
+          format: date-time
+          description: >-
+            When the restaurant cancelled the order, or null. A cancelled order that was paid still has a receipt:
+            the reversal is a credit note, not a deletion.
+    ReceiptPayment:
+      type: object
+      additionalProperties: false
+      description: How the sale was settled. The provider identifier is masked, as it is everywhere else.
+      required: [method, settledAt, maskedProviderId]
+      properties:
+        method:
+          oneOf:
+            - $ref: '#/components/schemas/PaymentMethodName'
+            - type: 'null'
+          description: Null when the paid event named no method.
+        settledAt:
+          type: string
+          format: date-time
+          description: When the payment was confirmed. Any future BIR report sorts by this, never by the receipt number.
+        maskedProviderId:
+          type: [string, 'null']
+          description: The provider's own payment reference, masked. Null when the paid event carried none.
+    ReceiptAmounts:
+      type: object
+      additionalProperties: false
+      description: |
+        The BIR amount block, every value whole PHP centavos. `totalDueCentavos` is what the order was charged and
+        equals `vatableSales + vatAmount + vatExemptSales + zeroRatedSales + nonVatSales - statutoryDiscount`
+        exactly, with no rounding residue. A VAT-registered sale carries `nonVatSalesCentavos` 0; a non-VAT sale
+        carries the whole sale under `nonVatSalesCentavos` and 0 in the four VAT classes.
+      required: [grossCentavos, merchantDiscountCentavos, vatableSalesCentavos, vatAmountCentavos, vatExemptSalesCentavos, zeroRatedSalesCentavos, nonVatSalesCentavos, statutoryDiscountCentavos, totalDueCentavos, refundedCentavos, netOfRefundsCentavos]
+      properties:
+        grossCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        merchantDiscountCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        vatableSalesCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        vatAmountCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        vatExemptSalesCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        zeroRatedSalesCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        nonVatSalesCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        statutoryDiscountCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        totalDueCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        refundedCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        netOfRefundsCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+    ReceiptLine:
+      type: object
+      additionalProperties: false
+      description: One line as it was sold, with the tax class it was sold under. Names and prices are the checkout snapshot.
+      required: [name, quantity, unitPriceCentavos, lineTotalCentavos, merchantDiscountCentavos, netLineTotalCentavos, taxTreatment, statutoryDiscountEligible, cancelledQuantity, modifiers]
+      properties:
+        name:
+          type: string
+        quantity:
+          type: integer
+          minimum: 1
+        unitPriceCentavos:
+          $ref: '#/components/schemas/Centavos'
+        lineTotalCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        merchantDiscountCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        netLineTotalCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        taxTreatment:
+          $ref: '#/components/schemas/TaxTreatment'
+        statutoryDiscountEligible:
+          type: boolean
+        cancelledQuantity:
+          type: integer
+          minimum: 0
+        promotionLabel:
+          type: [string, 'null']
+          maxLength: 120
+        bundleLabel:
+          type: [string, 'null']
+          maxLength: 120
+        modifiers:
+          type: array
+          maxItems: 200
+          items:
+            $ref: '#/components/schemas/PublicOrderModifier'
+    ReceiptStatutoryDiscount:
+      type: object
+      additionalProperties: false
+      description: >-
+        The Senior or PWD claim as it was charged. It carries the masked ID reference only: the holder's name is
+        staff-only and appears on StaffReceipt.statutoryCustomerName, never here. The status is the claim's state
+        now, so a claim decided after the receipt was issued reads as decided while the amounts never move.
+      required: [type, status, maskedIdReference, idType, vatExemptCentavos, discountCentavos]
+      properties:
+        type:
+          $ref: '#/components/schemas/StatutoryClaimType'
+        status:
+          $ref: '#/components/schemas/StatutoryClaimStatus'
+        maskedIdReference:
+          type: string
+        idType:
+          type: [string, 'null']
+        vatExemptCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        discountCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+    ReceiptPromotion:
+      type: object
+      additionalProperties: false
+      description: One merchant promotion as the order received it. It carries no campaign identifier.
+      required: [name, type, discountCentavos, granted]
+      properties:
+        name:
+          type: string
+        type:
+          $ref: '#/components/schemas/PromotionType'
+        discountCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        granted:
+          type: boolean
+    ReceiptCreditNote:
+      type: object
+      additionalProperties: false
+      description: |
+        One refund of this order, stated as a credit note against the receipt. The number is the receipt's own
+        number and the refund's ordinal over every refund of the order, so it never changes meaning when a later
+        refund fails. A refund still `REQUESTED` or `PENDING` appears with its status and is excluded from the
+        receipt's `refundedCentavos`. It carries no staff note and no provider claim link.
+      required: [creditNoteNumber, refundId, issuedAt, reasonCode, amountCentavos, grossCentavos, merchantDiscountCentavos, vatableSalesCentavos, vatAmountCentavos, vatExemptSalesCentavos, zeroRatedSalesCentavos, nonVatSalesCentavos, statutoryDiscountCentavos, status, lines]
+      properties:
+        creditNoteNumber:
+          type: string
+          pattern: '^[0-9]{10,}-CN[0-9]{1,3}$'
+          examples: ['0000000001-CN1']
+        refundId:
+          type: string
+          format: uuid
+          description: The restaurant's own identifier for this refund. Never a token.
+        issuedAt:
+          type: string
+          format: date-time
+        reasonCode:
+          $ref: '#/components/schemas/OrderActionReason'
+        amountCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        grossCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        merchantDiscountCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        vatableSalesCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        vatAmountCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        vatExemptSalesCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        zeroRatedSalesCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        nonVatSalesCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        statutoryDiscountCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        status:
+          $ref: '#/components/schemas/RefundStatus'
+        lines:
+          type: array
+          maxItems: 200
+          description: >-
+            One entry per refunded line of a by-line refund. Empty for a full or by-amount refund, which names no
+            line: its tax classes are allocated across the receipt's own class mix instead.
+          items:
+            $ref: '#/components/schemas/ReceiptCreditNoteLine'
+    ReceiptCreditNoteLine:
+      type: object
+      additionalProperties: false
+      required: [name, quantity, amountCentavos]
+      properties:
+        name:
+          type: string
+        quantity:
+          type: integer
+          minimum: 1
+        amountCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+    StaffReceipt:
+      type: object
+      additionalProperties: false
+      description: >-
+        The receipt as the restaurant reads it: the diner's document, the prints already recorded, whether this copy
+        is a reprint, and the claim holder's name.
+      required: [receipt, prints, reprint]
+      properties:
+        receipt:
+          $ref: '#/components/schemas/Receipt'
+        statutoryCustomerName:
+          type: [string, 'null']
+          description: >-
+            The claim holder's name, decrypted for the restaurant that verified the ID. Staff-only; null when the
+            order has no verified claim. The diner's own copy never carries it, because the order token is a bearer
+            capability anyone holding the order link may have.
+        prints:
+          type: array
+          maxItems: 50
+          description: Every print recorded for this receipt, newest first. Empty until the first one.
+          items:
+            $ref: '#/components/schemas/ReceiptPrint'
+        reprint:
+          type: boolean
+          description: True when a print was already recorded for this receipt.
+    ReceiptPrintRequest:
+      type: object
+      additionalProperties: false
+      description: >-
+        Deliberately empty: who printed and when are taken from the session and the clock, never from the caller.
+    ReceiptPrint:
+      type: object
+      additionalProperties: false
+      description: One recorded print of a receipt, from the insert-only print trail.
+      required: [id, printedAt, printedByName, reprint]
+      properties:
+        id:
+          type: string
+          format: uuid
+        printedAt:
+          type: string
+          format: date-time
+        printedByName:
+          type: [string, 'null']
+          description: The staff display name as it stood when the print was made, or null for a diner print.
+        reprint:
+          type: boolean

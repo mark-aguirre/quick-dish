@@ -23,14 +23,17 @@ import org.testcontainers.utility.DockerImageName;
 import ph.quickdish.api.kitchen.KitchenFixtures;
 
 /**
- * The two most recent migrations against a database that already has a restaurant's life in it. Every other test
+ * The most recent migrations against a database that already has a restaurant's life in it. Every other test
  * migrates from an empty schema, which cannot show whether a step is safe on populated data: this one runs Flyway
  * to {@code V24}, seeds a realistic tenant, then migrates one step at a time and asserts that nothing was lost,
  * that every existing restaurant is still taking orders and still has its people, and that the new rules hold from
  * the first moment.
  *
  * <p>{@code V26} is the one with a destructive statement in it — {@code staff_users.enabled} is dropped — so its
- * cases check the backfill both ways round against staff who were there before the step ran.
+ * cases check the backfill both ways round against staff who were there before the step ran. {@code V28} is purely
+ * additive, so its cases prove the other half of that: every restaurant that was already trading reads
+ * {@code VAT_REGISTERED}, no snapshot is rewritten, and the receipt tables arrive empty and already enforcing their
+ * rules.
  */
 @Testcontainers
 class MigrationOnPopulatedDataIT {
@@ -445,6 +448,277 @@ class MigrationOnPopulatedDataIT {
 
     private void migrateToTheVersionBeforeTheRefundStep() {
         assertThat(flyway("26").migrate().migrationsExecuted).isEqualTo(2);
+    }
+
+    // --------------------------------------------- V27 to V28: receipts, VAT registration and the tax identity
+
+    @Test
+    void theReceiptStepAddsItsColumnsAndTablesWithoutTouchingAnythingThatWasAlreadyThere() {
+        migrateToTheVersionBeforeTheReceiptStep();
+        seedTheReceiptEraAtV27();
+        Map<String, Integer> before = counts();
+
+        assertThat(flyway("28").migrate().migrationsExecuted).isEqualTo(1);
+
+        assertThat(counts()).isEqualTo(before);
+        assertThat(jdbc.queryForObject("select version from flyway_schema_history order by installed_rank desc "
+                + "limit 1", String.class)).isEqualTo("28");
+        // The money, the claim and the refund of a restaurant that was already trading are all still exactly there.
+        assertThat(jdbc.queryForObject("select payable_centavos from calculation_snapshots where kind = 'CHARGE' "
+                + "and order_id = (select id from orders order by created_at limit 1)", Long.class))
+                .isEqualTo(31_000L);
+        assertThat(jdbc.queryForObject("select status from statutory_claims", String.class)).isEqualTo("VERIFIED");
+        assertThat(jdbc.queryForObject("select amount_centavos from order_refunds", Long.class)).isEqualTo(1_000L);
+        assertThat(jdbc.queryForObject("select refunded_centavos from payments where id = (select payment_id "
+                + "from order_refunds)", Long.class)).isEqualTo(1_000L);
+    }
+
+    @Test
+    void everyRestaurantThatAlreadyExistedIsVatRegisteredAndCarriesNoTaxIdentityYet() {
+        migrateToTheVersionBeforeTheReceiptStep();
+        seedTheReceiptEraAtV27();
+
+        flyway("28").migrate();
+
+        Map<String, Object> restaurant = jdbc.queryForMap("select vat_registration, tax_registered_name, tin, "
+                + "business_address, branch_code, bir_permit, invoice_series from restaurants");
+        assertThat(restaurant.get("vat_registration"))
+                .as("every existing restaurant was priced VAT-inclusive, so that is what it still reads")
+                .isEqualTo("VAT_REGISTERED");
+        assertThat(restaurant.get("tax_registered_name")).isNull();
+        assertThat(restaurant.get("tin")).isNull();
+        assertThat(restaurant.get("business_address")).isNull();
+        assertThat(restaurant.get("branch_code")).isNull();
+        assertThat(restaurant.get("bir_permit")).isNull();
+        assertThat(restaurant.get("invoice_series")).isNull();
+        assertThat(jdbc.queryForObject("select count(*) from restaurants where vat_registration is null",
+                Integer.class)).isZero();
+    }
+
+    @Test
+    void aCalculationThatWasAlreadyChargedKeepsItsMeaningWithoutBeingRewritten() {
+        migrateToTheVersionBeforeTheReceiptStep();
+        seedTheReceiptEraAtV27();
+
+        flyway("28").migrate();
+
+        // Null is the whole point: no historical snapshot is rewritten, and every reader takes null as
+        // VAT_REGISTERED, which is how the amounts beside it were computed.
+        assertThat(jdbc.queryForObject("select count(*) from calculation_snapshots "
+                + "where vat_registration is not null", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from calculation_snapshots "
+                + "where coalesce(vat_registration, 'VAT_REGISTERED') = 'VAT_REGISTERED'", Integer.class))
+                .isEqualTo(counts().get("orders") + 1);
+        // The null-permissive check was validated by the step itself, so it is enforced and not merely declared.
+        assertThat(jdbc.queryForObject("""
+                select convalidated from pg_constraint
+                where conname = 'calculation_snapshots_vat_registration_valid'
+                """, Boolean.class)).isTrue();
+        // A snapshot is immutable, so the registration can only ever be written when the row is: the step adds a
+        // column no existing row can be made to carry, which is exactly why a null has to mean VAT_REGISTERED.
+        assertThatThrownBy(() -> jdbc.update("update calculation_snapshots set vat_registration = 'NON_VAT'"))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThat(insertSnapshot("NON_VAT")).as("a new order of a non-VAT restaurant records it").isEqualTo(1);
+        assertThatThrownBy(() -> insertSnapshot("NO_VAT")).as("a registration the code cannot hold")
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    /** A charge snapshot of the first order's restaurant carrying one registration, used to probe the new check. */
+    private int insertSnapshot(String vatRegistration) {
+        return jdbc.update("""
+                insert into calculation_snapshots (id, restaurant_id, order_id, calculation_version,
+                    policy_version, provisional, vat_registration, gross_centavos, merchant_discount_centavos,
+                    eligible_gross_centavos, eligible_base_centavos, vat_exempt_centavos, discount_centavos,
+                    non_eligible_centavos, payable_centavos, created_at)
+                select ?, restaurant_id, id, 'QUICKDISH_CALCULATION_3.0', 'PH_STATUTORY_DISCOUNT_1.0', false, ?,
+                    1000, 0, 0, 0, 0, 0, 1000, 1000, now()
+                  from orders order by created_at limit 1
+                """, UUID.randomUUID(), vatRegistration);
+    }
+
+    @Test
+    void theNewTaxRulesAreEnforcedByTheDatabaseItselfFromTheFirstMoment() {
+        migrateToTheVersionBeforeTheReceiptStep();
+        seedTheReceiptEraAtV27();
+        flyway("28").migrate();
+
+        assertThatThrownBy(() -> jdbc.update("update restaurants set vat_registration = 'EXEMPT' where id = ?",
+                restaurantId)).as("a registration the code cannot hold")
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update("update restaurants set tin = '123-456-789' where id = ?",
+                restaurantId)).as("a TIN is stored digits-only; formatting is a display concern")
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update("update restaurants set tin = '12345678' where id = ?", restaurantId))
+                .as("nine digits, or twelve with the branch suffix")
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update("update restaurants set branch_code = '12' where id = ?",
+                restaurantId)).isInstanceOf(DataIntegrityViolationException.class);
+
+        assertThat(jdbc.update("update restaurants set vat_registration = 'NON_VAT', "
+                + "tax_registered_name = 'Casa Verde Food Services Inc.', tin = '123456789000', "
+                + "business_address = '12 Rizal St, Cebu City', branch_code = '00001', "
+                + "bir_permit = 'FP012025-0001-00001', invoice_series = 'SI 000001 to 999999' where id = ?",
+                restaurantId)).isEqualTo(1);
+    }
+
+    @Test
+    void theReceiptTablesArriveEmptyTenantOwnedAndRefusingADocumentThatDoesNotAddUp() {
+        migrateToTheVersionBeforeTheReceiptStep();
+        seedTheReceiptEraAtV27();
+        flyway("28").migrate();
+        UUID orderId = jdbc.queryForObject("select id from orders order by created_at limit 1", UUID.class);
+
+        assertThat(jdbc.queryForObject("select count(*) from receipts", Integer.class))
+                .as("no receipt is invented for a sale nobody has asked for one for").isZero();
+        assertThat(jdbc.queryForObject("select count(*) from receipt_prints", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from restaurant_receipt_counters", Integer.class))
+                .as("the counter row is created by the first issue, so no backfill is needed").isZero();
+
+        assertThat(insertReceipt(UUID.randomUUID(), orderId, 1L, "0000000001", 27_679L, 3_321L, 0L)).isEqualTo(1);
+        assertThatThrownBy(() -> insertReceipt(UUID.randomUUID(), orderId, 2L, "0000000002", 27_679L, 3_321L, 0L))
+                .as("one receipt per order, whatever asks for it")
+                .isInstanceOf(DataIntegrityViolationException.class);
+        // A document that does not reconcile to what was charged is unrepresentable, not merely unprinted.
+        assertThatThrownBy(() -> jdbc.update("update receipts set vat_amount_centavos = 3320"))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update("update receipts set non_vat_sales_centavos = 1"))
+                .as("a VAT-registered sale reports no non-VAT sales")
+                .isInstanceOf(DataIntegrityViolationException.class);
+        // A receipt is a financial record, so nothing deletes one by cascade: both of its keys are NO ACTION
+        // ('a'), as V5, V6 and order_refunds already are. Only its own print trail cascades, and only with it.
+        assertThat(jdbc.queryForList("select confdeltype from pg_constraint "
+                + "where conname in ('receipts_order_fk', 'receipts_snapshot_fk')", String.class))
+                .containsExactly("a", "a");
+        assertThat(jdbc.queryForObject("select confdeltype from pg_constraint "
+                + "where conname = 'receipt_prints_receipt_fk'", String.class)).isEqualTo("c");
+
+        UUID receiptId = jdbc.queryForObject("select id from receipts", UUID.class);
+        UUID staffId = jdbc.queryForObject("select id from staff_users where email = 'owner@casa.test'",
+                UUID.class);
+        assertThat(jdbc.update("insert into receipt_prints (id, restaurant_id, receipt_id, printed_by, "
+                + "printed_by_name, reprint) values (?, ?, ?, ?, 'Casa Owner', false)", UUID.randomUUID(),
+                restaurantId, receiptId, staffId)).isEqualTo(1);
+        assertThat(jdbc.update("insert into receipt_prints (id, restaurant_id, receipt_id, printed_by, "
+                + "printed_by_name, reprint) values (?, ?, ?, null, null, true)", UUID.randomUUID(), restaurantId,
+                receiptId)).as("a diner's own print names no staff member").isEqualTo(1);
+
+        // A tenant that owns nothing else, so the delete shows the counter's own cascade and nothing else's.
+        UUID bare = UUID.randomUUID();
+        jdbc.update("insert into restaurants (id, slug, name, active) values (?, 'casa-bare', 'Casa Bare', true)",
+                bare);
+        jdbc.update("insert into restaurant_receipt_counters (restaurant_id, last_number) values (?, 7)", bare);
+        jdbc.update("delete from restaurants where id = ?", bare);
+        assertThat(jdbc.queryForObject("select count(*) from restaurant_receipt_counters", Integer.class))
+                .as("a counter belongs to its restaurant and goes with it").isZero();
+        assertThatThrownBy(() -> jdbc.update("insert into restaurant_receipt_counters (restaurant_id, last_number) "
+                + "values (?, 0)", restaurantId)).as("the first number issued is one")
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void aReceiptCanNeverNameAnotherRestaurantsOrderOrCalculation() {
+        migrateToTheVersionBeforeTheReceiptStep();
+        seedTheReceiptEraAtV27();
+        flyway("28").migrate();
+        UUID orderId = jdbc.queryForObject("select id from orders order by created_at limit 1", UUID.class);
+        UUID other = UUID.randomUUID();
+        jdbc.update("insert into restaurants (id, slug, name, active) values (?, 'casa-azul', 'Casa Azul', true)",
+                other);
+
+        assertThatThrownBy(() -> jdbc.update("""
+                insert into receipts (id, restaurant_id, order_id, calculation_snapshot_id, sequence_number,
+                    receipt_number, official, vat_registration, registered_name, trade_name, gross_centavos,
+                    merchant_discount_centavos, vatable_sales_centavos, vat_amount_centavos,
+                    vat_exempt_sales_centavos, zero_rated_sales_centavos, non_vat_sales_centavos,
+                    statutory_discount_centavos, total_due_centavos)
+                select ?, ?, ?, frozen_calculation_snapshot_id, 1, '0000000001', false, 'VAT_REGISTERED',
+                    'Casa Azul', 'Casa Azul', 31000, 0, 27679, 3321, 0, 0, 0, 0, 31000
+                  from orders where id = ?
+                """, UUID.randomUUID(), other, orderId, orderId))
+                .as("another restaurant's order is not representable on a receipt")
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void theReceiptStepIsRepeatableOnAnAlreadyMigratedDatabase() {
+        migrateToTheVersionBeforeTheReceiptStep();
+        seedTheReceiptEraAtV27();
+        flyway("28").migrate();
+
+        assertThat(flyway("28").migrate().migrationsExecuted).isZero();
+        assertThat(flyway("28").info().current().getVersion().getVersion()).isEqualTo("28");
+        assertThat(counts().get("orders")).isEqualTo(2);
+        // And from nothing at all, which is what a fresh deployment does.
+        flyway("28").clean();
+        assertThat(flyway("28").migrate().targetSchemaVersion).isEqualTo("28");
+        assertThat(jdbc.queryForObject("select count(*) from receipts", Integer.class)).isZero();
+    }
+
+    private void migrateToTheVersionBeforeTheReceiptStep() {
+        migrateToTheVersionBeforeTheRefundStep();
+        seedTheRefundEraAtV26();
+        assertThat(flyway("27").migrate().migrationsExecuted).isEqualTo(1);
+    }
+
+    /**
+     * What a restaurant looks like the moment before the receipt step: on top of the refund era, the first order
+     * carries a verified Senior claim and a refund that already went back, with the payment counters that prove
+     * it. Those are exactly the rows a receipt is rendered from, so the step has to leave every one of them alone.
+     */
+    private void seedTheReceiptEraAtV27() {
+        UUID orderId = jdbc.queryForObject("select id from orders order by created_at limit 1", UUID.class);
+        UUID paymentId = jdbc.queryForObject("select id from payments where order_id = ?", UUID.class, orderId);
+        UUID actorId = jdbc.queryForObject("select id from staff_users where email = 'owner@casa.test'",
+                UUID.class);
+        byte[] nonce = new byte[12];
+        Arrays.fill(nonce, (byte) 3);
+        byte[] ciphertext = new byte[32];
+        Arrays.fill(ciphertext, (byte) 4);
+        jdbc.update("""
+                insert into statutory_claims (id, restaurant_id, order_id, claim_type, status, id_type,
+                    id_reference_masked, customer_name_key_version, customer_name_nonce, customer_name_ciphertext,
+                    id_reference_key_version, id_reference_nonce, id_reference_ciphertext, submitted_at,
+                    decided_at, decided_by)
+                values (?, ?, ?, 'SENIOR_CITIZEN', 'VERIFIED', 'SENIOR_CITIZEN_ID', '****-1234', 1, ?, ?, 1, ?, ?,
+                        now() - interval '1 hour', now() - interval '55 minutes', ?)
+                """, UUID.randomUUID(), restaurantId, orderId, nonce, ciphertext, nonce, ciphertext, actorId);
+
+        // The refund, its remainder calculation and the payment counters are one statement on purpose: the two
+        // reconciliation triggers V27 installs are deferred to the end of the transaction, so a refund row and the
+        // payment totals that must agree with it can only be seeded together.
+        jdbc.execute("""
+                insert into calculation_snapshots (id, restaurant_id, order_id, calculation_version,
+                    policy_version, provisional, kind, gross_centavos, merchant_discount_centavos,
+                    eligible_gross_centavos, eligible_base_centavos, vat_exempt_centavos, discount_centavos,
+                    non_eligible_centavos, payable_centavos, created_at)
+                values ('%1$s', '%2$s', '%3$s', 'QUICKDISH_CALCULATION_3.0', 'PH_STATUTORY_DISCOUNT_1.0', false,
+                        'REFUND_REMAINDER', 1000, 0, 0, 0, 0, 0, 1000, 1000, now());
+                insert into order_refunds (id, restaurant_id, order_id, payment_id, resulting_snapshot_id, kind,
+                    status, amount_centavos, gross_centavos, merchant_discount_centavos, vat_exempt_centavos,
+                    statutory_discount_centavos, reason_code, actor_id, client_request_id, provider, environment,
+                    provider_refund_id, provider_reason, requested_at, settled_at)
+                values ('%4$s', '%2$s', '%3$s', '%5$s', '%1$s', 'AMOUNT', 'SUCCEEDED', 1000, 1000, 0, 0, 0,
+                        'CUSTOMER_CANCELLED', '%6$s', '%7$s', 'PAYMONGO', 'TEST', 'rf_BeforeTheReceiptStep1',
+                        'requested_by_customer', now() - interval '30 minutes', now() - interval '29 minutes');
+                update payments set refunded_centavos = 1000 where id = '%5$s';
+                """.formatted(UUID.randomUUID(), restaurantId, orderId, UUID.randomUUID(), paymentId, actorId,
+                UUID.randomUUID()));
+    }
+
+    /** One issued receipt of an order, with an amount block that reconciles to what the order was charged. */
+    private int insertReceipt(UUID id, UUID orderId, long sequence, String number, long vatableSales,
+            long vatAmount, long statutoryDiscount) {
+        long totalDue = vatableSales + vatAmount - statutoryDiscount;
+        return jdbc.update("""
+                insert into receipts (id, restaurant_id, order_id, calculation_snapshot_id, sequence_number,
+                    receipt_number, official, vat_registration, registered_name, trade_name, payment_method,
+                    gross_centavos, merchant_discount_centavos, vatable_sales_centavos, vat_amount_centavos,
+                    vat_exempt_sales_centavos, zero_rated_sales_centavos, non_vat_sales_centavos,
+                    statutory_discount_centavos, total_due_centavos)
+                select ?, restaurant_id, id, frozen_calculation_snapshot_id, ?, ?, false, 'VAT_REGISTERED',
+                    'Casa Verde', 'Casa Verde', 'card', 31000, 0, ?, ?, 0, 0, 0, ?, ?
+                  from orders where id = ?
+                """, id, sequence, number, vatableSales, vatAmount, statutoryDiscount, totalDue, orderId);
     }
 
     /**

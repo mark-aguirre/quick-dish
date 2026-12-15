@@ -201,6 +201,19 @@ quickdish:
     reconciliation:
       interval: PT2M
       batch-size: 100
+  # Receipts. A receipt is issued on the first read, which keeps gap-free number allocation off the payment path;
+  # 'issue-sweep-enabled' then issues one for any paid order nobody opened, so no completed sale is left without a
+  # receipt (set false in tests that assert on-demand issue only). 'issue-delay' is how long after the payment
+  # settled the sweep may issue, and PT0S keeps the number close to the sale order, which the number is not
+  # guaranteed to follow: it is the issue order, and both times are printed. The sweep is a plain scheduled job with
+  # no leader election, which is correct only under the README's one-API-replica deployment: a second replica would
+  # corrupt nothing (one receipt per order is a unique key) but both would sweep the same batch, so add a lock or
+  # disable the sweep on all but one replica first.
+  receipts:
+    issue-sweep-enabled: ${QUICKDISH_RECEIPTS_ISSUE_SWEEP_ENABLED:true}
+    issue-delay: ${QUICKDISH_RECEIPTS_ISSUE_DELAY:PT0S}
+    sweep-interval: ${QUICKDISH_RECEIPTS_SWEEP_INTERVAL:PT5M}
+    sweep-batch-size: ${QUICKDISH_RECEIPTS_SWEEP_BATCH_SIZE:200}
   # Live kitchen stream (GET /api/staff/v1/kitchen/events). Clients are held in this JVM's memory, which is correct for
   # the V1 deployment of ONE API replica; more replicas need a shared fan-out first (see TenantOrderEventBroker).
   kitchen:

@@ -258,7 +258,9 @@ class OpenApiContractTest {
                 .noneMatch(property -> property.toLowerCase().matches(".*(hash|cipher|nonce|secret|restaurant).*"));
         assertThat(map(at(schemas, "PublicMenu", "properties")).keySet())
                 .containsExactlyInAnyOrder("restaurant", "table", "chair", "menuVersion", "ordering", "hours",
-                        "promotions", "categories");
+                        "promotions", "categories", "tax");
+        // The diner is told whether the prices carry VAT, and nothing else of the restaurant's tax identity.
+        assertThat(map(at(schemas, "PublicTax", "properties")).keySet()).containsExactly("vatRegistered");
         assertThat(map(at(schemas, "PublicRestaurant", "properties")).keySet())
                 .containsExactlyInAnyOrder("name", "slug", "logoUrl");
         assertThat(map(at(schemas, "PublicTable", "properties")).keySet()).containsExactly("label");
@@ -296,7 +298,7 @@ class OpenApiContractTest {
                 "ACCEPTED", "PREPARING", "READY", "COMPLETED", "CANCELLED"));
         assertThat(map(at(schemas, "PublicOrder", "properties")).keySet()).containsExactlyInAnyOrder("id",
                 "orderNumber", "status", "totalCentavos", "currency", "restaurant", "table", "chair", "createdAt", "items",
-                "timeline", "promotions", "statutoryClaim", "calculation", "refund");
+                "timeline", "promotions", "statutoryClaim", "calculation", "refund", "receiptAvailable");
         assertThat(map(at(schemas, "PublicStatutoryClaim", "properties")).keySet())
                 .containsExactlyInAnyOrder("type", "status", "maskedIdReference", "rejectionReason")
                 .doesNotContain("customerName", "idReference");
@@ -535,7 +537,10 @@ class OpenApiContractTest {
         for (String name : List.of("RestaurantSettingsRequest", "OpeningHourRequest", "PauseOrderingRequest")) {
             assertThat(at(schemas, name, "additionalProperties")).as(name).isEqualTo(false);
         }
-        assertThat(at(schemas, "RestaurantSettingsRequest", "required")).isEqualTo(List.of("name", "openingHours"));
+        // tax is required because the document is a whole-document replace: exempting it would leave the TIN, the
+        // permit and the series text unclearable.
+        assertThat(at(schemas, "RestaurantSettingsRequest", "required"))
+                .isEqualTo(List.of("name", "openingHours", "tax"));
         assertThat(at(schemas, "RestaurantSettingsRequest", "properties", "openingHours", "maxItems"))
                 .isEqualTo(14);
         assertThat(at(schemas, "PauseOrderingRequest", "properties", "note", "maxLength")).isEqualTo(140);
@@ -552,7 +557,7 @@ class OpenApiContractTest {
                 "openingHours", "timeZone", "openNow", "paymentMethods", "ordering", "updatedAt"));
         assertThat(map(at(schemas, "RestaurantSettings", "properties")).keySet())
                 .containsExactlyInAnyOrder("name", "slug", "logoImageId", "openingHours", "timeZone", "openNow",
-                        "paymentMethods", "ordering", "updatedAt")
+                        "paymentMethods", "ordering", "updatedAt", "tax")
                 .noneMatch(property -> property.toLowerCase()
                         .matches(".*(key|bucket|secret|credential|hash|token|restaurantid|tenant).*"));
         assertThat(at(schemas, "RestaurantSettings", "properties", "timeZone", "const")).isEqualTo("Asia/Manila");
@@ -1015,5 +1020,126 @@ class OpenApiContractTest {
                         "requestedBy", "requestedByName");
         assertThat(map(at(schemas, "PublicOrderRefund", "properties")).keySet())
                 .contains("state", "refundedCentavos", "refundPendingCentavos", "claimLink");
+    }
+
+    // ------------------------------------------------------------------------------ the receipt contract (§3)
+
+    @Test
+    void documentsTheThreeReceiptOperationsWithTheirAccessAndTheirUnpaidRefusal() {
+        Object diner = at(document, "paths", "/api/public/v1/orders/{publicId}/receipt", "get");
+        Object staff = at(document, "paths", "/api/staff/v1/orders/{orderId}/receipt", "get");
+        Object print = at(document, "paths", "/api/staff/v1/orders/{orderId}/receipt/prints", "post");
+
+        assertThat(at(diner, "operationId")).isEqualTo("getOrderReceipt");
+        assertThat(at(staff, "operationId")).isEqualTo("getStaffOrderReceipt");
+        assertThat(at(print, "operationId")).isEqualTo("recordReceiptPrint");
+        // The diner's copy is the order token's own capability, exactly as order status is.
+        assertThat(at(diner, "security")).isEqualTo(List.of());
+        List<?> dinerParameters = (List<?>) at(document, "paths", "/api/public/v1/orders/{publicId}/receipt",
+                "parameters");
+        Object token = dinerParameters.stream().filter(p -> "X-Order-Token".equals(at(p, "name"))).findFirst()
+                .orElseThrow();
+        assertThat(at(token, "in")).isEqualTo("header");
+        assertThat(at(token, "required")).isEqualTo(true);
+        assertThat(map(at(diner, "responses")).keySet()).containsExactlyInAnyOrder("200", "404", "409", "429");
+        // Both staff operations are ADMIN only: a kitchen caller has no route to a receipt at all.
+        for (Object operation : List.of(staff, print)) {
+            assertThat(at(operation, "security")).isEqualTo(List.of(Map.of("StaffBearer", List.of())));
+            assertThat(String.valueOf(at(operation, "description"))).contains("ADMIN").contains("KITCHEN");
+            assertThat(map(at(operation, "responses")).keySet())
+                    .contains("400", "401", "403", "404", "409", "429");
+            assertThat(at(operation, "tags")).isEqualTo(List.of("Receipts"));
+        }
+        assertThat(at(diner, "responses", "200", "headers", "Cache-Control", "schema", "const"))
+                .isEqualTo("no-store");
+        assertThat(at(staff, "responses", "200", "headers", "Cache-Control", "schema", "const"))
+                .isEqualTo("no-store");
+        assertThat(map(at(print, "responses")).keySet()).contains("201").doesNotContain("200");
+        assertThat(map(at(print, "responses", "201", "headers")).keySet())
+                .as("a print has no URL of its own, so no Location header points at one")
+                .containsExactly("Cache-Control");
+        // Receipts are read-only on every path: there is no PUT or DELETE anywhere in the tag.
+        assertThat(map(at(document, "paths", "/api/public/v1/orders/{publicId}/receipt")).keySet())
+                .containsExactlyInAnyOrder("parameters", "get");
+        assertThat(map(at(document, "paths", "/api/staff/v1/orders/{orderId}/receipt")).keySet())
+                .containsExactlyInAnyOrder("parameters", "get");
+        assertThat(map(at(document, "paths", "/api/staff/v1/orders/{orderId}/receipt/prints")).keySet())
+                .containsExactlyInAnyOrder("parameters", "post");
+        assertThat(String.valueOf(at(document, "components", "responses", "ReceiptNotAvailable", "description")))
+                .contains("receipt-not-available");
+        assertThat(String.valueOf(at(document, "tags").toString())).contains("Receipts");
+    }
+
+    @Test
+    void receiptSchemasAreStrictAndCarryNoTenantIdentityTokenOrDinersName() {
+        Map<String, Object> schemas = map(at(document, "components", "schemas"));
+
+        for (String name : List.of("Receipt", "ReceiptRestaurant", "ReceiptOrder", "ReceiptPayment",
+                "ReceiptAmounts", "ReceiptLine", "ReceiptStatutoryDiscount", "ReceiptPromotion",
+                "ReceiptCreditNote", "ReceiptCreditNoteLine", "StaffReceipt", "ReceiptPrint",
+                "ReceiptPrintRequest", "TaxSettingsRequest", "PublicTax")) {
+            assertThat(at(schemas, name, "additionalProperties")).as(name).isEqualTo(false);
+        }
+        for (String name : List.of("Receipt", "ReceiptRestaurant", "ReceiptOrder", "ReceiptPayment", "ReceiptLine",
+                "ReceiptCreditNote", "StaffReceipt", "ReceiptPrint")) {
+            assertThat(map(at(schemas, name, "properties")).keySet()).as(name).noneMatch(property -> property
+                    .toLowerCase().matches(".*(key|bucket|secret|credential|hash|token|restaurantid|tenant"
+                            + "|publicid|orderid|claimid|paymentid).*"));
+        }
+        // The staff-only refund note and the provider transfer link are a bearer capability and an internal note:
+        // neither reaches a diner, so neither is a property a credit note even has.
+        assertThat(map(at(schemas, "ReceiptCreditNote", "properties")).keySet())
+                .doesNotContain("note", "claimLink", "providerTransferLink", "providerRefundId");
+        // The diner's own copy never carries the claim holder's name; only the staff copy does.
+        assertThat(map(at(schemas, "ReceiptStatutoryDiscount", "properties")).keySet())
+                .containsExactlyInAnyOrder("type", "status", "maskedIdReference", "idType", "vatExemptCentavos",
+                        "discountCentavos")
+                .doesNotContain("customerName", "idReference");
+        assertThat(map(at(schemas, "Receipt", "properties")).keySet()).doesNotContain("statutoryCustomerName");
+        assertThat(map(at(schemas, "StaffReceipt", "properties")).keySet())
+                .containsExactlyInAnyOrder("receipt", "statutoryCustomerName", "prints", "reprint");
+        // Every amount of the block is required: a reader never has to guess whether a number was omitted.
+        assertThat((List<Object>) at(schemas, "ReceiptAmounts", "required"))
+                .containsExactlyInAnyOrderElementsOf(map(at(schemas, "ReceiptAmounts", "properties")).keySet());
+        assertThat(at(schemas, "Receipt", "properties", "currency", "const")).isEqualTo("PHP");
+        assertThat("0000000001")
+                .matches(String.valueOf(at(schemas, "Receipt", "properties", "receiptNumber", "pattern")));
+        assertThat(List.of("OR-0000000001", "1", "000000000A"))
+                .noneMatch(text -> text.matches(String.valueOf(at(schemas, "Receipt", "properties",
+                        "receiptNumber", "pattern"))));
+        assertThat("0000000001-CN2").matches(String.valueOf(at(schemas, "ReceiptCreditNote", "properties",
+                "creditNoteNumber", "pattern")));
+        assertThat(at(schemas, "VatRegistration", "enum")).isEqualTo(List.of("VAT_REGISTERED", "NON_VAT"));
+        // A reason is the existing enum rather than free text, so a credit note can never print a staff sentence.
+        assertThat(at(schemas, "ReceiptCreditNote", "properties", "reasonCode", "$ref"))
+                .isEqualTo("#/components/schemas/OrderActionReason");
+    }
+
+    @Test
+    void theTaxSettingsAcceptEveryWrittenTinFormAndStateWhatClearsAField() {
+        Map<String, Object> schemas = map(at(document, "components", "schemas"));
+
+        String tin = String.valueOf(at(schemas, "TaxSettingsRequest", "properties", "tin", "pattern"));
+        assertThat(List.of("123456789", "123-456-789", "123 456 789", "123-456-789-000", "123456789000"))
+                .allMatch(text -> text.matches(tin));
+        assertThat(List.of("12345678", "123-456-78", "abc-456-789", "123456789000000"))
+                .noneMatch(text -> text.matches(tin));
+        assertThat(at(schemas, "TaxSettingsRequest", "required"))
+                .isEqualTo(List.of("vatRegistration", "registeredName"));
+        assertThat(at(schemas, "TaxSettingsRequest", "properties", "registeredName", "maxLength")).isEqualTo(200);
+        assertThat(String.valueOf(at(schemas, "TaxSettingsRequest", "properties", "branchCode", "pattern")))
+                .isEqualTo("^[0-9]{3,5}$");
+        // A whole-document replace needs an explicit null to clear a field, which is why these are nullable.
+        for (String nullable : List.of("tin", "businessAddress", "branchCode", "birPermit", "invoiceSeries")) {
+            assertThat((List<Object>) at(schemas, "TaxSettingsRequest", "properties", nullable, "type"))
+                    .as(nullable).contains("null");
+        }
+        assertThat(map(at(schemas, "TaxSettings", "properties")).keySet())
+                .containsExactlyInAnyOrder("vatRegistration", "registeredName", "tin", "businessAddress",
+                        "branchCode", "birPermit", "invoiceSeries", "official")
+                .noneMatch(property -> property.toLowerCase()
+                        .matches(".*(key|bucket|secret|credential|hash|token|restaurantid|tenant).*"));
+        assertThat(String.valueOf(at(document, "paths", "/api/staff/v1/settings", "put", "description")))
+                .contains("tax-settings-invalid");
     }
 }
