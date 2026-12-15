@@ -10,8 +10,8 @@ already persisted and immutable — order lines with their `tax_treatment` and `
 (`V14`), the frozen `calculation_snapshots` row the payment is bound to (`V16`), the promotion snapshots
 (`V18`), the refund records and their `REFUND_REMAINDER` snapshot (`V27`) — but there is no receipt artefact, no
 receipt number, and the restaurant carries no TIN, no registered name and no VAT-registration flag. The 12% rate
-lives in one compile-time constant, `StatutoryPolicy.VAT_MULTIPLIER`, read by exactly one caller,
-`StatutoryDiscountCalculator`.
+lives in one compile-time constant, `StatutoryPolicy.VAT_MULTIPLIER`, read only by
+`StatutoryDiscountCalculator` — which is itself reached from three places (§7.1, H1).
 
 This work adds three things:
 
@@ -46,22 +46,25 @@ asleep; nothing here waits for an answer.
 | D1 | Tax settings are **columns on `restaurants`**, inside the existing `GET`/`PUT /api/staff/v1/settings` document under a `tax` object. | `V25` D19 reserved exactly this extension point: the settings `PUT` is already a whole-document replace owned by `ADMIN`, and the tenant row is already read and share-locked on the ordering path, so the VAT flag costs no extra query at checkout. | A `restaurant_tax_settings` table and a fourth settings endpoint: a second row to keep in step and a new screen for one group of scalars. |
 | D2 | **`vat_registration` is an enum column (`VAT_REGISTERED`, `NON_VAT`) defaulting to `VAT_REGISTERED`**, not a boolean. | Every existing restaurant is priced VAT-inclusive today, so the default keeps every existing order, snapshot and test valid with no data change. An enum leaves room for a later `VAT_EXEMPT_ENTITY` without a second boolean. | A `boolean vat_registered default true`: same backfill, but a third state would need a second column. |
 | D3 | **The VAT rate stays a policy constant, not a per-restaurant column.** `StatutoryPolicy.VAT_MULTIPLIER` is kept; what becomes per-restaurant is *whether it applies*. | The rate is national law, not a restaurant setting. A per-restaurant rate would let a typo misprice a statutory discount and would need its own history to stay auditable. | A `vat_rate_basis_points` column: configurable law, and a fourth place that has to agree with the snapshot. |
-| D4 | The calculator learns the registration through a new **`TaxProfile` value passed into `StatutoryCalculationInput`**, with a compatibility constructor that defaults to VAT-registered. | `StatutoryDiscountCalculator` is the one reader of the constant and is already pure and versioned. A defaulted constructor keeps every existing unit test compiling and asserting the same amounts, which is the stated requirement. | Reading the registration from a repository inside the calculator: a pure, unit-tested function would gain a database dependency and ArchUnit would reject it. |
+| D4 | The calculator learns the registration through a new **`TaxProfile` value passed into `StatutoryCalculationInput`**, with a compatibility constructor that defaults to VAT-registered. **The profile is threaded through all three call paths**, not just one: `StatutoryDiscountService.createRegularSnapshot` (direct), `BestEligibleDiscountSelector` (new `TaxProfile` component on `SelectionInput`, used at both `StatutoryCalculationInput` construction sites), and `RefundCalculator.price(...)` (new parameter, forwarded into the selector). | `StatutoryDiscountCalculator` is the only reader of `VAT_MULTIPLIER`, but it is reached from three places: every claimed order prices through the selector's own `new StatutoryDiscountCalculator()`, and every refund reaches it through the selector. A profile that only reached the direct path would leave `NON_VAT` claimed orders priced with VAT stripped and every refund of one failing its own remainder self-check. A defaulted constructor keeps every existing unit test compiling and asserting the same amounts. | Reading the registration from a repository inside the calculator: a pure, unit-tested function would gain a database dependency and ArchUnit would reject it. Passing the profile only into `StatutoryCalculationInput` at the one direct call site: silently wrong for claims and refunds. |
 | D5 | For a **non-VAT restaurant the calculator treats every line as not VATable**: no VAT is removed (`vatExemptCentavos = 0`), the statutory base is the gross, and the 20% discount applies to it. | A non-VAT restaurant's menu prices contain no VAT, so there is nothing to strip; the Senior/PWD discount is still 20% of the selling price. This is one branch in one place and it reconciles with the existing `StatutoryCalculation` invariants untouched. | Passing `1.00` as the multiplier: arithmetically equal but it reads as "a restaurant with 0% VAT", and the receipt still has to know the difference to print "Non-VAT" rather than "VATable sales 0.00". |
 | D6 | The **registration in force at checkout is frozen on the `calculation_snapshots` row** (`vat_registration`, nullable). Existing rows stay `null` and every reader treats `null` as `VAT_REGISTERED`. | A receipt issued after a restaurant switched to non-VAT must still describe the sale as it was charged. Freezing it with the money is where the rest of the calculation already lives. No existing row is rewritten, which is the "persisted snapshots unchanged" requirement taken literally. | Backfilling the column and making it `NOT NULL`: an `UPDATE` over every historical snapshot for a value the null means anyway. Reading the current restaurant row at receipt time: a receipt that changes its story retroactively. |
-| D7 | **The receipt is its own immutable row (`receipts`)** carrying a copy of the legal details, the VAT breakdown amounts and the payment method as of issue, not a view computed on every read. | The receipt number must be immutable and the printed document must not change when an admin fixes a typo in the business address tomorrow. A row is also what a later BIR report, reprint audit and credit note hang off. | Rendering from the order each time: every re-render would reprice the document against today's settings, and there would be nothing for the number to be immutable on. |
-| D8 | **Issue on first request** (diner or staff `GET`), plus a **sweep job** that issues a receipt for any settled order older than `quickdish.receipts.issue-delay` that has none. | Allocating a gap-free number inside the webhook transaction puts a per-restaurant serialization point on the payment hot path, and that transaction can roll back after a provider side effect. On-demand issue keeps the number out of the payment path; the sweep means no completed sale is left without one, which is what an audit asks about. | Issuing in `PaymentWebhookWorker`: contention and gap risk on the money path. On-demand only: an order nobody opened would never have a receipt. |
+| D7 | **The receipt number, the legal identity and the charged amounts are frozen on an immutable `receipts` row.** Lines, modifiers, promotions, the statutory block, the credit notes and `printedByName` are rendered at read time from rows that are themselves append-only (`order_items`, `order_promotion_adjustments`, `order_refunds`, `statutory_claims` decisions, `receipt_prints`). | Only the mutable inputs need freezing: an admin fixing the business address tomorrow must not change a receipt already handed over, and the number must be immutable. Rendering the append-only rows live avoids duplicating the whole order into a second schema. The one genuinely mutable render input is `staff_users.display_name`, which is why `receipt_prints.printed_by_name` is denormalized at print time. | Freezing the whole document as a blob: a second copy of every line, with no reader able to tell which copy is authoritative. Rendering the amounts too: every re-render would reprice against today's settings. |
+| D7a | **A claim decided after issue does change the statutory block**, and that is accepted because the receipt always prints the claim's current `status` beside the amounts. | The charged amounts never move (they are frozen on the row); only the explanation of the claim's state catches up, which is what a diner or an auditor asking "was the Senior claim accepted?" needs to see. Suppressing the later decision would print a `PROVISIONAL` claim as permanently undecided. | Freezing the claim status at issue: a receipt that says "under review" forever. Reissuing on decision: breaks D9. |
+| D8 | **Issue on first request** (diner or staff `GET`), plus a **sweep job** that issues a receipt for any paid order (§7.0 predicate) whose `paid_at` is older than `quickdish.receipts.issue-delay` and that has none, **ordered by `paid_at` ascending**. | Allocating a gap-free number inside the webhook transaction puts a per-restaurant serialization point on the payment hot path, and that transaction can roll back after a provider side effect. On-demand issue keeps the number out of the payment path; the sweep means no completed sale is left without one, which is what an audit asks about. | Issuing in `PaymentWebhookWorker`: contention and gap risk on the money path. On-demand only: an order nobody opened would never have a receipt. |
+| D8a | **The receipt number is the issue order, not the sale order.** `issue-delay` defaults to `PT0S` so the sweep closes the window within one `sweep-interval`, and the sweep issues in `paid_at` order; but an order paid at 10:00 and first opened at 10:10 can still carry a higher number than one paid at 10:03 and opened at once. Both `issuedAt` and the order's `paidAt` are printed, and any future BIR report sorts by `paid_at`, not by the number. | Gap-freedom and immutability are the properties a serial must have, and D10's counter guarantees both; strict chronology would require allocating inside the payment transaction, which D8 rejects for contention and rollback reasons. Naming the consequence is cheaper than engineering around it, and `PT0S` plus `paid_at` ordering keeps the divergence to the length of one sweep rather than minutes. | Allocating in `PaymentWebhookWorker` for chronological numbers: serialization on the money path. Leaving the divergence unstated: the first auditor to sort by number finds it. |
 | D9 | **One receipt per order**, enforced by `unique (restaurant_id, order_id)`, and the row is never updated after insert (no `updated_at`). | "Allocated once, immutable" is a database fact, not a convention. Two concurrent first reads race on the unique key; the loser re-reads the winner's row (D10). | A status column and an update path: an immutable document with an `UPDATE` statement pointed at it. |
 | D10 | The number comes from a **`restaurant_receipt_counters` row incremented by the same `insert ... on conflict do update ... returning` upsert `OrderNumbers` already uses**, inside the issuing transaction. | The upsert both creates and increments the counter in one statement and holds the row's lock until the transaction ends, so concurrent issues of one restaurant are serialized, never share a number, and a rollback returns the number — gap-free by construction. It also needs no backfill row and no change to provisioning. Different restaurants never touch each other's counter. | A literal `select ... for update` then `update`: identical semantics in two statements plus a "row may not exist yet" branch. A sequence or `max(number)+1`: sequences leak numbers on rollback; `max+1` is a lost-update bug. |
 | D11 | A **duplicate-key loss on the race is retried once by re-reading**, not by allocating a second number. | The winner's row is the receipt; the loser's job is to return it. One re-read inside a fresh transaction is the whole recovery. | Retrying the allocation: a burned number, i.e. a gap. |
 | D12 | The receipt number is rendered as a **zero-padded 10-digit decimal of the per-restaurant sequence** (`0000000001`), with no invented series prefix. | The real series belongs to the restaurant's BIR permit, which this product does not hold. Printing a fabricated `OR-` prefix would look like an accreditation claim. The permit and series free text are printed verbatim beside it when the restaurant entered them. | Composing a prefix from the branch code: a number that looks official and is not. |
-| D13 | **Refunds appear as credit-note lines on the same receipt document**, numbered `{receiptNumber}-CN{n}` where `n` is the refund's ordinal by `created_at, id`, derived at render time. | The ordinal is a deterministic function of immutable refund rows, so the credit-note number is stable without a second counter and without a second immutable table. The original receipt stays byte-identical, which is what "the receipt is immutable" has to mean when money comes back later. | A second counter and `credit_notes` table: a whole allocation mechanism for a number that can be derived. Reissuing the receipt after a refund: it would break immutability. |
+| D13 | **Refunds appear as credit-note lines on the same receipt document**, numbered `{receiptNumber}-CN{n}` where `n` is the refund's ordinal **over every `order_refunds` row of that order ordered by `created_at, id` regardless of status**. `FAILED` refunds are omitted from `creditNotes` (their ordinal is skipped, never reused); `REQUESTED` and `PENDING` appear with their status and are excluded from `refundedCentavos` and `netOfRefundsCentavos`. | The ordinal is a deterministic function of immutable refund rows, so the number is stable without a second counter. Computing it over all rows rather than over the displayed subset is what keeps `-CN2` meaning the same refund after a later failure or a status change; numbering the filtered set would shift every later credit note. A `FAILED` refund must not print at all: it would state money went back that did not. | The ordinal over the included set only: shifting numbers. A second counter and `credit_notes` table: an allocation mechanism for a derivable number. Printing `FAILED` refunds: a false reversal. | A second counter and `credit_notes` table: a whole allocation mechanism for a number that can be derived. Reissuing the receipt after a refund: it would break immutability. |
 | D14 | **Print and "save as PDF" are the browser's print dialog** driven by `@media print` rules, no PDF library server- or client-side. | `apps/staff-web` already prints the QR sheet this way (`styles/tables.css`), every browser's print dialog offers "Save as PDF", and the receipt is a one-page text document. A PDF library would add a dependency to the payment service's process or ~300 kB to a diner bundle on a restaurant's phone network, for the same output. | A server-rendered PDF (`openhtmltopdf`/`pdfbox`): a new dependency in the process that handles payments, fonts to ship, and a byte-exact artefact to store. Revisit only if a restaurant needs an attachable file. |
 | D15 | **No email delivery in this release.** The hook is specified and not built. | The condition in the brief is "only if the order already has a captured email", and no order, claim or payment row anywhere in the service holds a diner address — `git grep email` over `db/migration` returns only `staff_users`, and `V8` deliberately discards the provider payload that contains the customer's email. Building a sender with no address to send to would be dead code. The extension point is one method on `ReceiptEmails` plus one `EmailKind` value once an address is captured. | Capturing an email at checkout to justify the feature: new personal data, a new consent question and a new validation surface, none of it asked for and all of it a separate decision. |
 | D16 | **The diner route is `GET /api/public/v1/orders/{publicId}/receipt` with the existing `X-Order-Token` header**, and every way of not holding the order answers the same `404`. | It is the same capability check, the same handler shape and the same non-disclosure rule as `PublicOrderStatusController`; the customer-web proxy route reads the `qd_order_{orderId}` HttpOnly cookie exactly as `/api/orders/[orderId]` does. No new access mechanism is introduced. | A signed receipt URL: a second capability to mint, expire and leak. |
 | D17 | **Staff reprints are recorded in `receipt_prints`** and the document is marked a reprint whenever a print for that receipt already exists. | BIR practice distinguishes the original from a reprint, and the repo already keeps audit rows for staff actions (`order_staff_actions`, `staff_change_events`). The mark is then derived from facts rather than from a mutable counter on the immutable row. | A `reprint_count` column on `receipts`: an `UPDATE` against D9's immutable row. |
 | D18 | A **diner view does not record a print**; only the staff reprint action and the diner's explicit Print click do. | Opening a receipt is not printing one. Counting reads would mark the diner's own first print as a reprint. | Recording on read: every poll of the status page would inflate the audit. |
-| D19 | The diner's receipt is reachable **only once the order is paid** (payment settled, i.e. the order left `AWAITING_PAYMENT`/`PAYMENT_FAILED`); before that the route answers `409` with `urn:quickdish:problem:receipt-not-available`. | A receipt for money that has not arrived is wrong, and a number allocated for an abandoned checkout is a gap we would have to explain. | `404`: it would say the order does not exist, which the diner can see it does. |
+| D19 | The receipt is reachable **only when the order's payment row says it was paid**: `payments.status = 'PAID' and payments.paid_at is not null` (§7.0). Anything else — including an order cancelled before payment by `CANCEL_UNPAID` — answers `409 urn:quickdish:problem:receipt-not-available`. | The gate must mean "money arrived", and only the payment row says that. Order status does not: `OrderStatus.CANCELLED` is reached by `CANCEL_UNPAID` (`V27`) from an unpaid checkout, so a status-based predicate would issue a receipt and burn a number for a sale that never happened. `paid_at` is already guaranteed present for a `PAID` row by `payments_paid_has_paid_at` (`V8`), so the same predicate also supplies the sweep's ordering key. | "The order left `AWAITING_PAYMENT`/`PAYMENT_FAILED`": admits cancelled-unpaid orders. `404`: it would say the order does not exist, which the diner can see it does. |
+| D19a | **The public receipt does not disclose the diner's claim name.** `Receipt.statutoryDiscount` carries `type, status, maskedIdReference, idType` and the amounts; the decrypted name appears only as `StaffReceipt.statutoryCustomerName`. | The order token is a bearer capability anyone who scanned the chair may hold, and the existing public surface already withholds the name — `PublicStatutoryClaim` exposes only `type, status, maskedIdReference, rejectionReason`, and the name exists solely encrypted behind `ClaimEvidenceCipher`. Keeping that rule intact is a smaller change than opening the cipher on a public endpoint and proving the token boundary holds. | Printing the name on the public copy because BIR expects a purchaser name: it would make `PublicReceiptController` a cipher reader and put a new disclosure behind a shareable token. Revisit only with a legal requirement in hand, and then on a staff-issued copy. |
 | D20 | A **cancelled-and-fully-refunded order still gets a receipt**, with the credit note showing the full reversal. | The sale happened and was reported; a reversal is a credit note, not a deletion. | Suppressing the receipt: the diner loses the only record of what was charged and returned. |
 | D21 | The **VAT breakdown is computed by a pure function from the frozen snapshot and the frozen order lines**, and reconciles exactly to `payableCentavos` with no rounding residue (section 5). | The reconciliation is an identity, not an approximation (section 5 derives it), so the function can assert it and fail loudly rather than printing a document that does not add up. | Recomputing from the current catalog or re-dividing the payable total: both reprice history. |
 | D22 | **TIN is stored digits-only** (9 or 12 digits) and rendered `NNN-NNN-NNN[-NNN]`; input accepts dashes, spaces or neither. | One canonical form makes the uniqueness and format rules checkable in the database, and the display format is then a single presentation decision rather than whatever the admin typed. | Storing the typed string: `123-456-789`, `123456789` and `123 456 789` would all be different TINs. |
@@ -87,8 +90,14 @@ committed.
 | Operation | Method and path | Auth | Success | Notes |
 |---|---|---|---|---|
 | `getOrderReceipt` | `GET /api/public/v1/orders/{publicId}/receipt` | `X-Order-Token` header | `200 Receipt` | Issues the receipt on first call. `Cache-Control: no-store`. `404` for any failure to hold the order, `409` when unpaid (D19). |
-| `getStaffOrderReceipt` | `GET /api/staff/v1/orders/{orderId}/receipt` | `StaffBearer` (`ADMIN`, `KITCHEN`) | `200 StaffReceipt` | Same issue-on-first-call. Adds the print history. |
-| `recordReceiptPrint` | `POST /api/staff/v1/orders/{orderId}/receipt/prints` | `StaffBearer` (`ADMIN`, `KITCHEN`) | `201 ReceiptPrint` | Records one print and says whether it is a reprint. |
+| `getStaffOrderReceipt` | `GET /api/staff/v1/orders/{orderId}/receipt` | `StaffBearer` (`ADMIN` only) | `200 StaffReceipt` | Same issue-on-first-call. Adds the print history and the staff-only claim name. |
+| `recordReceiptPrint` | `POST /api/staff/v1/orders/{orderId}/receipt/prints` | `StaffBearer` (`ADMIN` only) | `201 ReceiptPrint` | Records one print and says whether it is a reprint. |
+
+**Both staff operations are `ADMIN` only (M5).** `KITCHEN` gets `403`. The console already registers
+`getStaffOrder` as `ADMIN` with the comment that the order and payment lists are administrator-only there, the
+receipt dialog hangs off `OrderDetailsDialog` on an admin-only screen, and `StaffReceipt` now carries the
+decrypted claim name — the same class of data D24 keeps `ADMIN` only. Granting `KITCHEN` a role with no route to
+reach it would leave the contract and the console disagreeing.
 
 Each declares `security`, the roles in its description (the contract test greps for role words), and the responses
 `400`, `401`, `403`, `404`, `429`; the public one declares `404`, `409`, `429` only. Receipts are read-only on
@@ -136,18 +145,28 @@ ReceiptAmounts:
 ReceiptLine:          # name, quantity, unitPriceCentavos, lineTotalCentavos, merchantDiscountCentavos,
                       # netLineTotalCentavos, taxTreatment (VATABLE|VAT_EXEMPT|ZERO_RATED),
                       # statutoryDiscountEligible, cancelledQuantity, promotionLabel, bundleLabel, modifiers
-ReceiptStatutoryDiscount:  # type (SENIOR_CITIZEN|PWD), customerName, maskedIdReference, idType,
-                           # vatExemptCentavos, discountCentavos, status
+ReceiptStatutoryDiscount:  # type (SENIOR_CITIZEN|PWD), maskedIdReference, idType, vatExemptCentavos,
+                           # discountCentavos, status. NO customerName: the public copy never carries the
+                           # diner's decrypted name (D19a).
 ReceiptPromotion:     # name, type, discountCentavos, granted
-ReceiptCreditNote:    # creditNoteNumber, refundId, issuedAt, reason, amountCentavos, grossCentavos,
+ReceiptCreditNote:    # creditNoteNumber, refundId, issuedAt, reasonCode, amountCentavos, grossCentavos,
                       # merchantDiscountCentavos, vatableSalesCentavos, vatAmountCentavos,
                       # vatExemptSalesCentavos, zeroRatedSalesCentavos, nonVatSalesCentavos,
-                      # statutoryDiscountCentavos, status, lines[] (name, quantity, amountCentavos)
+                      # statutoryDiscountCentavos, status, lines[] (name, quantity, amountCentavos) — optional
+                      # and empty for AMOUNT and FULL refunds (§5).
+  # creditNoteNumber: { type: string, pattern: '^[0-9]{10,}-CN[0-9]{1,3}$' }   (N2)
+  # reasonCode: the existing OrderActionReason enum, not free text. order_refunds.note and
+  # provider_transfer_link never appear in any receipt response (H8, §3.2 leak screen).
 
 StaffReceipt:
   required: [receipt, prints, reprint]
   properties:
     receipt: { $ref: '#/components/schemas/Receipt' }
+    statutoryCustomerName:
+      type: [string, 'null']
+      description: >-
+        The claim holder's name, decrypted through ClaimEvidenceCipher. Staff-only; null when the order has no
+        verified claim. The public Receipt never carries it (D19a).
     prints: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/ReceiptPrint' } }
     reprint: { type: boolean, description: True when a print was already recorded for this receipt. }
 
@@ -162,14 +181,19 @@ ReceiptPrint:
 
 No response carries a tenant id, a storage key, a credential, an unmasked provider identifier or a token.
 `OpenApiContractTest` gets a case applying the existing `.*(key|bucket|secret|credential|hash|token).*`
-property-name screen to `Receipt`, `StaffReceipt` and `ReceiptCreditNote`.
+property-name screen to `Receipt`, `StaffReceipt` and `ReceiptCreditNote`, and asserts explicitly that
+`ReceiptCreditNote` has **no** `note` and no `claimLink` property (the staff-only refund note and the provider
+transfer link, neither of which reaches a diner) and that `Receipt`'s `statutoryDiscount` has no `customerName`.
 
 ### 3.3 Changes to existing schemas
 
 ```yaml
 RestaurantSettingsRequest:
-  properties:
-    tax: { $ref: '#/components/schemas/TaxSettingsRequest' }   # optional; absent leaves the stored values
+  required: [..., tax]      # tax is REQUIRED: the settings PUT is a whole-document replace (D1), so exempting
+  properties:               # one object from replace semantics would leave tin/birPermit/invoiceSeries
+    tax: { $ref: '#/components/schemas/TaxSettingsRequest' }   # unclearable. Explicit null on tin, branchCode,
+                            # birPermit, invoiceSeries and businessAddress clears them. The settings GET always
+                            # returns a populated tax object, so a client round-trips it unchanged (M8).
 
 TaxSettingsRequest:
   type: object
@@ -209,6 +233,13 @@ StaffOrderDetail:
 `OpenApiContractTest.tableAndPublicMenuSchemasMatchTheServerContractAndLeakNothingInternal` asserts the exact
 property set of `PublicMenu`, so **that assertion is updated in the same commit** as the contract.
 
+**Optional in Part C, required in Part A (M4).** `PublicMenu.tax`, `RestaurantSettings.tax`,
+`PublicOrder.receiptAvailable` and `StaffOrderDetail.receiptNumber` are published as **optional** in Part C and
+flipped to **required** in Part A's final commit, the one that makes the server produce them. A required field
+the server does not yet return would make the published contract false between the two parts and break any Zod
+schema or e2e assertion written against it. `RestaurantSettingsRequest.tax` is required from Part C, because it
+is a request field and nothing sends it until Part A ships.
+
 ### 3.4 Problem codes
 
 | Code | Status | Raised when |
@@ -244,8 +275,12 @@ alter table restaurants add constraint restaurants_branch_code_valid
 -- The registration in force when the order was priced, frozen with the money. Null means VAT_REGISTERED: every
 -- snapshot written before this migration was priced VAT-inclusive, and no row is rewritten.
 alter table calculation_snapshots add column vat_registration varchar(20);
+-- NOT VALID first, then VALIDATE as a separate statement: the first takes a brief ACCESS EXCLUSIVE and does not
+-- scan, the second scans under SHARE UPDATE EXCLUSIVE and does not block reads or writes. calculation_snapshots
+-- is the only table here that can be large, so it is the one place this matters.
 alter table calculation_snapshots add constraint calculation_snapshots_vat_registration_valid
-    check (vat_registration is null or vat_registration in ('VAT_REGISTERED', 'NON_VAT'));
+    check (vat_registration is null or vat_registration in ('VAT_REGISTERED', 'NON_VAT')) not valid;
+alter table calculation_snapshots validate constraint calculation_snapshots_vat_registration_valid;
 
 create table restaurant_receipt_counters (
     restaurant_id uuid        primary key references restaurants (id) on delete cascade,
@@ -254,11 +289,16 @@ create table restaurant_receipt_counters (
     constraint restaurant_receipt_counters_positive check (last_number > 0)
 );
 
+-- A receipt is a financial record: it is never deleted by a cascade. Both foreign keys below are NO ACTION, as
+-- V5, V6 and order_refunds already are, so deleting a restaurant or an order that has a receipt is refused.
+-- registered_name is NOT NULL and the issuer supplies coalesce(tax_registered_name, restaurants.name), so a
+-- restaurant that has never opened the Tax and BIR card can still be issued a receipt (H2).
 create table receipts (
     id                         uuid primary key,
-    restaurant_id              uuid        not null references restaurants (id) on delete cascade,
+    restaurant_id              uuid        not null references restaurants (id),
     order_id                   uuid        not null,
-    calculation_snapshot_id    uuid,
+    -- NOT NULL: §7.2 refuses to issue without a CHARGE snapshot, so a receipt without one is unrepresentable.
+    calculation_snapshot_id    uuid        not null,
     sequence_number            bigint      not null,
     receipt_number             varchar(20) not null,
     issued_at                  timestamptz not null default now(),
@@ -286,7 +326,9 @@ create table receipts (
     constraint receipts_sequence_key unique (restaurant_id, sequence_number),
     constraint receipts_number_key unique (restaurant_id, receipt_number),
     constraint receipts_order_fk foreign key (restaurant_id, order_id)
-        references orders (restaurant_id, id) on delete cascade,
+        references orders (restaurant_id, id),
+    constraint receipts_payment_method_valid check (
+        payment_method is null or payment_method in ('card', 'gcash', 'paymaya', 'qrph')),
     constraint receipts_snapshot_fk foreign key (restaurant_id, calculation_snapshot_id)
         references calculation_snapshots (restaurant_id, id),
     constraint receipts_vat_registration_valid check (vat_registration in ('VAT_REGISTERED', 'NON_VAT')),
@@ -306,9 +348,11 @@ create table receipts (
 );
 create index receipts_restaurant_issued_idx on receipts (restaurant_id, issued_at desc);
 
+-- The print audit hangs off the receipt and cascades with it only, never with the tenant: the restaurant FK is
+-- NO ACTION like receipts, the receipt FK cascades because it is audit of a row that itself cannot be deleted.
 create table receipt_prints (
     id            uuid primary key,
-    restaurant_id uuid        not null references restaurants (id) on delete cascade,
+    restaurant_id uuid        not null references restaurants (id),
     receipt_id    uuid        not null,
     printed_by    uuid,
     printed_by_name varchar(120),
@@ -330,7 +374,7 @@ create index receipt_prints_receipt_idx on receipt_prints (restaurant_id, receip
 | `alter table restaurants add column ... not null default 'VAT_REGISTERED'` | Postgres 11+ stores the default in the catalogue: no rewrite, no long lock. Every existing restaurant reads as VAT-registered, so every existing order, snapshot and test keeps its meaning. |
 | `add column` (six nullable on `restaurants`, one on `calculation_snapshots`) | Metadata only, no rewrite. |
 | `add constraint ... check` on `restaurants` | Validates one row per tenant under a brief `ACCESS EXCLUSIVE`; all are trivially true (`VAT_REGISTERED`, the rest null). |
-| `add constraint calculation_snapshots_vat_registration_valid` | Scans `calculation_snapshots`, where the new column is null everywhere, so every row passes. This is the only table here that can be large; the check is `null`-permissive by design so it can never fail mid-migration. At a million rows the right tool is `NOT VALID` plus a later `VALIDATE CONSTRAINT`, and the migration says so in a comment. |
+| `add constraint ... not valid` then `validate constraint` on `calculation_snapshots` | Two statements by decision, not by comment (M9). The `NOT VALID` add takes a brief `ACCESS EXCLUSIVE` and performs no scan; the separate `VALIDATE CONSTRAINT` scans under `SHARE UPDATE EXCLUSIVE`, which blocks neither reads nor writes. The check is `null`-permissive and the new column is null everywhere, so validation cannot fail. |
 | `create table` ×3, `create index` ×2 | New objects, built empty. |
 | No `UPDATE`, no `DELETE`, no column drop, no type change anywhere | Nothing existing is rewritten, so the migration is re-runnable against a restored backup and reversible by dropping the new objects and columns. |
 
@@ -338,6 +382,16 @@ create index receipt_prints_receipt_idx on receipt_prints (restaurant_id, receip
 with an order, a payment, a verified claim, a charge snapshot and a refund, migrate to `V28`, then assert that no
 row was lost, that the restaurant reads `VAT_REGISTERED`, that the historical snapshot's `vat_registration` is
 null and is interpreted as VAT-registered, and that the receipt tables are empty and usable.
+
+### 4.3 The legal-identity fallback (H2)
+
+`restaurants.tax_registered_name` is nullable and the settings `PUT` is how it gets filled, so after `V28` every
+existing tenant has `null` there while `receipts.registered_name` is `NOT NULL`. `ReceiptIssuer` therefore writes
+`registered_name = coalesce(restaurants.tax_registered_name, restaurants.name)` — `restaurants.name` is
+`varchar(120)` and `NOT NULL`, and `registered_name` is `varchar(200)`, so the fallback always fits. `trade_name`
+is always `restaurants.name`. The same rule is stated in the migration comment, so a future writer of a second
+issuer path finds it. `ReceiptIssueIT` gains a case for a restaurant that has never opened the Tax and BIR card:
+the receipt issues, `registeredName` equals the trade name, `tin` is null and `official` is false.
 
 ## 5. VAT math and rounding
 
@@ -349,13 +403,19 @@ promotion snapshot already made), each line's `tax_treatment` and `statutory_dis
 **VAT-registered.** Prices are VAT-inclusive at 12%, so the net of sale is `gross / 1.12`:
 
 ```
-eligible lines (claim verified) are reported as one class, because VAT was removed from all of them:
-  vatExemptSales = Σ net(VAT_EXEMPT, non-eligible) + snapshot.eligibleBaseCentavos
+eligible lines (claim verified) keep their own BIR class instead of collapsing into one (M1). Their total is
+snapshot.eligibleBaseCentavos, and the split is derivable from the frozen lines because
+eligibleNotVatableGross = eligibleBaseCentavos - vatableBase and each line carries order_items.tax_treatment:
+  eligibleZeroRated  = Σ net(ZERO_RATED, eligible)          // reported under zeroRatedSales
+  eligibleVatExempt  = Σ net(VAT_EXEMPT, eligible)          // reported under vatExemptSales
+  vatableBase        = eligibleBaseCentavos - eligibleZeroRated - eligibleVatExempt   // eligible VATABLE, net
+                                                             // of the VAT the claim removed; vatExemptSales
+  vatExemptSales = Σ net(VAT_EXEMPT, non-eligible) + eligibleVatExempt + vatableBase
+  zeroRatedSales = Σ net(ZERO_RATED, non-eligible) + eligibleZeroRated
 remaining lines are classified by treatment:
   vatableGross   = Σ net(VATABLE, non-eligible)
   vatableSales   = round_half_up(Σ_line BigDecimal(net)/1.12 at scale 6)      // summed exactly, rounded once
   vatAmount      = vatableGross - vatableSales                                // never re-divided
-  zeroRatedSales = Σ net(ZERO_RATED, non-eligible)
   nonVatSales    = 0
   statutoryDiscount = snapshot.discountCentavos
   totalDue       = snapshot.payableCentavos
@@ -371,6 +431,8 @@ what keeps `vatableSales + vatAmount = vatableGross` true to the centavo, so no 
 
 ```
 vatableSales + vatAmount + vatExemptSales + zeroRatedSales − statutoryDiscount
+  // the M1 regrouping only moves amounts between vatExemptSales and zeroRatedSales; their sum is unchanged,
+  // so vatExemptSales + zeroRatedSales = Σ net(VAT_EXEMPT ∪ ZERO_RATED, non-eligible) + eligibleBase still holds
   = vatableGross + (Σ net(VAT_EXEMPT) + eligibleBase) + zeroRatedSales − discount
   = nonEligible + eligibleBase − discount
   = postPromotionGross − vatExempt − discount
@@ -388,9 +450,21 @@ the amount block "Non-VAT sales" and prints "This restaurant is not VAT-register
 
 **Credit notes** run the same function over the refund's own components (`grossCentavos`,
 `merchantDiscountCentavos`, `vatExemptCentavos`, `statutoryDiscountCentavos`, already on
-`OrderRefundViews.Refund`) and the refunded lines' treatments, so a credit note states the VAT that went back and
-not only a total. `refundedCentavos` on the receipt counts `SUCCEEDED` refunds only; pending ones appear on their
-credit-note line with their status and are excluded from `netOfRefundsCentavos`.
+`OrderRefundViews.Refund`), so a credit note states the VAT that went back and not only a total. The class
+breakdown is derived **per refund mode**, because `RefundService.refundLines(...)` returns `List.of()` whenever
+`units.isEmpty()` — which is exactly `AMOUNT` mode and a `FULL` refund, the two commonest kinds (H5):
+
+| Mode | Class source | `ReceiptCreditNote.lines` |
+|---|---|---|
+| `LINES` | Classify from `order_refund_lines`, each row's original `order_items.tax_treatment` and eligibility | Populated, one entry per refunded line |
+| `AMOUNT`, `FULL` | No refund-line rows exist. Allocate the refund's `grossCentavos` across the **original receipt's** class mix (`vatableSales + vatAmount`, `vatExemptSales`, `zeroRatedSales`, `nonVatSales`) using the same cumulative allocation as `RefundCalculator.lineAmountCentavos`, so the parts sum exactly to the refund gross with no residue | Empty array |
+
+Both rules are asserted in `ReceiptSnapshotIT`: a `LINES` refund of one zero-rated item credits `zeroRatedSales`
+only, and a `FULL` refund's class breakdown equals the receipt's own, class for class.
+
+`refundedCentavos` counts `SUCCEEDED` refunds only. `REQUESTED` and `PENDING` refunds appear on their credit-note
+line with their status and are excluded from `refundedCentavos` and `netOfRefundsCentavos`; `FAILED` refunds are
+omitted from `creditNotes` entirely, with their ordinal skipped rather than reassigned (D13).
 
 **Edge cases.** An order with no VATable line prints `vatableSales = vatAmount = 0` and the other classes carry
 it. An order fully covered by a statutory claim prints `vatableSales = 0` with the whole amount under VAT-exempt
@@ -429,10 +503,44 @@ other.
 transaction (including its counter increment) rolls back, and it re-reads the winner's row in a fresh transaction
 and returns it (D11). One retry only; a second failure is a 500, because it means something other than the race.
 
+**The transaction boundary that makes the retry possible (M2).** The catch must sit *outside* any transaction, or
+the flush marks it rollback-only and the caller gets a 500 instead of the winner's receipt. So:
+
+- `ReceiptService.forDiner/forStaff/recordPrint` are **not** `@Transactional`. They orchestrate.
+- `ReceiptIssuer.issue(...)` is `@Transactional(propagation = Propagation.REQUIRES_NEW)`. It owns the counter
+  upsert (`Propagation.MANDATORY`, satisfied here) and the `receipts` insert, and nothing else.
+- The re-read after a conflict goes through a separate `@Transactional(readOnly = true)` finder.
+- `ReceiptIssueJob` calls `issue(...)` once per order, one transaction per order, so a failing order rolls back
+  alone.
+
+This boundary contract is part of the file table below, not a convention.
+
 **Immutability.** `receipts` rows are inserted and never updated; `ReceiptRepository` exposes `save` and finders
 only, the entity's fields are `updatable = false`, and the table has no `updated_at`.
 
 ## 7. Server design
+
+### 7.0 The one receiptable predicate (H3)
+
+Every path that decides whether a receipt exists or may be issued — the public `GET`, the staff `GET`, the print
+`POST`, `PublicOrder.receiptAvailable` and the sweep — uses the same predicate, written once in
+`ReceiptService.paidPayment(tenant, orderId)`:
+
+```sql
+select p.method, p.paid_at, p.masked_provider_id
+  from payments p
+ where p.restaurant_id = :restaurantId and p.order_id = :orderId
+   and p.status = 'PAID' and p.paid_at is not null
+```
+
+Order status is deliberately **not** consulted. `CANCEL_UNPAID` (`V27`) drives an abandoned checkout to
+`OrderStatus.CANCELLED` without a payment, so a status-based gate would issue a receipt and consume a number for
+a sale that never happened. An order that is cancelled *after* payment still satisfies this predicate and still
+gets a receipt plus its credit note (D20). Everything that does not satisfy it answers `409
+receipt-not-available`. `ReceiptPayment.settledAt` is this row's `paid_at` (added by `V8`, guaranteed present for
+a `PAID` row by `payments_paid_has_paid_at`) and `ReceiptPayment.method` is `payments.method` (N4). The sweep's
+predicate is the same with `and p.paid_at < now() - :issueDelay and not exists (select 1 from receipts r where
+r.restaurant_id = p.restaurant_id and r.order_id = p.order_id) order by p.paid_at limit :batchSize`.
 
 ### 7.1 Files
 
@@ -446,8 +554,8 @@ New, in a new feature package `ph.quickdish.api.receipt` (it owns the `receipts`
 | `ReceiptPrint.java`, `ReceiptPrintRepository.java` | The print audit row and its `save` / `findByRestaurantIdAndReceiptIdOrderByPrintedAtDesc`. |
 | `ReceiptNumbers.java` | The counter upsert of section 6. `JdbcClient`, `Propagation.MANDATORY`. |
 | `ReceiptAmounts.java` | Pure, no Spring: the VAT math of section 5 and its reconciliation assertion. |
-| `ReceiptIssuer.java` | One transaction: load order + snapshot + settings, compute amounts, allocate the number, insert the row. Idempotent through `receipts_order_key`. |
-| `ReceiptService.java` | Use cases: `forDiner(publicId, token)`, `forStaff(orderId)`, `recordPrint(orderId)`. Owns the issue-or-read retry (D11). |
+| `ReceiptIssuer.java` | `@Transactional(propagation = REQUIRES_NEW)` (M2). Loads order + snapshot + settings, computes amounts, allocates the number, inserts the row with `registered_name = coalesce(tax_registered_name, name)` (§4.3). Idempotent through `receipts_order_key`. |
+| `ReceiptService.java` | **Not** `@Transactional` (M2). Use cases: `forDiner(publicId, token)`, `forStaff(orderId)`, `recordPrint(orderId)`, plus the `paidPayment(...)` predicate of §7.0. Owns the issue-or-read retry (D11). |
 | `ReceiptViews.java` | Response records (`ReceiptView`, `StaffReceiptView`, `ReceiptPrintView`, line/credit-note records). |
 | `ReceiptNotice.java` | The fixed non-accreditation sentences and the `official` rule, in one place so the copy cannot drift. |
 | `PublicReceiptController.java` | `GET /api/public/v1/orders/{publicId}/receipt`, `X-Order-Token`, uniform 404. |
@@ -463,7 +571,10 @@ Modified:
 |---|---|
 | `StatutoryCalculationInput.java` | New `TaxProfile` component plus a compatibility constructor defaulting to VAT-registered. |
 | `StatutoryDiscountCalculator.java` | One branch: when `!profile.vatRegistered()`, a VATABLE line is accumulated like a non-VATable one, so no VAT is stripped (D5). |
-| `StatutoryDiscountService.java` | Reads the registration from the tenant row (already loaded on the checkout path) and passes the profile; writes `vat_registration` on the snapshot. |
+| `StatutoryDiscountService.java` | Reads the registration from the tenant row (already loaded on the checkout path) and passes the profile into **all three** paths: `createRegularSnapshot`'s direct `StatutoryCalculationInput`, `selectionFacts(...)`'s `SelectionInput`, and `orderFacts(...)` for the refund path. Writes `vat_registration` on the snapshot. |
+| `SelectionInput.java` | New `TaxProfile` component, defaulted to VAT-registered by a compatibility constructor (H1). |
+| `BestEligibleDiscountSelector.java` | Passes `input.taxProfile()` (and `facts`' profile) into both `new StatutoryCalculationInput(...)` sites — the merchant candidate (`null` claim type) and the statutory candidate. Without this every claimed order of a `NON_VAT` restaurant is still priced with VAT stripped (H1). |
+| `RefundCalculator.java` | `price(...)` takes the `TaxProfile` and forwards it to `selector.candidates(...)`, so a refund is priced under the same registration as the sale and the `REFUND_REMAINDER` self-check still holds (H1). |
 | `CalculationSnapshot.java` | New `vatRegistration` field, `updatable = false`, null-tolerant getter returning `VAT_REGISTERED` for historical rows (D6). |
 | `Restaurant.java` | Tax fields plus `replaceTaxSettings(TaxSettings)`. |
 | `RestaurantSettingsRequests/Views/Service.java` | The `tax` object: bean validation for shape, TIN normalization and the cross-field rule in the service. |
@@ -477,14 +588,17 @@ Modified:
 | Operation | Failure | Recoverable? | Caller receives | Logged |
 |---|---|---|---|---|
 | `GET` public receipt | No/!1 token, wrong token, unknown or malformed `publicId`, another tenant's order | Fatal for the request | `404` with the fixed detail, identical in all cases | `DEBUG`, no token, no id |
-| `GET` public receipt | Order not paid (D19) | Recoverable by the diner (pay, then retry) | `409 receipt-not-available` | `DEBUG` |
+| `GET` public receipt | No `PAID` payment row with a `paid_at` (§7.0): unpaid, failed, or cancelled before payment | Recoverable by the diner only while the order is still payable | `409 receipt-not-available` | `DEBUG` |
+| `GET` either side | Restaurant has no `tax_registered_name` | Not a failure: `registered_name` falls back to `restaurants.name` (§4.3) and `official` is false | `200`, headed "System-generated receipt" | not logged |
+| `GET` either side | `restaurants.name` itself exceeds `varchar(200)` | Impossible: `name` is `varchar(120)` | – | – |
 | `GET` either side | Unique-key race on issue | Recoverable automatically | the winner's receipt, after one re-read | `INFO` + `receiptIssueConflicts` counter |
 | `GET` either side | Re-read after the race finds nothing | Fatal | `500` | `ERROR` with order id, no personal data |
 | `GET` either side | Amounts fail the reconciliation assertion (section 5) | Fatal, deliberately | `500` | `ERROR` with order id and the two totals; never the diner's name |
 | `GET` either side | Missing `CHARGE` snapshot (a pre-`V16` historical order) | Fatal for the request | `409 receipt-not-available` with "This order predates receipt records." | `WARN` once per order |
 | `GET` staff receipt | Order of another tenant, or unknown | Fatal | `404` | `DEBUG` |
 | `POST` print | Receipt not issued yet | Recoverable | the receipt is issued first, then the print is recorded; never a 404 for a paid order | `INFO` |
-| `POST` print | Order unpaid | Fatal | `409 receipt-not-available` | `DEBUG` |
+| `POST` print | Order has no `PAID` payment (§7.0) | Fatal | `409 receipt-not-available` | `DEBUG` |
+| `GET`/`POST` staff receipt | Caller is `KITCHEN` (M5) | Fatal | `403` | `DEBUG` |
 | `PUT` settings `tax` | TIN format, branch code, lengths | Recoverable by the admin | `400` with the field name, value never echoed | `DEBUG` |
 | `PUT` settings `tax` | Switching to `NON_VAT` | Always allowed | `200` | `INFO`: tenant id, old and new registration. It changes how future orders are priced, so it is an audited event |
 | Sweep job | One order fails | Recoverable | – | `WARN` per order, the batch continues; a failing order is retried next sweep |
@@ -536,17 +650,33 @@ field included** — Zod strips what it does not know), `receipt-client.ts`, `re
 `receipt-view.test.ts`. `src/styles/receipt.css` holds the screen layout and the `@media print` rules: the
 document fits 80 mm and A4, the app chrome and the Print button are `display: none` when printing, the amount
 table never breaks across pages, and link URLs are not expanded. The Print button calls `window.print()`; the
-browser's own dialog offers "Save as PDF" (D14). **`--color-text-muted` is not touched**; the print rules force
-`color: black` on the document root instead.
+browser's own dialog offers "Save as PDF" (D14). The print rules set `color: black` on the document root rather
+than overriding any existing colour token (N5).
 
 ### 8.2 `apps/staff-web`
 
 `src/features/orders/ReceiptDialog.tsx` opens from `OrderDetailsDialog.tsx` (a **View receipt** button, shown for
 paid orders). It fetches `getStaffOrderReceipt`, shows the document with a `Reprint` badge when
 `reprint` is true, and its **Print** button first `POST`s `recordReceiptPrint`, then prints — so a print that was
-never recorded was never made. Two entries in `STAFF_OPERATIONS` (`getStaffOrderReceipt`, `recordReceiptPrint`,
-both `roles: ADMIN_AND_KITCHEN`) reach the backend through the existing `src/app/api/orders/[...path]/route.ts`
-proxy, so **no new proxy route is needed**. The Settings page gains a **Tax and BIR** card in
+never recorded was never made. Two entries in `STAFF_OPERATIONS` (`getStaffOrderReceipt`, `recordReceiptPrint`),
+both `roles: ADMIN` (M5, matching the existing `getStaffOrder` entry).
+
+**The `[...path]` proxy needs two new branches (M3).** The handler dispatches explicitly — `GET` accepts only
+`["list"]` or a single UUID segment, `POST` only `{uuid}/cancel` and `{uuid}/refunds`, and anything else returns
+the app's own 404 — so both new shapes fall through today. It gains:
+
+```ts
+// GET
+if (path.length === 2 && UUID.test(path[0]) && path[1] === "receipt")
+  return backendProxy(request, "getStaffOrderReceipt", { pathParams: { orderId: path[0] } });
+// POST  (the existing `path.length !== 2` guard moves below this branch)
+if (path.length === 3 && UUID.test(path[0]) && path[1] === "receipt" && path[2] === "prints")
+  return backendProxy(request, "recordReceiptPrint", { pathParams: { orderId: path[0] } });
+```
+
+`apps/staff-web/src/app/api/orders/[...path]/route.ts` and its `route.test.ts` are therefore Part W files.
+
+The Settings page gains a **Tax and BIR** card in
 `src/features/settings/`: the registration radio pair, TIN with an input mask hint, registered name, address,
 branch code, permit and series, plus the standing note. `src/styles/receipt-print.css` carries the staff print
 rules.
@@ -573,20 +703,22 @@ rules.
 quickdish:
   receipts:
     issue-sweep-enabled: ${QUICKDISH_RECEIPTS_ISSUE_SWEEP_ENABLED:true}
-    issue-delay: ${QUICKDISH_RECEIPTS_ISSUE_DELAY:PT5M}
+    issue-delay: ${QUICKDISH_RECEIPTS_ISSUE_DELAY:PT0S}
     sweep-interval: ${QUICKDISH_RECEIPTS_SWEEP_INTERVAL:PT5M}
     sweep-batch-size: ${QUICKDISH_RECEIPTS_SWEEP_BATCH_SIZE:200}
 ```
 
-| Variable | Default | Meaning |
-|---|---|---|
-| `QUICKDISH_RECEIPTS_ISSUE_SWEEP_ENABLED` | `true` | Issues receipts for settled orders nobody opened. Set `false` in tests that assert on-demand issue only. |
-| `QUICKDISH_RECEIPTS_ISSUE_DELAY` | `PT5M` | How long after settlement the sweep issues a receipt, so the diner's own first read normally wins. |
-| `QUICKDISH_RECEIPTS_SWEEP_INTERVAL` | `PT5M` | How often the sweep runs. |
-| `QUICKDISH_RECEIPTS_SWEEP_BATCH_SIZE` | `200` | Orders per sweep, bounding the work per run. |
-
-All four go into `.env.example` with the same comment style as the mail and refund blocks, and into
+`issue-sweep-enabled` issues receipts for paid orders nobody opened (set `false` in tests that assert on-demand
+issue only); `issue-delay` is how long after `paid_at` the sweep may issue, and `PT0S` keeps the number close to
+the sale order (D8a); `sweep-interval` is how often it runs; `sweep-batch-size` bounds the work per run. All four
+go into `.env.example` with the same comment style as the mail and refund blocks, and into
 `compose.yaml`'s API service environment. No secret is added, so the CI secret scan is unaffected.
+
+**Single-replica assumption (N6).** `ReceiptIssueJob` is a plain `@Scheduled` with no leader election, which is
+correct only under the README's one-API-replica deployment. A second replica would not corrupt anything —
+`receipts_order_key` still admits exactly one receipt per order — but both replicas would sweep the same batch
+and `receiptIssueConflicts` would spike. This is recorded next to `issue-sweep-enabled` so a future second
+replica is a known decision (add a lock or disable the sweep on all but one replica) rather than a surprise.
 
 ## 10. Work split
 
@@ -608,12 +740,15 @@ Gate: `pnpm check:api` clean, `MigrationOnPopulatedDataIT` green.
 
 ### 10.2 Part A — API (backend files only)
 
-Everything under `services/api/src/main/java/**` and `services/api/src/test/java/**` listed in 7.1, plus the
-targeted tests of 11.1 and 11.2. Owns no file in `apps/**`, `contracts/**`, `packages/**` or `e2e/**`.
+Everything under `services/api/src/{main,test}/java/**` listed in 7.1, plus the targeted tests of 11.1 and 11.2,
+**except** `OpenApiContractTest.java`, `MigrationOnPopulatedDataIT.java` and `application.yml`, which Part C owns
+(M10). It also owns the final commit that flips the four response fields of §3.3 from optional to required.
+Owns no file in `apps/**`, `contracts/**`, `packages/**` or `e2e/**`.
 
 ### 10.3 Part W — web (frontend files only)
 
-Everything under `apps/customer-web/src/**` and `apps/staff-web/src/**` listed in section 8, plus the Vitest
+Everything under `apps/customer-web/src/**` and `apps/staff-web/src/**` listed in section 8 — including
+`apps/staff-web/src/app/api/orders/[...path]/route.ts` and its `route.test.ts` (M3) — plus the Vitest
 suites of 11.3. Owns no file in `services/**`, `contracts/**` or `packages/**`. It codes against the generated
 types from part C and, until part A is deployed locally, against fixtures.
 
@@ -631,7 +766,11 @@ second, because it needs both halves running.
   gross, `vatExemptCentavos = 0`).
 - `ReceiptAmountsTest`: the VAT-registered breakdown; mixed treatments; a statutory order; an order with no
   VATable line; an order fully covered by a claim; `NON_VAT`; the reconciliation assertion firing on
-  deliberately inconsistent input; a credit note's own breakdown.
+  deliberately inconsistent input; a credit note's own breakdown; **an eligible `ZERO_RATED` line reported under
+  `zeroRatedSales` rather than `vatExemptSales`** (M1).
+- `BestEligibleDiscountSelectorTest` (existing, extended): under a `NON_VAT` profile both the merchant and the
+  statutory candidate are priced with no VAT stripped (H1).
+- `RefundCalculatorTest` (existing, extended): a `NON_VAT` refund's remainder identity still holds (H1).
 - `ReceiptNoticeTest`: `official` is false without permit text and true with it; the notice is never empty.
 - `TaxSettingsValidationTest`: TIN accepted with dashes, spaces and bare; normalized to digits-only; 9 and 12
   digits accepted, 8/10/13 rejected; letters rejected; branch code bounds; control characters rejected;
@@ -640,26 +779,34 @@ second, because it needs both halves running.
 ### 11.2 Integration, API (Testcontainers, Postgres 17)
 
 - `ReceiptIssueIT`: first `GET` issues and returns the number; a second `GET` returns the identical row; the
-  number is `0000000001` for a restaurant's first receipt and increments per restaurant, not globally.
+  number is `0000000001` for a restaurant's first receipt and increments per restaurant, not globally; **a
+  restaurant that never opened the Tax and BIR card still issues, with `registeredName` falling back to its trade
+  name and `official` false** (H2).
 - `ReceiptNumberConcurrencyIT`: N parallel first reads of **different** orders of one restaurant produce N
   receipts with the numbers `1..N` and **no gaps**; parallel first reads of the **same** order produce exactly one
   receipt (one insert, one conflict counted); a transaction forced to roll back after allocating consumes no
   number.
 - `ReceiptAccessIT`: wrong token, no token, another order's token, another tenant's order and an unknown id all
-  answer the same `404`; an unpaid order answers `409`; a `KITCHEN` token may read and reprint; the tenant
-  isolation case belongs here and `ModuleBoundaryTest` must stay green.
-- `ReceiptSnapshotIT`: a statutory order's receipt matches the snapshot to the centavo; a refunded order carries
-  a credit note with the refund's components; a partially refunded order's `netOfRefundsCentavos` is right; a
-  pending refund is excluded from `refundedCentavos`.
+  answer the same `404`; an order with no `PAID` payment answers `409`, **including one cancelled by
+  `CANCEL_UNPAID`, which must consume no receipt number** (H3); an order cancelled *after* payment still gets
+  one; a `KITCHEN` token gets `403` on both staff operations (M5); the public `Receipt` body contains no
+  `customerName` while the `StaffReceipt` body does (H4, D19a); the tenant isolation case belongs here and
+  `ModuleBoundaryTest` must stay green.
+- `ReceiptSnapshotIT`: a statutory order's receipt matches the snapshot to the centavo; a `LINES` refund carries
+  a credit note whose classes come from `order_refund_lines`; a `FULL` refund's credit note has an empty `lines`
+  array and classes allocated from the receipt's own mix (H5); a partially refunded order's
+  `netOfRefundsCentavos` is right; a `PENDING` refund is excluded from `refundedCentavos`; a `FAILED` refund does
+  not appear at all and does not shift the next credit note's ordinal (M6, D13).
 - `NonVatRestaurantIT`: switch a restaurant to `NON_VAT`, place and pay an order, and assert the snapshot's
   `vat_registration`, the zero VAT classes and the 20% statutory discount on the gross — and that an order placed
   **before** the switch still prints a VAT breakdown.
 - `ReceiptPrintIT`: the first print is not a reprint, the second is; the audit row names the staff member; a
   diner print records `printed_by = null`.
-- `ReceiptIssueJobIT`: a settled order older than the delay gets a receipt; a fresh one does not; a failing order
-  does not stop the batch.
-- `TaxSettingsIT`: `PUT` round-trips every field; `KITCHEN` gets `403`; a bad TIN gets `400` and nothing is
-  stored.
+- `ReceiptIssueJobIT`: a paid order older than the delay gets a receipt; one without a `PAID` payment never does;
+  the sweep issues in `paid_at` order (D8a); a failing order does not stop the batch.
+- `TaxSettingsIT`: `PUT` round-trips every field; **an explicit null clears a previously set TIN** (M8); the
+  settings `GET` always returns a populated `tax` object; `KITCHEN` gets `403`; a bad TIN gets `400` and nothing
+  is stored.
 
 ### 11.3 Web (Vitest)
 
@@ -670,6 +817,8 @@ second, because it needs both halves running.
 - `Receipt.test.tsx`: the notice is always rendered; the Print button calls `window.print()`; the reprint badge
   appears only with `reprint: true`; axe finds no violation.
 - `ReceiptDialog.test.tsx`: Print records before printing, and a failed record does not print.
+- `apps/staff-web/src/app/api/orders/[...path]/route.test.ts`: `GET {uuid}/receipt` and `POST
+  {uuid}/receipt/prints` reach the proxy; unknown shapes still 404 (M3).
 - Settings tax card: validation messages, and the existing settings tests still pass.
 
 ### 11.4 End to end (Playwright) — `e2e/receipts.spec.ts`, one new spec, six cases
@@ -697,14 +846,14 @@ pnpm e2e -- receipts.spec.ts
 
 ### 11.6 What is easy and what is hard to test
 
-Easy: the VAT math and the TIN rules are pure functions over integers and strings, so every rounding and format
-case is a unit test with no infrastructure. Gap-freedom is testable because the allocation is one SQL statement:
-`ReceiptNumberConcurrencyIT` runs real parallel transactions against a real Postgres and counts. Hard: the print
-output itself. Playwright can emulate print media and assert that the chrome is hidden and the document is
-present, but it cannot check how a specific printer lays out 80 mm paper — that stays a manual check, recorded in
-the runbook with the two paper sizes to try. Also hard: proving no number is ever skipped across a crash;
-`ReceiptIssueJobIT` covers the restart path by re-running the sweep, but a torn commit is Postgres's guarantee,
-not ours.
+Easy: the VAT math, the class decomposition (M1) and the TIN rules are pure functions over integers and strings,
+so every rounding and format case is a unit test with no infrastructure; the `NON_VAT` profile is unit-testable at
+all three call sites (H1) because none of them touches a database. Gap-freedom is testable because the allocation
+is one SQL statement — `ReceiptNumberConcurrencyIT` runs real parallel transactions against a real Postgres and
+counts. Hard: the print output itself. Playwright can emulate print media and assert the chrome is hidden, but
+not how a printer lays out 80 mm paper; that stays a manual runbook check with both paper sizes. Also hard:
+proving no number is skipped across a crash — `ReceiptIssueJobIT` covers the restart path by re-running the sweep,
+but a torn commit is Postgres's guarantee, not ours.
 
 ## 12. Out of scope
 
@@ -720,7 +869,52 @@ not ours.
 - **A receipt for an unpaid, abandoned or cash order.** Cash and pay-at-counter are gap #5.
 - **Multi-branch numbering series** (gap #23): one tenant, one counter.
 
-## 13. Responses to the design review
+## 13. Backlog
 
-First authoring pass; no review has run yet. Review findings and their dispositions (addressed, backlogged with a
-reason, or justified as ignored) get appended here in the single review pass, newest first.
+Nothing here blocks implementation; each item is a deliberate deferral.
+
+- **Email delivery** (D15): no diner address exists anywhere; the hook is one method on `ReceiptEmails`.
+- **A BIR sales report** over `receipts` by `paid_at`: the rows carry everything it needs; the report is its own
+  feature with its own screen, and D8a already names `paid_at` as its sort key.
+- **Leader election for `ReceiptIssueJob`** (N6): one API replica today; a second would be noisy, not wrong.
+- **The purchaser's name on an official receipt** (D19a): blocked on a legal requirement, and then only on the
+  staff copy.
+
+**NITs.** N2 (`creditNoteNumber` pattern), N3 (`payment_method` check constraint), N4 (`settledAt` sourced from
+`payments.paid_at`), N5 (no `--color-text-muted`; print rules set `color: black`) and N7 (`calculation_snapshot_id`
+is `NOT NULL`) were one-line changes and are fixed in place. N1 is moot: both staff operations are `ADMIN` only
+(M5), so the console uses the existing `ADMIN` constant, not `ADMIN_OR_KITCHEN`. N6 is backlogged above.
+
+**Open points the review flagged as unverified, now settled by decision.** `receipt_prints.printed_by_name` is
+`staff_users.display_name` read at print time and denormalized (null for a diner print). `official` is true **only
+when `bir_permit` is non-blank**; an `invoiceSeries` without a permit is not official, and the series still prints
+verbatim. `RestaurantSettingsRequest.tax` being required (M8) makes the `tax` block replace like every other
+block, so the implementer confirms the existing replace path when editing the service. If an existing test
+constructs `StatutoryCalculationInput` positionally, it is updated in the same commit as the record; the 2-arg
+compatibility constructor covers the rest.
+
+## 14. Responses to the design review
+
+Every HIGH is fixed in place. Every MEDIUM turned out to be a text change and is also fixed, so the backlog above
+carries no deferred finding. Nothing was ignored.
+
+| Finding | Response |
+|---|---|
+| H1 — `NON_VAT` never reaches the claimed-order and refund paths | D4 rewritten; `SelectionInput`, `BestEligibleDiscountSelector` and `RefundCalculator` added to §7.1 with the exact change; selector and refund unit cases in §11.1. Confirmed in source: the selector holds its own calculator (line 35) and builds both inputs (242, 262). |
+| H2 — `registered_name` NOT NULL violation on the first receipt | New §4.3: `coalesce(tax_registered_name, name)`, stated in the migration comment, plus a `ReceiptIssueIT` case and a §7.2 row. |
+| H3 — the paid gate admits cancelled-unpaid orders | New §7.0: one predicate on `payments.status = 'PAID' and paid_at is not null`, used by every path and by the sweep. D19 rewritten; `ReceiptAccessIT` asserts `CANCEL_UNPAID` consumes no number. |
+| H4 — the public receipt discloses the claim name | Option (a). `customerName` dropped from `ReceiptStatutoryDiscount`; `StaffReceipt.statutoryCustomerName` added; D19a records why; the leak screen and `ReceiptAccessIT` assert it. |
+| H5 — credit-note classes underivable for `AMOUNT` and `FULL` | §5 gains a per-mode rule table: `LINES` classifies from `order_refund_lines`; `AMOUNT`/`FULL` allocate across the receipt's class mix with `lines` empty. Both asserted in `ReceiptSnapshotIT`. |
+| H6 — cascade deletes on financial rows | Both cascades on `receipts` and the tenant FK on `receipt_prints` dropped; only `receipt_prints → receipts` still cascades. Migration comment states the `V5`/`V6` convention. |
+| H7 — numbers gap-free but not chronological | `issue-delay` defaults to `PT0S`, the sweep orders by `paid_at`, and new D8a states that the number is the issue order with both timestamps printed. `ReceiptIssueJobIT` asserts the order. |
+| H8 — `reason` ambiguous between code and staff note | Renamed `reasonCode`, typed as `OrderActionReason`; §3.2 states `note` and `provider_transfer_link` never appear, and the contract test asserts their absence. |
+| M1 — eligible zero-rated reported as VAT-exempt | Fixed by decomposing `eligibleBase` in §5; the identity is unaffected because the regrouping only moves amounts between two classes. `ReceiptAmountsTest` case added. |
+| M2 — retry impossible inside the issuing transaction | §6 specifies the boundary: service not transactional, `ReceiptIssuer` `REQUIRES_NEW`, re-read through a `readOnly` finder. Recorded in the §7.1 table. |
+| M3 — "no new proxy route is needed" | §8.2 gives both dispatch branches; the route file and its test are Part W files and appear in §11.3. |
+| M4 — required fields the server does not yet produce | The four response fields land optional in Part C and flip to required in Part A's final commit (§3.3, §10.2). |
+| M5 — `KITCHEN` granted access with no screen | Both staff operations are `ADMIN` only; contract, console entry, §7.2 and `ReceiptAccessIT` now agree. |
+| M6 — credit-note ordinals and `FAILED` refunds | D13 and §5: the ordinal runs over every refund row by `created_at, id` regardless of status; `FAILED` is omitted with its ordinal skipped; `REQUESTED`/`PENDING` print with their status. |
+| M7 — D7 overstates immutability | D7 rewritten to claim only what is frozen and to name `staff_users.display_name` as the one mutable render input; D7a accepts a post-issue claim decision because the status is printed. |
+| M8 — `tax` optional contradicts whole-document replace | `tax` is required, explicit nulls clear fields, the `GET` always returns it populated, and `TaxSettingsIT` clears a TIN. |
+| M9 — `NOT VALID` deferred to a comment | §4.1 writes both statements; §4.2 explains the two lock levels. |
+| M10 — Part A ownership swallows Part C files | §10.2 excludes the two test files and `application.yml` explicitly. |
