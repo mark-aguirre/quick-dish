@@ -1019,6 +1019,99 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/staff/v1/kitchen/orders/{orderId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The order's id from the board. */
+                orderId: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Read one kitchen order, for a ticket
+         * @description Requires the `ADMIN` or `KITCHEN` role. One paid order of the signed-in restaurant, in the same shape the
+         *     board returns, so a kitchen ticket can be printed and reprinted. Unlike the board it also answers for a
+         *     `COMPLETED` order, because a ticket is reprinted after the order has left the board.
+         *
+         *     The restaurant comes only from the access token. An order of another restaurant, an id that does not exist,
+         *     an order that is not paid (`AWAITING_PAYMENT`, `PAYMENT_FAILED`) and a `CANCELLED` order all get the same
+         *     `404`, so nothing is disclosed about which applied. It carries no customer detail, order token, payment or
+         *     restaurant identifier and no unit price. Responses are never cached.
+         */
+        get: operations["getKitchenOrder"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/kitchen/stations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the restaurant's kitchen stations
+         * @description Requires the `ADMIN` or `KITCHEN` role: the board filters by station and a ticket prints one, so the kitchen
+         *     reads them, while only an administrator may change them. Returns the signed-in restaurant's live stations in
+         *     display order, then by creation time, then id. A restaurant that has never added one gets an empty list,
+         *     which means every order prints on the one default kitchen ticket. Responses are never cached.
+         */
+        get: operations["listKitchenStations"];
+        put?: never;
+        /**
+         * Add a kitchen station
+         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. The name is trimmed and must be unique within the
+         *     restaurant, ignoring case and surrounding spaces: a name a live station already holds is `409` with the
+         *     problem type `urn:quickdish:problem:station-name-taken`. A restaurant may hold twelve live stations; a
+         *     thirteenth is `409` with `urn:quickdish:problem:station-limit-reached`.
+         */
+        post: operations["createKitchenStation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/kitchen/stations/{stationId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The station's id. */
+                stationId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Rename or reposition a kitchen station
+         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. A whole-document replace of the station's editable fields:
+         *     every field of the body is written. A station of another restaurant, an id that does not exist and a station
+         *     that was deleted all get the same `404`. A name another live station already holds is `409` with
+         *     `urn:quickdish:problem:station-name-taken`.
+         */
+        put: operations["updateKitchenStation"];
+        post?: never;
+        /**
+         * Remove a kitchen station
+         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. The station stops being listed and every category assigned
+         *     to it returns to the default kitchen ticket in the same change, so no category is ever left pointing at a
+         *     station that is gone. A station of another restaurant, an id that does not exist and a station that was
+         *     already removed all get the same `404`.
+         */
+        delete: operations["deleteKitchenStation"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/staff/v1/kitchen/orders/{orderId}/transitions": {
         parameters: {
             query?: never;
@@ -2427,6 +2520,14 @@ export interface components {
             position: components["schemas"]["DisplayPosition"];
             /** @description Unavailable categories are hidden from customers. */
             available: boolean;
+            /**
+             * Format: uuid
+             * @description The kitchen station this category's items are prepared at, or null for the default kitchen station.
+             *     Optional, and this is a whole-document replace: absent and null both clear the assignment, so a write
+             *     that means to keep a station must send it. A station that is not a live one of this restaurant is a
+             *     `400`.
+             */
+            stationId?: string | null;
         };
         Category: {
             /** Format: uuid */
@@ -2434,6 +2535,13 @@ export interface components {
             name: string;
             position: components["schemas"]["DisplayPosition"];
             available: boolean;
+            /**
+             * Format: uuid
+             * @description The kitchen station this category is assigned to, or null for the default station. Always present.
+             */
+            stationId: string | null;
+            /** @description The assigned station's name, or null for the default station. Always present. */
+            stationName: string | null;
         };
         CategoryPage: {
             items: components["schemas"]["Category"][];
@@ -3347,7 +3455,34 @@ export interface components {
              *     refunded, so it is always present.
              */
             cancelledQuantity: number;
+            /**
+             * Format: uuid
+             * @description The station this line is prepared at, through its product's category, or null for the restaurant's
+             *     default kitchen station. Always present. It follows today's configuration rather than being frozen on
+             *     the order, and a category pointing at a removed station reads as null.
+             */
+            stationId: string | null;
+            /** @description The station's name, or null for the default station. Always present. */
+            stationName: string | null;
             modifiers: components["schemas"]["KitchenOrderModifier"][];
+        };
+        KitchenStation: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            displayPosition: components["schemas"]["DisplayPosition"];
+        };
+        KitchenStationList: {
+            /**
+             * @description Live stations in display order. A restaurant may hold at most twelve; the cap is a rule of
+             *     `createKitchenStation`, not a bound of this list, so a race that leaves a thirteenth still reads back.
+             */
+            stations: components["schemas"]["KitchenStation"][];
+        };
+        KitchenStationRequest: {
+            /** @description Trimmed; control characters are rejected. Unique per restaurant, ignoring case. */
+            name: string;
+            displayPosition: components["schemas"]["DisplayPosition"];
         };
         KitchenOrderModifier: {
             group: string;
@@ -4234,6 +4369,33 @@ export interface components {
          *     or `targetStatus` is not the next step of `NEW -> ACCEPTED -> PREPARING -> READY -> COMPLETED`).
          */
         KitchenTransitionConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /**
+         * @description The signed-in restaurant has no live station with this id. A station of another restaurant, an id that does
+         *     not exist and a station that was removed get this same response with the problem type
+         *     `urn:quickdish:problem:station-not-found`, so nothing is revealed about which applied.
+         */
+        KitchenStationNotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /**
+         * @description Nothing was changed. The problem `type` names which rule refused it:
+         *     `urn:quickdish:problem:station-name-taken` (a live station of this restaurant already holds that name,
+         *     ignoring case and surrounding spaces) or `urn:quickdish:problem:station-limit-reached` (the restaurant
+         *     already holds twelve live stations; remove one first). `detail` is a short sentence meant for a person.
+         */
+        KitchenStationConflict: {
             headers: {
                 [name: string]: unknown;
             };
@@ -6117,6 +6279,155 @@ export interface operations {
             };
             401: components["responses"]["StaffUnauthorized"];
             403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    getKitchenOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The order's id from the board. */
+                orderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The order. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KitchenOrder"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["StaffOrderNotFound"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    listKitchenStations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The live stations, in display order. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KitchenStationList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["KitchenStationNotFound"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    createKitchenStation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KitchenStationRequest"];
+            };
+        };
+        responses: {
+            /** @description The station was added. */
+            201: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    /** @description The new station's own route. */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KitchenStation"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["KitchenStationNotFound"];
+            409: components["responses"]["KitchenStationConflict"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    updateKitchenStation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The station's id. */
+                stationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KitchenStationRequest"];
+            };
+        };
+        responses: {
+            /** @description The station after the change. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KitchenStation"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["KitchenStationNotFound"];
+            409: components["responses"]["KitchenStationConflict"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    deleteKitchenStation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The station's id. */
+                stationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The station is gone and its categories print on the default ticket. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["KitchenStationNotFound"];
+            409: components["responses"]["KitchenStationConflict"];
             429: components["responses"]["RateLimited"];
         };
     };
