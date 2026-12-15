@@ -354,8 +354,9 @@ summary() {
 ==> Done
 
   Repo      ${REPO_DIR} ($(git -C "$REPO_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown))
-  Secrets   ${REPO_DIR}/.env, mode 600. Copy them into your password manager now:
-            losing QUICKDISH_CREDENTIAL_MASTER_KEY makes stored PayMongo keys unreadable.
+  Secrets   Infisical (/etc/quickdish/infisical.env) when configured, otherwise
+            ${REPO_DIR}/.env, mode 600. Losing QUICKDISH_CREDENTIAL_MASTER_KEY
+            makes stored PayMongo keys unreadable, so keep a copy safe.
 
   Reaching it from your LAN
     The stack answers on hostnames, not on the bare IP, so point these three
@@ -390,7 +391,13 @@ main() {
   parse_arguments "$@"
   check_prerequisites
   sync_repository
-  write_configuration
+  # With Infisical configured, secrets live there and deploy.sh fetches them;
+  # generating a .env here would create a second, conflicting copy.
+  if [ -f "${QUICKDISH_INFISICAL_CONFIG:-/etc/quickdish/infisical.env}" ]; then
+    log "Secrets come from Infisical; skipping .env generation"
+  else
+    write_configuration
+  fi
   deploy_stack
   validate
   summary

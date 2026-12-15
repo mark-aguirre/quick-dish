@@ -17,6 +17,11 @@ readonly REPO_ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 
 PROFILE=production
 ENV_FILE=.env
+# Where secrets come from: auto (Infisical when its config file exists, else
+# the env file), infisical, or env-file.
+SECRETS_SOURCE=auto
+INFISICAL_CONFIG=${QUICKDISH_INFISICAL_CONFIG:-/etc/quickdish/infisical.env}
+ORIGINAL_ARGUMENTS=("$@")
 DO_BUILD=1
 DO_PULL=0
 ASSUME_YES=0
@@ -51,6 +56,8 @@ Usage: ${SCRIPT_NAME} [options]
 Options:
   -p, --profile <production|e2e>  Compose profile to deploy (default: production).
   -e, --env-file <path>           Compose env file (default: .env).
+      --secrets <source>          auto, infisical or env-file (default: auto, which uses
+                                  Infisical when ${INFISICAL_CONFIG} exists).
       --no-build                  Deploy the images already present; skip the build.
       --pull                      Pull newer base images while building.
       --wait-timeout <seconds>    Per-stage readiness timeout (default: ${WAIT_TIMEOUT}).
@@ -90,6 +97,11 @@ parse_arguments() {
         ENV_FILE=$2
         shift 2
         ;;
+      --secrets)
+        [ $# -ge 2 ] || die "$1 needs a value"
+        SECRETS_SOURCE=$2
+        shift 2
+        ;;
       --no-build) DO_BUILD=0; shift ;;
       --pull) DO_PULL=1; shift ;;
       --wait-timeout)
@@ -119,12 +131,69 @@ parse_arguments() {
   case $WAIT_TIMEOUT in
     ''|*[!0-9]*) die "--wait-timeout must be a whole number of seconds" ;;
   esac
+
+  case $SECRETS_SOURCE in
+    auto) [ -f "$INFISICAL_CONFIG" ] && SECRETS_SOURCE=infisical || SECRETS_SOURCE=env-file ;;
+    infisical|env-file) ;;
+    *) die "unknown secrets source: ${SECRETS_SOURCE} (expected auto, infisical or env-file)" ;;
+  esac
+}
+
+# Reads one key from the Infisical config file without sourcing it.
+infisical_config_value() {
+  local key=$1 line
+  line=$(grep -E "^[[:space:]]*${key}=" -- "$INFISICAL_CONFIG" | tail -n 1 || true)
+  line=${line#*=}
+  line=${line%$'\r'}
+  line=${line%\"} ; line=${line#\"}
+  printf '%s' "$line"
+}
+
+# Re-runs this script under `infisical run`, which exports the project's
+# secrets as environment variables. Compose and config_value both prefer
+# exported variables, so nothing else needs to know where they came from.
+# The client secret travels in the environment, never on a command line.
+load_infisical_secrets() {
+  local domain project environment client_id client_secret token mode key
+  [ -z "${QUICKDISH_SECRETS_FROM_INFISICAL-}" ] || return 0
+
+  command -v infisical >/dev/null 2>&1 || die "the infisical CLI is not on PATH"
+  [ -f "$INFISICAL_CONFIG" ] || die "Infisical config '${INFISICAL_CONFIG}' not found"
+  mode=$(stat -c '%a' -- "$INFISICAL_CONFIG")
+  case $mode in
+    600|400) ;;
+    *) die "${INFISICAL_CONFIG} has mode ${mode}; it holds a client secret, so chmod 600 it" ;;
+  esac
+
+  for key in INFISICAL_DOMAIN INFISICAL_PROJECT_ID INFISICAL_ENVIRONMENT INFISICAL_CLIENT_ID INFISICAL_CLIENT_SECRET; do
+    [ -n "$(infisical_config_value "$key")" ] || die "${key} is missing from ${INFISICAL_CONFIG}"
+  done
+  domain=$(infisical_config_value INFISICAL_DOMAIN)
+  project=$(infisical_config_value INFISICAL_PROJECT_ID)
+  environment=$(infisical_config_value INFISICAL_ENVIRONMENT)
+  client_id=$(infisical_config_value INFISICAL_CLIENT_ID)
+  client_secret=$(infisical_config_value INFISICAL_CLIENT_SECRET)
+
+  token=$(INFISICAL_DISABLE_TELEMETRY=1 \
+    INFISICAL_UNIVERSAL_AUTH_CLIENT_ID=$client_id \
+    INFISICAL_UNIVERSAL_AUTH_CLIENT_SECRET=$client_secret \
+    infisical login --method=universal-auth --domain "$domain" --silent --plain) ||
+    die "Infisical login failed for ${domain}; check the machine identity in ${INFISICAL_CONFIG}"
+  [ -n "$token" ] || die "Infisical login returned no token"
+
+  info "secrets:            Infisical ${domain} (project ${project}, env ${environment})"
+  export QUICKDISH_SECRETS_FROM_INFISICAL=1 INFISICAL_DISABLE_TELEMETRY=1
+  # --expand=false keeps a literal '$' in a secret from being interpolated.
+  INFISICAL_TOKEN=$token exec infisical run --domain "$domain" --projectId "$project" \
+    --env "$environment" --expand=false --silent -- \
+    bash "${REPO_ROOT}/scripts/${SCRIPT_NAME}" "${ORIGINAL_ARGUMENTS[@]}"
 }
 
 # Reads a key from the env file without sourcing it, so the file can never
 # execute anything. An exported shell variable wins, matching Compose.
 env_file_value() {
   local key=$1 line
+  [ "$SECRETS_SOURCE" = env-file ] || return 0
   [ -f "$ENV_FILE" ] || return 0
   line=$(grep -E "^[[:space:]]*${key}=" -- "$ENV_FILE" | tail -n 1 || true)
   [ -n "$line" ] || return 0
@@ -146,7 +215,10 @@ config_value() {
 
 compose() {
   local -a arguments=(docker compose --profile "$PROFILE")
-  if [ -f "$ENV_FILE" ]; then
+  if [ "$SECRETS_SOURCE" = infisical ]; then
+    # Without an explicit file Compose would silently read ./.env as well.
+    arguments+=(--env-file /dev/null)
+  elif [ -f "$ENV_FILE" ]; then
     arguments+=(--env-file "$ENV_FILE")
   fi
   "${arguments[@]}" "$@"
@@ -168,7 +240,7 @@ check_production_configuration() {
   done
   if [ ${#missing[@]} -gt 0 ]; then
     die "these production values are empty or unset: ${missing[*]}
-    Set them in ${ENV_FILE} (see .env.example) or export them before deploying."
+    Set them in $([ "$SECRETS_SOURCE" = infisical ] && printf 'the Infisical project' || printf '%s (see .env.example)' "$ENV_FILE") or export them before deploying."
   fi
 
   domain=$(config_value DOMAIN)
@@ -271,7 +343,11 @@ record_release() {
     info "commit:             ${commit} (${tree_state})"
   fi
   info "profile:            ${PROFILE}"
-  info "env file:           $([ -f "$ENV_FILE" ] && printf '%s' "$ENV_FILE" || printf 'none (Compose defaults)')"
+  if [ "$SECRETS_SOURCE" = infisical ]; then
+    info "secrets source:     Infisical"
+  else
+    info "env file:           $([ -f "$ENV_FILE" ] && printf '%s' "$ENV_FILE" || printf 'none (Compose defaults)')"
+  fi
   info "deployed at:        $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 }
 
@@ -360,10 +436,11 @@ deploy() {
   log "QuickDish deployment"
   record_release
   if [ "$PROFILE" = production ]; then
-    [ -f "$ENV_FILE" ] || die "env file '${ENV_FILE}' not found; copy .env.example and fill in every production secret"
+    [ "$SECRETS_SOURCE" = infisical ] || [ -f "$ENV_FILE" ] ||
+      die "env file '${ENV_FILE}' not found; copy .env.example and fill in every production secret, or configure Infisical in ${INFISICAL_CONFIG}"
     check_production_configuration
     confirm_production
-  elif [ ! -f "$ENV_FILE" ]; then
+  elif [ "$SECRETS_SOURCE" = env-file ] && [ ! -f "$ENV_FILE" ]; then
     warn "env file '${ENV_FILE}' not found; the e2e profile falls back to its Compose defaults"
   fi
 
@@ -386,6 +463,11 @@ main() {
   parse_arguments "$@"
   cd -- "$REPO_ROOT"
   check_tooling
+  if [ "$SECRETS_SOURCE" = infisical ]; then
+    load_infisical_secrets
+    # Only reached inside `infisical run`; the token is no longer needed.
+    unset INFISICAL_TOKEN
+  fi
 
   case $ACTION in
     deploy) deploy ;;
