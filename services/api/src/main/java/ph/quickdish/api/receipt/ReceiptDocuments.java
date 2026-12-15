@@ -1,0 +1,223 @@
+package ph.quickdish.api.receipt;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import ph.quickdish.api.common.tenant.TenantId;
+import ph.quickdish.api.discount.StatutoryDiscountService;
+import ph.quickdish.api.ordering.PublicOrderView;
+import ph.quickdish.api.payment.OrderPaymentQuery.PaidPayment;
+import ph.quickdish.api.payment.OrderRefundQuery;
+import ph.quickdish.api.payment.OrderRefundViews;
+import ph.quickdish.api.payment.RefundLineQuery;
+import ph.quickdish.api.payment.RefundMode;
+import ph.quickdish.api.payment.RefundStatus;
+import ph.quickdish.api.promotion.PromotionApplicationService;
+import ph.quickdish.api.receipt.ReceiptQuery.ChargedOrder;
+import ph.quickdish.api.receipt.ReceiptQuery.SoldLine;
+import ph.quickdish.api.receipt.ReceiptViews.AmountsView;
+import ph.quickdish.api.receipt.ReceiptViews.CreditNoteLineView;
+import ph.quickdish.api.receipt.ReceiptViews.CreditNoteView;
+import ph.quickdish.api.receipt.ReceiptViews.LineView;
+import ph.quickdish.api.receipt.ReceiptViews.OrderView;
+import ph.quickdish.api.receipt.ReceiptViews.PaymentView;
+import ph.quickdish.api.receipt.ReceiptViews.PrintView;
+import ph.quickdish.api.receipt.ReceiptViews.PromotionView;
+import ph.quickdish.api.receipt.ReceiptViews.ReceiptView;
+import ph.quickdish.api.receipt.ReceiptViews.RestaurantView;
+import ph.quickdish.api.receipt.ReceiptViews.StaffReceiptView;
+import ph.quickdish.api.receipt.ReceiptViews.StatutoryDiscountView;
+import ph.quickdish.api.tenant.TaxSettings;
+import ph.quickdish.api.tenant.VatRegistration;
+
+/**
+ * Renders one issued receipt. The number, the legal identity and the amounts come from the frozen receipt row; the
+ * lines, the modifiers, the promotions, the claim's current state and the credit notes are read from rows that are
+ * themselves append-only, so nothing is duplicated into a second schema and nothing is repriced against today's
+ * settings.
+ */
+@Service
+class ReceiptDocuments {
+
+    private static final String CURRENCY = "PHP";
+
+    private final ReceiptQuery query;
+    private final ReceiptPrintRepository prints;
+    private final RefundLineQuery refundLines;
+    private final OrderRefundQuery refunds;
+    private final PromotionApplicationService promotions;
+    private final StatutoryDiscountService claims;
+
+    ReceiptDocuments(ReceiptQuery query, ReceiptPrintRepository prints, RefundLineQuery refundLines,
+            OrderRefundQuery refunds, PromotionApplicationService promotions, StatutoryDiscountService claims) {
+        this.query = query;
+        this.prints = prints;
+        this.refundLines = refundLines;
+        this.refunds = refunds;
+        this.promotions = promotions;
+        this.claims = claims;
+    }
+
+    /** The diner's document: everything the restaurant owes the holder of this order, and nothing of theirs. */
+    @Transactional(readOnly = true)
+    public ReceiptView render(TenantId tenant, Receipt receipt, PaidPayment payment) {
+        return document(tenant, receipt, payment);
+    }
+
+    /**
+     * The same document with the print trail, whether this copy is a reprint, and the claim holder's name, which is
+     * decrypted through the discount feature that owns the cipher and appears on no diner-facing body.
+     */
+    @Transactional(readOnly = true)
+    public StaffReceiptView renderForStaff(TenantId tenant, Receipt receipt, PaidPayment payment) {
+        ReceiptView document = document(tenant, receipt, payment);
+        List<PrintView> recorded = prints
+                .findByRestaurantIdAndReceiptIdOrderByPrintedAtDesc(tenant.value(), receipt.getId())
+                .stream()
+                .map(PrintView::of)
+                .toList();
+        String customerName = claims.findForOrder(tenant, receipt.getOrderId())
+                .map(StatutoryDiscountService.ClaimView::customerName)
+                .orElse(null);
+        return new StaffReceiptView(document, customerName, recorded, !recorded.isEmpty());
+    }
+
+    /** Whether a print of this receipt was already recorded, which is what makes the next copy a reprint. */
+    @Transactional(readOnly = true)
+    public boolean printed(TenantId tenant, UUID receiptId) {
+        return prints.existsByRestaurantIdAndReceiptId(tenant.value(), receiptId);
+    }
+
+    private ReceiptView document(TenantId tenant, Receipt receipt, PaidPayment payment) {
+        Objects.requireNonNull(receipt, "receipt");
+        Objects.requireNonNull(payment, "payment");
+        UUID orderId = receipt.getOrderId();
+        ChargedOrder order = query.chargedOrder(tenant, orderId)
+                .orElseThrow(() -> new IllegalStateException("An issued receipt has no charged calculation"));
+        List<SoldLine> lines = query.soldLines(tenant, orderId);
+        Map<UUID, List<PublicOrderView.Modifier>> modifiers = query.modifiers(tenant, orderId);
+        Map<UUID, Integer> cancelled = refundLines.cancelledQuantities(tenant, orderId);
+        ReceiptAmounts amounts = receipt.amounts();
+        long refunded = refunds.totalsForOrder(tenant, orderId).refundedCentavos();
+
+        return new ReceiptView(receipt.getReceiptNumber(), receipt.getIssuedAt(), receipt.isOfficial(),
+                ReceiptNotice.NOTICE, restaurant(receipt),
+                new OrderView(order.orderNumber(), order.placedAt(), order.tableLabel(), order.chairLabel(),
+                        order.status(), order.cancelledAt()),
+                new PaymentView(receipt.getPaymentMethod(), payment.settledAt(), payment.maskedProviderId()),
+                AmountsView.of(amounts, refunded), lines(lines, modifiers, cancelled),
+                statutoryDiscount(tenant, orderId, order, amounts),
+                promotions.findForOrder(tenant, orderId).stream()
+                        .map(promotion -> new PromotionView(promotion.name(), promotion.type(),
+                                promotion.discountCentavos(), promotion.granted()))
+                        .toList(),
+                creditNotes(tenant, orderId, receipt, order, lines), CURRENCY);
+    }
+
+    private static RestaurantView restaurant(Receipt receipt) {
+        // The TIN is rendered from the digits the receipt froze, by the one rule that renders it anywhere.
+        TaxSettings frozen = new TaxSettings(receipt.getVatRegistration(), receipt.getRegisteredName(),
+                receipt.getTin(), receipt.getBusinessAddress(), receipt.getBranchCode(), receipt.getBirPermit(),
+                receipt.getInvoiceSeries());
+        return new RestaurantView(receipt.getRegisteredName(), receipt.getTradeName(), frozen.formattedTin(),
+                receipt.getBusinessAddress(), receipt.getBranchCode(), receipt.getBirPermit(),
+                receipt.getInvoiceSeries(), receipt.getVatRegistration());
+    }
+
+    private static List<LineView> lines(List<SoldLine> lines,
+            Map<UUID, List<PublicOrderView.Modifier>> modifiers, Map<UUID, Integer> cancelled) {
+        List<LineView> views = new ArrayList<>(lines.size());
+        for (SoldLine line : lines) {
+            views.add(new LineView(line.name(), line.quantity(), line.unitPriceCentavos(),
+                    line.lineTotalCentavos(), line.merchantDiscountCentavos(), line.netLineTotalCentavos(),
+                    line.taxTreatment(), line.statutoryDiscountEligible(),
+                    cancelled.getOrDefault(line.orderItemId(), 0), line.promotionLabel(), line.bundleLabel(),
+                    List.copyOf(modifiers.getOrDefault(line.orderItemId(), List.of()))));
+        }
+        return List.copyOf(views);
+    }
+
+    /**
+     * The claim block, present only when the claim actually priced the order: a rejected claim, and one whose
+     * merchant alternative was the better price, granted nothing, so there is no statutory discount to state.
+     */
+    private StatutoryDiscountView statutoryDiscount(TenantId tenant, UUID orderId, ChargedOrder order,
+            ReceiptAmounts amounts) {
+        if (order.snapshot().eligibleGrossCentavos() == 0) {
+            return null;
+        }
+        return query.claim(tenant, orderId)
+                .map(claim -> new StatutoryDiscountView(claim.type(), claim.status(), claim.maskedIdReference(),
+                        claim.idType(), order.snapshot().vatExemptCentavos(),
+                        amounts.statutoryDiscountCentavos()))
+                .orElse(null);
+    }
+
+    /**
+     * One entry per refund that moved or may still move money, oldest first. The ordinal runs over every refund
+     * row of the order whatever its status, so {@code -CN2} keeps naming the same refund after a later one fails;
+     * a refund the provider refused is left out entirely, because printing it would state money went back that did
+     * not.
+     */
+    private List<CreditNoteView> creditNotes(TenantId tenant, UUID orderId, Receipt receipt, ChargedOrder order,
+            List<SoldLine> lines) {
+        List<OrderRefundViews.Refund> newestFirst = refunds.refundsForOrder(tenant, orderId);
+        if (newestFirst.isEmpty()) {
+            return List.of();
+        }
+        Map<UUID, SoldLine> byOrderItem = new HashMap<>();
+        lines.forEach(line -> byOrderItem.put(line.orderItemId(), line));
+        boolean claimPriced = order.snapshot().eligibleGrossCentavos() > 0;
+        VatRegistration registration = receipt.getVatRegistration();
+        List<CreditNoteView> notes = new ArrayList<>(newestFirst.size());
+        int ordinal = 0;
+        for (int index = newestFirst.size() - 1; index >= 0; index--) {
+            OrderRefundViews.Refund refund = newestFirst.get(index);
+            ordinal++;
+            if (refund.status() == RefundStatus.FAILED) {
+                continue;
+            }
+            ReceiptAmounts.Refund components = new ReceiptAmounts.Refund(refund.amountCentavos(),
+                    refund.grossCentavos(), refund.merchantDiscountCentavos(), refund.vatExemptCentavos(),
+                    refund.statutoryDiscountCentavos());
+            boolean byLine = refund.mode() == RefundMode.LINES && !refund.lines().isEmpty();
+            ReceiptAmounts classes = byLine
+                    ? ReceiptAmounts.creditNoteFromLines(registration, components,
+                            creditedLines(refund, byOrderItem, claimPriced))
+                    : ReceiptAmounts.creditNoteFromMix(registration, components, receipt.amounts());
+            notes.add(new CreditNoteView(receipt.getReceiptNumber() + "-CN" + ordinal, refund.id(),
+                    refund.createdAt(), refund.reasonCode(), refund.amountCentavos(), refund.grossCentavos(),
+                    refund.merchantDiscountCentavos(), classes.vatableSalesCentavos(),
+                    classes.vatAmountCentavos(), classes.vatExemptSalesCentavos(),
+                    classes.zeroRatedSalesCentavos(), classes.nonVatSalesCentavos(),
+                    refund.statutoryDiscountCentavos(), refund.status(),
+                    byLine ? refund.lines().stream()
+                            .map(line -> new CreditNoteLineView(line.name(), line.quantity(),
+                                    line.amountCentavos()))
+                            .toList()
+                            : List.of()));
+        }
+        return List.copyOf(notes);
+    }
+
+    /** The refunded lines weighted by what each took back, classified by the line they came from. */
+    private static List<ReceiptAmounts.Line> creditedLines(OrderRefundViews.Refund refund,
+            Map<UUID, SoldLine> byOrderItem, boolean claimPriced) {
+        List<ReceiptAmounts.Line> credited = new ArrayList<>(refund.lines().size());
+        for (OrderRefundViews.Line line : refund.lines()) {
+            SoldLine sold = byOrderItem.get(line.orderItemId());
+            if (sold == null) {
+                throw new IllegalStateException("A refund line names a line the order does not have");
+            }
+            credited.add(new ReceiptAmounts.Line(line.grossCentavos(), sold.taxTreatment(),
+                    claimPriced && sold.claimReachable()));
+        }
+        return List.copyOf(credited);
+    }
+}

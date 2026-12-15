@@ -39,6 +39,24 @@ public final class QuickDishMetrics {
         registry.gauge("quickdish.refund.owed", refundsOwed);
     }
 
+    /** One receipt issued, which is also one receipt number consumed. No tenant, order or amount is a tag. */
+    public void receiptIssued() {
+        Counter.builder("quickdish.receipt.issued").register(registry).increment();
+    }
+
+    /**
+     * One issue that lost the race to another request for the same order and read the winner's receipt instead.
+     * A rising count under one API replica means something is issuing far more often than it is reading.
+     */
+    public void receiptIssueConflict() {
+        Counter.builder("quickdish.receipt.issue.conflicts").register(registry).increment();
+    }
+
+    /** One print recorded by the restaurant, reprints included. */
+    public void receiptPrinted() {
+        Counter.builder("quickdish.receipt.prints").register(registry).increment();
+    }
+
     /** One refund committed. The mode is the only dimension; no tenant, order, amount or provider identifier. */
     public void refundRequested(String mode) {
         Counter.builder("quickdish.refund.requested")

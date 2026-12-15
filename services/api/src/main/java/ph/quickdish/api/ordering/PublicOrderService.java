@@ -19,6 +19,7 @@ import ph.quickdish.api.ordering.PublicOrderView.Item;
 import ph.quickdish.api.ordering.PublicOrderView.Modifier;
 import ph.quickdish.api.ordering.PublicOrderView.Promotion;
 import ph.quickdish.api.ordering.PublicOrderView.TimelineEntry;
+import ph.quickdish.api.payment.OrderPaymentQuery;
 import ph.quickdish.api.payment.OrderRefundQuery;
 import ph.quickdish.api.payment.OrderRefundViews;
 import ph.quickdish.api.payment.RefundLineQuery;
@@ -43,11 +44,12 @@ public class PublicOrderService {
     private final PromotionApplicationService promotions;
     private final RefundLineQuery refundLines;
     private final OrderRefundQuery refunds;
+    private final OrderPaymentQuery paidPayments;
 
     PublicOrderService(JdbcClient jdbc, OrderRepository orders, OrderItemRepository items,
             OrderItemModifierRepository modifiers, OrderStatusEventRepository events,
             OrderStaffActionRepository actions, PromotionApplicationService promotions,
-            RefundLineQuery refundLines, OrderRefundQuery refunds) {
+            RefundLineQuery refundLines, OrderRefundQuery refunds, OrderPaymentQuery paidPayments) {
         this.jdbc = jdbc;
         this.orders = orders;
         this.items = items;
@@ -57,6 +59,7 @@ public class PublicOrderService {
         this.promotions = promotions;
         this.refundLines = refundLines;
         this.refunds = refunds;
+        this.paidPayments = paidPayments;
     }
 
     /**
@@ -120,12 +123,14 @@ public class PublicOrderService {
                             promotion.granted()))
                     .toList();
             PricingView pricing = pricing(holder);
+            // Whether a receipt can be read is the payment's own answer, taken from the money side's port.
+            boolean receiptAvailable = paidPayments.paidPayment(tenant, holder.orderId()).isPresent();
             return new PublicOrderView(order.getPublicId(), order.getOrderNumber(), order.getStatus(),
                     order.getTotalCentavos(), CURRENCY, new PublicOrderView.Restaurant(order.getRestaurantName()),
                     new PublicOrderView.Table(order.getTableLabel()),
                     order.getChairLabel() == null ? null : new PublicOrderView.Chair(order.getChairLabel()),
                     order.getCreatedAt(), lines, timeline, applied, pricing.claim(), pricing.calculation(),
-                    refund(tenant, holder.orderId(), order.getStatus(), timeline));
+                    refund(tenant, holder.orderId(), order.getStatus(), timeline), receiptAvailable);
         });
     }
 

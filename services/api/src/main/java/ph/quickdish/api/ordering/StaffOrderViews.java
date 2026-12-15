@@ -58,11 +58,14 @@ public final class StaffOrderViews {
      *        much is left; null in every ordinary case and omitted for a kitchen caller
      * @param lastAction the most recent staff act on this order, null when there has been none, and omitted for a
      *        kitchen caller
+     * @param receiptNumber the order's receipt number, or null until the receipt is issued, which the first read
+     *        of it does
      */
     public record OrderDetail(UUID id, String orderNumber, String tableNumber, String chairNumber,
             OrderStatus status, long version,
             long totalCentavos, String currency, Instant createdAt, Instant updatedAt,
             List<Item> items, List<PublicOrderView.TimelineEntry> timeline, Instant cancelledAt,
+            String receiptNumber,
             List<OrderRefundViews.Refund> refunds,
             @JsonInclude(JsonInclude.Include.NON_NULL) RefundState refundState,
             @JsonInclude(JsonInclude.Include.NON_NULL) Long refundedCentavos,

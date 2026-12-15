@@ -10,6 +10,9 @@ import ph.quickdish.api.payment.RefundState;
  * What the holder of an order token may see: the order as the customer placed it and how it is progressing. It has
  * no restaurant, table, product or option identifier and no token or hash; the only identifier is the order's own
  * public id. Money is whole PHP centavos.
+ *
+ * @param receiptAvailable true once the payment is confirmed, which is when the receipt can be read with the same
+ *        token. Order status does not decide it: an abandoned checkout is cancelled without a payment
  */
 public record PublicOrderView(
         UUID id,
@@ -26,7 +29,8 @@ public record PublicOrderView(
         List<Promotion> promotions,
         StatutoryClaim statutoryClaim,
         Calculation calculation,
-        Refund refund) {
+        Refund refund,
+        boolean receiptAvailable) {
 
     public record Restaurant(String name) {
     }

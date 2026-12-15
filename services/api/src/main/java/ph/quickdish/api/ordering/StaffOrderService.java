@@ -27,6 +27,7 @@ import ph.quickdish.api.payment.OrderRefundViews;
 import ph.quickdish.api.payment.OrderRefundViews.Totals;
 import ph.quickdish.api.payment.RefundLineQuery;
 import ph.quickdish.api.payment.RefundState;
+import ph.quickdish.api.receipt.OrderReceiptQuery;
 
 /**
  * Staff reads of the restaurant's orders for {@code ADMIN} and {@code KITCHEN} staff. The restaurant is the one bound
@@ -84,10 +85,12 @@ public class StaffOrderService {
     private final OrderStaffActionRepository actions;
     private final RefundLineQuery refundLines;
     private final OrderRefundQuery refunds;
+    private final OrderReceiptQuery receipts;
 
     StaffOrderService(JdbcClient jdbc, OrderRepository orders, OrderItemRepository items,
             OrderItemModifierRepository modifiers, OrderStatusEventRepository timeline,
-            OrderStaffActionRepository actions, RefundLineQuery refundLines, OrderRefundQuery refunds) {
+            OrderStaffActionRepository actions, RefundLineQuery refundLines, OrderRefundQuery refunds,
+            OrderReceiptQuery receipts) {
         this.jdbc = jdbc;
         this.orders = orders;
         this.items = items;
@@ -96,6 +99,7 @@ public class StaffOrderService {
         this.actions = actions;
         this.refundLines = refundLines;
         this.refunds = refunds;
+        this.receipts = receipts;
     }
 
     /**
@@ -202,7 +206,7 @@ public class StaffOrderService {
         return new OrderDetail(order.getId(), order.getOrderNumber(), order.getTableLabel(), order.getChairLabel(),
                 order.getStatus(),
                 order.getVersion(), order.getTotalCentavos(), CURRENCY, order.getCreatedAt(), order.getUpdatedAt(),
-                lines, entries, cancelledAt, history,
+                lines, entries, cancelledAt, receipts.receiptNumber(tenant, orderId), history,
                 administrator ? state(totals) : null,
                 administrator ? refunded(totals) : null,
                 administrator ? totals.refundableCentavos() : null,

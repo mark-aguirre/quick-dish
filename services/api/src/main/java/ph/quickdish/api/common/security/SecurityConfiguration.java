@@ -93,6 +93,9 @@ class SecurityConfiguration {
                         // The customer's order status: exactly one path segment (the order's public id), GET only. It
                         // is still useless without the order's X-Order-Token, which the controller checks.
                         .requestMatchers(HttpMethod.GET, "/api/public/v1/orders/*").permitAll()
+                        // The customer's receipt for that same order, guarded by the same X-Order-Token: the
+                        // controller checks it and answers one 404 for every way of not holding the order.
+                        .requestMatchers(HttpMethod.GET, "/api/public/v1/orders/*/receipt").permitAll()
                         // A customer holding the order token may start payment after claim verification.
                         .requestMatchers(HttpMethod.POST, "/api/public/v1/orders/*/payment").permitAll()
                         // The advisory cart quote at a table: exactly one path segment (the scene token) under
@@ -120,6 +123,12 @@ class SecurityConfiguration {
                         // configuration that would silently grant kitchen staff the right to refund.
                         .requestMatchers(HttpMethod.POST, "/api/staff/v1/orders/*/cancel",
                                 "/api/staff/v1/orders/*/refunds").hasRole("ADMIN")
+                        // A receipt carries the restaurant's tax identity and the claim holder's name, which is
+                        // the same class of data. Administrators only, and these two matchers must also stay
+                        // ABOVE the orders rule below for the same reason the two above it must.
+                        .requestMatchers(HttpMethod.GET, "/api/staff/v1/orders/*/receipt").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.POST, "/api/staff/v1/orders/*/receipt/prints")
+                        .hasRole("ADMIN")
                         // The kitchen board, its transitions and live stream, and the staff order list and detail, are for
                         // kitchen staff and administrators; the controllers and services repeat the check.
                         .requestMatchers("/api/staff/v1/kitchen/**", "/api/staff/v1/orders/**")
