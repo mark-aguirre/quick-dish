@@ -16,6 +16,24 @@ interface Settings {
   openNow: boolean;
   paymentMethods: { supported: string[]; selected: string[] | null; effective: string[] };
   ordering: { acceptingOrders: boolean; pausedAt: string | null; note: string | null };
+  tax: {
+    vatRegistration: "VAT_REGISTERED" | "NON_VAT";
+    registeredName: string | null;
+    tin: string | null;
+    businessAddress: string | null;
+    branchCode: string | null;
+    birPermit: string | null;
+    invoiceSeries: string | null;
+  };
+}
+
+/**
+ * The tax identity as the settings replace takes it back: the GET's own values, minus the derived `official`
+ * flag the request does not accept, and with the registered name a restaurant that entered none falls back to.
+ */
+function taxRequest(settings: Settings) {
+  const { vatRegistration, registeredName, tin, businessAddress, branchCode, birPermit, invoiceSeries } = settings.tax;
+  return { vatRegistration, registeredName: registeredName ?? settings.name, tin, businessAddress, branchCode, birPermit, invoiceSeries };
 }
 
 /** The restaurant this spec reconfigures. Everything it changes is put back in afterAll. */
@@ -104,6 +122,7 @@ test.afterAll(async () => {
         logoImageId: original.logoImageId,
         openingHours: original.openingHours,
         paymentMethods: original.paymentMethods.selected,
+        tax: taxRequest(original),
       },
     });
   } finally {
