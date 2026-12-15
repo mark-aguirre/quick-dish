@@ -4942,7 +4942,7 @@ components:
     PublicMenu:
       type: object
       description: The orderable menu behind a scene token. It carries no restaurant or table identifier.
-      required: [restaurant, table, chair, menuVersion, ordering, hours, promotions, categories]
+      required: [restaurant, tax, table, chair, menuVersion, ordering, hours, promotions, categories]
       properties:
         restaurant:
           $ref: '#/components/schemas/PublicRestaurant'
@@ -4950,7 +4950,7 @@ components:
           $ref: '#/components/schemas/PublicTax'
           description: >-
             Whether the prices on this menu carry VAT, so the diner's price breakdown says VAT-inclusive or Non-VAT
-            truthfully. Optional only until the server returns it; it becomes required in the same release.
+            truthfully.
         table:
           $ref: '#/components/schemas/PublicTable'
         chair:
@@ -5659,7 +5659,7 @@ components:
     PublicOrder:
       type: object
       description: An order as its holder sees it. It carries no restaurant, table, product or option identifier.
-      required: [id, orderNumber, status, totalCentavos, currency, restaurant, table, chair, createdAt, items, timeline, promotions, statutoryClaim, calculation, refund]
+      required: [id, orderNumber, status, totalCentavos, currency, restaurant, table, chair, createdAt, items, timeline, promotions, statutoryClaim, calculation, refund, receiptAvailable]
       properties:
         id:
           type: string
@@ -5724,8 +5724,8 @@ components:
         receiptAvailable:
           type: boolean
           description: >-
-            True once the order is paid and its receipt can be read with the same token. Optional only until the
-            server returns it; it becomes required in the same release.
+            True once the order is paid and its receipt can be read with the same token. Order status does not
+            decide it: an abandoned checkout is cancelled without a payment.
     PublicStatutoryClaim:
       type: object
       additionalProperties: false
@@ -6086,7 +6086,7 @@ components:
         omitted outright, which is why they are absent from `required`, and `refunds` is an empty array. The line's
         `cancelledQuantity`, `orderItemId`, `refundableQuantity` and the order's `cancelledAt` are sent to every
         caller, because the kitchen needs to know which units not to make.
-      required: [id, orderNumber, tableNumber, chairNumber, status, version, totalCentavos, currency, createdAt, updatedAt, items, timeline, cancelledAt, refunds]
+      required: [id, orderNumber, tableNumber, chairNumber, status, version, totalCentavos, currency, createdAt, updatedAt, items, timeline, cancelledAt, receiptNumber, refunds]
       properties:
         id:
           type: string
@@ -6175,8 +6175,7 @@ components:
         receiptNumber:
           type: [string, 'null']
           description: >-
-            The order's receipt number, or null until the receipt is issued. Optional only until the server returns
-            it; it becomes required in the same release.
+            The order's receipt number, or null until the receipt is issued, which the first read of it does.
     StaffOrderItem:
       allOf:
         - $ref: '#/components/schemas/PublicOrderItem'
@@ -6743,7 +6742,7 @@ components:
       description: |
         One restaurant's own settings. It carries no secret, storage key, credential, provider identifier or
         restaurant id.
-      required: [name, slug, logoImageId, openingHours, timeZone, openNow, paymentMethods, ordering, updatedAt]
+      required: [name, slug, logoImageId, openingHours, timeZone, openNow, paymentMethods, ordering, tax, updatedAt]
       properties:
         name:
           type: string
@@ -6774,8 +6773,8 @@ components:
         tax:
           $ref: '#/components/schemas/TaxSettings'
           description: >-
-            The restaurant's tax identity. Optional only until the server returns it; it becomes required in the
-            same release, and a restaurant that has entered nothing reads VAT_REGISTERED with the rest null.
+            The restaurant's tax identity. Always populated, so a client round-trips it into the replace
+            unchanged; a restaurant that has entered nothing reads VAT_REGISTERED with the rest null.
         updatedAt:
           type: string
           format: date-time

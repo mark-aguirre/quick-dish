@@ -553,8 +553,10 @@ class OpenApiContractTest {
                 "pattern")));
         assertThat("24:00").doesNotMatch(String.valueOf(at(schemas, "OpeningHourRequest", "properties", "opensAt",
                 "pattern")));
+        // tax is required now that the server returns it: the GET always carries a populated block, so a client
+        // round-trips it into the replace unchanged.
         assertThat(at(schemas, "RestaurantSettings", "required")).isEqualTo(List.of("name", "slug", "logoImageId",
-                "openingHours", "timeZone", "openNow", "paymentMethods", "ordering", "updatedAt"));
+                "openingHours", "timeZone", "openNow", "paymentMethods", "ordering", "tax", "updatedAt"));
         assertThat(map(at(schemas, "RestaurantSettings", "properties")).keySet())
                 .containsExactlyInAnyOrder("name", "slug", "logoImageId", "openingHours", "timeZone", "openNow",
                         "paymentMethods", "ordering", "updatedAt", "tax")

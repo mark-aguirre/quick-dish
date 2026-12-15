@@ -2688,8 +2688,8 @@ export interface components {
         /** @description The orderable menu behind a scene token. It carries no restaurant or table identifier. */
         PublicMenu: {
             restaurant: components["schemas"]["PublicRestaurant"];
-            /** @description Whether the prices on this menu carry VAT, so the diner's price breakdown says VAT-inclusive or Non-VAT truthfully. Optional only until the server returns it; it becomes required in the same release. */
-            tax?: components["schemas"]["PublicTax"];
+            /** @description Whether the prices on this menu carry VAT, so the diner's price breakdown says VAT-inclusive or Non-VAT truthfully. */
+            tax: components["schemas"]["PublicTax"];
             table: components["schemas"]["PublicTable"];
             chair: components["schemas"]["PublicChair"];
             ordering: components["schemas"]["PublicOrdering"];
@@ -3189,8 +3189,8 @@ export interface components {
              *     with no refunds carries state NONE and zero amounts.
              */
             refund: components["schemas"]["PublicOrderRefund"];
-            /** @description True once the order is paid and its receipt can be read with the same token. Optional only until the server returns it; it becomes required in the same release. */
-            receiptAvailable?: boolean;
+            /** @description True once the order is paid and its receipt can be read with the same token. Order status does not decide it: an abandoned checkout is cancelled without a payment. */
+            receiptAvailable: boolean;
         };
         PublicStatutoryClaim: {
             type: components["schemas"]["StatutoryClaimType"];
@@ -3505,8 +3505,8 @@ export interface components {
              *     caller.
              */
             lastAction?: components["schemas"]["StaffOrderLastAction"] | null;
-            /** @description The order's receipt number, or null until the receipt is issued. Optional only until the server returns it; it becomes required in the same release. */
-            receiptNumber?: string | null;
+            /** @description The order's receipt number, or null until the receipt is issued, which the first read of it does. */
+            receiptNumber: string | null;
         };
         StaffOrderItem: components["schemas"]["PublicOrderItem"] & {
             /**
@@ -3898,8 +3898,8 @@ export interface components {
             openNow: boolean;
             paymentMethods: components["schemas"]["PaymentMethodSettings"];
             ordering: components["schemas"]["OrderingState"];
-            /** @description The restaurant's tax identity. Optional only until the server returns it; it becomes required in the same release, and a restaurant that has entered nothing reads VAT_REGISTERED with the rest null. */
-            tax?: components["schemas"]["TaxSettings"];
+            /** @description The restaurant's tax identity. Always populated, so a client round-trips it into the replace unchanged; a restaurant that has entered nothing reads VAT_REGISTERED with the rest null. */
+            tax: components["schemas"]["TaxSettings"];
             /** Format: date-time */
             updatedAt: string;
         };
