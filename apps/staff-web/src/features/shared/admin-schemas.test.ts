@@ -26,6 +26,16 @@ const SETTINGS = {
   openNow: true,
   paymentMethods: { supported: ["card", "gcash", "paymaya", "qrph"], selected: ["card", "gcash"], effective: ["card", "gcash"] },
   ordering: { acceptingOrders: false, pausedAt: "2026-12-11T11:42:00Z", note: "We're catching up on orders.", updatedAt: "2026-12-11T11:42:00Z" },
+  tax: {
+    vatRegistration: "VAT_REGISTERED",
+    registeredName: "Casa Verde Food Services Inc.",
+    tin: "123-456-789",
+    businessAddress: "12 Mabini Street, Makati City",
+    branchCode: "001",
+    birPermit: "Permit to Use CAS No. 000-000-0000",
+    invoiceSeries: "OR 000001 to 100000",
+    official: true,
+  },
   updatedAt: "2026-12-11T11:42:00Z",
 } as const;
 
@@ -35,7 +45,7 @@ describe("the restaurant settings schema", () => {
 
     expect(parsed).toEqual(SETTINGS);
     expect(Object.keys(parsed).sort()).toEqual([
-      "logoImageId", "name", "openNow", "openingHours", "ordering", "paymentMethods", "slug", "timeZone", "updatedAt",
+      "logoImageId", "name", "openNow", "openingHours", "ordering", "paymentMethods", "slug", "tax", "timeZone", "updatedAt",
     ]);
     expect(Object.keys(parsed.ordering).sort()).toEqual(["acceptingOrders", "note", "pausedAt", "updatedAt"]);
     expect(Object.keys(parsed.paymentMethods).sort()).toEqual(["effective", "selected", "supported"]);
@@ -201,6 +211,7 @@ const ORDER_DETAIL = {
   refundPendingCentavos: 0,
   refundsUnavailable: "EXTERNAL_REFUND",
   lastAction: { action: "CANCEL_PAID", reasonCode: "ITEM_UNAVAILABLE", note: "Sisig ran out.", actorName: "Ana Reyes", at: "2026-03-23T12:00:00Z" },
+  receiptNumber: "0000000042",
 } as const;
 
 describe("the order refund schema", () => {
@@ -297,7 +308,9 @@ describe("the staff order detail schema", () => {
   });
 
   it("keeps the summary's refund fields on a page and accepts a cancelled order", () => {
-    const { items, timeline, refunds, refundableCentavos, refundPendingCentavos, refundsUnavailable, lastAction, ...summary } = ORDER_DETAIL;
+    // receiptNumber comes out too: like the lines and the refunds, it belongs to the detail, not to a page row.
+    const { items, timeline, refunds, refundableCentavos, refundPendingCentavos, refundsUnavailable, lastAction, receiptNumber, ...summary } = ORDER_DETAIL;
+    expect(receiptNumber).toBe("0000000042");
     expect(items).toHaveLength(1);
     expect(timeline).toHaveLength(2);
     expect(refunds).toHaveLength(1);
