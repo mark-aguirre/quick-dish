@@ -21,8 +21,9 @@ This work adds three things:
   counter.
 - **Kitchen tickets**: a print route per order, `@page`-sized for 58 mm, 80 mm and A4 thermal or office paper,
   printable from the kitchen card and optionally auto-printed on arrival.
-- **Station routing, minimal**: `ADMIN`-managed stations in Settings, one station per category, a per-device
-  board filter and a per-station ticket. One default station means existing restaurants see no change.
+- **Station routing, minimal**: `ADMIN`-managed stations in Settings, a station picker on the category form
+  (the only place an assignment is made), a per-device board filter and a per-station ticket. One default
+  station means existing restaurants see no change.
 
 The two-tap workflow (`NEW` → `PREPARING` → `COMPLETED`, `OrderTransitionService`) is untouched: no new status,
 no new transition, no change to `KitchenOrderService.advance`.
@@ -49,7 +50,7 @@ asleep; nothing here waits for an answer.
 | D5 | **A visible "Sound off" chip sits in the board header whenever sound is off, suspended or unsupported**, next to the connection indicator. | Silence is indistinguishable from "no orders", so the muted state must be stated on screen. Reusing the header keeps it in the one place the cook already checks for connection trouble. | A toast on mute: it disappears, and the state it describes does not. |
 | D6 | **Every alert is also visual and textual**: card flash (`recentIds`, already present), a count badge on the "New" column, a `document.title` prefix `(3) Kitchen …`, and the existing `aria-live="polite"` announcement. | Accessibility requires that no alert depend on sound alone, and a title counter is what reaches a cook who switched tabs to the menu screen. All four are driven from the same `arrivals` array, so they cannot disagree. | Sound plus flash only: a deaf cook on a muted tablet gets nothing durable, and the flash is gone in five seconds. |
 | D7 | **One alert per snapshot batch, not per order.** `arrivals.length` orders raise one chime and one announcement ("3 new orders arrived"); the badge counts all of them. | After a reconnect the catch-up snapshot can contain many missed orders; twenty chimes in a row is noise a kitchen turns off. The badge keeps the count accurate. | One chime per order: the alert becomes the thing people disable. |
-| D8 | **Dedup keeps the existing `knownIds` + `loaded` mechanism and adds nothing.** An order alerts when it is `NEW`, absent from `knownIds` and the board has loaded at least once. | That predicate is already exactly the three requirements: nothing on first load (`loaded.current === false`), nothing twice (ids are added to `knownIds` in the same pass), and missed orders after a reconnect alert once (the reconnect's `snapshot-required` runs `load()`, whose arrivals are measured against the ids the board still holds). Re-deriving it against a second "already alerted" set would create two sources of truth that drift. | A separate `alertedIds` set with a size cap: an eviction policy that can resurrect an alert for an old order. A server-side "alerted" flag: per-device state in a shared row. |
+| D8 | **Dedup keeps the existing `knownIds` + `loaded` mechanism and adds nothing.** An order alerts when it is `NEW`, absent from `knownIds` and the board has loaded at least once. | That predicate is already exactly the three requirements: nothing on first load (`loaded.current === false`), nothing twice (the same pass *replaces* the set — `knownIds.current = new Set(reconciled.map(...))` — so every order in the snapshot it just alerted on is known before the next one arrives; an order that drops out of the snapshot also drops out of `knownIds`, but it cannot re-enter as `NEW`, because the board only ever moves an order forward), and missed orders after a reconnect alert once (the reconnect's `snapshot-required` runs `load()`, whose arrivals are measured against the ids the board still holds). Re-deriving it against a second "already alerted" set would create two sources of truth that drift. | A separate `alertedIds` set with a size cap: an eviction policy that can resurrect an alert for an old order. A server-side "alerted" flag: per-device state in a shared row. |
 | D9 | **The ticket is a dedicated print route, `/kitchen/tickets/[orderId]`**, not a dialog on the board. | A print stylesheet needs `@page` control over a whole document; a dialog inside the board competes with the board's own print rules and with fullscreen mode. A route is also what auto-print can load in a hidden iframe, and it is directly reachable for a reprint after the order has left the board. | A `ReceiptDialog`-style modal with `@media print` hiding the rest of the app: it works for one paper size and breaks the moment the board gains another printable region. |
 | D10 | **Paper size is a `?paper=58mm\|80mm\|a4` query parameter rendered into a `<style>` `@page size:` rule**, defaulting to the device's stored `paper` (default `80mm`). | `@page size` cannot be chosen by a media query, and a thermal roll is not a media type the browser knows. A parameter keeps the route a pure function of its URL, which is also what makes it testable without a printer. | Three routes: three copies of one document. A CSS class on `<html>` plus three `@page` blocks: later blocks win, so only the last one applies. |
 | D11 | **The ticket needs one new read endpoint, `GET /api/staff/v1/kitchen/orders/{orderId}`**, `ADMIN` + `KITCHEN`, returning the existing `KitchenOrder`. | The route renders one order and the board endpoint returns up to 300; `KitchenOrderService.find(...)` already produces exactly this view over `PAID_STATUSES`, so a reprint works after completion too. `GET /api/staff/v1/orders/{orderId}` is `ADMIN` only and carries money the kitchen must not see. | Passing the order through `sessionStorage` from the board: a reprint from a cold tab renders nothing, and auto-print in an iframe cannot reach it. Widening the admin order endpoint to `KITCHEN`: it exposes payments and the claim name. |
@@ -61,7 +62,10 @@ asleep; nothing here waits for an answer.
 | D17 | **A station is soft-deleted and the same transaction sets `categories.station_id = null`** for its categories, which returns them to the default station. | A category must never reference a deleted station, and "the kitchen" is always a safe destination — an unassigned category prints on the default ticket, which is exactly today's behaviour. Doing it in one transaction means no intermediate state where a ticket cannot be rendered. | Refusing the delete until every category is reassigned: a reassignment UI for a restaurant that is trying to remove a station it no longer uses. Hard delete: it breaks the FK and loses the audit of what existed. |
 | D18 | **The default station is `null`, not a seeded "Kitchen" row.** The UI calls `null` "Kitchen (default)". | A seeded row per tenant means a backfill `INSERT` over every existing restaurant and a "can this be deleted?" rule for a row the product created. `null` means the migration inserts nothing, every existing category keeps its meaning, and a restaurant that never opens the card sees no station UI consequences at all. | Seeding one station per restaurant: data written into every tenant for a feature most will not use, plus an undeletable special row. |
 | D19 | **The board filter is client-side**, from `stationId` on each `KitchenOrderItem`; no query parameter on the board endpoint. | Search and the dine-in/takeaway filter are already client-side over the same ≤300-order snapshot, so this adds no query, no plan and no contract parameter, and switching stations needs no round trip. An order with items for two stations stays visible on both boards, which is what the cooks need. | A `stationId` query parameter: a second board query path, a cache-control question, and a reconnect that must remember the filter before it can catch up. |
-| D20 | **The per-item station is carried as `stationId` + `stationName` on `KitchenOrderItem`, resolved at read time through `products.category_id → categories.station_id`.** | The station is an operational routing fact, not a priced fact of the sale, so unlike a price it should follow today's configuration rather than be frozen on the order; a restaurant that moves desserts to the bar wants the next ticket to say so. The join is one extra `join` in the existing `order_items` query, which already joins nothing per item. | Freezing `station_id` on `order_items` at checkout: a column on the ordering hot path, a backfill question for every historical row, and tickets that keep routing to a station the restaurant removed. |
+| D20 | **The per-item station is carried as `stationId` + `stationName` on `KitchenOrderItem`, resolved at read time through `products.category_id → categories.station_id`.** | The station is an operational routing fact, not a priced fact of the sale, so unlike a price it should follow today's configuration rather than be frozen on the order; a restaurant that moves desserts to the bar wants the next ticket to say so. The resolution is one extra query per board load (D21), not one per item. | Freezing `station_id` on `order_items` at checkout: a column on the ordering hot path, a backfill question for every historical row, and tickets that keep routing to a station the restaurant removed. |
+| D21 | **The station resolution is a port, `ph.quickdish.api.kitchen.StationLineQuery`, called from `ordering.KitchenOrderService.withItems` beside `refundLines.cancelledQuantities(...)` — not a join written inside `ordering`.** | `ordering` must not name another feature's tables in hand-written SQL: that is exactly the pattern `ModuleBoundaryTest.noClassInOrderingNamesTheRefundTablesInSql` exists to stop, and `RefundLineQuery` is the precedent for the fix. `kitchen` owns `kitchen_stations` and owns the question "which station does this line go to", so the join lives there; it reads `products` and `categories` read-only in SQL, which no rule forbids and which keeps one join in one statement. | The join inside `ordering.KitchenOrderService`: it names `products`, `categories` and `kitchen_stations`, three tables `ordering` does not own, and the grep test is extended in this same work to forbid it. Two ports, one per owning module: the same answer assembled from two round trips and two partial maps. |
+| D22 | **The second alert fires on a *cancelled-quantity increase*, not on a `CANCELLED` status.** `applyBoard` diffs `sum(cancelledQuantity)` per order against the previous snapshot and calls `alertCancelled` once per batch when any order's total rose; the two `CANCELLED` branches of `changed` keep calling it for a staff cancellation. | A refund never moves a paid order to `CANCELLED` — `PaymentExpiryService` writes that status for an unpaid staff-cancelled order, while a refund writes refund lines and emits `order-amended`, which the board already turns into a snapshot. Diffing the quantity is therefore the only signal that reaches both cases, and it is computed in the same pass as `arrivals` so the two cannot disagree. | Listening for `order-amended` directly: the event carries no quantities, so the board would alert on any amendment, including one that added units. Dropping "refunded" from the alert scope: the cook keeps making units nobody will pay for, which is the case the alert exists for. |
+| D23 | **The per-station ticket is filtered client-side from the full `KitchenOrder` through a `?station=<uuid>\|all` query parameter** (default `all`), with no station parameter on `getKitchenOrder`. | The route already holds every line and the station is on each one, so filtering is an `Array.filter`; keeping the API unfiltered means one cached response serves every station's ticket and a reprint for another station needs no second request. It also keeps the route a pure function of its URL, which is what D10 already relies on for paper size. | A `?station` parameter on the API: a second query shape, a second cache key and a server-side rule about an order with no line for the station. A separate per-station endpoint: one more operation for an `Array.filter`. |
 
 ## 3. API and contract changes
 
@@ -80,7 +84,12 @@ committed.
 | `deleteKitchenStation` | `DELETE /api/staff/v1/kitchen/stations/{stationId}` | `StaffBearer` (`ADMIN`) | `204` | Soft delete; its categories fall back to the default station (D17). |
 
 Each declares `security`, names its roles in the description (the contract test greps for role words) and the
-responses `400`, `401`, `403`, `404`, `429`, plus `409` on the three writes.
+responses `400`, `401`, `403`, `404`, `429`, plus `409` on the three writes. **No operation declares `422`**:
+the contract declares `422` only on checkout, and every validation failure in this work is a `400` built by
+`CatalogRules.invalid(...)` or by Spring's own converter.
+
+`updateCategory` gains no new response code. A `stationId` that does not name a live station of the caller's
+restaurant is a `400 urn:quickdish:problem:bad-request`, which the operation already declares.
 
 ### 3.2 Schemas
 
@@ -92,14 +101,17 @@ KitchenStation:
   properties:
     id:              { type: string, format: uuid }
     name:            { type: string, minLength: 1, maxLength: 40 }
-    displayPosition: { type: integer, minimum: 0, maximum: 10000 }
+    displayPosition: { $ref: '#/components/schemas/DisplayPosition' }
 
 KitchenStationList:
   type: object
   additionalProperties: false
   required: [stations]
   properties:
-    stations: { type: array, maxItems: 12, items: { $ref: '#/components/schemas/KitchenStation' } }
+    stations:
+      type: array
+      items: { $ref: '#/components/schemas/KitchenStation' }
+      description: Live stations in display order. At most twelve; the cap is a service rule, not a schema bound.
 
 KitchenStationRequest:   # POST and PUT body
   type: object
@@ -107,16 +119,33 @@ KitchenStationRequest:   # POST and PUT body
   required: [name, displayPosition]
   properties:
     name:            { type: string, minLength: 1, maxLength: 40 }
-    displayPosition: { type: integer, minimum: 0, maximum: 10000 }
+    displayPosition: { $ref: '#/components/schemas/DisplayPosition' }
 ```
 
-Additive fields on existing schemas, all optional-with-null so no existing client breaks:
+`displayPosition` uses the existing `DisplayPosition` component (integer, 0–10000) so the bound lives in one
+place. `KitchenStationList.stations` deliberately carries **no `maxItems`**: the twelve-station cap is enforced
+by `createKitchenStation` as a `409 station-limit-reached`, and a pre-check plus a unique index cannot stop two
+concurrent creates from leaving thirteen live rows. With `maxItems: 12` in the schema that tenant's
+`listKitchenStations` would then return a response its own contract forbids, permanently — a read broken by a
+write-time race. The cap is advisory in the schema description and binding in the service.
+
+Additive fields on existing schemas, all nullable so no existing client breaks:
 
 - `KitchenOrderItem.stationId: [string, 'null']` (uuid) and `stationName: [string, 'null']` — null means the
   default station (D18). Both are **required** in the schema and always present, null-valued when unassigned,
   matching how `cancelledQuantity` is always present.
-- `Category.stationId: [string, 'null']` and `Category.stationName: [string, 'null']`.
-- `CategoryRequest.stationId: [string, 'null']`, absent or null meaning the default station.
+- `Category.stationId: [string, 'null']` and `Category.stationName: [string, 'null']` — also **required and
+  always present**, null-valued when unassigned, for the same reason: the category form reads the field on
+  every load and an absent key would make "unassigned" indistinguishable from "an older server".
+- `CategoryRequest.stationId: [string, 'null']`, **optional**. Absent or null both clear the assignment.
+
+**`updateCategory` is a whole-document replace.** `CategoryRequest` is not a patch: the handler writes every
+field it names and a field it does not name is written as its default. `stationId` therefore follows the same
+rule as `name`, `position` and `available` — omitting it unassigns the category. Every console write must send
+the current `stationId`, which is three call sites in `apps/staff-web`, all listed in §6: the category form
+dialog, the availability toggle (`CategoriesWorkspace.tsx:137`, which today sends only
+`{name, position, available}`) and the reorder dialog's change bodies. §8.5 asserts the rule in both
+directions.
 
 No change to `KitchenEvent`, `TransitionRequest` or `OrderStatus`: the workflow is untouched.
 
@@ -166,31 +195,92 @@ kitchen board query returns the same orders and items as before with `stationId 
 New package `ph.quickdish.api.kitchen` additions, tenant-scoped like every neighbour (`ModuleBoundaryTest`
 requires each query to name `restaurant_id` and forbids any request parameter selecting a restaurant):
 
-- `KitchenStation` (JPA entity, `@Table("kitchen_stations")`), `KitchenStationRepository`,
-  `KitchenStationService` (`@PreAuthorize("hasAnyRole('ADMIN','KITCHEN')")` on the class, `hasRole('ADMIN')` on
+- `KitchenStation` (JPA entity, `@Table(name = "kitchen_stations")`, **`implements TenantScoped`** as
+  `catalog.Category` does — `ModuleBoundaryTest.tenantOwnedEntitiesImplementTenantScoped` requires it of every
+  `@Entity` except `tenant.Restaurant`).
+- `KitchenStationRepository extends Repository<KitchenStation, UUID>` — **not** `CrudRepository` or
+  `PagingAndSortingRepository`, which `ModuleBoundaryTest` forbids because their inherited
+  `findById`/`findAll`/`deleteById` bypass the `restaurant_id` filter. Every method name must contain
+  `RestaurantId` or `InCurrentTenant` (`repositoryQueriesAreExplicitlyTenantScoped`), so the two reads are
+  `findByRestaurantIdAndDeletedAtIsNullOrderByDisplayPositionAscCreatedAtAscIdAsc(UUID restaurantId)` and
+  `findByIdAndRestaurantIdAndDeletedAtIsNull(UUID id, UUID restaurantId)`, plus `save` from `Repository`'s
+  declared subset.
+- `KitchenStationService` (`@PreAuthorize("hasAnyRole('ADMIN','KITCHEN')")` on the class, `hasRole('ADMIN')` on
   each write method), `KitchenStationController` (`/api/staff/v1/kitchen/stations`), `KitchenStationView`.
-- `KitchenOrderController.order(UUID)` delegating to a new public `KitchenOrderService.order(UUID)`, which is
-  the existing private `find(tenant, orderId)` promoted and wrapped with `orElseThrow(OrderRules::orderNotFound)`.
-- `KitchenOrderService.withItems` gains the station join:
-  `left join products p on p.restaurant_id = oi.restaurant_id and p.id = oi.product_id
-   left join categories c on c.restaurant_id = p.restaurant_id and c.id = p.category_id
-   left join kitchen_stations s on s.restaurant_id = c.restaurant_id and s.id = c.station_id and s.deleted_at is null`,
-  selecting `s.id as station_id, s.name as station_name`. `KitchenOrderView.Item` gains
-  `UUID stationId, String stationName`.
-- `StaffCatalogService` category read and write gain `station_id`, validating that the id belongs to a live
-  station of the signed-in restaurant.
+- `StationQuery` (D21), the one port every other feature reads a station through. Shaped on
+  `payment.RefundLineQuery`: `@Service`, constructor-injected `JdbcClient` **and nothing else**, so it is a
+  leaf bean and cannot take part in a construction cycle; `@Transactional(propagation = Propagation.MANDATORY)`
+  on each method so both run inside the caller's transaction. Two methods, because exactly two features ask
+  kitchen about a station:
+
+  ```java
+  public Map<UUID, StationLine> stationsForItems(TenantId tenant, Collection<UUID> orderIds)  // ordering
+  public Optional<String> liveStationName(TenantId tenant, UUID stationId)                    // catalog
+  ```
+
+  `liveStationName` answers catalog's two questions at once: empty means "not a live station of this tenant",
+  which is the validation failure, and a present value is the name the category read returns. One method, so
+  the form's name and the write's validation cannot disagree.
+
+  `stationsForItems` is keyed by `order_items.id` (unique across the restaurant, as `RefundLineQuery` already
+  relies on), with `record StationLine(UUID stationId, String stationName)`. It returns `Map.of()` for an empty
+  `orderIds` and omits a line with no station, so the caller reads an absent key as "default station". The
+  statement, with `order_items` aliased `oi` as part of this change:
+
+  ```sql
+  select oi.id as order_item_id, s.id as station_id, s.name as station_name
+    from order_items oi
+    join products p on p.restaurant_id = oi.restaurant_id and p.id = oi.product_id
+    join categories c on c.restaurant_id = p.restaurant_id and c.id = p.category_id
+    join kitchen_stations s on s.restaurant_id = c.restaurant_id and s.id = c.station_id
+     and s.deleted_at is null
+   where oi.restaurant_id = :tenant and oi.order_id in (:orderIds)
+  ```
+
+  Inner joins throughout: a row is produced only for a line that resolves to a live station, which is what
+  makes an absent key mean "default". The `s.deleted_at is null` predicate is why a stale `categories.station_id`
+  reads as `null` instead of printing a deleted station's name. `liveStationName` is
+  `select s.name from kitchen_stations s where s.restaurant_id = :tenant and s.id = :stationId
+  and s.deleted_at is null`.
+- `catalog.CategoryStationAssignments`, the mirror port on the other side: `@Service`, constructor-injected
+  `CategoryRepository` only, one method
+  `@Transactional(propagation = Propagation.MANDATORY) int clearStation(TenantId tenant, UUID stationId)`
+  returning how many categories it unassigned. `categories.station_id` is catalog's column, so catalog writes
+  it; `KitchenStationService.delete` calls this inside its own transaction (D17). Two narrow leaf ports rather
+  than two services calling each other is deliberate: `KitchenStationService → CatalogService` plus
+  `CatalogService → KitchenStationService` is a constructor-injection cycle, which Spring Boot rejects at
+  startup, and each port depends only on persistence its own feature owns.
+- `ordering.KitchenOrderService.withItems` calls `stations.stationsForItems(tenant, orderIds)` beside the
+  existing `refundLines.cancelledQuantities(tenant, orderIds)` and maps each item through it.
+  `KitchenOrderView.Item` gains `UUID stationId, String stationName`. **No table owned by `catalog` or
+  `kitchen` is named in `ordering`'s SQL.**
+- `ModuleBoundaryTest.noClassInOrderingNamesTheRefundTablesInSql` is widened (and renamed
+  `noClassInOrderingNamesAnotherFeaturesTablesInSql`) so `namesARefundTable` also rejects `kitchen_stations`
+  and `categories`, with the reason naming `StationQuery` alongside `RefundLineQuery`.
+- `kitchen.OrderTransitionService` gains `public KitchenOrderView order(UUID orderId)` delegating to the
+  promoted `ordering.KitchenOrderService.order(...)`. `KitchenOrderController` depends on
+  `OrderTransitionService`, not on `KitchenOrderService`, so the new `@GetMapping("/{orderId}")` calls the
+  facade like its two neighbours do.
+- `ordering.KitchenOrderService.order(UUID)` is the existing private `find(tenant, orderId)` promoted to
+  public and wrapped with `orElseThrow(OrderRules::orderNotFound)`.
+- `catalog.CatalogService` (behind `StaffCatalogController`; there is no `StaffCatalogService`) gains
+  `station_id` on the category read and write, validating a non-null `stationId` with
+  `StationQuery.liveStationName(...)` — a port call, not a cross-feature repository dependency, which
+  `featuresDoNotUseEachOthersEntitiesOrRepositories` would reject. The same call supplies
+  `Category.stationName`, so the category form needs no second request; the category *list* resolves names
+  from the station list the page already loads, not one port call per row.
 
 ### 5.1 Error handling
 
 | Operation | Failure | Recoverable | Caller receives | Logged |
 |---|---|---|---|---|
-| `getKitchenOrder` | Unknown id, another tenant's order, or a status outside `PAID_STATUSES` (includes `CANCELLED` and `AWAITING_PAYMENT`) | No | `404 urn:quickdish:problem:order-not-found`, identical for all four so nothing is disclosed | No (expected) |
+| `getKitchenOrder` | Unknown id, another tenant's order, or a status outside `PAID_STATUSES` (which excludes `CANCELLED` and `AWAITING_PAYMENT`) | No | `404 urn:quickdish:problem:not-found` with "The requested resource was not found.", identical for all four so nothing is disclosed | No (expected) |
 | `createKitchenStation` | Name already used by a live station (case- and space-insensitive) | Yes, by renaming | `409 urn:quickdish:problem:station-name-taken` | No |
 | `createKitchenStation` | Twelve live stations already exist | Yes, by deleting one | `409 urn:quickdish:problem:station-limit-reached` | `INFO` once, with the tenant id |
 | `createKitchenStation` | Unique-index race between two admins | Yes | `409 station-name-taken`, from catching `DataIntegrityViolationException` on that index name | `DEBUG` |
 | `updateKitchenStation`, `deleteKitchenStation` | Unknown or already-deleted station | No | `404 urn:quickdish:problem:station-not-found` | No |
-| `deleteKitchenStation` | Categories still reference it | n/a — not a failure | `204` after the same transaction nulls their `station_id` (D17) | `INFO` with the count |
-| Category write | `stationId` names a station that does not exist, belongs to another tenant, or is deleted | Yes | `422 urn:quickdish:problem:validation-failed` naming `stationId`; another tenant's id is answered identically so existence is not disclosed | No |
+| `deleteKitchenStation` | Categories still reference it | n/a — not a failure | `204` after `CategoryStationAssignments.clearStation(...)` nulls their `station_id` in the same transaction (D17) | `INFO` with the returned count |
+| Category write | `stationId` names a station that does not exist, belongs to another tenant, or is deleted | Yes | `400 urn:quickdish:problem:bad-request` from `CatalogRules.invalid("stationId must name a station of this restaurant.")`; another tenant's id is answered identically so existence is not disclosed | No |
 | Ticket route | Backend `404`/`409` | No | The route renders "This order is no longer available." and no print dialog opens; auto-print drops the job | `console` only |
 | Ticket route | Backend `5xx` or a network failure | Yes, by retrying | "Could not load the ticket. Try again." with a retry button | `console` only |
 | Auto-print | `AudioContext`/`print()` throws, or the iframe fails to load | Yes | The queue drops that job, the board stays mounted and the card's manual "Print ticket" button remains | `console` only |
@@ -199,25 +289,52 @@ requires each query to name `restaurant_id` and forbids any request parameter se
 
 | Input | Rules | On failure |
 |---|---|---|
-| `KitchenStationRequest.name` | Required, string, trimmed 1–40 chars, unique per restaurant case-insensitively after trimming | `422` naming the field; `409` for the uniqueness clash |
-| `KitchenStationRequest.displayPosition` | Required, integer 0–10000 | `422` |
+| `KitchenStationRequest.name` | Required, string, trimmed 1–40 chars, no control characters, unique per restaurant case-insensitively after trimming | `400 bad-request` naming the field; `409` for the uniqueness clash |
+| `KitchenStationRequest.displayPosition` | Required, integer 0–10000 | `400 bad-request` naming the field |
 | `stationId` path variable | Required, UUID; non-UUID is a `400` from Spring's own converter | `400` / `404` |
-| `CategoryRequest.stationId` | Optional, UUID or null; must be a live station of the caller's restaurant | `422` |
-| `?paper` query parameter on the ticket route | Optional; one of `58mm`, `80mm`, `a4`; anything else falls back to `80mm` silently | Fallback, no error page |
+| `CategoryRequest.stationId` | Optional, UUID or null; a non-null value must be a live station of the caller's restaurant (`StationQuery.liveStationName`); absent or null clears the assignment | `400 bad-request` |
+| `?paper` query parameter on the ticket route | Optional; one of `58mm`, `80mm`, `a4`; anything else falls back to the device's stored paper, then to `80mm`, silently | Fallback, no error page |
+| `?station` query parameter on the ticket route | Optional; `all` or a UUID that is present in the station list the route loads. A non-UUID, an unknown UUID or a deleted station falls back to `all` silently, so a bookmarked ticket for a removed station still prints every line rather than nothing | Fallback, no error page |
+| `?autoprint` query parameter on the ticket route | Optional; only the exact value `1` enables the automatic `window.print()`. Any other value, including `true` and `0`, is treated as off | Treated as off, no error page |
 | `orderId` on the ticket route | Must parse as a UUID before any fetch; otherwise the route renders the not-available state | No request is made |
 | `localStorage` preference blob | Parsed through a Zod schema; any parse failure, quota error or absent `localStorage` yields the defaults | Defaults, silently |
 
+The station writes raise their `400`s through a new `KitchenStationRules.invalid(String)` returning
+`new ApiProblemException(HttpStatus.BAD_REQUEST, message)`, mirroring `CatalogRules.invalid` exactly, plus
+`notFound()` and `nameTaken()`/`limitReached()` for the rows in §5.1. The latter three use the three-argument
+`ApiProblemException(status, message, problemCode)` constructor, which is how a code becomes the problem `type`
+instead of the status slug; `station-not-found`, `station-name-taken` and `station-limit-reached` all match its
+`[a-z0-9]+(-[a-z0-9]+)*` pattern and are named in the operations' `404`/`409` response descriptions in the
+contract. The `400`s carry no code, so they render as `urn:quickdish:problem:bad-request` — the same shape
+`CatalogRules.invalid` produces today. **Nothing in this work returns `422`**: the contract
+declares it only on checkout, and `CatalogRules.invalid` — the house convention for a rejected field — is a
+`400`.
+
 ### 5.3 Invariants and who owns them
 
-- *A category never references a deleted or foreign station.* Owned by the **database** (`categories_station_fk`
-  on the composite `(restaurant_id, station_id)`), with the service enforcing the "live" half inside the delete
-  transaction. The FK is the only place that cannot be bypassed by a future writer.
+- *A category never references a **foreign** station.* Owned by the **database**: `categories_station_fk` on
+  the composite `(restaurant_id, station_id)` makes a cross-tenant reference unrepresentable, and it is the one
+  place a future writer cannot bypass.
+- *A category never references a **deleted** station.* Owned by the **service**, not the FK: a soft-deleted
+  station is still a row, so the foreign key is satisfied by it. `KitchenStationService.delete` clears the
+  references in the same transaction (D17), and `CatalogService` refuses to write a `stationId` whose
+  `liveStationName` is empty. The read path is nevertheless written to tolerate a stale reference — every
+  station join carries `s.deleted_at is null`, so a category pointing at a deleted station reads
+  `stationId = null` and prints on the default ticket — because a defence that only one layer holds should not
+  be the only thing standing between a cook and a renderable ticket.
 - *Station names are unique per restaurant.* Owned by the **database** (partial unique index on
   `lower(btrim(name))`); the service's pre-check exists only to return a friendly `409` first.
-- *The kitchen never sees money it should not.* Owned by the **view type**: the ticket renders `KitchenOrder`,
-  which has no unit price, payment id or customer field. Adding the station to it keeps that property.
+- *The kitchen never sees money it should not.* Owned **jointly**. The **view type** owns the half that matters
+  most: `KitchenOrder` has no unit price, no payment id and no customer field, so a per-line price cannot leak
+  however the ticket is rendered, and adding the station keeps that. But `KitchenOrder` *does* carry
+  `totalCentavos` and `currency`, so the remaining half — *no money at all on a kitchen ticket* — is owned by
+  the **renderer**: the ticket component reads neither field, and §8.6's "no prices in the DOM" test asserts
+  the rendered total is absent, not merely that the type lacks a price. Stated as a rule for the implementer:
+  **the ticket renders no `totalCentavos` and no currency symbol.**
 - *No alert on first load, and never twice for one order.* Owned by the **client**, in `applyBoard`'s single
-  `arrivals` computation (D8); nothing on the server knows about alerts.
+  `arrivals` computation (D8); nothing on the server knows about alerts. The same pass owns the
+  cancelled-quantity diff (D22), so the two alerts share one source of truth about what the previous snapshot
+  held.
 - *Tenant isolation.* Owned by the **service layer** plus `ModuleBoundaryTest`: every new query names
   `restaurant_id` from `TenantContext`, and no new request parameter names a restaurant.
 
@@ -227,26 +344,123 @@ requires each query to name `restaurant_id` and forbids any request parameter se
 |---|---|
 | `src/features/kitchen/kitchen-prefs.ts` (new) | Zod schema for `qd.kitchen.prefs.v1` plus `readPrefs()` / `writePrefs()`; also the printed-id list `qd.kitchen.printed.v1` (capped at 200, FIFO). |
 | `src/features/kitchen/useKitchenAlerts.ts` (new) | Owns the `AudioContext`, the two tones, the gain, `ensureAudio()`, the `enableSound` prompt state and the `document.title` counter; exposes `alertArrivals(n)` and `alertCancelled(orderNumber)`. Moved out of `KitchenBoard.tsx`, which is already 24 kB. |
-| `src/features/kitchen/KitchenBoard.tsx` | Replaces the session-scoped `sound` flag and inline oscillator with the hook; calls `alertArrivals` where `playNotification` is called now and `alertCancelled` in the two `CANCELLED` branches of `changed`; adds the station filter state and the auto-print queue. |
-| `src/features/kitchen/KitchenWorkspaceHeader.tsx` | Adds the sound toggle, the volume slider, the "Sound off" chip, the "Enable sound" button, the station `<select>`, the paper `<select>` and the "Auto-print new orders" checkbox with its kiosk hint. |
-| `src/features/kitchen/OrderTicket.tsx` | Adds a "Print ticket" button (opens the print route) and shows each line's station when more than one station exists. |
-| `src/features/kitchen/kitchen-schema.ts` | `stationId`/`stationName` on the item schema; new `kitchenStationListSchema`. |
-| `src/features/kitchen/kitchen-view.ts` | `matchesKitchenOrder` gains a station argument: an order matches when any line belongs to the selected station. |
-| `src/app/(protected)/kitchen/tickets/[orderId]/page.tsx` (new) | The print route: fetches `GET /api/kitchen/orders/{orderId}`, renders the ticket, marks "Reprint", auto-calls `window.print()` when `?autoprint=1`. |
+| `src/features/kitchen/KitchenBoard.tsx` | Replaces the session-scoped `sound` flag and inline oscillator with the hook; calls `alertArrivals` where `playNotification` is called now; calls `alertCancelled` in the two `CANCELLED` branches of `changed` **and** on the new cancelled-quantity diff in `applyBoard` (below); adds the station filter state and the auto-print queue. |
+| `src/features/kitchen/KitchenWorkspaceHeader.tsx` | Keeps the existing sound toggle and its `"Sound on"`/`"Sound off"` label; adds the volume slider, the **"Alerts muted"** chip, the "Enable sound" button, the station `<select>`, the paper `<select>` and the "Auto-print new orders" checkbox with its kiosk hint. |
+| `src/features/kitchen/OrderTicket.tsx` | Adds a "Print ticket" button (opens the print route with the board's current station and the stored paper) and shows each line's station when more than one station exists. |
+| `src/features/kitchen/kitchen-schema.ts` | `stationId`/`stationName` on the item schema; `kitchenTicketStatusSchema` + `kitchenTicketOrderSchema` (below); new `kitchenStationListSchema`. |
+| `src/features/kitchen/kitchen-view.ts` | `matchesKitchenOrder` gains a station argument — new signature `(order: KitchenOrder, query: string, fulfillment: FulfillmentFilter, stationId: string \| "all")`. An order matches when `stationId === "all"`, or when any line's `stationId` equals it, or when the selection is the default station and any line's `stationId` is `null`. Every call site changes: `KitchenBoard.tsx:414` and `kitchen-view.test.ts`. |
+| `src/app/(protected)/kitchen/tickets/[orderId]/page.tsx` (new) | The print route: fetches `GET /api/kitchen/orders/{orderId}` and `GET /api/kitchen/stations`, parses with `kitchenTicketOrderSchema`, filters lines by `?station`, renders the ticket, marks "Reprint", auto-calls `window.print()` when `?autoprint=1`. |
 | `src/app/api/kitchen/orders/[orderId]/route.ts` (new) | Proxy to `GET /api/staff/v1/kitchen/orders/{orderId}` through `backend-proxy`, beside the existing transitions route. |
-| `src/app/api/kitchen/stations/[[...path]]/route.ts` (new) | Proxy for the station collection; the `GET` is reachable by `KITCHEN`, the writes by `ADMIN`, matching `staff-access`. |
+| `src/app/api/kitchen/stations/[[...path]]/route.ts` (new) | Proxy for the station collection; the `GET` is reachable by `KITCHEN`, the writes by `ADMIN`, as declared in `backend-proxy.ts` (below). |
+| `src/lib/backend-proxy.ts` | **The five new entries in `STAFF_OPERATIONS`.** This closed set, not `staff-access.ts`, is what decides a proxy call's roles; `staff-access.ts` governs page routes only. |
+| `src/features/catalog/CategoryFormDialog.tsx` | **The station picker** — the only place a category is assigned (below). |
+| `src/features/catalog/CategoriesWorkspace.tsx` | Loads the station list for the picker, and sends `stationId` on all three `updateCategory` call sites (below). |
+| `src/features/catalog/ReorderCategoriesDialog.tsx` | Its change bodies carry the category's current `stationId`. |
 | `src/features/settings/StationsCard.tsx` (new) + `SettingsWorkspace.tsx` | `ADMIN`-only card: list, add, rename, reorder, delete with confirmation. |
-| `src/styles/kitchen-ticket.css` (new) | Screen and `@media print` rules; the `@page` rule is injected per paper size (D10). |
+| `src/styles/kitchen-ticket.css` (new) | Screen and `@media print` rules, including the shell-hiding rule (below); the `@page` rule is injected per paper size (D10). |
+
+**`backend-proxy.ts` entries** (`ADMIN_OR_KITCHEN` and `ADMIN` already exist at the top of the file):
+
+```ts
+getKitchenOrder:       operation({ method: "get",    path: "/api/staff/v1/kitchen/orders/{orderId}",   roles: ADMIN_OR_KITCHEN, body: "none", response: "json" }),
+listKitchenStations:   operation({ method: "get",    path: "/api/staff/v1/kitchen/stations",           roles: ADMIN_OR_KITCHEN, body: "none", response: "json" }),
+createKitchenStation:  operation({ method: "post",   path: "/api/staff/v1/kitchen/stations",           roles: ADMIN,            body: "json", response: "json" }),
+updateKitchenStation:  operation({ method: "put",    path: "/api/staff/v1/kitchen/stations/{stationId}", roles: ADMIN,          body: "json", response: "json" }),
+deleteKitchenStation:  operation({ method: "delete", path: "/api/staff/v1/kitchen/stations/{stationId}", roles: ADMIN,          body: "none", response: "json" }),
+```
+
+**The ticket's order schema.** `kitchenStatusSchema` is `z.enum(["NEW","ACCEPTED","PREPARING","READY"])`, which
+is right for the board — the board never shows a finished order — but `getKitchenOrder` returns every status in
+`PAID_STATUSES`, which includes `COMPLETED`, and a reprint after completion is a requirement (D11, §7). Parsing
+that response with `kitchenOrderSchema` would fail and the route would render its error state for exactly the
+case the endpoint exists to serve. So `kitchen-schema.ts` gains a second, wider pair:
+
+```ts
+export const kitchenTicketStatusSchema = z.enum(["NEW", "ACCEPTED", "PREPARING", "READY", "COMPLETED"]);
+export const kitchenTicketOrderSchema = kitchenOrderSchema.extend({ status: kitchenTicketStatusSchema });
+export type KitchenTicketOrder = z.infer<typeof kitchenTicketOrderSchema>;
+```
+
+Only the ticket route uses it. `kitchenOrderSchema` and `kitchenBoardSchema` stay narrow, so a `COMPLETED`
+order appearing in a board snapshot is still the parse failure it should be. The contract needs no change:
+`KitchenOrder.status` is already `$ref: OrderStatus`, the full enum. `CANCELLED` stays out of the ticket enum
+because `getKitchenOrder` answers `404` for it.
+
+**The cancellation alert's trigger** (D22). `applyBoard` computes, in the same pass as `arrivals` and against
+the same `currentById` map of the previous snapshot:
+
+```ts
+const sumCancelled = (o: KitchenOrder) => o.items.reduce((n, i) => n + i.cancelledQuantity, 0);
+const amended = reconciled.filter((o) => {
+  const before = currentById.get(o.id);
+  return before !== undefined && sumCancelled(o) > sumCancelled(before);
+});
+```
+
+and calls `alertCancelled` **once per batch** when `amended.length > 0`, with the first amended order's number
+and a count when there is more than one — the same batching rule as D7. `before !== undefined` keeps a first
+load and a reconnect's catch-up silent: an order first seen already partly refunded is not news. The
+struck-through lines re-render from the same snapshot, so the sound and the screen cannot disagree. The two
+`CANCELLED` branches of `changed` keep calling `alertCancelled` for a staff cancellation of an unpaid order,
+which never reaches this diff because the order leaves the board entirely.
+
+**The category station picker** (the only assignment surface). `CategoryFormDialog.tsx` gains a `<select>`
+labelled "Station", placed after the position field, whose options are "Kitchen (default)" (value `""`,
+submitted as `null`) followed by every station in display order. `CategoriesWorkspace.tsx` loads
+`GET /api/kitchen/stations` once alongside the category list and passes it down; a failed station load disables
+the picker and shows "Stations are unavailable. This category keeps its current station." rather than blocking
+the rest of the form, because renaming a category must not depend on the station service. The restaurant with
+no stations sees the picker only when the list is non-empty, so nothing changes for a restaurant that never
+opens the Settings card. Because `updateCategory` is a whole-document replace (§3.2), **all three** write sites
+send `stationId`: the dialog's submit, the availability toggle at `CategoriesWorkspace.tsx:137` (today
+`{name, position, available}`), and each change body built by `ReorderCategoriesDialog.tsx`.
+
+**When a print is recorded** (M4/D12). The order id is appended to `qd.kitchen.printed.v1` **on mount, before
+`window.print()` is called**, so a dialog the user cancels still counts as printed. That is the honest trade:
+the browser does not tell a page whether a sheet came out, and under-counting ("this is new") on a ticket that
+did print is the worse error for a cook holding two copies. The `NEW TICKET` / `REPRINT` banner reads the list
+**captured at mount, before the append**, so the first visit shows `NEW TICKET` and every later visit shows
+`REPRINT`.
+
+**Keeping the shell out of the printed document** (M5/D9). The route stays inside `(protected)`, so
+`app/(protected)/layout.tsx` wraps it in `AppShell` and the nav chrome is in the document. `kitchen-ticket.css`
+therefore hides it explicitly:
+
+```css
+@media print {
+  .qs-chrome, .qs-skip, .qs-sidebar-note, .qs-shell-actions { display: none; }
+  .qs-shell, .qs-main { display: block; margin: 0; padding: 0; max-width: none; }
+}
+```
+
+The class names are the real ones from `components/AppShell.tsx` (`qs-shell`, `qs-chrome`, `qs-skip`,
+`qs-sidebar-note`, `qs-shell-actions`, `qs-main`). Keeping the route inside `(protected)` is the choice because
+the alternative — moving it out and calling `requireStaffRoute("kitchen")` in the page itself — duplicates the
+guard that the layout already applies to every other kitchen screen, and a guard that exists in two places is a
+guard that can differ in one. §8.6 asserts the rule is present in the stylesheet.
+
+**Auto-print and the station filter** (M10). Auto-print enqueues an arrival **only when that order has a line
+for the selected station**; with "All stations" selected, every arrival is enqueued. A bar tablet filtered to
+"Bar" therefore prints bar tickets and nothing else. Each job loads
+`/kitchen/tickets/{orderId}?station=<selected>&paper=<stored>&autoprint=1`, so the sheet matches the board that
+asked for it.
 
 **Ticket content**: restaurant trade name, station name (or "Kitchen"), `NEW TICKET` or `REPRINT` banner, order
 number, table and chair, the time the order reached the kitchen and the time printed, then each line with
 quantity, name, modifiers indented, the diner's note, and a struck-through `CANCELLED ×n` marker for a refunded
-quantity. 58 mm renders at 10 pt in a single column; 80 mm at 11 pt; A4 at 12 pt with a top rule. No prices
-anywhere.
+quantity. When `?station` names a station, only that station's lines render and the header adds
+"`<Station name>` lines only"; with `all` every line renders and the header names no filter. 58 mm renders at
+10 pt in a single column; 80 mm at 11 pt; A4 at 12 pt with a top rule. **No money**: the component reads
+neither `totalCentavos` nor `currency`, and no line carries a price (§5.3).
 
-**UX writing**: sentence case and active voice throughout — "Sound on", "Enable sound", "Sound off",
-"Auto-print new orders", "Print ticket", "All stations", "Kitchen (default)", "Delete station",
-"Deleting a station moves its categories back to the default kitchen ticket."
+**UX writing**: sentence case and active voice throughout — "Sound on", "Sound off" (the existing toggle),
+"Enable sound", "Alerts muted" and "Alerts blocked" (the chip), "Auto-print new orders", "Print ticket",
+"All stations", "Kitchen (default)", "Station", "Delete station",
+"Deleting a station moves its categories back to the default kitchen ticket." The chip deliberately does *not*
+reuse "Sound off": `KitchenWorkspaceHeader` already renders that string on the toggle, and two elements side by
+side reading the same words tell the cook nothing about which one to press. "Alerts muted" is the state the
+cook chose; "Alerts blocked" is the state the browser imposed when the `AudioContext` is suspended or
+unsupported, which needs a different fix ("Enable sound") and so needs a different word.
 
 **Accessibility**: every alert reaches a muted, non-visual user through the existing `aria-live="polite"`
 region and the title counter (D6); the toggle, slider, selects and buttons are native focusable elements with
@@ -261,14 +475,24 @@ stays out of scope), and no new element uses it.
   raise one chime and a badge of twenty (D7).
 - **An order cancelled while a completion is queued**: already handled by `settleScheduledCompletion`; the
   cancellation alert now fires there too.
-- **An order with lines for two stations**: it appears on both filtered boards; the per-station ticket prints
-  only that station's lines, and the ticket header says "Bar lines only" when filtered.
-- **A fully refunded order**: `cancelledQuantity` equals `quantity` on every line, so the ticket prints struck
-  through under a `CANCELLED` banner and the cancellation tone fires once.
+- **An order with lines for two stations**: it appears on both filtered boards; the ticket loaded with
+  `?station=<bar>` prints only the bar lines under a "Bar lines only" header (D23).
+- **An order with no line for the selected station**: the board filter hides it, auto-print skips it, and a
+  ticket URL that names that station renders the station header with an empty line list and the words
+  "No lines for this station." — the sheet still says which order it belongs to, which is what a cook holding
+  it needs.
+- **A fully or partly refunded order**: the refund emits `order-amended`, the board reloads, and `applyBoard`
+  sees the order's total `cancelledQuantity` rise, which fires the cancellation tone once for the batch (D22).
+  The refunded units render struck through. A refund never sets `CANCELLED`, so nothing here depends on a
+  status change.
 - **Auto-print during a burst**: the queue prints sequentially; a job whose dialog is still open when the next
   arrives waits, and the queue is cleared on unmount.
 - **A station deleted while a cook has it selected**: the stored `stationId` no longer matches any station, so
-  the filter falls back to "All stations" on the next list read.
+  the filter falls back to "All stations" on the next list read, and a ticket URL naming it falls back to `all`
+  (§5.2) rather than printing nothing.
+- **A thirteenth station from two concurrent creates**: one create wins, the other gets
+  `409 station-limit-reached`; if both commit, the list simply returns thirteen stations and the next create is
+  refused. No read breaks, because `KitchenStationList` carries no `maxItems` (§3.2).
 - **Two tabs on one device**: both read the same preferences; each keeps its own `AudioContext`, so both chime.
   That is accepted — it is the same tablet, and suppressing it needs cross-tab coordination nobody asked for.
 - **`localStorage` unavailable** (private mode, quota): preferences fall back to defaults in memory for the
@@ -280,32 +504,51 @@ Targeted tests per step, run narrowly before the full gate.
 
 1. **Contract** — `pnpm check:api`, plus the existing contract test that every operation names its roles.
 2. **Migration** — `MigrationOnPopulatedDataIT` `V29` case (§4.1).
-3. **Stations API** — `KitchenStationServiceTest` (name trimming, the 12 cap, position bounds);
-   `KitchenStationIT` (create, rename, reorder, soft delete nulls its categories, `404` for another tenant's
-   station, `403` for `KITCHEN` on each write, `200` for `KITCHEN` on the list, `409` on a duplicate name).
-4. **Board and ticket API** — `KitchenOrderServiceTest` for the station resolution (assigned, unassigned,
-   deleted station → null); `KitchenOrderIT` for `GET .../kitchen/orders/{id}`: `200` for `NEW` and for
-   `COMPLETED`, `404` for `CANCELLED`, for an unknown id and for another tenant's id, `403` for a non-staff
-   token. `ModuleBoundaryTest` and `ArchUnit` run unchanged and must pass.
-5. **Catalog** — `StaffCatalogIT` for a category created and updated with a `stationId`, and `422` for a
-   foreign or deleted one.
-6. **Web unit (Vitest)** — `kitchen-prefs.test.ts` (round-trip, malformed JSON, absent storage);
+3. **Stations API** — `KitchenStationServiceTest` (name trimming, the 12 cap, position bounds, each rejection a
+   `400`); `KitchenStationIT` (create, rename, reorder, soft delete nulls its categories through
+   `CategoryStationAssignments`, `404` for another tenant's station, `403` for `KITCHEN` on each write, `200`
+   for `KITCHEN` on the list, `409 station-name-taken` on a duplicate name).
+4. **Board and ticket API** — `StationQueryTest`/`KitchenOrderServiceTest` for the station resolution
+   (assigned, unassigned, deleted station → null, an order whose lines span two stations);
+   `KitchenOrderIT` for `GET .../kitchen/orders/{id}`: `200` for `NEW` and for `COMPLETED`, `404` for
+   `CANCELLED`, for an unknown id and for another tenant's id, `403` for a non-staff token.
+5. **Architecture** — `ModuleBoundaryTest` with the widened SQL grep: a case asserting `ordering` names
+   neither `kitchen_stations` nor `categories`, plus the existing entity, repository and dependency rules,
+   which the `TenantScoped` entity, the plain `Repository` and the two ports are written to satisfy (§5).
+6. **Catalog** — `StaffCatalogIT`: a category created and updated with a `stationId`; `400` for a foreign or
+   deleted one; **a rename that sends the current `stationId` preserves it**, and a rename that omits
+   `stationId` clears it — both directions, because that is the whole-document-replace rule the three console
+   write sites depend on (§3.2).
+7. **Web unit (Vitest)** — `kitchen-prefs.test.ts` (round-trip, malformed JSON, absent storage);
    `useKitchenAlerts.test.ts` (one chime per batch, no chime when suspended, distinct cancellation tone, title
-   counter set and cleared); `kitchen-view.test.ts` (station matching, multi-station order);
+   counter set and cleared); `kitchen-view.test.ts` (the new `matchesKitchenOrder` signature: station matching,
+   the default-station selection matching a `null` line, a multi-station order matching both);
    `KitchenBoard.test.tsx` additions (no alert on first snapshot, no second alert for an order already known,
-   one alert after a reconnect snapshot carrying two new orders, "Sound off" chip when suspended);
-   ticket page test (58 mm/80 mm/A4 `@page` rule present, reprint banner after the id is recorded, no prices in
-   the DOM); `StationsCard.test.tsx` (add, rename, delete confirmation, `ADMIN`-only rendering); route tests
-   for the two new proxies.
-7. **E2E (Playwright)** — one new spec, `e2e/kitchen-alerts.spec.ts`, covering: the sound toggle persists
+   one alert after a reconnect snapshot carrying two new orders, **one cancellation alert when an order's total
+   `cancelledQuantity` rises and none when it is already non-zero on first sight**, "Alerts muted" chip when
+   sound is off and "Alerts blocked" when the context is suspended); ticket page test (a `COMPLETED` order
+   parses and renders, 58 mm/80 mm/A4 `@page` rule present, `?station` filters the lines and sets the
+   "`<Name>` lines only" header, an unknown `?station` falls back to every line, `NEW TICKET` on the first
+   visit and `REPRINT` on the second, **no rendered total and no currency anywhere in the DOM**, and
+   `kitchen-ticket.css` contains the `.qs-chrome { display: none }` print rule);
+   `CategoryFormDialog.test.tsx` (the station `<select>` lists "Kitchen (default)" plus the stations, and the
+   submitted body carries `stationId`); `CategoriesWorkspace.test.tsx` (the availability toggle's body carries
+   the category's current `stationId`); `StationsCard.test.tsx` (add, rename, delete confirmation, `ADMIN`-only
+   rendering); route tests for the two new proxies, including that `listKitchenStations` is reachable by
+   `KITCHEN` and the writes are not.
+8. **E2E (Playwright)** — one new spec, `e2e/kitchen-alerts.spec.ts`, covering: the sound toggle persists
    across a reload and shows "Enable sound" until a click; a seeded order arriving over SSE raises the
    new-order badge and the title counter; a reload with orders already on the board raises neither; the same
    order's later status event raises no second alert; the ticket route renders the table, order number, items,
    modifiers and notes with a `@page` rule and a `NEW TICKET` banner, and `REPRINT` on the second visit; the
-   station filter hides an order whose only line belongs to another station. One `axe` scan on the kitchen
+   station filter hides an order whose only line belongs to another station; an admin assigns a category to a
+   station on `/categories` and the next ticket prints under that station. One `axe` scan on the kitchen
    board and one on the ticket route, excluding the known `--color-text-muted` finding.
-8. **Gate** — `./mvnw verify`, `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build`, `pnpm check:api`,
-   the Playwright suite.
+9. **Gate** — `./mvnw verify`, `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build`, `pnpm check:api`,
+   the Playwright suite. `pnpm check:api`, `ModuleBoundaryTest` and the ArchUnit rules are expected to pass
+   *because* of §5's choices — the ports (D21), the `400` convention (§3.1) and the entity/repository shapes —
+   not in spite of them; those are the three places where a join inside `ordering`, a `422`, or a
+   `CrudRepository` would have failed the gate.
 
 Unit-testable: the preference codec, the tone/alert hook (with a fake `AudioContext`), station matching, the
 ticket renderer, the station service rules. Integration-testable only: the FK and unique index behaviour, the
@@ -326,3 +569,47 @@ the last one is verified by asserting the `@page` rule exists, since no browser 
 - **Cross-tab alert coordination** (a `BroadcastChannel` leader), if double-chiming on one device annoys
   anyone.
 - **`--color-text-muted` contrast fix**, tracked from the staff-management work and still out of scope here.
+- **A database-level station cap**, if a restaurant ever reports more than twelve live stations. §3.2 removed
+  `maxItems` instead, so a race degrades to a thirteenth station rather than an unreadable list; a `check`
+  constraint cannot count rows, so this needs a trigger or a counter column, which is more machinery than the
+  failure deserves today.
+- **`Category.stationName` on the category *list*.** The list resolves names from the station list the page
+  already loads; if a future caller needs the list to be self-describing, the read would join the name per row.
+
+## 10. Responses to the design review
+
+Verdict addressed: all six HIGH and all eleven MEDIUM findings are resolved in this revision. The seven NITs
+are also applied rather than backlogged — each is a factual correction or a one-line precision inside a table
+this pass was already editing, and leaving a wrong class name, a wrong `@Table` syntax or a missing parameter
+row in the document would hand the implementer an instruction that does not compile. Two items are newly
+backlogged, both consequences of a MEDIUM fix rather than deferrals of it.
+
+| Finding | Response |
+|---|---|
+| **H1** category→station assignment missing | Addressed. §1 names the picker, §6 adds `CategoryFormDialog.tsx`, `CategoriesWorkspace.tsx` and `ReorderCategoriesDialog.tsx` with the `<select>` ("Kitchen (default)" plus the stations), and §3.2 states the whole-document-replace rule and the three write sites that must send `stationId`. |
+| **H2** ticket cannot parse `COMPLETED` | Addressed. §6 adds `kitchenTicketStatusSchema` and `kitchenTicketOrderSchema`, used on the ticket route only; the board schemas stay narrow. §8.7 tests a `COMPLETED` order through the route. |
+| **H3** station join breaks the module boundary | Addressed, and taken further than the finding. The read moves to `kitchen.StationQuery` (D21, §5), modelled on `RefundLineQuery`; the SQL grep test is widened to `kitchen_stations` and `categories` (§8.5). The review's fix would have left a second violation in place — `KitchenStationService.delete` writing `categories.station_id`, a table `kitchen` does not own — so the delete side goes through `catalog.CategoryStationAssignments`. Both ports are leaves on `JdbcClient`/`CategoryRepository` alone, which is what keeps `catalog` and `kitchen` out of a constructor-injection cycle. |
+| **H4** `422` contradicts the codebase | Addressed. Every validation failure is a `400`: `CatalogRules.invalid(...)` for the category write and a new `KitchenStationRules.invalid(...)` for the station writes. §3.1, §5.1, §5.2 and §8.6 all say `400`, and §3.1 states that no operation declares `422`. |
+| **H5** refunded-order tone has no trigger | Addressed. D22 and §6 replace the status-based trigger with a cancelled-quantity diff in `applyBoard`, batched like `arrivals`, guarded by `before !== undefined` so a first sighting is silent. §7's refund bullet and §8.7's board test follow. The alternative the finding allowed — dropping "refunded" from the scope — was rejected: a refund that nobody announces leaves a cook making units the restaurant has already repaid. |
+| **H6** per-station ticket has no parameter | Addressed. D23 defines `?station=<uuid>\|all` as a client-side filter, §5.2 gives its validation and fallback, §6 and §7 give the header text and the empty-station-lines case, and §8.7 tests both the filter and the fallback. No API change. |
+| **M1** proxy role policy | Fixed. §6 lists `src/lib/backend-proxy.ts` with all five `STAFF_OPERATIONS` entries and states that this closed set, not `staff-access.ts`, decides a proxy call's roles. |
+| **M2** "no deleted station" invariant | Fixed. §5.3 splits the invariant: the FK owns *foreign*, the service owns *live*, and the read path tolerates a stale reference because every station join carries `s.deleted_at is null`. |
+| **M3** `maxItems: 12` vs a service-only cap | Fixed by dropping `maxItems` (§3.2), with the reason stated and the race described in §7. The database-level cap is backlogged in §9. |
+| **M4** when a print is recorded | Fixed. §6 states the id is appended on mount before `window.print()`, that a cancelled dialog therefore counts as printed, and that the banner reads the list captured before the append. |
+| **M5** ticket route inside `AppShell` | Fixed. §6 keeps the route inside `(protected)` — one guard, not two — and adds the explicit `@media print` rule naming the real shell classes from `components/AppShell.tsx`. |
+| **M6** 404 problem type | Fixed. §5.1 now says `urn:quickdish:problem:not-found`; no problem code is added, so the existing transition `404` is unchanged and §3 needs no edit. |
+| **M7** ArchUnit rules on the entity and repository | Fixed. §5 states `implements TenantScoped`, `extends Repository<KitchenStation, UUID>` and the two `RestaurantId`-bearing method names, and §8.5 makes the architecture tests a named step. |
+| **M8** controller wiring | Fixed. §5 adds `OrderTransitionService.order(UUID)` and has `KitchenOrderController` call the facade, as its two neighbours do. |
+| **M9** absent `stationId` silently wipes | Fixed. §3.2 states the rule as "absent or null clears the assignment" *and* names the three console write sites that must send it, including the availability toggle that today sends only three fields. §8.6 asserts both directions. |
+| **M10** auto-print vs the station filter | Fixed. §6 states that an arrival is enqueued only when it has a line for the selected station, and gives the loaded URL. |
+| **M11** two elements reading "Sound off" | Fixed. The toggle keeps "Sound on"/"Sound off"; the chip reads "Alerts muted", or "Alerts blocked" when the context is suspended or unsupported, because that state needs a different action. |
+| **N1** `@Table` syntax | Applied: `@Table(name = "kitchen_stations")`. |
+| **N2** `oi` alias | Applied: §5 states the statement is aliased as part of the change. Moot anyway, since H3 moved it into `StationQuery`. |
+| **N3** `displayPosition` bound | Applied: `$ref: '#/components/schemas/DisplayPosition'` in both schemas. |
+| **N4** `StaffCatalogService` | Applied: the class is `catalog.CatalogService`, behind `StaffCatalogController`. |
+| **N5** required-ness of `Category.stationId` | Applied: required and always present, null when unassigned, with the reason. |
+| **N6** `?autoprint` validation | Applied: a row in §5.2, only the exact value `1` enabling it. |
+| **N7** `matchesKitchenOrder` signature | Applied: the full new signature and the matching rule are in §6, with both call sites named. |
+| "wrong assumption" — the view type owns the no-money invariant | Addressed. §5.3 reassigns it: the type owns "no per-line price", the renderer owns "no money at all", because `KitchenOrder` carries `totalCentavos` and `currency`. §6 and §8.7 state it as a rule the test checks. |
+| "imprecise" — D8 and `knownIds` | Addressed. D8 now says the pass *replaces* the set and explains why an order dropping out of the snapshot still cannot re-alert. |
+| "not verifiable" — the gate passes unchanged | Addressed. §8.9 states that the gate passes *because of* the port, the `400` convention and the entity shapes, naming the three places where the previous draft would have failed it. |
