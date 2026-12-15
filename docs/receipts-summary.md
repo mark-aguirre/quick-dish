@@ -186,6 +186,24 @@ critical bar the rest of the suite uses, and the receipt's print rules set their
 overriding the token (design N5). Fixing the token is its own change, with its own pass over every screen that
 reads it.
 
+### Gate results
+
+The full gate ran once on `f6ff709` in the `feat/receipts` worktree. Every command passed except the contrast
+failure described above, which predates this branch.
+
+| Command | Where | Result | Counts |
+| --- | --- | --- | --- |
+| `./mvnw.cmd verify` | `services/api` | pass | 1863 tests, 0 failures, 0 errors, 0 skipped (24:30 min) |
+| `pnpm lint` | repo root | pass | 4 packages clean |
+| `pnpm typecheck` | repo root | pass | 4 packages clean |
+| `pnpm check:api` | repo root | pass | generated schema matches `contracts/openapi/quickdish.yaml` |
+| `pnpm scan:secrets` | repo root | pass | 1007 files scanned, no findings |
+| `pnpm test` | repo root | pass | 1563 tests, 103 files, all passed (74 api-client, 68 ui, 530 customer-web, 891 staff-web) |
+| `pnpm build` | repo root | pass | all packages and apps built |
+| `pnpm e2e` | repo root | 2 failed, 71 passed | both failures are `staff-management.spec.ts:57` (Chromium and WebKit), the known `--color-text-muted` contrast finding |
+
+No receipt, credit-note, settings or payment spec failed, and no fix was needed for this run.
+
 ## Residual gaps
 
 - **BIR accreditation, the CAS or POS permit application and the accountant sign-off** are not in the product. See
