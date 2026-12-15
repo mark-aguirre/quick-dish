@@ -117,7 +117,7 @@ const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.
 function respondWith(page: PaymentPage = paymentPage) {
   fetchMock.mockImplementation((input) => {
     const url = String(input);
-    if (url.includes("/api/catalog/categories")) return json({ items: [{ id: "11111111-1111-4111-8111-111111111111", name: "Mains", position: 0, available: true }], page: 0, size: 100, totalElements: 1, totalPages: 1 });
+    if (url.includes("/api/catalog/categories")) return json({ items: [{ id: "11111111-1111-4111-8111-111111111111", name: "Mains", position: 0, available: true, stationId: null, stationName: null }], page: 0, size: 100, totalElements: 1, totalPages: 1 });
     if (url.includes("/api/catalog/products")) return json({ items: [{ id: "22222222-2222-4222-8222-222222222222", categoryId: "11111111-1111-4111-8111-111111111111", name: "Adobo", description: null, priceCentavos: 25000, currency: "PHP", position: 0, available: true, imageId: null, imageUrl: null, modifierGroups: [] }], page: 0, size: 100, totalElements: 1, totalPages: 1 });
     if (url.includes(`/api/orders/${ids.paidOrder}`)) return json(detail);
     if (url.includes("/api/orders/")) return json({ ...detail, id: url.split("/").at(-1), items: [] });

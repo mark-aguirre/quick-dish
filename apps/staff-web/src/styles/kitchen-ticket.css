@@ -95,6 +95,16 @@
   margin: var(--qd-space-3) 0;
   font-weight: 700;
 }
+.qkt__state button {
+  margin-top: var(--qd-space-2);
+  padding: var(--qd-space-2) var(--qd-space-3);
+  border: 1px solid #111;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
 
 @media print {
   /* The route lives inside the protected layout, so the console shell is in this document and has to go. */

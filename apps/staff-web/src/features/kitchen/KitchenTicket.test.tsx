@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { KitchenTicket } from "./KitchenTicket";
 
@@ -128,6 +128,27 @@ it("marks the first visit a new ticket and every later one a reprint, and auto-p
   render(<KitchenTicket orderId={ORDER_ID} station="all" paper="80mm" autoPrint={false} restaurantLabel="lola-rosas" />);
   expect(await screen.findByTestId("kitchen-ticket-banner")).toHaveTextContent("REPRINT");
   expect(window.print).toHaveBeenCalledOnce();
+});
+
+it("says a 404 ticket is gone, and offers a retry that reloads after a server failure", async () => {
+  fetchMock.mockImplementation((input) => String(input).includes("/stations")
+    ? response({ stations: [] })
+    : response({ title: "Not found" }, 404));
+  const gone = render(<KitchenTicket orderId={ORDER_ID} station="all" paper="80mm" autoPrint={false} restaurantLabel="lola-rosas" />);
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("This ticket is no longer available");
+  expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+  gone.unmount();
+
+  fetchMock.mockImplementation((input) => String(input).includes("/stations")
+    ? response({ stations: [] })
+    : response({ title: "Unavailable" }, 503));
+  render(<KitchenTicket orderId={ORDER_ID} station="all" paper="80mm" autoPrint={false} restaurantLabel="lola-rosas" />);
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("This ticket could not be loaded");
+  serve(ticket());
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByTestId("kitchen-ticket-order")).toHaveTextContent("QD-1046");
 });
 
 it("keeps the console shell out of the printed sheet", () => {

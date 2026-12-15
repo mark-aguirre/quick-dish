@@ -64,7 +64,7 @@ const productPage = page([{
   imageUrl: null,
   modifierGroups: [],
 }]);
-const categoryPage = page([{ id: CATEGORY_ID, name: "Burgers", position: 0, available: true }]);
+const categoryPage = page([{ id: CATEGORY_ID, name: "Burgers", position: 0, available: true, stationId: null, stationName: null }]);
 const tablePage = page([{
   id: TABLE_ID,
   label: "Table 8",

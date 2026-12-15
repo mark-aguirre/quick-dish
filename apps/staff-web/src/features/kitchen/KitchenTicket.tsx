@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { adminRequest } from "../shared/admin-api";
+import { AdminApiError, adminRequest } from "../shared/admin-api";
 import {
   ALL_STATIONS,
   DEFAULT_STATION,
@@ -51,7 +51,9 @@ function clockLabel(iso: string | null): string {
 export function KitchenTicket({ orderId, station, paper, autoPrint, restaurantLabel }: KitchenTicketProps) {
   const [order, setOrder] = useState<KitchenTicketOrder>();
   const [stations, setStations] = useState<readonly KitchenStation[]>([]);
-  const [state, setState] = useState<"loading" | "ready" | "error">("loading");
+  const [state, setState] = useState<"loading" | "ready" | "missing" | "error">("loading");
+  /** Bumped by the retry button, which is the only way a failed load runs again. */
+  const [attempt, setAttempt] = useState(0);
   const [printedAt] = useState(() => Date.now());
   // Captured before this visit is recorded, so the first visit reads NEW TICKET and every later one REPRINT.
   const [reprint] = useState(() => hasPrinted(orderId, readPrintedIds()));
@@ -70,11 +72,14 @@ export function KitchenTicket({ orderId, station, paper, autoPrint, restaurantLa
         setOrder(ticket.value);
         setState("ready");
       } else {
-        setState("error");
+        // A 404 is final: the order was cancelled, is unpaid, or belongs to another restaurant. Anything
+        // else (5xx, a network drop, an unreadable body) is worth another attempt.
+        const notFound = ticket.reason instanceof AdminApiError && ticket.reason.status === 404;
+        setState(notFound ? "missing" : "error");
       }
     })();
     return () => controller.abort();
-  }, [orderId]);
+  }, [attempt, orderId]);
 
   useEffect(() => {
     if (state !== "ready" || printed.current) return;
@@ -103,10 +108,19 @@ export function KitchenTicket({ orderId, station, paper, autoPrint, restaurantLa
       <style>{PAGE_RULES[paper]}</style>
 
       {state === "loading" && <p className="qkt__state" role="status">Loading the ticket…</p>}
+      {state === "missing" && (
+        <div className="qkt__state" role="alert">
+          <h1>This ticket is no longer available</h1>
+          <p>The order may have been cancelled, or it is not one this restaurant can print.</p>
+        </div>
+      )}
       {state === "error" && (
         <div className="qkt__state" role="alert">
           <h1>This ticket could not be loaded</h1>
-          <p>The order may have been cancelled, or the kitchen service is unavailable. Try again.</p>
+          <p>Check the connection, then try again.</p>
+          <button type="button" onClick={() => { setState("loading"); setAttempt((count) => count + 1); }}>
+            Retry
+          </button>
         </div>
       )}
 

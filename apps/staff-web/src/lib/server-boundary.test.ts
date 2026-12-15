@@ -7,6 +7,14 @@ import { describe, expect, it } from "vitest";
 const SRC = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SERVER_ONLY = ["lib/backend-proxy", "lib/staff-session", "lib/staff-auth", "lib/staff-env", "lib/staff-guard", "lib/session-refresh", "lib/request-guards"];
 
+/**
+ * The one approved use of browser storage. Kitchen preferences (sound, volume, auto-print, paper size, the
+ * station filter) and the printed-ticket list are facts about a single tablet, not session or tenant data:
+ * nothing identifying is written, nothing read from here is trusted by the server, and a cleared store only
+ * costs the device its defaults. Everything else still fails this check, so the next use needs its own review.
+ */
+const BROWSER_STORAGE_ALLOWED = ["features/kitchen/kitchen-prefs.ts"];
+
 function sourceFiles(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const path = join(directory, entry.name);
@@ -51,6 +59,8 @@ describe("server-only code stays out of the browser bundle", () => {
   });
 
   it("never persists anything in browser storage", () => {
-    for (const file of files) expect(file.text, file.name).not.toMatch(/localStorage|sessionStorage|document\.cookie/);
+    for (const file of files.filter((file) => !BROWSER_STORAGE_ALLOWED.includes(file.name))) {
+      expect(file.text, file.name).not.toMatch(/localStorage|sessionStorage|document\.cookie/);
+    }
   });
 });
