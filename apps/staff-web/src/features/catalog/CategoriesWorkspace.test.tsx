@@ -9,12 +9,12 @@ vi.mock("next/link", () => ({
   ),
 }));
 
-type Category = { id: string; name: string; position: number; available: boolean };
+type Category = { id: string; name: string; position: number; available: boolean; stationId: string | null; stationName: string | null };
 
 const fetchMock = vi.fn<typeof fetch>();
-const mains: Category = { id: "11111111-1111-4111-8111-111111111111", name: "Mains", position: 1, available: true };
-const sides: Category = { id: "22222222-2222-4222-8222-222222222222", name: "Sides", position: 2, available: true };
-const drinks: Category = { id: "33333333-3333-4333-8333-333333333333", name: "Drinks", position: 3, available: true };
+const mains: Category = { id: "11111111-1111-4111-8111-111111111111", name: "Mains", position: 1, available: true, stationId: null, stationName: null };
+const sides: Category = { id: "22222222-2222-4222-8222-222222222222", name: "Sides", position: 2, available: true, stationId: null, stationName: null };
+const drinks: Category = { id: "33333333-3333-4333-8333-333333333333", name: "Drinks", position: 3, available: true, stationId: null, stationName: null };
 
 function product(id: string, categoryId: string, name: string, position: number) {
   return {
@@ -49,6 +49,7 @@ const PRODUCTS = [
 /** A standing-in catalog API: it holds state, so a saved order is still there on the next render. */
 const db = {
   categories: [] as Category[],
+  stations: [] as Array<{ id: string; name: string; displayPosition: number }>,
   products: [] as ReturnType<typeof product>[],
   faults: new Set<"categories" | "products" | "write">(),
   writes: [] as { method: string; url: string; body: unknown }[],
@@ -60,6 +61,11 @@ const json = (body: unknown, status = 200) =>
 const page = (items: unknown[]) => ({ items, page: 0, size: 100, totalElements: items.length, totalPages: 1 });
 const newId = () => `${(0x44444440 + ++sequence).toString(16)}-4444-4444-8444-444444444444`;
 
+/** The API resolves a category's station name on every read and write; the console never sends one. */
+function stationNameOf(body: Record<string, unknown>): string | null {
+  return db.stations.find((station) => station.id === body.stationId)?.name ?? null;
+}
+
 function catalogApi(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const url = String(input);
   const method = init?.method ?? "GET";
@@ -67,6 +73,7 @@ function catalogApi(input: RequestInfo | URL, init?: RequestInit): Promise<Respo
   if (method !== "GET") db.writes.push({ method, url, body });
 
   if (url.startsWith("/api/kitchen/orders")) return json({ orders: [], truncated: false });
+  if (url.startsWith("/api/kitchen/stations")) return json({ stations: db.stations });
   if (url.startsWith("/api/catalog/products")) {
     return db.faults.has("products") ? json({}, 503) : json(page(db.products));
   }
@@ -74,14 +81,14 @@ function catalogApi(input: RequestInfo | URL, init?: RequestInit): Promise<Respo
   if (method === "GET") return db.faults.has("categories") ? json({}, 503) : json(page(db.categories));
   if (db.faults.has("write")) return json({}, 500);
   if (method === "POST") {
-    const created = { id: newId(), ...body } as unknown as Category;
+    const created = { id: newId(), stationName: stationNameOf(body), ...body } as unknown as Category;
     db.categories.push(created);
     return json(created, 201);
   }
 
   const id = url.slice(url.lastIndexOf("/") + 1);
   if (method === "PUT") {
-    const saved = { id, ...body } as unknown as Category;
+    const saved = { id, stationName: stationNameOf(body), ...body } as unknown as Category;
     db.categories = db.categories.map((item) => (item.id === id ? saved : item));
     return json(saved);
   }
@@ -105,6 +112,7 @@ const card = (name: string) => screen.getByRole("article", { name });
 beforeEach(() => {
   sequence = 0;
   db.faults.clear();
+  db.stations = [];
   db.writes = [];
   fetchMock.mockReset();
   vi.stubGlobal("fetch", fetchMock);
@@ -224,7 +232,7 @@ describe("CategoriesWorkspace", () => {
     expect(within(card("Main dishes")).getByText("4 products")).toBeInTheDocument();
     expect(db.products.filter((item) => item.categoryId === mains.id)).toHaveLength(4);
     expect(db.writes).toEqual([
-      { method: "PUT", url: `/api/catalog/categories/${mains.id}`, body: { name: "Main dishes", position: 1, available: true } },
+      { method: "PUT", url: `/api/catalog/categories/${mains.id}`, body: { name: "Main dishes", position: 1, available: true, stationId: null } },
     ]);
   });
 
@@ -249,7 +257,7 @@ describe("CategoriesWorkspace", () => {
   });
 
   it("deletes an empty category after a confirmation", async () => {
-    const empty = { id: "55555555-5555-4555-8555-555555555555", name: "Desserts", position: 4, available: true };
+    const empty = { id: "55555555-5555-4555-8555-555555555555", name: "Desserts", position: 4, available: true, stationId: null, stationName: null };
     given([mains, empty]);
     render(<CategoriesWorkspace />);
 
@@ -283,8 +291,8 @@ describe("CategoriesWorkspace", () => {
     expect(screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent))
       .toEqual(["Mains", "Drinks", "Sides"]);
     expect(db.writes.map(({ method, body }) => [method, body])).toEqual([
-      ["PUT", { name: "Drinks", position: 2, available: true }],
-      ["PUT", { name: "Sides", position: 3, available: true }],
+      ["PUT", { name: "Drinks", position: 2, available: true, stationId: null }],
+      ["PUT", { name: "Sides", position: 3, available: true, stationId: null }],
     ]);
 
     view.unmount();
@@ -355,6 +363,7 @@ describe("CategoriesWorkspace", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("We couldn't load your categories");
     db.faults.clear();
+  db.stations = [];
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("heading", { level: 3, name: "Mains" })).toBeInTheDocument();
   });
@@ -387,7 +396,7 @@ describe("CategoriesWorkspace", () => {
     expect(within(card("Drinks")).getByText("Hidden from guests")).toBeInTheDocument();
     expect(within(card("Drinks")).getAllByRole("listitem")).toHaveLength(2);
     expect(db.writes).toEqual([
-      { method: "PUT", url: `/api/catalog/categories/${drinks.id}`, body: { name: "Drinks", position: 3, available: false } },
+      { method: "PUT", url: `/api/catalog/categories/${drinks.id}`, body: { name: "Drinks", position: 3, available: false, stationId: null } },
     ]);
   });
 });

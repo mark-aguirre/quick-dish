@@ -16,9 +16,9 @@ const fetchMock = vi.fn<typeof fetch>();
 const OUT = resolve(process.cwd(), "visual-categories");
 
 const CATEGORIES = [
-  { id: "11111111-1111-4111-8111-111111111111", name: "Mains", position: 1, available: true },
-  { id: "22222222-2222-4222-8222-222222222222", name: "Sides", position: 2, available: true },
-  { id: "33333333-3333-4333-8333-333333333333", name: "Drinks", position: 3, available: true },
+  { id: "11111111-1111-4111-8111-111111111111", name: "Mains", position: 1, available: true, stationId: null, stationName: null },
+  { id: "22222222-2222-4222-8222-222222222222", name: "Sides", position: 2, available: true, stationId: null, stationName: null },
+  { id: "33333333-3333-4333-8333-333333333333", name: "Drinks", position: 3, available: true, stationId: null, stationName: null },
 ];
 
 const DISHES: [string, number, string][] = [

@@ -1,3 +1,4 @@
+import { ALL_STATIONS, DEFAULT_STATION, type StationFilter } from "./kitchen-prefs";
 import type { KitchenOrder } from "./kitchen-schema";
 
 export type KitchenStage = "new" | "preparing";
@@ -15,11 +16,24 @@ export function fulfillmentLabel(order: KitchenOrder): string {
   return isTakeaway(order) ? "Takeaway" : "Dine-in";
 }
 
+/**
+ * Whether any line of this order is made at the selected station. `all` matches everything, `default` matches
+ * a line with no station of its own, and a station id matches that station. An order with lines for two
+ * stations therefore stays visible on both boards, which is what the cooks need.
+ */
+export function servesStation(order: KitchenOrder, stationId: StationFilter): boolean {
+  if (stationId === ALL_STATIONS) return true;
+  if (stationId === DEFAULT_STATION) return order.items.some((item) => item.stationId === null);
+  return order.items.some((item) => item.stationId === stationId);
+}
+
 export function matchesKitchenOrder(
   order: KitchenOrder,
   query: string,
   fulfillment: FulfillmentFilter,
+  stationId: StationFilter = ALL_STATIONS,
 ): boolean {
+  if (!servesStation(order, stationId)) return false;
   if (fulfillment === "takeaway" && !isTakeaway(order)) return false;
   if (fulfillment === "dine-in" && isTakeaway(order)) return false;
 

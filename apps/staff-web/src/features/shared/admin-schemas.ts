@@ -4,7 +4,8 @@ import { z } from "zod";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const uuid = z.string().regex(UUID);
 const pageFields = { page: z.number().int().min(0), size: z.number().int().min(1), totalElements: z.number().int().min(0), totalPages: z.number().int().min(0) };
-export const categorySchema: z.ZodType<components["schemas"]["Category"]> = z.object({ id: uuid, name: z.string(), position: z.number().int(), available: z.boolean() });
+// stationId and stationName are always present and null when the category prints on the default kitchen ticket.
+export const categorySchema: z.ZodType<components["schemas"]["Category"]> = z.object({ id: uuid, name: z.string(), position: z.number().int(), available: z.boolean(), stationId: uuid.nullable(), stationName: z.string().nullable() });
 export const categoryPageSchema: z.ZodType<components["schemas"]["CategoryPage"]> = z.object({ items: z.array(categorySchema), ...pageFields });
 const optionSchema = z.object({ id: uuid, name: z.string(), priceDeltaCentavos: z.number().int().min(0), position: z.number().int(), available: z.boolean() });
 const groupSchema = z.object({ id: uuid, name: z.string(), minSelections: z.number().int().min(0), maxSelections: z.number().int().min(1), required: z.boolean(), position: z.number().int(), options: z.array(optionSchema) });

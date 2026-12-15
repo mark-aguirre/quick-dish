@@ -9,12 +9,16 @@ const mains = {
   name: "Mains",
   position: 1,
   available: true,
+  stationId: null,
+  stationName: null,
 };
 const soups = {
   id: "22222222-2222-4222-8222-222222222222",
   name: "Soups",
   position: 2,
   available: true,
+  stationId: null,
+  stationName: null,
 };
 const adobo = {
   id: "44444444-4444-4444-8444-444444444444",

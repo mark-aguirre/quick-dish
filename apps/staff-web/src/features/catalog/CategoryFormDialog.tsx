@@ -3,6 +3,7 @@
 import type { components } from "@quickdish/api-client";
 import { X } from "lucide-react";
 import { type FormEvent, useState } from "react";
+import type { KitchenStation } from "../kitchen/kitchen-schema";
 import { AccessibleDialog } from "../shared/AccessibleDialog";
 import { AdminApiError, adminRequest } from "../shared/admin-api";
 import { categorySchema } from "../shared/admin-schemas";
@@ -22,6 +23,10 @@ interface CategoryFormDialogProps {
   categories: readonly Category[];
   /** The position offered to a new category. */
   suggestedPosition: number;
+  /** The restaurant's kitchen stations; an empty list hides the picker, which is every restaurant's default. */
+  stations: readonly KitchenStation[];
+  /** True when the station list could not be read, so the form keeps the category's station untouched. */
+  stationsUnavailable?: boolean;
   onSaved: (category: Category, created: boolean) => void;
   onClose: () => void;
 }
@@ -30,10 +35,19 @@ interface CategoryFormDialogProps {
  * Adds a category or edits one. Editing only ever rewrites the category: the products assigned to it
  * are untouched, because the catalog API keeps the assignment on the product.
  */
-export function CategoryFormDialog({ category, categories, suggestedPosition, onSaved, onClose }: CategoryFormDialogProps) {
+export function CategoryFormDialog({
+  category,
+  categories,
+  suggestedPosition,
+  stations,
+  stationsUnavailable = false,
+  onSaved,
+  onClose,
+}: CategoryFormDialogProps) {
   const [name, setName] = useState(category?.name ?? "");
   const [position, setPosition] = useState(String(category?.position ?? suggestedPosition));
   const [available, setAvailable] = useState(category?.available ?? true);
+  const [stationId, setStationId] = useState(category?.stationId ?? "");
   const [nameError, setNameError] = useState("");
   const [positionError, setPositionError] = useState("");
   const [failure, setFailure] = useState("");
@@ -58,7 +72,12 @@ export function CategoryFormDialog({ category, categories, suggestedPosition, on
         categorySchema,
         {
           method: category ? "PUT" : "POST",
-          body: JSON.stringify({ name: name.trim(), position: Number(position), available }),
+          body: JSON.stringify({
+            name: name.trim(),
+            position: Number(position),
+            available,
+            stationId: stationId === "" ? null : stationId,
+          }),
         },
       );
       onSaved(saved, !category);
@@ -133,6 +152,32 @@ export function CategoryFormDialog({ category, categories, suggestedPosition, on
           <span className="qc-field__hint" id="qc-position-hint">Lower numbers come first in the menu.</span>
           {positionError && <span className="qc-field__error" id="qc-position-error">{positionError}</span>}
         </label>
+
+        {stations.length > 0 && (
+          <label className="qc-field qc-field--narrow">
+            Station
+            <select
+              value={stationId}
+              disabled={stationsUnavailable}
+              aria-describedby="qc-station-hint"
+              onChange={(event) => setStationId(event.target.value)}
+            >
+              <option value="">Kitchen (default)</option>
+              {stations.map((station) => (
+                <option key={station.id} value={station.id}>{station.name}</option>
+              ))}
+            </select>
+            <span className="qc-field__hint" id="qc-station-hint">
+              The kitchen screen and the printed ticket group this category&apos;s dishes under its station.
+            </span>
+          </label>
+        )}
+
+        {stationsUnavailable && (
+          <p className="qc-notice qc-notice--warning" role="status">
+            Stations are unavailable. This category keeps its current station.
+          </p>
+        )}
 
         <label className="qc-check">
           <input type="checkbox" checked={available} onChange={(event) => setAvailable(event.target.checked)} />

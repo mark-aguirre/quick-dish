@@ -26,6 +26,10 @@ interface OrderColumnProps {
   selected: boolean;
   now: number;
   recentIds: ReadonlySet<string>;
+  /** Unseen arrivals, shown as a badge on the New column. */
+  newBadge?: number;
+  ticketHref?: (order: KitchenOrder) => string;
+  showStations?: boolean;
   onAdvance: (order: KitchenOrder, target: string) => void;
 }
 
@@ -37,6 +41,9 @@ export function OrderColumn({
   selected,
   now,
   recentIds,
+  newBadge = 0,
+  ticketHref,
+  showStations = false,
   onAdvance,
 }: OrderColumnProps) {
   const details = stageDetails[stage];
@@ -54,6 +61,15 @@ export function OrderColumn({
           <Icon aria-hidden="true" />
           <span>{details.title}</span>
         </h2>
+        {newBadge > 0 && (
+          <span
+            className="qk-column__badge"
+            data-new-badge=""
+            aria-label={`${newBadge} ${newBadge === 1 ? "new order" : "new orders"}`}
+          >
+            {newBadge}
+          </span>
+        )}
         <span className="qk-column__count" aria-label={`${orders.length} ${details.title.toLocaleLowerCase()}`}>
           {orders.length}
         </span>
@@ -78,6 +94,8 @@ export function OrderColumn({
               transitionsDisabled={transitionsDisabled}
               now={now}
               recent={recentIds.has(order.id)}
+              ticketHref={ticketHref?.(order)}
+              showStations={showStations}
               onAdvance={onAdvance}
             />
           ))}

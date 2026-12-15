@@ -7,6 +7,7 @@ import { OpeningHoursEditor } from "./OpeningHoursEditor";
 import { OrderingSwitchCard } from "./OrderingSwitchCard";
 import { PaymentMethodsCard } from "./PaymentMethodsCard";
 import { RestaurantProfileCard } from "./RestaurantProfileCard";
+import { StationsCard } from "./StationsCard";
 import { TaxSettingsCard } from "./TaxSettingsCard";
 import {
   draftChanged,
@@ -165,6 +166,7 @@ export function SettingsWorkspace() {
             busy={busy}
             onChange={(paymentMethods: PaymentMethod[]) => updateDraft({ paymentMethods })}
           />
+          <StationsCard />
           <TaxSettingsCard
             tax={draft.tax}
             official={settings.tax?.official ?? false}

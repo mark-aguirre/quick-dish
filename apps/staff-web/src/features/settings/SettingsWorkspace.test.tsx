@@ -56,6 +56,8 @@ function routeFetch(settings: RestaurantSettings = OPEN) {
     const url = String(input);
     const method = init?.method ?? "GET";
     if (url === "/api/settings/current" && method === "GET") return json(settings);
+    // The stations card loads its own list; this suite is about the settings document, so it stays empty.
+    if (url === "/api/kitchen/stations") return json({ stations: [] });
     if (url === "/api/settings/current" && method === "PUT") return json(settings);
     if (url === "/api/settings/ordering/pause") return json(PAUSED.ordering);
     if (url === "/api/settings/ordering/resume") return json(OPEN.ordering);
@@ -236,8 +238,8 @@ describe("the settings workspace", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Check the highlighted details and try again.");
+    // Queried by its own words: the stations card on this page can raise an alert of its own.
+    const alert = await screen.findByText("Check the highlighted details and try again.");
     expect(alert).not.toHaveTextContent("backend wording");
   });
 
@@ -249,7 +251,7 @@ describe("the settings workspace", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Your account can't change these settings.");
+    expect(await screen.findByText("Your account can't change these settings.")).toBeInTheDocument();
   });
 
   it("uploads a chosen logo and previews it without saving anything", async () => {

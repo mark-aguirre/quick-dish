@@ -1,20 +1,40 @@
 "use client";
 
 import { Lightbulb, RefreshCw, Search, WifiOff } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AdminApiError, adminRequest } from "../shared/admin-api";
-import { kitchenBoardSchema, kitchenOrderSchema } from "./kitchen-schema";
-import type { KitchenBoardSnapshot, KitchenEventHint, KitchenOrder } from "./kitchen-schema";
+import {
+  ALL_STATIONS,
+  DEFAULT_STATION,
+  prefsSnapshot,
+  serverPrefsSnapshot,
+  subscribePrefs,
+  ticketHref,
+  writePrefs,
+  type KitchenPrefs,
+  type PaperSize,
+  type StationFilter,
+} from "./kitchen-prefs";
+import { kitchenBoardSchema, kitchenOrderSchema, kitchenStationListSchema } from "./kitchen-schema";
+import type { KitchenBoardSnapshot, KitchenEventHint, KitchenOrder, KitchenStation } from "./kitchen-schema";
 import { KitchenSummary } from "./KitchenSummary";
 import { KitchenWorkspaceHeader } from "./KitchenWorkspaceHeader";
 import { OrderColumn } from "./OrderColumn";
-import { lastUpdatedLabel, matchesKitchenOrder, stageFor } from "./kitchen-view";
+import { lastUpdatedLabel, matchesKitchenOrder, servesStation, stageFor } from "./kitchen-view";
 import type { FulfillmentFilter, KitchenStage } from "./kitchen-view";
 import { useCompletionGracePeriod, type PendingCompletion } from "./useCompletionGracePeriod";
+import { useKitchenAlerts } from "./useKitchenAlerts";
 import { useKitchenEvents } from "./useKitchenEvents";
 
-let sessionSoundPreference = false;
 type ViewState = "loading" | "ready" | "error";
+
+/** How long one auto-printed ticket keeps the print frame before the next job may load. */
+const PRINT_SETTLE_MS = 4_000;
+
+/** Units a refund has taken back across the whole order; a rise in this is what the cancellation alert reads. */
+function cancelledUnits(order: KitchenOrder): number {
+  return order.items.reduce((total, item) => total + item.cancelledQuantity, 0);
+}
 
 /**
  * A status that is not a kitchen board status: the server's OrderStatus.isOnKitchenBoard, client side. One
@@ -58,7 +78,8 @@ export function KitchenBoard() {
   const [truncated, setTruncated] = useState(false);
   const [state, setState] = useState<ViewState>("loading");
   const [busyId, setBusyId] = useState<string>();
-  const [sound, setSound] = useState(sessionSoundPreference);
+  const [stations, setStations] = useState<readonly KitchenStation[]>([]);
+  const [printSrc, setPrintSrc] = useState<string>();
   const [query, setQuery] = useState("");
   const [fulfillment, setFulfillment] = useState<FulfillmentFilter>("all");
   const [selectedStage, setSelectedStage] = useState<KitchenStage>("new");
@@ -77,9 +98,9 @@ export function KitchenBoard() {
   const latestEvents = useRef(new Map<string, KitchenEventHint>());
   const loadInFlight = useRef<Promise<KitchenBoardSnapshot | undefined> | null>(null);
   const loadDirty = useRef(false);
-  const soundEnabled = useRef(sessionSoundPreference);
-  const audioContext = useRef<AudioContext | null>(null);
   const inFlight = useRef(new Set<string>());
+  const printQueue = useRef<string[]>([]);
+  const printing = useRef(false);
   const recentTimer = useRef<number | undefined>(undefined);
   const commitCompletionRef = useRef<(completion: PendingCompletion) => void>(() => undefined);
   const pendingCompletionsRef = useRef<readonly PendingCompletion[]>([]);
@@ -108,43 +129,28 @@ export function KitchenBoard() {
     });
   }, []);
 
-  const playNotification = useCallback(() => {
-    const context = audioContext.current;
-    if (!context || context.state !== "running") return;
-    const oscillator = context.createOscillator();
-    oscillator.connect(context.destination);
-    oscillator.start();
-    oscillator.stop(context.currentTime + 0.08);
-  }, []);
+  const alerts = useKitchenAlerts();
+  const { alertArrivals, alertCancelled, clearNewCount } = alerts;
+  const prefs = useSyncExternalStore(subscribePrefs, prefsSnapshot, serverPrefsSnapshot);
 
-  const ensureAudio = useCallback(async () => {
-    const AudioContextClass = window.AudioContext;
-    if (!AudioContextClass) return false;
-    let context = audioContext.current;
-    if (!context) {
-      context = new AudioContextClass();
-      audioContext.current = context;
-    }
-    try {
-      if (context.state === "suspended") await context.resume();
-      return context.state === "running";
-    } catch {
-      audioContext.current = null;
-      await context.close().catch(() => undefined);
-      return false;
-    }
-  }, []);
+  const applyPrefs = useCallback((change: Partial<KitchenPrefs>) => { writePrefs(change); }, []);
 
+  // A station the restaurant has since removed falls back to every station, rather than filtering the board
+  // down to nothing a cook can see.
   useEffect(() => {
-    if (!sound || audioContext.current) return;
-    const unlock = () => { void ensureAudio(); };
-    window.addEventListener("pointerdown", unlock, { once: true });
-    window.addEventListener("keydown", unlock, { once: true });
-    return () => {
-      window.removeEventListener("pointerdown", unlock);
-      window.removeEventListener("keydown", unlock);
-    };
-  }, [ensureAudio, sound]);
+    const controller = new AbortController();
+    void adminRequest("/api/kitchen/stations", kitchenStationListSchema, { signal: controller.signal })
+      .then((list) => {
+        setStations(list.stations);
+        const selected = prefsSnapshot().stationId;
+        const known = selected === ALL_STATIONS
+          || selected === DEFAULT_STATION
+          || list.stations.some((station) => station.id === selected);
+        if (!known) applyPrefs({ stationId: ALL_STATIONS });
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [applyPrefs]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 30_000);
@@ -158,12 +164,45 @@ export function KitchenBoard() {
   }, []);
 
   useEffect(() => () => {
-    soundEnabled.current = false;
     if (recentTimer.current) window.clearTimeout(recentTimer.current);
-    const context = audioContext.current;
-    audioContext.current = null;
-    if (context) void context.close().catch(() => undefined);
+    printQueue.current = [];
+    printing.current = false;
   }, []);
+
+  /**
+   * Auto-print, one order at a time. Each job loads the ticket route in a hidden frame, which prints itself;
+   * a queue stops five arrivals from stacking five dialogs. Without the browser's kiosk printing mode a
+   * dialog always appears, which the header's hint says rather than pretending otherwise.
+   */
+  const pumpPrintQueue = useCallback(() => {
+    if (printing.current) return;
+    const next = printQueue.current.shift();
+    if (!next) return;
+    printing.current = true;
+    setPrintSrc(next);
+  }, []);
+
+  /**
+   * The next job waits for the frame that is printing. The browser tells a page nothing about its own print
+   * dialog, so the frame keeps its slot for a few seconds after it loads rather than being replaced under an
+   * open dialog.
+   */
+  const releasePrintSlot = useCallback(() => {
+    window.setTimeout(() => {
+      printing.current = false;
+      pumpPrintQueue();
+    }, PRINT_SETTLE_MS);
+  }, [pumpPrintQueue]);
+
+  const enqueuePrints = useCallback((arrivals: readonly KitchenOrder[]) => {
+    const { autoPrint, stationId, paper } = prefsSnapshot();
+    if (!autoPrint) return;
+    for (const order of arrivals) {
+      if (!servesStation(order, stationId)) continue;
+      printQueue.current.push(ticketHref(order.id, { station: stationId, paper, autoPrint: true }));
+    }
+    pumpPrintQueue();
+  }, [pumpPrintQueue]);
 
   const markRecent = useCallback((ids: string[]) => {
     if (ids.length === 0) return;
@@ -197,15 +236,32 @@ export function KitchenBoard() {
       return [current && current.version > snapshot.version ? current : snapshot];
     });
 
+    // Nothing alerts on the first load, nothing alerts twice: knownIds is replaced by every snapshot, so an
+    // order this pass alerted on is known before the next one arrives, and an order can only move forward.
     const arrivals = loaded.current
       ? reconciled.filter((order) => order.status === "NEW" && !knownIds.current.has(order.id))
       : [];
-    if (soundEnabled.current && arrivals.length > 0) playNotification();
     if (arrivals.length > 0) {
+      alertArrivals(arrivals.length);
+      enqueuePrints(arrivals);
       markRecent(arrivals.map((order) => order.id));
       setAnnouncement(arrivals.length === 1
         ? `New order ${arrivals[0].orderNumber} arrived`
         : `${arrivals.length} new orders arrived`);
+    }
+
+    // A refund never moves a paid order to CANCELLED, so the only signal that reaches both a staff
+    // cancellation and a refund is an order's cancelled units rising. An order first seen already partly
+    // refunded is not news, which is why a previous snapshot of it is required.
+    const amended = reconciled.filter((order) => {
+      const before = currentById.get(order.id);
+      return before !== undefined && cancelledUnits(order) > cancelledUnits(before);
+    });
+    if (amended.length > 0) {
+      alertCancelled();
+      setAnnouncement(amended.length === 1
+        ? `Order ${amended[0].orderNumber} was amended. Check its cancelled items.`
+        : `${amended.length} orders were amended. Check their cancelled items.`);
     }
 
     knownIds.current = new Set(reconciled.map((order) => order.id));
@@ -219,7 +275,7 @@ export function KitchenBoard() {
     setLastUpdatedAt(updated);
     setNow(updated);
     loaded.current = true;
-  }, [isCompletionPending, markRecent, playNotification]);
+  }, [alertArrivals, alertCancelled, enqueuePrints, isCompletionPending, markRecent]);
 
   const load = useCallback((): Promise<KitchenBoardSnapshot | undefined> => {
     if (loadInFlight.current) {
@@ -267,7 +323,10 @@ export function KitchenBoard() {
     if (pendingCompletion && leavesBoard(event.status)) {
       const queued = pendingCompletionsRef.current.find((completion) => completion.order.id === event.orderId)?.order;
       settleScheduledCompletion(event.orderId);
-      if (event.status === "CANCELLED" && queued) setAnnouncement(`Order ${queued.orderNumber} was cancelled.`);
+      if (event.status === "CANCELLED" && queued) {
+        alertCancelled();
+        setAnnouncement(`Order ${queued.orderNumber} was cancelled.`);
+      }
       setLastUpdatedAt(Date.now());
       if (truncatedRef.current) void load();
       return;
@@ -282,7 +341,10 @@ export function KitchenBoard() {
     let next: KitchenOrder[];
     if (leavesBoard(event.status)) {
       next = ordersRef.current.filter((order) => order.id !== event.orderId);
-      if (event.status === "CANCELLED") setAnnouncement(`Order ${current.orderNumber} was cancelled.`);
+      if (event.status === "CANCELLED") {
+        alertCancelled();
+        setAnnouncement(`Order ${current.orderNumber} was cancelled.`);
+      }
     } else {
       const status: KitchenOrder["status"] = event.status;
       next = ordersRef.current.map((order) => order.id === event.orderId
@@ -297,7 +359,7 @@ export function KitchenBoard() {
       const refreshed = truncatedRef.current ? load() : Promise.resolve(undefined);
       if (restoreFocus) void refreshed.then(() => focusPreparingAfterRemoval(focusIndex));
     }
-  }, [isCompletionPending, load, settleScheduledCompletion]);
+  }, [alertCancelled, isCompletionPending, load, settleScheduledCompletion]);
 
   const connection = useKitchenEvents(load, changed);
 
@@ -384,21 +446,10 @@ export function KitchenBoard() {
     setAnnouncement(`Completion canceled for order ${completion.order.orderNumber}.`);
   }, [restoreCompletion, undoScheduledCompletion]);
 
-  async function toggleSound() {
-    if (soundEnabled.current) {
-      soundEnabled.current = false;
-      sessionSoundPreference = false;
-      setSound(false);
-      const context = audioContext.current;
-      audioContext.current = null;
-      if (context) await context.close().catch(() => undefined);
-      return;
-    }
-
-    soundEnabled.current = true;
-    sessionSoundPreference = true;
-    setSound(true);
-    if (await ensureAudio()) playNotification();
+  /** Looking at the new orders is what clears their badge and the title counter. */
+  function selectStage(stage: KitchenStage) {
+    setSelectedStage(stage);
+    if (stage === "new") clearNewCount();
   }
 
   async function toggleFullscreen() {
@@ -411,8 +462,8 @@ export function KitchenBoard() {
   }
 
   const visibleOrders = useMemo(
-    () => orders.filter((order) => matchesKitchenOrder(order, query, fulfillment)),
-    [fulfillment, orders, query],
+    () => orders.filter((order) => matchesKitchenOrder(order, query, fulfillment, prefs.stationId)),
+    [fulfillment, orders, prefs.stationId, query],
   );
   const byStage = useMemo(() => ({
     new: visibleOrders.filter((order) => stageFor(order) === "new"),
@@ -426,12 +477,36 @@ export function KitchenBoard() {
       <KitchenWorkspaceHeader
         connection={connection}
         updatedLabel={lastUpdatedLabel(lastUpdatedAt, now)}
-        soundEnabled={sound}
+        soundEnabled={alerts.sound}
+        audioState={alerts.audioState}
+        volume={alerts.volume}
         fullscreen={fullscreen}
-        onToggleSound={() => void toggleSound()}
+        stations={stations}
+        stationId={prefs.stationId}
+        paper={prefs.paper}
+        autoPrint={prefs.autoPrint}
+        onToggleSound={() => void alerts.toggleSound()}
+        onEnableSound={() => void alerts.enableSound()}
+        onVolumeChange={alerts.setVolume}
         onToggleFullscreen={() => void toggleFullscreen()}
-        onJumpToNew={() => document.getElementById("column-new")?.focus()}
+        onStationChange={(stationId: StationFilter) => applyPrefs({ stationId })}
+        onPaperChange={(paper: PaperSize) => applyPrefs({ paper })}
+        onAutoPrintChange={(autoPrint) => applyPrefs({ autoPrint })}
+        onJumpToNew={() => {
+          clearNewCount();
+          document.getElementById("column-new")?.focus();
+        }}
       />
+
+      {printSrc && (
+        <iframe
+          className="qk-print-frame"
+          title="Kitchen ticket being printed"
+          aria-hidden="true"
+          src={printSrc}
+          onLoad={() => releasePrintSlot()}
+        />
+      )}
 
       <p className="qk-sr-live" aria-live="polite" aria-atomic="true">{announcement}</p>
 
@@ -485,7 +560,7 @@ export function KitchenBoard() {
 
       {state === "ready" && (
         <>
-          <KitchenSummary counts={counts} selectedStage={selectedStage} onSelectStage={setSelectedStage} />
+          <KitchenSummary counts={counts} selectedStage={selectedStage} onSelectStage={selectStage} />
 
           <div className="qk-toolbar" role="search">
             <label className="qk-search">
@@ -529,7 +604,7 @@ export function KitchenBoard() {
                 role="tab"
                 aria-selected={selectedStage === stage}
                 aria-controls={`kitchen-stage-${stage}`}
-                onClick={() => setSelectedStage(stage)}
+                onClick={() => selectStage(stage)}
               >
                 {label} <span>{counts[stage]}</span>
               </button>
@@ -547,6 +622,9 @@ export function KitchenBoard() {
                 selected={selectedStage === stage}
                 now={now}
                 recentIds={recentIds}
+                newBadge={stage === "new" ? alerts.newCount : 0}
+                showStations={stations.length > 0}
+                ticketHref={(order) => ticketHref(order.id, { station: prefs.stationId, paper: prefs.paper })}
                 onAdvance={(order, target) => {
                   if (target === "COMPLETED") beginCompletion(order);
                   else void advance(order, target);

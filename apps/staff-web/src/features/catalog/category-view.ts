@@ -28,6 +28,9 @@ export interface CategoryView {
   name: string;
   position: number;
   available: boolean;
+  /** The station this category's dishes are made at; null prints on the default kitchen ticket. */
+  stationId: string | null;
+  stationName: string | null;
   /** Reading copy under the category name. The API stores no description, so it is derived from the name. */
   caption: string;
   palette: CategoryPalette;
@@ -87,6 +90,8 @@ export function toCategoryViews(categories: readonly Category[], products: reado
       name: category.name,
       position: category.position,
       available: category.available,
+      stationId: category.stationId,
+      stationName: category.stationName,
       caption: look.caption,
       palette: look.palette,
       products: grouped.get(category.id) ?? [],
@@ -124,8 +129,11 @@ export function moveInOrder<T>(items: readonly T[], from: number, to: number): T
 export interface CategoryOrderChange {
   id: string;
   name: string;
-  /** The whole category, because the API updates a category by replacing all three of its fields. */
-  body: { name: string; position: number; available: boolean };
+  /**
+   * The whole category, because updateCategory replaces the document: a field a body does not name is written
+   * as its default, so omitting stationId would unassign the category's station.
+   */
+  body: { name: string; position: number; available: boolean; stationId: string | null };
 }
 
 /**
@@ -139,7 +147,7 @@ export function orderChanges(ordered: readonly CategoryView[]): CategoryOrderCha
     .map(({ view, position }) => ({
       id: view.id,
       name: view.name,
-      body: { name: view.name, position, available: view.available },
+      body: { name: view.name, position, available: view.available, stationId: view.stationId },
     }));
 }
 

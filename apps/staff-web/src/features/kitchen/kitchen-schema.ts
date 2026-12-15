@@ -13,6 +13,12 @@ const item = z.object({
   promotionLabel: z.string().nullable().optional(),
   // Present only on a line a guest chose inside a bundle; it groups the lines of one meal deal on the ticket.
   bundleLabel: z.string().nullable().optional(),
+  // Which station makes this line. Null is the restaurant's default station, which is also what a line whose
+  // category points at a removed station reads as.
+  // Both default to null, the same way cancelledQuantity defaults to 0: a server that has not shipped the
+  // field yet reads as the default station rather than failing the whole board.
+  stationId: z.string().uuid().nullable().default(null),
+  stationName: z.string().nullable().default(null),
   modifiers: z.array(modifier),
 });
 export const kitchenOrderSchema = z.object({
@@ -38,6 +44,23 @@ export const kitchenEventSchema = z.object({
   version: z.number().int().nonnegative(),
 });
 
+/**
+ * The ticket route reads one order through getKitchenOrder, which answers for every paid status including
+ * COMPLETED, because a reprint after completion is the point of the endpoint. The board schema stays narrow,
+ * so a COMPLETED order inside a board snapshot is still the parse failure it should be.
+ */
+export const kitchenTicketStatusSchema = z.enum(["NEW", "ACCEPTED", "PREPARING", "READY", "COMPLETED"]);
+export const kitchenTicketOrderSchema = kitchenOrderSchema.extend({ status: kitchenTicketStatusSchema });
+
+export const kitchenStationSchema = z.object({
+  id: z.string().uuid(),
+  name: z.string(),
+  displayPosition: z.number().int().min(0).max(10_000),
+});
+export const kitchenStationListSchema = z.object({ stations: z.array(kitchenStationSchema) });
+
 export type KitchenOrder = z.infer<typeof kitchenOrderSchema>;
 export type KitchenBoardSnapshot = z.infer<typeof kitchenBoardSchema>;
 export type KitchenEventHint = z.infer<typeof kitchenEventSchema>;
+export type KitchenTicketOrder = z.infer<typeof kitchenTicketOrderSchema>;
+export type KitchenStation = z.infer<typeof kitchenStationSchema>;

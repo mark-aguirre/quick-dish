@@ -11,9 +11,9 @@ import {
   validatePosition,
 } from "./category-view";
 
-const mains = { id: "11111111-1111-4111-8111-111111111111", name: "Mains", position: 1, available: true };
-const sides = { id: "22222222-2222-4222-8222-222222222222", name: "Sides", position: 2, available: true };
-const drinks = { id: "33333333-3333-4333-8333-333333333333", name: "Drinks", position: 3, available: false };
+const mains = { id: "11111111-1111-4111-8111-111111111111", name: "Mains", position: 1, available: true, stationId: null, stationName: null };
+const sides = { id: "22222222-2222-4222-8222-222222222222", name: "Sides", position: 2, available: true, stationId: null, stationName: null };
+const drinks = { id: "33333333-3333-4333-8333-333333333333", name: "Drinks", position: 3, available: false, stationId: null, stationName: null };
 
 function product(id: string, categoryId: string, name: string, position: number, available = true) {
   return {
@@ -91,7 +91,7 @@ describe("category view model", () => {
     const changes = orderChanges([views[1], views[0], views[2]]);
 
     expect(changes.map((change) => [change.name, change.body.position])).toEqual([["Sides", 1], ["Mains", 2]]);
-    expect(changes[0].body).toEqual({ name: "Sides", position: 1, available: true });
+    expect(changes[0].body).toEqual({ name: "Sides", position: 1, available: true, stationId: null });
     expect(orderChanges(views)).toEqual([]);
   });
 

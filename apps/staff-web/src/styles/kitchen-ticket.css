@@ -1,0 +1,118 @@
+/* The kitchen ticket on screen, and the same document on a 58 mm or 80 mm roll or an A4 sheet. The @page rule
+   itself is written by the route, because a paper size cannot be chosen by a media query. */
+.qkt {
+  margin: 0 auto;
+  padding: var(--qd-space-3);
+  color: #111;
+  font-family: var(--qd-font-body, system-ui), sans-serif;
+}
+.qkt[data-paper="58mm"] {
+  width: 58mm;
+  font-size: 10pt;
+}
+.qkt[data-paper="80mm"] {
+  width: 80mm;
+  font-size: 11pt;
+}
+.qkt[data-paper="a4"] {
+  width: min(210mm, 100%);
+  font-size: 12pt;
+}
+.qkt[data-paper="a4"] .qkt__doc {
+  border-top: 2px solid #111;
+  padding-top: var(--qd-space-3);
+}
+.qkt__banner {
+  margin: 0 0 var(--qd-space-2);
+  padding: 2px 0;
+  border: 1px solid #111;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-align: center;
+  text-transform: uppercase;
+}
+.qkt__head {
+  text-align: center;
+}
+.qkt__restaurant {
+  margin: 0;
+  font-weight: 700;
+}
+.qkt__station {
+  margin: 2px 0;
+  font-size: 1.2em;
+}
+.qkt__filter {
+  margin: 0;
+  font-weight: 700;
+}
+.qkt__facts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px var(--qd-space-2);
+  margin: var(--qd-space-2) 0;
+  padding: var(--qd-space-2) 0;
+  border-top: 1px dashed #111;
+  border-bottom: 1px dashed #111;
+}
+.qkt__facts dt {
+  font-weight: 700;
+  text-transform: uppercase;
+  font-size: 0.8em;
+}
+.qkt__facts dd {
+  margin: 0;
+}
+.qkt__items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.qkt__items > li + li {
+  margin-top: var(--qd-space-2);
+  padding-top: var(--qd-space-2);
+  border-top: 1px dotted #111;
+}
+.qkt__line {
+  margin: 0;
+  font-weight: 700;
+}
+.qkt__modifiers {
+  margin: 2px 0 0;
+  padding-left: var(--qd-space-4);
+  list-style: none;
+}
+.qkt__note {
+  margin: 2px 0 0;
+  font-weight: 700;
+}
+.qkt__cancelled {
+  margin: 2px 0 0;
+  font-weight: 800;
+}
+.qkt__empty,
+.qkt__state {
+  margin: var(--qd-space-3) 0;
+  font-weight: 700;
+}
+
+@media print {
+  /* The route lives inside the protected layout, so the console shell is in this document and has to go. */
+  .qs-chrome,
+  .qs-skip,
+  .qs-sidebar-note,
+  .qs-shell-actions {
+    display: none;
+  }
+  .qs-shell,
+  .qs-main {
+    display: block;
+    margin: 0;
+    padding: 0;
+    max-width: none;
+  }
+  .qkt {
+    width: auto;
+    padding: 0;
+  }
+}

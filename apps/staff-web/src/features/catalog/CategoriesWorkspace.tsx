@@ -15,7 +15,8 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { kitchenBoardSchema } from "../kitchen/kitchen-schema";
+import { kitchenBoardSchema, kitchenStationListSchema } from "../kitchen/kitchen-schema";
+import type { KitchenStation } from "../kitchen/kitchen-schema";
 import { AccessibleDialog } from "../shared/AccessibleDialog";
 import { AdminApiError, adminRequest, adminVoid } from "../shared/admin-api";
 import { categoryPageSchema, categorySchema, productPageSchema } from "../shared/admin-schemas";
@@ -69,6 +70,8 @@ export function CategoriesWorkspace() {
   const [productTotal, setProductTotal] = useState(0);
   const [listState, setListState] = useState<"loading" | "ready" | "error">("loading");
   const [openOrders, setOpenOrders] = useState(0);
+  const [stations, setStations] = useState<readonly KitchenStation[]>([]);
+  const [stationsUnavailable, setStationsUnavailable] = useState(false);
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState<{ category?: Category }>();
   const [deletingId, setDeletingId] = useState<string>();
@@ -78,14 +81,22 @@ export function CategoriesWorkspace() {
   const [notice, setNotice] = useState<Notice>();
 
   const load = useCallback(async (signal?: AbortSignal) => {
-    const [categoryPage, productPage, board] = await Promise.allSettled([
+    const [categoryPage, productPage, board, stationList] = await Promise.allSettled([
       adminRequest("/api/catalog/categories?size=100", categoryPageSchema, { signal }),
       adminRequest("/api/catalog/products?size=100", productPageSchema, { signal }),
       adminRequest("/api/kitchen/orders", kitchenBoardSchema, { signal }),
+      adminRequest("/api/kitchen/stations", kitchenStationListSchema, { signal }),
     ]);
     if (signal?.aborted) return;
 
     if (board.status === "fulfilled") setOpenOrders(board.value.orders.length);
+    // A station list that cannot be read never blocks renaming a category; the picker says so instead.
+    if (stationList.status === "fulfilled") {
+      setStations(stationList.value.stations);
+      setStationsUnavailable(false);
+    } else {
+      setStationsUnavailable(true);
+    }
     if (productPage.status === "fulfilled") {
       setProducts(productPage.value.items);
       setProductTotal(productPage.value.totalElements);
@@ -134,7 +145,13 @@ export function CategoriesWorkspace() {
     try {
       const saved = await adminRequest(`/api/catalog/categories/${view.id}`, categorySchema, {
         method: "PUT",
-        body: JSON.stringify({ name: view.name, position: view.position, available: !view.available }),
+        // updateCategory replaces the whole document, so the current station travels with every write.
+        body: JSON.stringify({
+          name: view.name,
+          position: view.position,
+          available: !view.available,
+          stationId: view.stationId,
+        }),
       });
       setCategories((all) => all.map((item) => (item.id === saved.id ? saved : item)));
       setNotice({
@@ -392,6 +409,8 @@ export function CategoriesWorkspace() {
           category={editing.category}
           categories={categories}
           suggestedPosition={nextPosition(categories)}
+          stations={stations}
+          stationsUnavailable={stationsUnavailable}
           onSaved={applySaved}
           onClose={() => setEditing(undefined)}
         />

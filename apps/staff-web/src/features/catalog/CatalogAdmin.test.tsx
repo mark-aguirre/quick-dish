@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CatalogAdmin } from "./CatalogAdmin";
 
 const fetchMock = vi.fn<typeof fetch>();
-const category = { id: "11111111-1111-4111-8111-111111111111", name: "Mains", position: 1, available: true };
+const category = { id: "11111111-1111-4111-8111-111111111111", name: "Mains", position: 1, available: true, stationId: null, stationName: null };
 const productA = {
   id: "44444444-4444-4444-8444-444444444444",
   categoryId: category.id,

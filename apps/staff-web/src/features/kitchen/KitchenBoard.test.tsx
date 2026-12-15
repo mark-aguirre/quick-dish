@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { KitchenBoard } from "./KitchenBoard";
+import { resetPrefsCache } from "./kitchen-prefs";
 import { COMPLETION_GRACE_MS } from "./useCompletionGracePeriod";
 
 const fetchMock = vi.fn<typeof fetch>();
@@ -70,11 +71,23 @@ function deferredResponse() {
   return { promise, resolve: (body: unknown) => resolve(new Response(JSON.stringify(body), { status: 200 })) };
 }
 
+/**
+ * The board also reads the station list. It is answered outside `fetchMock` so that every board scenario can
+ * keep queueing board snapshots by call order, which is what these tests assert on.
+ */
+let stations: Array<{ id: string; name: string; displayPosition: number }> = [];
+
 beforeEach(() => {
   fetchMock.mockReset();
-  vi.stubGlobal("fetch", fetchMock);
+  stations = [];
+  vi.stubGlobal("fetch", ((input: RequestInfo | URL, init?: RequestInit) => (
+    String(input instanceof Request ? input.url : input).includes("/api/kitchen/stations")
+      ? response({ stations })
+      : fetchMock(input as Parameters<typeof fetch>[0], init)
+  )) as typeof fetch);
   vi.stubGlobal("EventSource", Events);
   window.localStorage.clear();
+  resetPrefsCache();
 });
 
 afterEach(() => {
@@ -535,7 +548,7 @@ it("reuses one opted-in audio context for later new-order notifications and clos
     this.state = "running";
     return Promise.resolve();
   });
-  const oscillators: Array<{ start: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn> }> = [];
+  const oscillators: Array<{ frequency: { value: number }; start: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn> }> = [];
   const AudioContext = vi.fn(function AudioContextMock(this: {
     state: string;
     currentTime: number;
@@ -550,7 +563,7 @@ it("reuses one opted-in audio context for later new-order notifications and clos
     this.resume = resume;
     this.close = close;
     this.createOscillator = () => {
-      const oscillator = { connect: vi.fn(), start: vi.fn(), stop: vi.fn() };
+      const oscillator = { frequency: { value: 0 }, connect: vi.fn(), start: vi.fn(), stop: vi.fn() };
       oscillators.push(oscillator);
       return oscillator;
     };
@@ -568,7 +581,9 @@ it("reuses one opted-in audio context for later new-order notifications and clos
   await screen.findByRole("button", { name: /Start order/ });
 
   expect(AudioContext).toHaveBeenCalledOnce();
-  expect(oscillators).toHaveLength(2);
+  // Two notes per chime: one confirming the toggle, one for the arrival.
+  expect(oscillators).toHaveLength(4);
+  expect(oscillators.map((oscillator) => oscillator.frequency.value)).toEqual([880, 1320, 880, 1320]);
   fireEvent.click(screen.getByRole("button", { name: "Sound on" }));
   expect(close).toHaveBeenCalledOnce();
 });
@@ -722,4 +737,99 @@ it("still runs the whole two-tap sequence, undo included, with the cancel predic
   await act(async () => { await vi.advanceTimersByTimeAsync(COMPLETION_GRACE_MS); });
   expect(fetchMock).toHaveBeenCalledTimes(3);
   expect(screen.queryByRole("button", { name: /Complete order/ })).not.toBeInTheDocument();
+});
+
+// ------------------------------------------------- alerts, the new-order badge and the station filter
+
+it("raises no new-order badge for the orders already on the board at the first load", async () => {
+  fetchMock.mockImplementation(() => response(board([order("NEW"), order("PREPARING")])));
+  render(<KitchenBoard />);
+  await screen.findByText("Order #20261123-NEW");
+
+  expect(document.querySelector("[data-new-badge]")).toBeNull();
+  expect(document.title).not.toMatch(/^\(\d+\)/);
+});
+
+it("counts a batch of arrivals once, keeps a known order out of the count, and clears it when the cook looks", async () => {
+  const second = order("NEW", { id: "7a1d8f8e-3c1b-4d1a-9a52-0e6f3b6d3a30", orderNumber: "20261123-SECOND" });
+  fetchMock
+    .mockImplementationOnce(() => response(board([])))
+    .mockImplementationOnce(() => response(board([order("NEW"), second])))
+    .mockImplementationOnce(() => response(board([order("NEW"), second])));
+  render(<KitchenBoard />);
+  await screen.findByText(/No new orders/);
+
+  await act(async () => { Events.instance.emit("order-released"); await Promise.resolve(); await Promise.resolve(); });
+  await waitFor(() => expect(document.querySelector("[data-new-badge]")).toHaveTextContent("2"));
+  expect(document.querySelector("[data-new-badge]")).toHaveAttribute("aria-label", "2 new orders");
+  expect(document.querySelector(".qk-sr-live")).toHaveTextContent("2 new orders arrived");
+
+  // A second snapshot carrying the same two orders is not news, so the badge does not grow.
+  await act(async () => { Events.instance.emit("snapshot-required"); await Promise.resolve(); await Promise.resolve(); });
+  expect(document.querySelector("[data-new-badge]")).toHaveTextContent("2");
+
+  fireEvent.click(screen.getByRole("button", { name: "Jump to new orders" }));
+  await waitFor(() => expect(document.querySelector("[data-new-badge]")).toBeNull());
+});
+
+it("announces an order whose cancelled units rose, and stays quiet about one already refunded when first seen", async () => {
+  const refunded = (cancelled: number) => order("NEW", {
+    version: cancelled + 1,
+    items: [{ name: "Sinigang", quantity: 2, note: null, cancelledQuantity: cancelled, modifiers: [] }],
+  });
+  fetchMock
+    .mockImplementationOnce(() => response(board([refunded(1)])))
+    .mockImplementationOnce(() => response(board([refunded(2)])));
+  render(<KitchenBoard />);
+  await screen.findByText("Order #20261123-NEW");
+
+  // First sight of a partly refunded order says nothing: it is not news.
+  expect(document.querySelector(".qk-sr-live")).not.toHaveTextContent("amended");
+
+  await act(async () => { Events.instance.emit("order-amended"); await Promise.resolve(); await Promise.resolve(); });
+
+  await waitFor(() => expect(document.querySelector(".qk-sr-live"))
+    .toHaveTextContent("Order 20261123-NEW was amended. Check its cancelled items."));
+});
+
+it("states that alerts are muted, and remembers the sound preference on this device", async () => {
+  fetchMock.mockImplementation(() => response(board([])));
+  render(<KitchenBoard />);
+  await screen.findByText(/No new orders/);
+
+  expect(screen.getByText("Alerts muted")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "Sound off" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Sound on" })).toBeInTheDocument());
+  expect(JSON.parse(window.localStorage.getItem("qd.kitchen.prefs.v1") ?? "{}")).toMatchObject({ sound: true });
+  // No AudioContext in this environment, so the honest state is that the browser is blocking the chime.
+  expect(screen.getByText("Alerts blocked")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Enable sound" })).toBeInTheDocument();
+});
+
+it("filters the board to one station and keeps the choice on this device", async () => {
+  const BAR = "aaaaaaaa-1111-4111-8111-111111111111";
+  stations = [{ id: BAR, name: "Bar", displayPosition: 1 }];
+  const drinks = order("NEW", {
+    id: "7a1d8f8e-3c1b-4d1a-9a52-0e6f3b6d3a40",
+    orderNumber: "20261123-DRINKS",
+    items: [{ name: "Iced tea", quantity: 1, note: null, cancelledQuantity: 0, stationId: BAR, stationName: "Bar", modifiers: [] }],
+  });
+  fetchMock.mockImplementation(() => response(board([order("NEW"), drinks])));
+  render(<KitchenBoard />);
+  await screen.findByText("Order #20261123-DRINKS");
+
+  fireEvent.change(await screen.findByLabelText("Station"), { target: { value: BAR } });
+
+  expect(screen.getByText("Order #20261123-DRINKS")).toBeInTheDocument();
+  expect(screen.queryByText("Order #20261123-NEW")).not.toBeInTheDocument();
+  expect(JSON.parse(window.localStorage.getItem("qd.kitchen.prefs.v1") ?? "{}")).toMatchObject({ stationId: BAR });
+});
+
+it("offers a print link per ticket, for the chosen station and paper", async () => {
+  fetchMock.mockImplementation(() => response(board([order("NEW")])));
+  render(<KitchenBoard />);
+
+  const print = await screen.findByRole("link", { name: "Print ticket for 20261123-NEW" });
+  expect(print).toHaveAttribute("href", `/kitchen/tickets/${ids.NEW}?station=all&paper=80mm`);
 });
