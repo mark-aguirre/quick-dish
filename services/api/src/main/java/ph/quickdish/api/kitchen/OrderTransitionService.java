@@ -34,6 +34,19 @@ public class OrderTransitionService {
     }
 
     /**
+     * One paid order for a printed ticket, including a {@code COMPLETED} one, so a ticket can be reprinted after
+     * the order has left the board.
+     *
+     * @param orderId the order to read
+     * @return the order as the kitchen works it
+     * @throws ph.quickdish.api.common.web.ApiProblemException {@code 404} for an order the restaurant does not
+     *         have, one that is not paid, and one that was cancelled
+     */
+    public KitchenOrderView order(UUID orderId) {
+        return orders.order(orderId);
+    }
+
+    /**
      * @param orderId the order to move
      * @param expectedVersion the {@code version} the caller last saw
      * @param target the next status

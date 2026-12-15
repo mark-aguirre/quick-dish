@@ -18,11 +18,16 @@ public final class CatalogRequests {
     private CatalogRequests() {
     }
 
-    /** Create or replace a category. */
+    /**
+     * Create or replace a category. This is a whole-document replace, not a patch: {@code stationId} follows the
+     * same rule as every other field, so an absent or null value clears the kitchen station assignment, and a
+     * write that means to keep the station must send it.
+     */
     public record CategoryRequest(
             @NotBlank @Size(max = CatalogRules.CATEGORY_NAME_MAX) String name,
             @NotNull @Min(0) @Max(CatalogRules.POSITION_MAX) Integer position,
-            @NotNull Boolean available) {
+            @NotNull Boolean available,
+            UUID stationId) {
     }
 
     /**

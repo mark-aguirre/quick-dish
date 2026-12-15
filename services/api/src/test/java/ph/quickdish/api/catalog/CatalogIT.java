@@ -56,6 +56,7 @@ import tools.jackson.databind.json.JsonMapper;
 @Import(CatalogIT.StorageConfig.class)
 class CatalogIT {
     private static final String CATEGORIES = "/api/staff/v1/categories";
+    private static final String STATIONS = "/api/staff/v1/kitchen/stations";
     private static final String PRODUCTS = "/api/staff/v1/products";
     private static final long MAX_CENTAVOS = 100_000_000L;
     private static final JsonMapper JSON = JsonMapper.builder().build();
@@ -288,6 +289,50 @@ class CatalogIT {
         assertThat(menuVersion(casaId)).isEqualTo(before);
         assertThat(api.send("DELETE", PRODUCTS + "/" + product, casaAdmin, null).status()).isEqualTo(204);
         assertThat(api.send("DELETE", CATEGORIES + "/" + category, casaAdmin, null).status()).isEqualTo(204);
+    }
+
+    @Test
+    void aCategoryCarriesTheKitchenStationItIsRoutedToAndAWriteThatOmitsItClearsIt() {
+        String station = createStation(casaAdmin, "Bar");
+        Map<String, Object> assigned = category("Drinks", 0, true);
+        assigned.put("stationId", station);
+
+        Response created = api.send("POST", CATEGORIES, casaAdmin, assigned);
+
+        assertThat(created.status()).isEqualTo(201);
+        String id = created.json("$.id");
+        assertThat(created.<String>json("$.stationId")).isEqualTo(station);
+        assertThat(created.<String>json("$.stationName")).isEqualTo("Bar");
+        assertThat(api.get(CATEGORIES + "/" + id, casaAdmin).<String>json("$.stationName")).isEqualTo("Bar");
+        assertThat(api.get(CATEGORIES, casaAdmin).<List<String>>json("$.items[*].stationName"))
+                .as("the list is self-describing, so a console need not resolve the name itself")
+                .containsExactly("Bar");
+
+        // A whole-document replace: a write that sends the station keeps it, and one that omits it clears it.
+        Map<String, Object> renamed = category("Cold drinks", 0, true);
+        renamed.put("stationId", station);
+        assertThat(api.send("PUT", CATEGORIES + "/" + id, casaAdmin, renamed).<String>json("$.stationId"))
+                .isEqualTo(station);
+        Response cleared = api.send("PUT", CATEGORIES + "/" + id, casaAdmin, category("Cold drinks", 0, true));
+        assertThat(cleared.status()).isEqualTo(200);
+        assertThat((Object) cleared.json("$.stationId")).isNull();
+        assertThat((Object) cleared.json("$.stationName")).isNull();
+    }
+
+    @Test
+    void aCategoryCannotBeRoutedToAnotherRestaurantsOrARemovedStation() {
+        String foreign = createStation(azulAdmin, "Azul bar");
+        String removed = createStation(casaAdmin, "Old bar");
+        assertThat(api.send("DELETE", STATIONS + "/" + removed, casaAdmin, null).status()).isEqualTo(204);
+
+        for (String stationId : List.of(foreign, removed, UUID.randomUUID().toString())) {
+            Map<String, Object> body = category("Drinks", 0, true);
+            body.put("stationId", stationId);
+            Response refused = api.send("POST", CATEGORIES, casaAdmin, body);
+            assertThat(refused.status()).as(stationId).isEqualTo(400);
+            assertThat(refused.<String>json("$.type")).isEqualTo("urn:quickdish:problem:bad-request");
+        }
+        assertThat(count("categories", casaId)).isZero();
     }
 
     // ---------------------------------------------------------------------------------- products
@@ -1137,6 +1182,13 @@ class CatalogIT {
 
     private String objectKey(UUID imageId) {
         return seededKeys.get(imageId);
+    }
+
+    private String createStation(String token, String name) {
+        Response response = api.send("POST", STATIONS, token,
+                Map.of("name", name, "displayPosition", 0));
+        assertThat(response.status()).as(response.body()).isEqualTo(201);
+        return response.json("$.id");
     }
 
     private String createCategory(String token, String name, int position) {

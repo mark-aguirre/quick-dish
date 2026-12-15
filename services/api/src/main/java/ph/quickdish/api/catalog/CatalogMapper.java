@@ -12,9 +12,14 @@ final class CatalogMapper {
     private CatalogMapper() {
     }
 
-    static CategoryView toView(Category category) {
+    /**
+     * @param stationName the name of the category's live station, or null when it has none; a category whose
+     *        station has been removed reads as unassigned on both fields, so the view never names a station the
+     *        restaurant no longer has
+     */
+    static CategoryView toView(Category category, String stationName) {
         return new CategoryView(category.getId(), category.getName(), category.getDisplayPosition(),
-                category.isAvailable());
+                category.isAvailable(), stationName == null ? null : category.getStationId(), stationName);
     }
 
     static ProductView toView(Product product, List<GroupNode> groups) {

@@ -18,7 +18,8 @@ import ph.quickdish.api.ordering.KitchenOrderView;
 import ph.quickdish.api.ordering.OrderStatus;
 
 /**
- * The kitchen board and the workflow endpoint for {@code ADMIN} and {@code KITCHEN} staff. Transport only: the
+ * The kitchen board, one order for a printed ticket, and the workflow endpoint, for {@code ADMIN} and
+ * {@code KITCHEN} staff. Transport only: the
  * restaurant is never read from the request; it comes from the access token through the service. Responses are never
  * cached, because the board changes whenever any screen acts.
  */
@@ -36,6 +37,11 @@ class KitchenOrderController {
     @GetMapping
     ResponseEntity<KitchenBoardView> board() {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(transitions.board());
+    }
+
+    @GetMapping("/{orderId}")
+    ResponseEntity<KitchenOrderView> order(@PathVariable UUID orderId) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(transitions.order(orderId));
     }
 
     @PostMapping("/{orderId}/transitions")

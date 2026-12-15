@@ -44,9 +44,13 @@ public record KitchenOrderView(
      * @param cancelledQuantity how many of these units the restaurant took back and the kitchen must not make. It
      *        keeps counting a refund that failed: the cook stopped the moment the ticket changed, and a provider
      *        timeout does not put the dish back
+     * @param stationId where this line is prepared, through its product's category, or null for the restaurant's
+     *        default station. It follows today's configuration rather than being frozen on the order, so moving a
+     *        section to another station changes the next ticket
+     * @param stationName the station's name, or null for the default station
      */
     public record Item(String name, int quantity, String note, String promotionLabel, String bundleLabel,
-            List<Modifier> modifiers, int cancelledQuantity) {
+            List<Modifier> modifiers, int cancelledQuantity, UUID stationId, String stationName) {
     }
 
     /** One chosen option, with the group it belongs to. */

@@ -34,6 +34,10 @@ class Category implements TenantScoped {
     @Column(nullable = false)
     private boolean available;
 
+    /** The kitchen station this section's items are prepared at; null is the restaurant's default station. */
+    @Column(name = "station_id")
+    private UUID stationId;
+
     @Column(name = "deleted_at")
     private Instant deletedAt;
 
@@ -46,22 +50,31 @@ class Category implements TenantScoped {
     protected Category() {
     }
 
-    private Category(UUID restaurantId, String name, int displayPosition, boolean available) {
+    private Category(UUID restaurantId, String name, int displayPosition, boolean available, UUID stationId) {
         this.restaurantId = restaurantId;
         this.name = name;
         this.displayPosition = displayPosition;
         this.available = available;
+        this.stationId = stationId;
     }
 
-    /** Creates a category; the name must already be validated and trimmed. */
-    static Category create(TenantId tenantId, String name, int displayPosition, boolean available) {
-        return new Category(Objects.requireNonNull(tenantId, "tenantId").value(), name, displayPosition, available);
+    /** Creates a category; the name must already be validated and trimmed, and the station already checked. */
+    static Category create(TenantId tenantId, String name, int displayPosition, boolean available, UUID stationId) {
+        return new Category(Objects.requireNonNull(tenantId, "tenantId").value(), name, displayPosition, available,
+                stationId);
     }
 
-    void update(String name, int displayPosition, boolean available) {
+    /** A whole-document replace: a station this does not name is cleared, like every other field. */
+    void update(String name, int displayPosition, boolean available, UUID stationId) {
         this.name = name;
         this.displayPosition = displayPosition;
         this.available = available;
+        this.stationId = stationId;
+    }
+
+    /** Returns this category to the default station, which is what removing its station leaves behind. */
+    void clearStation() {
+        this.stationId = null;
     }
 
     void softDelete() {
@@ -99,6 +112,10 @@ class Category implements TenantScoped {
 
     boolean isAvailable() {
         return available;
+    }
+
+    UUID getStationId() {
+        return stationId;
     }
 
     Instant getCreatedAt() {

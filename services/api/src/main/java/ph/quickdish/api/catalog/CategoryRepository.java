@@ -24,6 +24,9 @@ interface CategoryRepository extends Repository<Category, UUID> {
 
     List<Category> findByRestaurantIdAndAvailableTrueAndDeletedAtIsNull(UUID restaurantId, Sort sort);
 
+    /** The live categories routed to one station; what returning them to the default station starts from. */
+    List<Category> findByRestaurantIdAndStationIdAndDeletedAtIsNull(UUID restaurantId, UUID stationId);
+
     /** The available, live categories among the given ids; used to price an order. */
     List<Category> findByRestaurantIdAndIdInAndAvailableTrueAndDeletedAtIsNull(UUID restaurantId, Collection<UUID> ids);
 }

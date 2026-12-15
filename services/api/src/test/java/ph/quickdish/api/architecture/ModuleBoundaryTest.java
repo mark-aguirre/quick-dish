@@ -94,29 +94,32 @@ class ModuleBoundaryTest {
     /**
      * The one assertion §6.11 needs that a type-level rule cannot give: {@code ModuleBoundaryTest} catches a class
      * that <em>imports</em> another feature's entity, but hand-written SQL naming another feature's table is just
-     * a string, and the refund tables belong to {@code payment}. So the source of {@code ordering} is read.
+     * a string. The refund tables belong to {@code payment}, {@code kitchen_stations} belongs to {@code kitchen}
+     * and {@code categories} belongs to {@code catalog}. So the source of {@code ordering} is read.
      */
     @Test
-    void noClassInOrderingNamesTheRefundTablesInSql() throws IOException {
+    void noClassInOrderingNamesAnotherFeaturesTablesInSql() throws IOException {
         Path ordering = Path.of("src/main/java/ph/quickdish/api/ordering");
         assertThat(ordering).as("the ordering feature's source").isDirectory();
 
         try (Stream<Path> sources = Files.walk(ordering)) {
             List<String> offenders = sources
                     .filter(path -> path.getFileName().toString().endsWith(".java"))
-                    .filter(path -> namesARefundTable(read(path)))
+                    .filter(path -> namesAnotherFeaturesTable(read(path)))
                     .map(path -> path.getFileName().toString())
                     .toList();
 
             assertThat(offenders)
-                    .as("payment owns order_refunds and order_refund_lines; ordering reads them through "
-                            + "OrderRefundQuery and RefundLineQuery")
+                    .as("payment owns order_refunds and order_refund_lines, kitchen owns kitchen_stations and "
+                            + "catalog owns categories; ordering reads them through OrderRefundQuery, "
+                            + "RefundLineQuery and StationQuery")
                     .isEmpty();
         }
     }
 
-    private static boolean namesARefundTable(String source) {
-        return source.contains("order_refund_lines") || source.contains("order_refunds");
+    private static boolean namesAnotherFeaturesTable(String source) {
+        return source.contains("order_refund_lines") || source.contains("order_refunds")
+                || source.contains("kitchen_stations") || source.contains("categories");
     }
 
     private static String read(Path path) {

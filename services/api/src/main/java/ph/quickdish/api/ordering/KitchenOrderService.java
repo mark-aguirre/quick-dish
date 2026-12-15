@@ -22,6 +22,8 @@ import ph.quickdish.api.common.observability.QuickDishMetrics;
 import ph.quickdish.api.common.tenant.TenantContext;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.ordering.KitchenOrderView.Item;
+import ph.quickdish.api.kitchen.StationQuery;
+import ph.quickdish.api.kitchen.StationQuery.StationLine;
 import ph.quickdish.api.ordering.KitchenOrderView.Modifier;
 import ph.quickdish.api.payment.RefundLineQuery;
 
@@ -70,10 +72,11 @@ public class KitchenOrderService {
     private final Clock clock;
     private final QuickDishMetrics metrics;
     private final RefundLineQuery refundLines;
+    private final StationQuery stations;
 
     KitchenOrderService(JdbcClient jdbc, OrderRepository orders, OrderStatusEventRepository timeline,
             ApplicationEventPublisher events, Clock clock, QuickDishMetrics metrics,
-            RefundLineQuery refundLines) {
+            RefundLineQuery refundLines, StationQuery stations) {
         this.jdbc = jdbc;
         this.orders = orders;
         this.timeline = timeline;
@@ -81,6 +84,7 @@ public class KitchenOrderService {
         this.clock = clock;
         this.metrics = metrics;
         this.refundLines = refundLines;
+        this.stations = stations;
     }
 
     /** The signed-in restaurant's board, longest-waiting order first. */
@@ -153,6 +157,22 @@ public class KitchenOrderService {
         return find(tenant, orderId).orElseThrow(OrderRules::orderNotFound);
     }
 
+    /**
+     * One paid order of the signed-in restaurant, in the same shape the board returns, for a kitchen ticket. It
+     * answers for a {@code COMPLETED} order too, because a ticket is reprinted after the order has left the board.
+     *
+     * @param orderId the order to read
+     * @return the order
+     * @throws ph.quickdish.api.common.web.ApiProblemException {@code 404} when the restaurant has no such paid
+     *         order; an unknown id, another restaurant's order, an unpaid order and a cancelled one are identical
+     */
+    @Transactional(readOnly = true)
+    public KitchenOrderView order(UUID orderId) {
+        TenantId tenant = TenantContext.requireTenantId();
+        Objects.requireNonNull(orderId, "orderId");
+        return find(tenant, orderId).orElseThrow(OrderRules::orderNotFound);
+    }
+
     private Optional<KitchenOrderView> find(TenantId tenant, UUID orderId) {
         List<Row> rows = jdbc.sql(ORDER_COLUMNS + """
                  where o.restaurant_id = :restaurantId and o.id = :id and o.status in (:statuses)
@@ -187,6 +207,9 @@ public class KitchenOrderService {
         // One statement for the whole board: the units taken off every ticket, read through the money side's own
         // port, which is the single source of that number.
         Map<UUID, Integer> cancelled = refundLines.cancelledQuantities(tenant, ids);
+        // And one statement for where every line of the board is prepared, read through the kitchen's own port,
+        // which owns the stations and the join to them. An absent line has no live station: the default ticket.
+        Map<UUID, StationLine> stationLines = stations.stationsForItems(tenant, ids);
         Map<UUID, List<Item>> lines = new HashMap<>();
         jdbc.sql("""
                 select id, order_id, product_name, quantity, note, reward_promotion_name,
@@ -197,11 +220,17 @@ public class KitchenOrderService {
                 """)
                 .param("restaurantId", tenant.value())
                 .param("ids", ids)
-                .query((rs, n) -> Map.entry(rs.getObject("order_id", UUID.class),
-                        new Item(rs.getString("product_name"), rs.getInt("quantity"), rs.getString("note"),
-                                rs.getString("reward_promotion_name"), rs.getString("bundle_promotion_name"),
-                                List.copyOf(chosen.getOrDefault(rs.getObject("id", UUID.class), List.of())),
-                                cancelled.getOrDefault(rs.getObject("id", UUID.class), 0))))
+                .query((rs, n) -> {
+                    UUID itemId = rs.getObject("id", UUID.class);
+                    StationLine station = stationLines.get(itemId);
+                    return Map.entry(rs.getObject("order_id", UUID.class),
+                            new Item(rs.getString("product_name"), rs.getInt("quantity"), rs.getString("note"),
+                                    rs.getString("reward_promotion_name"), rs.getString("bundle_promotion_name"),
+                                    List.copyOf(chosen.getOrDefault(itemId, List.of())),
+                                    cancelled.getOrDefault(itemId, 0),
+                                    station == null ? null : station.stationId(),
+                                    station == null ? null : station.stationName()));
+                })
                 .list()
                 .forEach(entry -> lines.computeIfAbsent(entry.getKey(), key -> new ArrayList<>())
                         .add(entry.getValue()));

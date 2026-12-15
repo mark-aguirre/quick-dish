@@ -11,7 +11,12 @@ public final class CatalogViews {
     private CatalogViews() {
     }
 
-    public record CategoryView(UUID id, String name, int position, boolean available) {
+    /**
+     * A menu section. {@code stationId} and {@code stationName} are both null when the section prints on the
+     * restaurant's default kitchen ticket, which includes a section whose station has since been removed.
+     */
+    public record CategoryView(UUID id, String name, int position, boolean available, UUID stationId,
+            String stationName) {
     }
 
     public record ProductView(

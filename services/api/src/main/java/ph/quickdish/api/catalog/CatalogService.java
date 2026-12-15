@@ -34,6 +34,7 @@ import ph.quickdish.api.catalog.PublishedMenu.PublishedModifierOption;
 import ph.quickdish.api.catalog.PublishedMenu.PublishedProduct;
 import ph.quickdish.api.common.tenant.TenantContext;
 import ph.quickdish.api.common.tenant.TenantId;
+import ph.quickdish.api.kitchen.StationQuery;
 
 /**
  * Staff catalog use cases (categories, products, modifiers) and the customer-facing published menu.
@@ -57,10 +58,11 @@ public class CatalogService {
     private final ProductImageService images;
     private final MenuVersions menuVersions;
     private final ProductPopularityRepository popularity;
+    private final StationQuery stations;
 
     CatalogService(CategoryRepository categories, ProductRepository products, ModifierGroupRepository groups,
             ModifierOptionRepository options, ProductImageService images, MenuVersions menuVersions,
-            ProductPopularityRepository popularity) {
+            ProductPopularityRepository popularity, StationQuery stations) {
         this.categories = categories;
         this.products = products;
         this.groups = groups;
@@ -68,6 +70,7 @@ public class CatalogService {
         this.images = images;
         this.menuVersions = menuVersions;
         this.popularity = popularity;
+        this.stations = stations;
     }
 
     // ------------------------------------------------------------------------------------ categories
@@ -76,13 +79,16 @@ public class CatalogService {
     public PageView<CategoryView> listCategories(int page, int size) {
         TenantId tenant = TenantContext.requireTenantId();
         Page<Category> result = categories.findByRestaurantIdAndDeletedAtIsNull(tenant.value(), pageable(page, size));
-        return new PageView<>(result.map(CatalogMapper::toView).getContent(), page, size,
-                result.getTotalElements(), result.getTotalPages());
+        Map<UUID, String> names = stationNames(tenant, result.getContent());
+        return new PageView<>(result.getContent().stream()
+                .map(category -> CatalogMapper.toView(category, names.get(category.getStationId())))
+                .toList(), page, size, result.getTotalElements(), result.getTotalPages());
     }
 
     @Transactional(readOnly = true)
     public CategoryView getCategory(UUID id) {
-        return CatalogMapper.toView(findCategory(TenantContext.requireTenantId(), id));
+        TenantId tenant = TenantContext.requireTenantId();
+        return view(tenant, findCategory(tenant, id));
     }
 
     @Transactional
@@ -90,21 +96,27 @@ public class CatalogService {
         TenantId tenant = TenantContext.requireTenantId();
         String name = CatalogRules.name(request.name(), "name", CatalogRules.CATEGORY_NAME_MAX);
         menuVersions.lock(tenant);
+        String stationName = requireStation(tenant, request.stationId());
         Category category = categories.save(
-                Category.create(tenant, name, request.position(), request.available()));
+                Category.create(tenant, name, request.position(), request.available(), request.stationId()));
         menuVersions.bump(tenant);
-        return CatalogMapper.toView(category);
+        return CatalogMapper.toView(category, stationName);
     }
 
+    /**
+     * Replaces the category's fields with the request. It is not a patch: a {@code stationId} the request does not
+     * name is cleared, so a write that means to keep the station must send it.
+     */
     @Transactional
     public CategoryView updateCategory(UUID id, CategoryRequest request) {
         TenantId tenant = TenantContext.requireTenantId();
         String name = CatalogRules.name(request.name(), "name", CatalogRules.CATEGORY_NAME_MAX);
         menuVersions.lock(tenant);
         Category category = findCategory(tenant, id);
-        CategoryView before = CatalogMapper.toView(category);
-        category.update(name, request.position(), request.available());
-        CategoryView after = CatalogMapper.toView(category);
+        CategoryView before = view(tenant, category);
+        String stationName = requireStation(tenant, request.stationId());
+        category.update(name, request.position(), request.available(), request.stationId());
+        CategoryView after = CatalogMapper.toView(category, stationName);
         if (!after.equals(before)) {
             menuVersions.bump(tenant);
         }
@@ -365,6 +377,38 @@ public class CatalogService {
     private Category findCategory(TenantId tenant, UUID id) {
         return categories.findByIdAndRestaurantIdAndDeletedAtIsNull(id, tenant.value())
                 .orElseThrow(() -> CatalogRules.notFound("Category"));
+    }
+
+    private CategoryView view(TenantId tenant, Category category) {
+        return CatalogMapper.toView(category, category.getStationId() == null ? null
+                : stations.liveStationName(tenant, category.getStationId()).orElse(null));
+    }
+
+    /**
+     * The names of the stations this page of categories is routed to, by station id. A restaurant may hold at most
+     * twelve live stations, so this asks the kitchen once per station a page actually names, never once per row.
+     */
+    private Map<UUID, String> stationNames(TenantId tenant, List<Category> page) {
+        Map<UUID, String> names = new HashMap<>();
+        page.stream().map(Category::getStationId).filter(Objects::nonNull).distinct()
+                .forEach(stationId -> stations.liveStationName(tenant, stationId)
+                        .ifPresent(name -> names.put(stationId, name)));
+        return names;
+    }
+
+    /**
+     * Requires a named station to be a live one of this restaurant and answers with its name, which is what the
+     * category's own read returns. Another restaurant's station is refused exactly as an unknown one is, so no id
+     * discloses whether it exists.
+     *
+     * @return the station's name, or null when the request names no station
+     */
+    private String requireStation(TenantId tenant, UUID stationId) {
+        if (stationId == null) {
+            return null;
+        }
+        return stations.liveStationName(tenant, stationId)
+                .orElseThrow(() -> CatalogRules.invalid("stationId must name a station of this restaurant."));
     }
 
     private Product findProduct(TenantId tenant, UUID id) {
