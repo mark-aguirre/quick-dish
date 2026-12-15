@@ -33,7 +33,8 @@ import ph.quickdish.api.kitchen.KitchenFixtures;
  * cases check the backfill both ways round against staff who were there before the step ran. {@code V28} is purely
  * additive, so its cases prove the other half of that: every restaurant that was already trading reads
  * {@code VAT_REGISTERED}, no snapshot is rewritten, and the receipt tables arrive empty and already enforcing their
- * rules.
+ * rules. {@code V29} is additive in the same way, and its cases hold it to the promise the feature rests on: every
+ * existing category stays on the default station and every ticket reads back exactly as it did.
  */
 @Testcontainers
 class MigrationOnPopulatedDataIT {
@@ -658,6 +659,141 @@ class MigrationOnPopulatedDataIT {
         migrateToTheVersionBeforeTheRefundStep();
         seedTheRefundEraAtV26();
         assertThat(flyway("27").migrate().migrationsExecuted).isEqualTo(1);
+    }
+
+    // --------------------------------------------------- V28 to V29: kitchen stations and the category routing
+
+    @Test
+    void theStationStepAddsItsTableAndColumnWithoutTouchingAnythingThatWasAlreadyThere() {
+        migrateToTheVersionBeforeTheStationStep();
+        Map<String, Integer> before = counts();
+
+        assertThat(flyway("29").migrate().migrationsExecuted).isEqualTo(1);
+
+        assertThat(counts()).isEqualTo(before);
+        assertThat(jdbc.queryForObject("select version from flyway_schema_history order by installed_rank desc "
+                + "limit 1", String.class)).isEqualTo("29");
+        assertThat(jdbc.queryForObject("select count(*) from categories where station_id is not null",
+                Integer.class)).as("no existing category is assigned to anything").isZero();
+        assertThat(jdbc.queryForObject("select count(*) from kitchen_stations", Integer.class))
+                .as("no station is invented for a restaurant that never asked for one").isZero();
+        // The one column the step adds is nullable, which is what makes it metadata only on a populated table.
+        assertThat(jdbc.queryForObject("""
+                select is_nullable from information_schema.columns
+                where table_name = 'categories' and column_name = 'station_id'
+                """, String.class)).isEqualTo("YES");
+        // Validated by the step itself, so the key is enforced and not merely declared.
+        assertThat(jdbc.queryForObject("select convalidated from pg_constraint "
+                + "where conname = 'categories_station_fk'", Boolean.class)).isTrue();
+    }
+
+    @Test
+    void everyTicketOfARestaurantThatWasAlreadyTradingStillReadsBackOnTheDefaultStation() {
+        migrateToTheVersionBeforeTheStationStep();
+        List<Map<String, Object>> linesBefore = kitchenLines();
+
+        flyway("29").migrate();
+
+        assertThat(kitchenLines()).as("the board reads the same orders and the same lines as before")
+                .isEqualTo(linesBefore);
+        assertThat(jdbc.queryForList("""
+                select s.id as station_id
+                  from order_items oi
+                  join products p on p.restaurant_id = oi.restaurant_id and p.id = oi.product_id
+                  join categories c on c.restaurant_id = p.restaurant_id and c.id = p.category_id
+                  join kitchen_stations s on s.restaurant_id = c.restaurant_id and s.id = c.station_id
+                   and s.deleted_at is null
+                 where oi.restaurant_id = ?
+                """, restaurantId)).as("every line resolves to no station, which is the default ticket").isEmpty();
+    }
+
+    @Test
+    void theStationTableArrivesEmptyTenantOwnedAndEnforcingItsOwnRules() {
+        migrateToTheVersionBeforeTheStationStep();
+        flyway("29").migrate();
+
+        assertThat(insertStation(UUID.randomUUID(), restaurantId, "Bar", 0)).isEqualTo(1);
+        assertThatThrownBy(() -> insertStation(UUID.randomUUID(), restaurantId, "  bar ", 1))
+                .as("one live station per name, ignoring case and surrounding spaces")
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> insertStation(UUID.randomUUID(), restaurantId, "   ", 1))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> insertStation(UUID.randomUUID(), restaurantId, "Grill", 10_001))
+                .isInstanceOf(DataIntegrityViolationException.class);
+
+        // A removed station frees its name again, which is why the unique index is partial.
+        jdbc.update("update kitchen_stations set deleted_at = now() where name = 'Bar'");
+        assertThat(insertStation(UUID.randomUUID(), restaurantId, "Bar", 1)).isEqualTo(1);
+
+        // A tenant that owns nothing else, so the delete shows the stations' own cascade and nothing else's.
+        UUID bare = UUID.randomUUID();
+        jdbc.update("insert into restaurants (id, slug, name, active) values (?, 'casa-bare', 'Casa Bare', true)",
+                bare);
+        insertStation(UUID.randomUUID(), bare, "Bar", 0);
+        jdbc.update("delete from restaurants where id = ?", bare);
+        assertThat(jdbc.queryForObject("select count(*) from kitchen_stations where restaurant_id = ?",
+                Integer.class, bare)).as("a station belongs to its restaurant and goes with it").isZero();
+        assertThat(jdbc.queryForObject("select count(*) from kitchen_stations", Integer.class))
+                .as("the other restaurant's rows are untouched").isEqualTo(2);
+    }
+
+    @Test
+    void aCategoryCanNeverBeRoutedToAnotherRestaurantsStation() {
+        migrateToTheVersionBeforeTheStationStep();
+        flyway("29").migrate();
+        UUID other = UUID.randomUUID();
+        jdbc.update("insert into restaurants (id, slug, name, active) values (?, 'casa-azul', 'Casa Azul', true)",
+                other);
+        UUID foreignStation = UUID.randomUUID();
+        insertStation(foreignStation, other, "Bar", 0);
+        UUID ownStation = UUID.randomUUID();
+        insertStation(ownStation, restaurantId, "Bar", 0);
+
+        assertThat(jdbc.update("update categories set station_id = ? where restaurant_id = ?", ownStation,
+                restaurantId)).as("the restaurant's own station is accepted").isPositive();
+        assertThatThrownBy(() -> jdbc.update("update categories set station_id = ? where restaurant_id = ?",
+                foreignStation, restaurantId))
+                .as("another restaurant's station is not representable")
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThat(jdbc.update("update categories set station_id = null where restaurant_id = ?", restaurantId))
+                .as("the default station is always available").isPositive();
+    }
+
+    @Test
+    void theStationStepIsRepeatableOnAnAlreadyMigratedDatabase() {
+        migrateToTheVersionBeforeTheStationStep();
+        flyway("29").migrate();
+
+        assertThat(flyway("29").migrate().migrationsExecuted).isZero();
+        assertThat(flyway("29").info().current().getVersion().getVersion()).isEqualTo("29");
+        assertThat(counts().get("orders")).isEqualTo(2);
+        assertThat(counts().get("categories")).isEqualTo(2);
+        // And from nothing at all, which is what a fresh deployment does.
+        flyway("29").clean();
+        assertThat(flyway("29").migrate().targetSchemaVersion).isEqualTo("29");
+        assertThat(jdbc.queryForObject("select count(*) from kitchen_stations", Integer.class)).isZero();
+    }
+
+    private void migrateToTheVersionBeforeTheStationStep() {
+        migrateToTheVersionBeforeTheReceiptStep();
+        seedTheReceiptEraAtV27();
+        assertThat(flyway("28").migrate().migrationsExecuted).isEqualTo(1);
+    }
+
+    /** One station of a restaurant, used to probe the new table's own rules. */
+    private int insertStation(UUID id, UUID restaurant, String name, int position) {
+        return jdbc.update("insert into kitchen_stations (id, restaurant_id, name, display_position) "
+                + "values (?, ?, ?, ?)", id, restaurant, name, position);
+    }
+
+    /** Every line the kitchen board reads, so the step can be shown to change none of them. */
+    private List<Map<String, Object>> kitchenLines() {
+        return jdbc.queryForList("""
+                select oi.order_id, oi.position, oi.product_name, oi.quantity, oi.note
+                  from order_items oi
+                 where oi.restaurant_id = ?
+                 order by oi.order_id, oi.position
+                """, restaurantId);
     }
 
     /**
