@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+﻿import { describe, expect, it } from "vitest";
 import {
   dayLabel,
   draftChanged,
@@ -13,8 +13,13 @@ import {
   pausedAtLabel,
   paymentMethodLabel,
   paymentMethodSentence,
+  formatTin,
   requestFromDraft,
   selectedMethods,
+  taxDraftFromSettings,
+  taxError,
+  taxRequestFromDraft,
+  tinDigits,
   type DayDraft,
   type RestaurantSettings,
 } from "./settings-view";
@@ -32,6 +37,16 @@ const SETTINGS: RestaurantSettings = {
   openNow: true,
   paymentMethods: { supported: ["card", "gcash", "qrph"], selected: ["gcash"], effective: ["gcash"] },
   ordering: { acceptingOrders: true, pausedAt: null, note: null, updatedAt: "2026-12-11T03:00:00Z" },
+  tax: {
+    vatRegistration: "VAT_REGISTERED",
+    registeredName: "Casa Verde Food Corporation",
+    tin: "123-456-789",
+    businessAddress: "12 Mabini Street, Cebu City",
+    branchCode: null,
+    birPermit: null,
+    invoiceSeries: null,
+    official: false,
+  },
   updatedAt: "2026-12-11T03:00:00Z",
 };
 
@@ -170,11 +185,77 @@ describe("payment methods", () => {
   });
 });
 
+describe("the tax identity", () => {
+  it("reads the stored identity, falling back to the name diners know", () => {
+    expect(taxDraftFromSettings(SETTINGS)).toEqual({
+      vatRegistration: "VAT_REGISTERED",
+      registeredName: "Casa Verde Food Corporation",
+      tin: "123-456-789",
+      businessAddress: "12 Mabini Street, Cebu City",
+      branchCode: "",
+      birPermit: "",
+      invoiceSeries: "",
+    });
+    expect(taxDraftFromSettings({ ...SETTINGS, tax: { ...SETTINGS.tax!, registeredName: null } }).registeredName).toBe("Casa Verde");
+  });
+
+  it.each([
+    ["123-456-789", "123456789"],
+    ["123 456 789", "123456789"],
+    ["123456789000", "123456789000"],
+  ])("stores a TIN typed as %s as digits only", (typed, stored) => {
+    expect(tinDigits(typed)).toBe(stored);
+    expect(taxRequestFromDraft({ ...taxDraftFromSettings(SETTINGS), tin: typed }).tin).toBe(stored);
+  });
+
+  it.each([
+    ["123456789", "123-456-789"],
+    ["123456789000", "123-456-789-000"],
+  ])("prints %s as %s", (digits, printed) => {
+    expect(formatTin(digits)).toBe(printed);
+  });
+
+  it("clears a field the administrator emptied with an explicit null", () => {
+    const request = taxRequestFromDraft({ ...taxDraftFromSettings(SETTINGS), tin: "", businessAddress: "  " });
+
+    expect(request.tin).toBeNull();
+    expect(request.businessAddress).toBeNull();
+    expect(request.branchCode).toBeNull();
+  });
+
+  it("trims the free text a receipt prints word for word", () => {
+    const request = taxRequestFromDraft({ ...taxDraftFromSettings(SETTINGS), birPermit: "  Permit 0123  ", invoiceSeries: " OR 1 to 500 " });
+
+    expect(request.birPermit).toBe("Permit 0123");
+    expect(request.invoiceSeries).toBe("OR 1 to 500");
+  });
+
+  it.each([
+    [{ registeredName: " " }, "Enter the registered business name."],
+    [{ registeredName: "x".repeat(201) }, "Keep the registered business name to 200 characters."],
+    [{ tin: "12A456789" }, "Enter the TIN as digits, with or without dashes."],
+    [{ tin: "12345678" }, "Enter a 9-digit TIN, or 12 with the branch suffix."],
+    [{ tin: "1234567890" }, "Enter a 9-digit TIN, or 12 with the branch suffix."],
+    [{ branchCode: "12" }, "Enter the branch code as 3 to 5 digits."],
+    [{ branchCode: "12a" }, "Enter the branch code as 3 to 5 digits."],
+    [{ businessAddress: "x".repeat(301) }, "Keep the business address to 300 characters."],
+    [{ birPermit: "x".repeat(301) }, "Keep the BIR permit to 300 characters."],
+    [{ invoiceSeries: "x".repeat(301) }, "Keep the invoice series to 300 characters."],
+    [{ birPermit: "Permit\u0007" }, "These details must not contain control characters."],
+  ])("refuses %o before the server has to", (change, message) => {
+    expect(taxError({ ...taxDraftFromSettings(SETTINGS), ...change })).toBe(message);
+  });
+
+  it.each([["123456789"], ["123-456-789"], ["123456789000"], ["123-456-789-00000"], [""]])("accepts the TIN %s", (tin) => {
+    expect(taxError({ ...taxDraftFromSettings(SETTINGS), tin })).toBeUndefined();
+  });
+});
+
 describe("the document a save sends", () => {
   it("carries the trimmed name, the logo, the week and the choice, and nothing else", () => {
     const request = requestFromDraft({ ...draftFromSettings(SETTINGS), name: "  Casa Verde Kitchen  " });
 
-    expect(Object.keys(request).sort()).toEqual(["logoImageId", "name", "openingHours", "paymentMethods"]);
+    expect(Object.keys(request).sort()).toEqual(["logoImageId", "name", "openingHours", "paymentMethods", "tax"]);
     expect(request.name).toBe("Casa Verde Kitchen");
     expect(request.logoImageId).toBe(SETTINGS.logoImageId);
     expect(request.openingHours).toHaveLength(3);
@@ -193,6 +274,9 @@ describe("the document a save sends", () => {
     expect(draftChanged({ ...draft, logoImageId: null }, SETTINGS)).toBe(true);
     expect(draftChanged({ ...draft, paymentMethods: ["card"] }, SETTINGS)).toBe(true);
     expect(draftChanged({ ...draft, hours: hoursToDraft([]) }, SETTINGS)).toBe(true);
+    expect(draftChanged({ ...draft, tax: { ...draft.tax, vatRegistration: "NON_VAT" } }, SETTINGS)).toBe(true);
+    // The same TIN typed without its dashes is the same TIN, because a save stores the digits.
+    expect(draftChanged({ ...draft, tax: { ...draft.tax, tin: "123456789" } }, SETTINGS)).toBe(false);
     // The same name with padding around it is the same document, because a save trims it.
     expect(draftChanged({ ...draft, name: "  Casa Verde  " }, SETTINGS)).toBe(false);
   });

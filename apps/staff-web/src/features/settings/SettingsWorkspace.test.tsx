@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+﻿import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SettingsWorkspace } from "./SettingsWorkspace";
 import type { RestaurantSettings } from "./settings-view";
@@ -15,7 +15,27 @@ const OPEN: RestaurantSettings = {
   openNow: true,
   paymentMethods: { supported: ["card", "gcash", "qrph"], selected: null, effective: ["card", "gcash", "qrph"] },
   ordering: { acceptingOrders: true, pausedAt: null, note: null, updatedAt: "2026-12-11T03:00:00Z" },
+  tax: {
+    vatRegistration: "VAT_REGISTERED",
+    registeredName: "Casa Verde Food Corporation",
+    tin: "123-456-789-000",
+    businessAddress: "12 Mabini Street, Cebu City",
+    branchCode: "0001",
+    birPermit: null,
+    invoiceSeries: null,
+    official: false,
+  },
   updatedAt: "2026-12-11T03:00:00Z",
+};
+
+const SAVED_TAX = {
+  vatRegistration: "VAT_REGISTERED",
+  registeredName: "Casa Verde Food Corporation",
+  tin: "123456789000",
+  businessAddress: "12 Mabini Street, Cebu City",
+  branchCode: "0001",
+  birPermit: null,
+  invoiceSeries: null,
 };
 
 const PAUSED: RestaurantSettings = {
@@ -159,6 +179,7 @@ describe("the settings workspace", () => {
       logoImageId: null,
       openingHours: [{ dayOfWeek: 1, opensAt: "11:00", closesAt: "23:00" }],
       paymentMethods: ["card", "gcash"],
+      tax: SAVED_TAX,
     });
     expect(await screen.findByRole("status")).toHaveTextContent("Settings saved.");
   });
@@ -253,6 +274,71 @@ describe("the settings workspace", () => {
     expect(await screen.findByText("Your PayMongo setup isn't ready yet. Ask QuickDish support to finish it."))
       .toBeInTheDocument();
     expect(screen.queryByRole("group", { name: "Payment methods to offer at checkout" })).not.toBeInTheDocument();
+  });
+
+  describe("the Tax and BIR card", () => {
+    it("shows the stored tax identity and says what heads a receipt today", async () => {
+      routeFetch();
+      render(<SettingsWorkspace />);
+
+      expect(await screen.findByRole("heading", { level: 2, name: "Tax and BIR" })).toBeInTheDocument();
+      expect(screen.getByLabelText("Registered business name")).toHaveValue("Casa Verde Food Corporation");
+      expect(screen.getByLabelText("TIN")).toHaveValue("123-456-789-000");
+      expect(screen.getByLabelText("Branch code")).toHaveValue("0001");
+      expect(screen.getByTestId("tax-vat-registered")).toBeChecked();
+      expect(screen.getByTestId("tax-official-state")).toHaveTextContent("System-generated receipt");
+      expect(screen.getByText("Enter the details exactly as they appear on your BIR Certificate of Registration (Form 2303).")).toBeInTheDocument();
+    });
+
+    it("says a receipt is official once the restaurant entered its permit", async () => {
+      routeFetch({ ...OPEN, tax: { ...OPEN.tax!, birPermit: "Permit 0123-456-789", official: true } });
+      render(<SettingsWorkspace />);
+
+      expect(await screen.findByTestId("tax-official-state")).toHaveTextContent("Official receipt");
+      expect(screen.getByLabelText("BIR permit")).toHaveValue("Permit 0123-456-789");
+    });
+
+    it("sends the TIN as digits, a blank field as a cleared value and the chosen registration", async () => {
+      routeFetch();
+      render(<SettingsWorkspace />);
+      fireEvent.change(await screen.findByLabelText("TIN"), { target: { value: "987 654 321" } });
+      fireEvent.change(screen.getByLabelText("Branch code"), { target: { value: "" } });
+      fireEvent.change(screen.getByLabelText("BIR permit"), { target: { value: " Permit 0123-456-789 " } });
+      fireEvent.click(screen.getByTestId("tax-non-vat"));
+
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+      await waitFor(() => expect(callsTo("/api/settings/current", "PUT")).toHaveLength(1));
+      expect(JSON.parse(String(callsTo("/api/settings/current", "PUT")[0]![1]!.body)).tax).toEqual({
+        ...SAVED_TAX,
+        vatRegistration: "NON_VAT",
+        tin: "987654321",
+        branchCode: null,
+        birPermit: "Permit 0123-456-789",
+      });
+    });
+
+    it.each([
+      ["TIN", "12345", "Enter a 9-digit TIN, or 12 with the branch suffix."],
+      ["TIN", "12345678A", "Enter the TIN as digits, with or without dashes."],
+      ["Branch code", "12", "Enter the branch code as 3 to 5 digits."],
+      ["Registered business name", "   ", "Enter the registered business name."],
+    ])("refuses a %s the server would reject, without calling it", async (field, value, message) => {
+      routeFetch();
+      render(<SettingsWorkspace />);
+      fireEvent.change(await screen.findByLabelText(field), { target: { value } });
+
+      expect(screen.getByTestId("tax-error")).toHaveTextContent(message);
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+      expect(callsTo("/api/settings/current", "PUT")).toHaveLength(0);
+    });
+
+    it("starts a restaurant that entered no registered name from the name diners know", async () => {
+      routeFetch({ ...OPEN, tax: { ...OPEN.tax!, registeredName: null } });
+      render(<SettingsWorkspace />);
+
+      expect(await screen.findByLabelText("Registered business name")).toHaveValue("Casa Verde");
+    });
   });
 
   it("says whether the published hours mean the restaurant is open right now", async () => {

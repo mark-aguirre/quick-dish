@@ -157,6 +157,19 @@
   width: min(100%, 420px);
   box-sizing: border-box;
 }
+/* The tax identity has free-text fields a receipt prints verbatim, so they wrap rather than scroll sideways. */
+.qst-field textarea {
+  width: min(100%, 420px);
+  box-sizing: border-box;
+  padding: var(--qd-space-2) var(--qd-space-3);
+  border: 1px solid var(--qd-border-control);
+  border-radius: var(--qd-radius-control);
+  background: var(--qd-surface);
+  color: var(--qd-ink);
+  font: inherit;
+  font-size: 16px;
+  resize: vertical;
+}
 
 /* Ordering */
 .qst-ordering--paused {

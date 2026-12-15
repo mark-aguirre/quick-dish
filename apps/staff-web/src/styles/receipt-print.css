@@ -1,0 +1,135 @@
+/* The receipt dialog on screen, and the same document on 80 mm or A4 paper. */
+.qo-receipt {
+  width: min(560px, 94vw);
+  max-height: 92vh;
+  overflow-y: auto;
+}
+.qo-receipt__bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--qd-surface);
+}
+.qo-receipt__actions {
+  display: flex;
+  gap: var(--qd-space-2);
+  align-items: center;
+}
+.qo-receipt__doc {
+  padding: var(--qd-space-3);
+}
+.qo-receipt__head {
+  text-align: center;
+}
+.qo-receipt__head p {
+  margin: 2px 0 0;
+}
+.qo-receipt__registered {
+  font-weight: 700;
+}
+.qo-receipt__reprint {
+  display: inline-block;
+  margin: 0 0 var(--qd-space-2);
+  padding: 2px 10px;
+  border: 1px solid var(--qd-line);
+  border-radius: 999px;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.qo-receipt__section {
+  margin-top: var(--qd-space-3);
+}
+.qo-receipt__section h3 {
+  margin: 0 0 var(--qd-space-2);
+  font-size: 0.9375rem;
+}
+.qo-receipt__meta,
+.qo-receipt__amounts {
+  display: grid;
+  gap: 4px;
+  margin: var(--qd-space-3) 0 0;
+}
+.qo-receipt__meta > div,
+.qo-receipt__amounts > div {
+  display: flex;
+  gap: var(--qd-space-2);
+  justify-content: space-between;
+}
+.qo-receipt__meta dd,
+.qo-receipt__amounts dd {
+  margin: 0;
+  text-align: right;
+}
+.qo-receipt__amounts-total {
+  padding-top: 6px;
+  border-top: 1px solid var(--qd-line);
+  font-weight: 700;
+}
+.qo-receipt__lines {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.qo-receipt__lines > li {
+  display: flex;
+  gap: var(--qd-space-2);
+  justify-content: space-between;
+}
+.qo-receipt__notice {
+  margin: var(--qd-space-3) 0 0;
+  padding-top: var(--qd-space-2);
+  border-top: 1px solid var(--qd-line);
+  font-size: 0.75rem;
+}
+
+/*
+ * Print and "save as PDF" are the browser's own dialog, so these rules are the whole feature: the console
+ * leaves the page, the dialog becomes a plain document, and the amount table stays on one page. The document
+ * sets its own black on white rather than overriding a shared colour token.
+ */
+@media print {
+  body:has(.qo-receipt[open]) > *:not(.qo-receipt) {
+    display: none !important;
+  }
+  .qo-receipt {
+    position: static;
+    width: auto;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    overflow: visible;
+    background: #fff;
+    color: #000;
+  }
+  .qo-receipt::backdrop {
+    display: none;
+  }
+  .qo-receipt__bar,
+  .qo-receipt__actions,
+  .qo-receipt [data-testid="staff-receipt-prints"] {
+    display: none;
+  }
+  .qo-receipt__doc {
+    padding: 0;
+    background: #fff;
+    color: #000;
+    font-size: 11pt;
+  }
+  .qo-receipt__notice {
+    border-top: 1px solid #000;
+  }
+  .qo-receipt__meta,
+  .qo-receipt__amounts,
+  .qo-receipt__lines > li {
+    break-inside: avoid;
+  }
+  @page {
+    margin: 8mm;
+  }
+}

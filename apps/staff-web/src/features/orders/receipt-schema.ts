@@ -1,0 +1,145 @@
+import type { components } from "@quickdish/api-client";
+import { z } from "zod";
+
+export type Receipt = components["schemas"]["Receipt"];
+export type StaffReceipt = components["schemas"]["StaffReceipt"];
+export type ReceiptPrint = components["schemas"]["ReceiptPrint"];
+export type ReceiptCreditNote = components["schemas"]["ReceiptCreditNote"];
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const uuid = z.string().regex(UUID);
+/** Whole PHP centavos, the only money representation this product has. */
+const centavos = () => z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+const taxTreatment = z.enum(["VATABLE", "VAT_EXEMPT", "ZERO_RATED"]);
+const vatRegistration = z.enum(["VAT_REGISTERED", "NON_VAT"]);
+const orderStatus = z.enum(["AWAITING_PAYMENT", "PAYMENT_FAILED", "NEW", "ACCEPTED", "PREPARING", "READY", "COMPLETED", "CANCELLED"]);
+const orderActionReason = z.enum(["CUSTOMER_CANCELLED", "ITEM_UNAVAILABLE", "WRONG_ORDER", "KITCHEN_ERROR", "DUPLICATE_ORDER", "PRICE_DISPUTE", "OTHER"]);
+
+/**
+ * The receipt as the contract defines it, field for field. Unknown fields are dropped, so a field the server
+ * adds and this schema does not name never reaches the document: every new field of the contract belongs here.
+ */
+export const receiptSchema: z.ZodType<Receipt> = z.object({
+  receiptNumber: z.string().regex(/^[0-9]{10,}$/),
+  issuedAt: z.string().max(64),
+  official: z.boolean(),
+  notice: z.string().min(1).max(1000),
+  restaurant: z.object({
+    registeredName: z.string().max(200),
+    tradeName: z.string().max(120),
+    tin: z.string().max(20).nullable(),
+    businessAddress: z.string().max(300).nullable(),
+    branchCode: z.string().max(5).nullable(),
+    birPermit: z.string().max(300).nullable(),
+    invoiceSeries: z.string().max(300).nullable(),
+    vatRegistration,
+  }),
+  order: z.object({
+    orderNumber: z.string().min(1).max(40),
+    placedAt: z.string().max(64),
+    tableLabel: z.string().max(500),
+    chairLabel: z.string().max(500).nullable(),
+    status: orderStatus,
+    cancelledAt: z.string().max(64).nullable(),
+  }),
+  payment: z.object({
+    method: z.enum(["card", "gcash", "paymaya", "qrph"]).nullable(),
+    settledAt: z.string().max(64),
+    maskedProviderId: z.string().max(120).nullable(),
+  }),
+  amounts: z.object({
+    grossCentavos: centavos(),
+    merchantDiscountCentavos: centavos(),
+    vatableSalesCentavos: centavos(),
+    vatAmountCentavos: centavos(),
+    vatExemptSalesCentavos: centavos(),
+    zeroRatedSalesCentavos: centavos(),
+    nonVatSalesCentavos: centavos(),
+    statutoryDiscountCentavos: centavos(),
+    totalDueCentavos: centavos(),
+    refundedCentavos: centavos(),
+    netOfRefundsCentavos: centavos(),
+  }),
+  lines: z
+    .array(
+      z.object({
+        name: z.string().max(500),
+        quantity: z.number().int().min(1).max(99),
+        unitPriceCentavos: centavos(),
+        lineTotalCentavos: centavos(),
+        merchantDiscountCentavos: centavos(),
+        netLineTotalCentavos: centavos(),
+        taxTreatment,
+        statutoryDiscountEligible: z.boolean(),
+        cancelledQuantity: z.number().int().min(0).max(99),
+        promotionLabel: z.string().max(120).nullable().optional(),
+        bundleLabel: z.string().max(120).nullable().optional(),
+        modifiers: z
+          .array(z.object({ group: z.string().max(500), name: z.string().max(500), priceDeltaCentavos: centavos() }))
+          .max(200),
+      }),
+    )
+    .max(200),
+  statutoryDiscount: z
+    .object({
+      type: z.enum(["SENIOR_CITIZEN", "PWD"]),
+      status: z.enum(["PENDING", "VERIFIED", "REJECTED", "CANCELLED"]),
+      maskedIdReference: z.string().max(100),
+      idType: z.string().max(100).nullable(),
+      vatExemptCentavos: centavos(),
+      discountCentavos: centavos(),
+    })
+    .nullable(),
+  promotions: z
+    .array(
+      z.object({
+        name: z.string().max(500),
+        type: z.enum(["PERCENTAGE", "FIXED_AMOUNT", "BUY_X_GET_Y", "FREE_ITEM", "BUNDLE"]),
+        discountCentavos: centavos(),
+        granted: z.boolean(),
+      }),
+    )
+    .max(50),
+  creditNotes: z
+    .array(
+      z.object({
+        creditNoteNumber: z.string().regex(/^[0-9]{10,}-CN[0-9]{1,3}$/),
+        refundId: uuid,
+        issuedAt: z.string().max(64),
+        reasonCode: orderActionReason,
+        amountCentavos: centavos(),
+        grossCentavos: centavos(),
+        merchantDiscountCentavos: centavos(),
+        vatableSalesCentavos: centavos(),
+        vatAmountCentavos: centavos(),
+        vatExemptSalesCentavos: centavos(),
+        zeroRatedSalesCentavos: centavos(),
+        nonVatSalesCentavos: centavos(),
+        statutoryDiscountCentavos: centavos(),
+        status: z.enum(["REQUESTED", "PENDING", "SUCCEEDED", "FAILED"]),
+        lines: z
+          .array(z.object({ name: z.string().max(500), quantity: z.number().int().min(1).max(99), amountCentavos: centavos() }))
+          .max(200),
+      }),
+    )
+    .max(50),
+  currency: z.literal("PHP"),
+});
+
+export const receiptPrintSchema: z.ZodType<ReceiptPrint> = z.object({
+  id: uuid,
+  printedAt: z.string().max(64),
+  printedByName: z.string().max(200).nullable(),
+  reprint: z.boolean(),
+});
+
+/**
+ * The staff copy: the same document, the print trail behind it and the claim holder's name, which only the
+ * restaurant that verified the ID may read.
+ */
+export const staffReceiptSchema: z.ZodType<StaffReceipt> = z.object({
+  receipt: receiptSchema,
+  statutoryCustomerName: z.string().max(200).nullable().optional(),
+  prints: z.array(receiptPrintSchema).max(50),
+  reprint: z.boolean(),
+});

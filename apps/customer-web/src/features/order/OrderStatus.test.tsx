@@ -708,3 +708,19 @@ describe("what the diner is getting back", () => {
     expect(orderCalls(fetchMock).length).toBe(before);
   });
 });
+
+describe("the receipt", () => {
+  it("offers the receipt only once the order says one can be read", async () => {
+    stubApi({ order: ok("COMPLETED", { receiptAvailable: true }) });
+    renderOrder();
+    await flush();
+    expect(screen.getByTestId("order-receipt-link")).toHaveAttribute("href", `/order/${ORDER_ID}/receipt`);
+    expect(screen.getByRole("link", { name: "View receipt" })).toBeInTheDocument();
+  });
+  it("offers none while the payment is not confirmed", async () => {
+    stubApi({ order: ok("NEW") });
+    renderOrder();
+    await flush();
+    expect(screen.queryByTestId("order-receipt-link")).not.toBeInTheDocument();
+  });
+});

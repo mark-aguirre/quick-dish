@@ -5,6 +5,9 @@ export type RestaurantSettingsRequest = components["schemas"]["RestaurantSetting
 export type OpeningHour = components["schemas"]["OpeningHour"];
 export type OrderingState = components["schemas"]["OrderingState"];
 export type PaymentMethod = components["schemas"]["PaymentMethodName"];
+export type TaxSettings = components["schemas"]["TaxSettings"];
+export type TaxSettingsRequest = components["schemas"]["TaxSettingsRequest"];
+export type VatRegistration = components["schemas"]["VatRegistration"];
 
 /** The contract's limits, repeated here so the browser can explain a refusal before the server has to. */
 export const MAX_WINDOWS_A_DAY = 2;
@@ -131,12 +134,105 @@ export function nameError(name: string): string | undefined {
   return undefined;
 }
 
+/** The contract's limits for the tax identity, repeated so the browser can explain a refusal first. */
+export const MAX_REGISTERED_NAME_LENGTH = 200;
+export const MAX_BUSINESS_ADDRESS_LENGTH = 300;
+export const MAX_BIR_TEXT_LENGTH = 300;
+
+/** The tax identity being edited. Every field is text, and a blank field clears what was stored. */
+export interface TaxDraft {
+  vatRegistration: VatRegistration;
+  registeredName: string;
+  tin: string;
+  businessAddress: string;
+  branchCode: string;
+  birPermit: string;
+  invoiceSeries: string;
+}
+
+/** The digits of a typed TIN, so `123-456-789`, `123 456 789` and `123456789` are the one same TIN (D22). */
+export function tinDigits(tin: string): string {
+  return tin.replace(/[^0-9]/g, "");
+}
+
+/** The TIN as it is printed: `NNN-NNN-NNN`, with the branch suffix appended when there is one. */
+export function formatTin(tin: string): string {
+  const digits = tinDigits(tin);
+  if (digits.length < 9) return tin.trim();
+  const groups = [digits.slice(0, 3), digits.slice(3, 6), digits.slice(6, 9)];
+  const suffix = digits.slice(9);
+  return suffix === "" ? groups.join("-") : [...groups, suffix].join("-");
+}
+
+function controlCharacters(value: string): boolean {
+  return /[\u0000-\u001f\u007f]/.test(value);
+}
+
+/** The first problem with the tax identity the administrator typed, or undefined when it can be sent. */
+export function taxError(draft: TaxDraft): string | undefined {
+  const registeredName = draft.registeredName.trim();
+  if (registeredName === "") return "Enter the registered business name.";
+  if (registeredName.length > MAX_REGISTERED_NAME_LENGTH) return "Keep the registered business name to 200 characters.";
+  if (controlCharacters(registeredName)) return "The registered business name must not contain control characters.";
+  const tin = draft.tin.trim();
+  if (tin !== "") {
+    if (!/^[0-9 -]+$/.test(tin)) return "Enter the TIN as digits, with or without dashes.";
+    const digits = tinDigits(tin);
+    if (digits.length !== 9 && (digits.length < 12 || digits.length > 14)) return "Enter a 9-digit TIN, or 12 with the branch suffix.";
+  }
+  const branchCode = draft.branchCode.trim();
+  if (branchCode !== "" && !/^[0-9]{3,5}$/.test(branchCode)) return "Enter the branch code as 3 to 5 digits.";
+  if (draft.businessAddress.trim().length > MAX_BUSINESS_ADDRESS_LENGTH) return "Keep the business address to 300 characters.";
+  if (draft.birPermit.trim().length > MAX_BIR_TEXT_LENGTH) return "Keep the BIR permit to 300 characters.";
+  if (draft.invoiceSeries.trim().length > MAX_BIR_TEXT_LENGTH) return "Keep the invoice series to 300 characters.";
+  for (const value of [draft.businessAddress, draft.birPermit, draft.invoiceSeries]) {
+    if (controlCharacters(value.trim())) return "These details must not contain control characters.";
+  }
+  return undefined;
+}
+
 export interface SettingsDraft {
   name: string;
   logoImageId: string | null;
   hours: DayDraft[];
   /** The methods the restaurant offers, or null to follow whatever its PayMongo setup enables. */
   paymentMethods: PaymentMethod[] | null;
+  tax: TaxDraft;
+}
+
+/**
+ * The tax identity as the form shows it. A restaurant that has entered no registered name starts from the
+ * name diners already know it by, which is the same fallback the receipt itself prints, so saving any other
+ * setting does not first demand a form the administrator never opened.
+ */
+export function taxDraftFromSettings(settings: RestaurantSettings): TaxDraft {
+  // `tax` is required by the contract and by the schema this screen parses with; it is optional in the
+  // generated types only until the API half of this feature flips it, which is why the registration has a
+  // default here rather than an assertion.
+  const tax = settings.tax;
+  return {
+    vatRegistration: tax?.vatRegistration ?? "VAT_REGISTERED",
+    registeredName: tax?.registeredName ?? settings.name,
+    tin: tax?.tin ?? "",
+    businessAddress: tax?.businessAddress ?? "",
+    branchCode: tax?.branchCode ?? "",
+    birPermit: tax?.birPermit ?? "",
+    invoiceSeries: tax?.invoiceSeries ?? "",
+  };
+}
+
+/** The tax half of the whole-document replace. A field left blank is an explicit null, which clears it. */
+export function taxRequestFromDraft(draft: TaxDraft): TaxSettingsRequest {
+  const cleared = (value: string) => (value.trim() === "" ? null : value.trim());
+  return {
+    vatRegistration: draft.vatRegistration,
+    registeredName: draft.registeredName.trim(),
+    tin: draft.tin.trim() === "" ? null : tinDigits(draft.tin),
+    businessAddress: cleared(draft.businessAddress),
+    branchCode: cleared(draft.branchCode),
+    birPermit: cleared(draft.birPermit),
+    invoiceSeries: cleared(draft.invoiceSeries),
+  };
 }
 
 export function draftFromSettings(settings: RestaurantSettings): SettingsDraft {
@@ -145,6 +241,7 @@ export function draftFromSettings(settings: RestaurantSettings): SettingsDraft {
     logoImageId: settings.logoImageId,
     hours: hoursToDraft(settings.openingHours),
     paymentMethods: settings.paymentMethods.selected === null ? null : [...settings.paymentMethods.selected],
+    tax: taxDraftFromSettings(settings),
   };
 }
 
@@ -155,6 +252,7 @@ export function requestFromDraft(draft: SettingsDraft): RestaurantSettingsReques
     logoImageId: draft.logoImageId,
     openingHours: draftToOpeningHours(draft.hours),
     paymentMethods: draft.paymentMethods === null ? null : [...draft.paymentMethods],
+    tax: taxRequestFromDraft(draft.tax),
   };
 }
 

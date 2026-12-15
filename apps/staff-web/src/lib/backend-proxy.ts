@@ -71,6 +71,8 @@ export const STAFF_OPERATIONS = {
   getStaffOrder: operation({ method: "get", path: "/api/staff/v1/orders/{orderId}", roles: ADMIN, body: "none", response: "json" }),
   cancelStaffOrder: operation({ method: "post", path: "/api/staff/v1/orders/{orderId}/cancel", roles: ADMIN, body: "json", response: "json" }),
   createOrderRefund: operation({ method: "post", path: "/api/staff/v1/orders/{orderId}/refunds", roles: ADMIN, body: "json", response: "json" }),
+  getStaffOrderReceipt: operation({ method: "get", path: "/api/staff/v1/orders/{orderId}/receipt", roles: ADMIN, body: "none", response: "json" }),
+  recordReceiptPrint: operation({ method: "post", path: "/api/staff/v1/orders/{orderId}/receipt/prints", roles: ADMIN, body: "json", response: "json" }),
   listDiscountClaims: operation({ method: "get", path: "/api/staff/v1/discount-claims", roles: ADMIN, body: "none", response: "json" }),
   getDiscountClaim: operation({ method: "get", path: "/api/staff/v1/discount-claims/{claimId}", roles: ADMIN, body: "none", response: "json" }),
   verifyDiscountClaim: operation({ method: "post", path: "/api/staff/v1/discount-claims/{claimId}/verify", roles: ADMIN, body: "json", response: "json" }),

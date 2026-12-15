@@ -6,6 +6,8 @@ import { publicOrderSchema } from "../features/order/order-schema";
 import type { PublicOrder } from "../features/order/order-schema";
 import { promotionQuoteSchema } from "../features/promotions/promotion-schema";
 import type { PromotionQuote } from "../features/promotions/promotion-schema";
+import { receiptSchema } from "../features/receipt/receipt-schema";
+import type { Receipt } from "../features/receipt/receipt-schema";
 import { ORDERING_PAUSED_TYPE, safePauseMessage } from "./ordering-paused";
 
 export type PublicMenu = components["schemas"]["PublicMenu"];
@@ -405,6 +407,47 @@ export async function fetchPublicOrder(orderId: string, token: string, request: 
     return { kind: "unavailable", requestId: undefined };
   }
 }
+export type ReceiptResult =
+  | { kind: "receipt"; receipt: Receipt; requestId: string }
+  | { kind: "not-found"; requestId: string | undefined }
+  /** The order has no confirmed payment yet, so no receipt exists to read. */
+  | { kind: "not-available"; requestId: string | undefined }
+  | { kind: "rate-limited"; retryAfterSeconds: number | undefined; requestId: string | undefined }
+  | { kind: "unavailable"; requestId: string | undefined };
+
+/**
+ * Reads one order's receipt with its access token, through the generated public receipt operation only. The
+ * token goes out as the `X-Order-Token` header and nowhere else. The answer is cut down to the contract's
+ * receipt fields; an unknown order and a wrong token are the same `not-found`, and an order whose payment is
+ * not confirmed is `not-available`.
+ */
+export async function fetchPublicOrderReceipt(orderId: string, token: string, request: Pick<MenuRequest, "requestId" | "clientIp" | "signal"> = {}): Promise<ReceiptResult> {
+  if (!orderIdSchema.safeParse(orderId).success || !ORDER_TOKEN_PATTERN.test(token)) return { kind: "not-found", requestId: undefined };
+  try {
+    const client = createApiClient({ baseUrl: apiBaseUrl(), fetchImpl: noStoreFetch });
+    const result = await client.request("get", "/api/public/v1/orders/{publicId}/receipt", {
+      pathParams: { publicId: orderId.toLowerCase() },
+      headers: { "X-Order-Token": token },
+      requestId: request.requestId,
+      clientIp: request.clientIp,
+      signal: request.signal,
+    });
+    const parsed = receiptSchema.safeParse(result.data);
+    if (!parsed.success) return { kind: "unavailable", requestId: result.requestId };
+    return { kind: "receipt", receipt: parsed.data, requestId: result.requestId };
+  } catch (error) {
+    if (error instanceof ApiHttpError) {
+      if (error.status === 404) return { kind: "not-found", requestId: error.requestId };
+      if (error.status === 409) return { kind: "not-available", requestId: error.requestId };
+      if (error.status === 429) return { kind: "rate-limited", retryAfterSeconds: parseRetryAfter(error.headers.get("Retry-After")), requestId: error.requestId };
+      return { kind: "unavailable", requestId: error.requestId };
+    }
+    if (error instanceof ApiClientError) return { kind: "unavailable", requestId: error.requestId };
+    if (error instanceof Error && error.name === "AbortError") throw error;
+    return { kind: "unavailable", requestId: undefined };
+  }
+}
+
 function parseRetryAfter(value: string | null): number | undefined {
   if (value === null || !/^\d{1,5}$/.test(value)) return undefined;
   const seconds = Number(value);

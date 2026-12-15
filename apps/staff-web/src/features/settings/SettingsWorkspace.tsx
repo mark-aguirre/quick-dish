@@ -7,6 +7,7 @@ import { OpeningHoursEditor } from "./OpeningHoursEditor";
 import { OrderingSwitchCard } from "./OrderingSwitchCard";
 import { PaymentMethodsCard } from "./PaymentMethodsCard";
 import { RestaurantProfileCard } from "./RestaurantProfileCard";
+import { TaxSettingsCard } from "./TaxSettingsCard";
 import {
   draftChanged,
   draftFromSettings,
@@ -15,9 +16,11 @@ import {
   normalizeNote,
   requestFromDraft,
   selectedMethods,
+  taxError,
   type PaymentMethod,
   type RestaurantSettings,
   type SettingsDraft,
+  type TaxDraft,
 } from "./settings-view";
 
 type Notice = { tone: "status" | "alert"; text: string };
@@ -33,9 +36,9 @@ function saveFailureMessage(error: unknown): string {
 }
 
 /**
- * The restaurant's own settings: its profile, its opening hours, the payment methods it offers and the
- * accepting-orders switch. The four cards share one load and one save; the switch has its own operations, so
- * a form loaded minutes ago cannot resume ordering by being saved.
+ * The restaurant's own settings: its profile, its opening hours, the payment methods it offers, its tax
+ * identity and the accepting-orders switch. The cards share one load and one save; the switch has its own
+ * operations, so a form loaded minutes ago cannot resume ordering by being saved.
  */
 export function SettingsWorkspace() {
   const [settings, setSettings] = useState<RestaurantSettings>();
@@ -77,6 +80,7 @@ export function SettingsWorkspace() {
     if (!draft || busy) return;
     const invalid = nameError(draft.name)
       ?? hoursError(draft.hours)
+      ?? taxError(draft.tax)
       ?? (draft.paymentMethods !== null && draft.paymentMethods.length === 0 ? "Choose at least one payment method." : undefined);
     if (invalid) { setNotice({ tone: "alert", text: invalid }); return; }
     setBusy(true);
@@ -115,7 +119,7 @@ export function SettingsWorkspace() {
       <header className="qst-header">
         <div>
           <h1 id="qst-heading" className="qd-title-accent">Restaurant settings</h1>
-          <p>Your profile, your hours, how diners pay and whether you are taking orders.</p>
+          <p>Your profile, your hours, how diners pay, your BIR details and whether you are taking orders.</p>
         </div>
         {draft && (
           <div className="qst-header__actions">
@@ -160,6 +164,12 @@ export function SettingsWorkspace() {
             selected={selectedMethods(draft, settings)}
             busy={busy}
             onChange={(paymentMethods: PaymentMethod[]) => updateDraft({ paymentMethods })}
+          />
+          <TaxSettingsCard
+            tax={draft.tax}
+            official={settings.tax?.official ?? false}
+            busy={busy}
+            onChange={(tax: TaxDraft) => updateDraft({ tax })}
           />
         </div>
       )}

@@ -106,6 +106,11 @@ export function OrderStatus({ orderId, variant, policy, navigate }: OrderStatusP
         ) : null}
         {state.refreshFailed ? <p className="cm-order__stale">We couldn’t refresh just now. Showing the last update. We’ll keep trying.</p> : null}
         <OrderActions order={order} record={record} policy={policy} navigate={navigate} refresh={refresh} />
+        {order.receiptAvailable ? (
+          <Link className="qd-button qd-button--secondary qd-focusable cm-order__action" href={`/order/${order.id}/receipt`} prefetch={false} data-testid="order-receipt-link">
+            View receipt
+          </Link>
+        ) : null}
       </section>
       <StatutoryDiscountStatus order={order} />
       <RefundCard order={order} />

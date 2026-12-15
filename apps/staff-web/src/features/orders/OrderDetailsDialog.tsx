@@ -1,11 +1,13 @@
 "use client";
 
 import type { components } from "@quickdish/api-client";
-import { ArrowRight, Armchair, Clock3, TriangleAlert, Undo2, X } from "lucide-react";
+import { ArrowRight, Armchair, Clock3, ReceiptText, TriangleAlert, Undo2, X } from "lucide-react";
 import { useState } from "react";
 import { AccessibleDialog } from "../shared/AccessibleDialog";
 import { formatManilaDateTime, formatPhp } from "../shared/format";
 import { OrderStatusBadge } from "./OrderStatusBadge";
+import { ReceiptDialog } from "./ReceiptDialog";
+import { receiptReadable } from "./receipt-view";
 import { RefundDialog } from "./RefundDialog";
 import type { RefundIntent } from "./RefundDialog";
 import {
@@ -48,8 +50,10 @@ const REASON_LABELS: Readonly<Record<string, string>> = Object.fromEntries(REASO
 
 export function OrderDetailsDialog({ detail, onClose, onRefreshed }: Readonly<{ detail: Detail; onClose(): void; onRefreshed?(): void }>) {
   const [intent, setIntent] = useState<RefundIntent>();
+  const [receiptOpen, setReceiptOpen] = useState(false);
 
   const refundable = refundableCentavos(detail);
+  const canViewReceipt = receiptReadable(detail);
   const unavailable = detail.refundsUnavailable ?? undefined;
   const owed = owesRefund(detail);
   const canCancel = CANCELLABLE.has(detail.status);
@@ -160,8 +164,13 @@ export function OrderDetailsDialog({ detail, onClose, onRefreshed }: Readonly<{ 
           ) : <p className="qo-detail__unavailable">Activity information is unavailable.</p>}
         </section>
 
-        {canCancel || canRefund ? (
+        {canCancel || canRefund || canViewReceipt ? (
           <footer className="qo-detail__actions">
+            {canViewReceipt ? (
+              <button type="button" className="qo-detail__action qd-focusable" data-testid="staff-receipt-open" onClick={() => setReceiptOpen(true)}>
+                <ReceiptText aria-hidden="true" />View receipt
+              </button>
+            ) : null}
             {canCancel ? <button type="button" className="qo-detail__action qd-focusable" onClick={() => setIntent("cancel")}>Cancel order</button> : null}
             {canRefund ? (
               <button
@@ -178,6 +187,8 @@ export function OrderDetailsDialog({ detail, onClose, onRefreshed }: Readonly<{ 
           </footer>
         ) : null}
       </AccessibleDialog>
+
+      {receiptOpen ? <ReceiptDialog orderId={detail.id} orderNumber={detail.orderNumber} onClose={() => setReceiptOpen(false)} /> : null}
 
       {intent ? (
         <RefundDialog

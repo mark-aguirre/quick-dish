@@ -154,6 +154,20 @@ describe("OrderDetailsDialog", () => {
       expect(screen.getAllByText(sentence).length).toBeGreaterThan(0);
     });
 
+    it("offers the receipt on a paid order and opens it", () => {
+      open();
+
+      fireEvent.click(screen.getByTestId("staff-receipt-open"));
+
+      expect(screen.getByRole("heading", { name: "Receipt" })).toBeInTheDocument();
+    });
+
+    it("offers no receipt while the payment is not confirmed", () => {
+      open({ status: "AWAITING_PAYMENT" });
+
+      expect(screen.queryByTestId("staff-receipt-open")).not.toBeInTheDocument();
+    });
+
     it("keeps one clientRequestId for the cancel dialog's lifetime", () => {
       open();
 

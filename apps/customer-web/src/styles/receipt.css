@@ -1,0 +1,160 @@
+/* Receipt page: a one-page document on screen, the same document on 80 mm or A4 paper. */
+.cm-receipt {
+  display: grid;
+  align-content: start;
+  gap: var(--cm-block);
+  box-sizing: border-box;
+  min-height: 100dvh;
+  max-width: 560px;
+  margin: 0 auto;
+  padding: max(14px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) calc(18px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+}
+.cm-receipt__bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--cm-snug);
+  justify-content: space-between;
+}
+.cm-receipt__doc {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--qd-line);
+  border-radius: var(--qd-radius-card);
+  background: var(--qd-surface);
+  overflow-wrap: anywhere;
+}
+.cm-receipt__head {
+  text-align: center;
+}
+.cm-receipt__heading {
+  margin: 0;
+  font-size: 19px;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+.cm-receipt__registered {
+  margin: var(--cm-snug) 0 0;
+  font-weight: 700;
+}
+.cm-receipt__detail {
+  margin: 2px 0 0;
+  color: var(--qd-muted);
+  font-size: 13px;
+}
+.cm-receipt__subhead {
+  margin: var(--cm-block) 0 var(--cm-snug);
+  font-size: 15px;
+}
+.cm-receipt__meta,
+.cm-receipt__amounts {
+  display: grid;
+  gap: 4px;
+  margin: var(--cm-block) 0 0;
+}
+.cm-receipt__meta > div,
+.cm-receipt__amounts > div {
+  display: flex;
+  gap: var(--cm-snug);
+  justify-content: space-between;
+}
+.cm-receipt__meta dt,
+.cm-receipt__amounts dt {
+  color: var(--qd-muted);
+}
+.cm-receipt__meta dd,
+.cm-receipt__amounts dd {
+  margin: 0;
+  text-align: right;
+}
+.cm-receipt__amounts-total {
+  padding-top: 6px;
+  border-top: 1px solid var(--qd-line);
+  font-weight: 700;
+}
+.cm-receipt__amounts-total dt {
+  color: inherit;
+}
+.cm-receipt__lines,
+.cm-receipt__credit-notes {
+  display: grid;
+  gap: var(--cm-snug);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.cm-receipt__line {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: var(--cm-snug);
+  align-items: start;
+}
+.cm-receipt__qty {
+  font-variant-numeric: tabular-nums;
+}
+.cm-receipt__name {
+  margin: 0;
+  font-weight: 600;
+}
+.cm-receipt__amount {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.cm-receipt__notice {
+  margin: var(--cm-block) 0 0;
+  padding-top: var(--cm-snug);
+  border-top: 1px solid var(--qd-line);
+  color: var(--qd-muted);
+  font-size: 12px;
+}
+
+/*
+ * Print and "save as PDF" are the browser's own dialog, so the stylesheet is the whole feature: the app
+ * chrome and the Print button leave the page, the document keeps its own black-on-white colours without
+ * touching any shared colour token, and the amount table stays on one page.
+ */
+@media print {
+  body:has(.cm-receipt) > *:not(.cm-receipt) {
+    display: none !important;
+  }
+  .cm-receipt {
+    display: block;
+    min-height: 0;
+    max-width: none;
+    padding: 0;
+    background: #fff;
+    color: #000;
+  }
+  .cm-receipt__bar {
+    display: none;
+  }
+  .cm-receipt__doc {
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: #fff;
+    color: #000;
+    font-size: 11pt;
+  }
+  .cm-receipt__detail,
+  .cm-receipt__meta dt,
+  .cm-receipt__amounts dt,
+  .cm-receipt__notice {
+    color: #000;
+  }
+  .cm-receipt__meta,
+  .cm-receipt__amounts,
+  .cm-receipt__line,
+  .cm-receipt__credit-notes > li {
+    break-inside: avoid;
+  }
+  .cm-receipt__notice {
+    border-top: 1px solid #000;
+  }
+  /* A printed link reads as its text; the URL behind it is noise on paper. */
+  .cm-receipt a[href]::after {
+    content: "";
+  }
+  @page {
+    margin: 8mm;
+  }
+}
