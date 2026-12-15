@@ -34,7 +34,8 @@ public record SelectionInput(
         DiscountPreference preference,
         List<SelectionLine> lines,
         List<SelectionApplication> applications,
-        List<SelectionAdjustment> adjustments) {
+        List<SelectionAdjustment> adjustments,
+        TaxProfile taxProfile) {
 
     public SelectionInput {
         Objects.requireNonNull(claimStatus, "claimStatus");
@@ -42,6 +43,14 @@ public record SelectionInput(
         lines = List.copyOf(lines);
         applications = List.copyOf(applications);
         adjustments = List.copyOf(adjustments);
+        taxProfile = taxProfile == null ? TaxProfile.VAT_REGISTERED : taxProfile;
+    }
+
+    /** Compatibility constructor for a VAT-registered restaurant, which is every one of them by default. */
+    public SelectionInput(StatutoryClaimType claimType, StatutoryClaimStatus claimStatus,
+            DiscountPreference preference, List<SelectionLine> lines, List<SelectionApplication> applications,
+            List<SelectionAdjustment> adjustments) {
+        this(claimType, claimStatus, preference, lines, applications, adjustments, TaxProfile.VAT_REGISTERED);
     }
 
     /**

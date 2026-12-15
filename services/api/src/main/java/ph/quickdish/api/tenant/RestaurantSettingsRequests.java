@@ -28,12 +28,36 @@ public final class RestaurantSettingsRequests {
      * @param logoImageId an image this restaurant uploaded, or null to clear the logo
      * @param openingHours every published window; an empty list publishes none
      * @param paymentMethods the methods to offer at checkout, or null to follow the PayMongo setup
+     * @param tax the whole tax identity. It is required because the document replaces: exempting one object would
+     *        leave the TIN, the permit and the invoice series unclearable
      */
     public record SettingsRequest(
             @NotBlank @Size(max = 120) String name,
             UUID logoImageId,
             @NotNull @Size(max = OpeningHours.MAX_WINDOWS) List<@Valid OpeningHourRequest> openingHours,
-            @Size(min = 1, max = 4) List<@NotBlank String> paymentMethods) {
+            @Size(min = 1, max = 4) List<@NotBlank String> paymentMethods,
+            @NotNull TaxSettingsRequest tax) {
+    }
+
+    /**
+     * The restaurant's tax identity as the BIR Certificate of Registration states it.
+     *
+     * <p>It deliberately carries no bean-validation annotation of its own. Every rule of this block — the two
+     * registrations, the name, the written forms of a TIN and its reduction to nine or twelve digits, the branch
+     * code and the three free-text fields — lives in {@link TaxSettings}, so a refusal always answers
+     * {@code tax-settings-invalid} rather than a generic bad request that depends on which layer caught it first.
+     *
+     * @param tin nine digits, or twelve with the branch suffix, written with dashes, spaces or neither; an
+     *        explicit null clears it, as it does for every other optional field here
+     */
+    public record TaxSettingsRequest(
+            VatRegistration vatRegistration,
+            String registeredName,
+            String tin,
+            String businessAddress,
+            String branchCode,
+            String birPermit,
+            String invoiceSeries) {
     }
 
     /**

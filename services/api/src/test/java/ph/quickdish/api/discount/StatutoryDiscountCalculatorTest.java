@@ -110,6 +110,44 @@ class StatutoryDiscountCalculatorTest {
                 .isEqualTo(result.grossCentavos() - result.eligibleGrossCentavos());
     }
 
+    // ------------------------------------------------------------------------- a non-VAT restaurant (D5)
+
+    @Test
+    void aNonVatRestaurantRemovesNoVatAndDiscountsTheSellingPrice() {
+        StatutoryCalculation result = calculate(StatutoryClaimType.SENIOR_CITIZEN, TaxProfile.NON_VAT,
+                line(112_000, TaxTreatment.VATABLE, true));
+
+        // Its prices contain no VAT, so there is nothing to strip: the base is the gross itself.
+        assertThat(result.eligibleGrossCentavos()).isEqualTo(112_000);
+        assertThat(result.eligibleBaseCentavos()).isEqualTo(112_000);
+        assertThat(result.vatExemptCentavos()).isZero();
+        assertThat(result.discountCentavos()).isEqualTo(22_400);
+        assertThat(result.payableCentavos()).isEqualTo(89_600);
+    }
+
+    @Test
+    void aNonVatRestaurantTreatsEveryTaxClassTheSameWay() {
+        StatutoryCalculation result = calculate(StatutoryClaimType.PWD, TaxProfile.NON_VAT,
+                line(50_000, TaxTreatment.VATABLE, true),
+                line(30_000, TaxTreatment.VAT_EXEMPT, true),
+                line(20_000, TaxTreatment.ZERO_RATED, false));
+
+        assertThat(result.eligibleBaseCentavos()).isEqualTo(80_000);
+        assertThat(result.vatExemptCentavos()).isZero();
+        assertThat(result.discountCentavos()).isEqualTo(16_000);
+        assertThat(result.nonEligibleCentavos()).isEqualTo(20_000);
+        assertThat(result.payableCentavos()).isEqualTo(84_000);
+    }
+
+    @Test
+    void anAbsentProfileIsVatRegistered() {
+        assertThat(calculate(StatutoryClaimType.SENIOR_CITIZEN, (TaxProfile) null,
+                line(112_000, TaxTreatment.VATABLE, true)))
+                .isEqualTo(calculate(StatutoryClaimType.SENIOR_CITIZEN, TaxProfile.VAT_REGISTERED,
+                        line(112_000, TaxTreatment.VATABLE, true)))
+                .isEqualTo(calculate(StatutoryClaimType.SENIOR_CITIZEN, line(112_000, TaxTreatment.VATABLE, true)));
+    }
+
     @Test
     void rejectsNegativeLinesAndOverflowingOrders() {
         assertThatThrownBy(() -> line(-1, TaxTreatment.VATABLE, true))
@@ -123,6 +161,10 @@ class StatutoryDiscountCalculatorTest {
 
     private StatutoryCalculation calculate(StatutoryClaimType type, Line... lines) {
         return calculator.calculate(new StatutoryCalculationInput(type, List.of(lines)));
+    }
+
+    private StatutoryCalculation calculate(StatutoryClaimType type, TaxProfile profile, Line... lines) {
+        return calculator.calculate(new StatutoryCalculationInput(type, List.of(lines), profile));
     }
 
     private static Line line(long grossCentavos, TaxTreatment treatment, boolean eligible) {

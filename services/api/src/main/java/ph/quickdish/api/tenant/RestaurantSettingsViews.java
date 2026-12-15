@@ -27,7 +27,31 @@ public final class RestaurantSettingsViews {
             boolean openNow,
             PaymentMethodsView paymentMethods,
             OrderingStateView ordering,
+            TaxSettingsView tax,
             Instant updatedAt) {
+    }
+
+    /**
+     * The tax identity as it now stands. It is always populated, so a client round-trips it into the replace
+     * unchanged, and the TIN is rendered {@code NNN-NNN-NNN} from the digits stored.
+     *
+     * @param official true only once permit information is entered; false heads every receipt
+     *        "System-generated receipt" and claims no BIR accreditation of the format
+     */
+    public record TaxSettingsView(
+            VatRegistration vatRegistration,
+            String registeredName,
+            String tin,
+            String businessAddress,
+            String branchCode,
+            String birPermit,
+            String invoiceSeries,
+            boolean official) {
+
+        static TaxSettingsView of(TaxSettings tax) {
+            return new TaxSettingsView(tax.vatRegistration(), tax.registeredName(), tax.formattedTin(),
+                    tax.businessAddress(), tax.branchCode(), tax.birPermit(), tax.invoiceSeries(), tax.official());
+        }
     }
 
     public record OpeningHourView(int dayOfWeek, String opensAt, String closesAt) {

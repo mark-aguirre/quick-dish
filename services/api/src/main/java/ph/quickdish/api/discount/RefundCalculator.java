@@ -132,6 +132,18 @@ public final class RefundCalculator {
     RefundComponents price(OrderFacts order, StatutoryCalculation charged, StatutoryCalculation previous,
             StatutoryClaimType claimType, DiscountSelectionOption selectedOption,
             Map<UUID, Integer> remaining, Long amountCentavos) {
+        return price(order, charged, previous, claimType, selectedOption, remaining, amountCentavos,
+                TaxProfile.VAT_REGISTERED);
+    }
+
+    /**
+     * The same pricing under the tax profile the sale was charged under, which is the snapshot's own frozen
+     * registration and never the restaurant's current one. Without it a refund of a non-VAT order would be priced
+     * with VAT stripped and would fail its own charged-reproduction check.
+     */
+    RefundComponents price(OrderFacts order, StatutoryCalculation charged, StatutoryCalculation previous,
+            StatutoryClaimType claimType, DiscountSelectionOption selectedOption,
+            Map<UUID, Integer> remaining, Long amountCentavos, TaxProfile taxProfile) {
         Objects.requireNonNull(order, "order");
         Objects.requireNonNull(charged, "charged");
         Objects.requireNonNull(previous, "previous");
@@ -139,14 +151,16 @@ public final class RefundCalculator {
         if ((remaining == null) == (amountCentavos == null)) {
             throw new IllegalArgumentException("A refund is priced either by its remaining lines or by its amount");
         }
+        TaxProfile profile = taxProfile == null ? TaxProfile.VAT_REGISTERED : taxProfile;
 
         SelectionFacts chargedFacts = scale(order, nothingRefunded(order));
         BestEligibleDiscountSelector.Classification classification = selector.classification(chargedFacts);
-        verifyChargedReproduction(evaluate(chargedFacts, claimType, selectedOption, classification), charged);
+        verifyChargedReproduction(evaluate(chargedFacts, claimType, selectedOption, classification, profile),
+                charged);
 
         StatutoryCalculation remainder = amountCentavos == null
                 ? evaluate(scale(order, refundedByPosition(order, remaining)), claimType, selectedOption,
-                        classification)
+                        classification, profile)
                 : amountRemainder(previous, amountCentavos);
         return components(previous, remainder);
     }
@@ -158,8 +172,10 @@ public final class RefundCalculator {
 
     /** The candidate the order's stored selection named, never a fresh decision. */
     private StatutoryCalculation evaluate(SelectionFacts facts, StatutoryClaimType claimType,
-            DiscountSelectionOption selectedOption, BestEligibleDiscountSelector.Classification classification) {
-        BestEligibleDiscountSelector.Candidates candidates = selector.candidates(facts, claimType, classification);
+            DiscountSelectionOption selectedOption, BestEligibleDiscountSelector.Classification classification,
+            TaxProfile profile) {
+        BestEligibleDiscountSelector.Candidates candidates = selector.candidates(facts, claimType, classification,
+                profile);
         return selectedOption == DiscountSelectionOption.STATUTORY ? candidates.statutory()
                 : candidates.merchant();
     }

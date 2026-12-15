@@ -840,8 +840,11 @@ class PublicMenuIT {
     /** A whole-document save through the restaurant's own settings route, as an administrator would. */
     private void saveSettings(String token, String name, UUID logoImageId, String openingHours) {
         Response response = api.staff("PUT", SETTINGS, token,
-                "{\"name\":\"%s\",\"logoImageId\":%s,\"openingHours\":[%s],\"paymentMethods\":null}".formatted(
-                        name, logoImageId == null ? "null" : "\"" + logoImageId + "\"", openingHours));
+                ("{\"name\":\"%s\",\"logoImageId\":%s,\"openingHours\":[%s],\"paymentMethods\":null,"
+                        + "\"tax\":{\"vatRegistration\":\"VAT_REGISTERED\",\"registeredName\":\"%s\","
+                        + "\"tin\":null,\"businessAddress\":null,\"branchCode\":null,\"birPermit\":null,"
+                        + "\"invoiceSeries\":null}}").formatted(
+                        name, logoImageId == null ? "null" : "\"" + logoImageId + "\"", openingHours, name));
         assertThat(response.status()).as(response.body()).isEqualTo(200);
     }
 

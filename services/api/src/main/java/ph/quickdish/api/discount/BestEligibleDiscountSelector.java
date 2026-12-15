@@ -48,7 +48,7 @@ public final class BestEligibleDiscountSelector {
 
         SelectionFacts facts = new SelectionFacts(input.lines(), input.applications(), input.adjustments());
         Classification classification = classification(facts);
-        Candidates candidates = candidates(facts, input.claimType(), classification);
+        Candidates candidates = candidates(facts, input.claimType(), classification, input.taxProfile());
 
         long merchantPayable = candidates.merchant().payableCentavos();
         long statutoryPayable = candidates.statutory().payableCentavos();
@@ -93,16 +93,27 @@ public final class BestEligibleDiscountSelector {
      */
     public Candidates candidates(SelectionFacts facts, StatutoryClaimType claimType,
             Classification classification) {
+        return candidates(facts, claimType, classification, TaxProfile.VAT_REGISTERED);
+    }
+
+    /**
+     * The same two candidates under a stated tax profile. A non-VAT restaurant's prices carry no VAT, so neither
+     * candidate removes any: without the profile here, every claimed order and every refund of one would still be
+     * priced as if the menu were VAT-inclusive.
+     */
+    public Candidates candidates(SelectionFacts facts, StatutoryClaimType claimType,
+            Classification classification, TaxProfile taxProfile) {
         Objects.requireNonNull(facts, "facts");
         Objects.requireNonNull(classification, "classification");
+        TaxProfile profile = taxProfile == null ? TaxProfile.VAT_REGISTERED : taxProfile;
         Map<UUID, Map<Integer, Long>> footprints = footprints(facts);
         Map<Integer, Long> retainedByLine = retainedByLine(facts, footprints);
         Map<Integer, Long> keptByLine = keptByLine(facts, footprints,
                 classification.supersededApplicationIds());
 
-        StatutoryCalculation merchantCandidate = merchantCandidate(facts);
+        StatutoryCalculation merchantCandidate = merchantCandidate(facts, profile);
         Candidate statutory = statutoryCandidate(facts, claimType, classification.eligiblePositions(),
-                retainedByLine, keptByLine);
+                retainedByLine, keptByLine, profile);
         long statutoryBenefit = Math.addExact(statutory.calculation().vatExemptCentavos(),
                 statutory.calculation().discountCentavos());
         return new Candidates(merchantCandidate, statutory.calculation(), statutoryBenefit,
@@ -230,7 +241,7 @@ public final class BestEligibleDiscountSelector {
     }
 
     /** The order as it was sold: every merchant promotion granted and no statutory benefit at all. */
-    private StatutoryCalculation merchantCandidate(SelectionFacts facts) {
+    private StatutoryCalculation merchantCandidate(SelectionFacts facts, TaxProfile profile) {
         List<StatutoryCalculationInput.Line> lines = new ArrayList<>(facts.lines().size());
         long merchantDiscount = 0;
         for (SelectionInput.SelectionLine line : facts.lines()) {
@@ -239,7 +250,7 @@ public final class BestEligibleDiscountSelector {
                     Math.subtractExact(line.lineTotalCentavos(), line.merchantDiscountCentavos()),
                     line.taxTreatment(), line.statutoryDiscountEligible()));
         }
-        return calculator.calculate(new StatutoryCalculationInput(null, lines))
+        return calculator.calculate(new StatutoryCalculationInput(null, lines, profile))
                 .withMerchantDiscount(merchantDiscount);
     }
 
@@ -248,7 +259,8 @@ public final class BestEligibleDiscountSelector {
      * and forgoing the superseded ones. Every centavo it keeps sits on a line outside the eligible set.
      */
     private Candidate statutoryCandidate(SelectionFacts facts, StatutoryClaimType claimType,
-            Set<Integer> eligiblePositions, Map<Integer, Long> retainedByLine, Map<Integer, Long> keptByLine) {
+            Set<Integer> eligiblePositions, Map<Integer, Long> retainedByLine, Map<Integer, Long> keptByLine,
+            TaxProfile profile) {
         List<StatutoryCalculationInput.Line> lines = new ArrayList<>(facts.lines().size());
         long keptMerchantDiscount = 0;
         for (SelectionInput.SelectionLine line : facts.lines()) {
@@ -259,7 +271,8 @@ public final class BestEligibleDiscountSelector {
                     Math.subtractExact(line.lineTotalCentavos(), kept), line.taxTreatment(),
                     eligiblePositions.contains(line.position())));
         }
-        StatutoryCalculation calculation = calculator.calculate(new StatutoryCalculationInput(claimType, lines))
+        StatutoryCalculation calculation = calculator
+                .calculate(new StatutoryCalculationInput(claimType, lines, profile))
                 .withMerchantDiscount(keptMerchantDiscount);
         return new Candidate(calculation, keptMerchantDiscount);
     }

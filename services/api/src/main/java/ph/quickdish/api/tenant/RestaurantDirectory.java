@@ -57,6 +57,8 @@ public class RestaurantDirectory {
      *
      * @param logoImageId one of this restaurant's own images, or null when it set no logo
      * @param openNow informational only, computed from the published hours. Hours never stop ordering.
+     * @param vatRegistered whether the listed prices carry VAT, which is the only thing a diner is told about the
+     *        restaurant's tax identity
      */
     public record PublicProfile(
             String name,
@@ -65,6 +67,7 @@ public class RestaurantDirectory {
             boolean acceptingOrders,
             String pauseNote,
             boolean openNow,
+            boolean vatRegistered,
             List<OpeningWindow> today) {
     }
 
@@ -115,8 +118,45 @@ public class RestaurantDirectory {
                     return new PublicProfile(restaurant.getName(), restaurant.getSlug(),
                             restaurant.getLogoImageId(), restaurant.isAcceptingOrders(),
                             restaurant.getOrderingPauseNote(), OpeningHours.openAt(at, today),
+                            restaurant.getVatRegistration().vatRegistered(),
                             today.stream().map(RestaurantDirectory::window).toList());
                 });
+    }
+
+    /**
+     * The registration every new order of this restaurant is priced under. A restaurant row that is gone while its
+     * access token is still valid reads {@code VAT_REGISTERED}, which is how every order it ever placed was priced.
+     */
+    @Transactional(readOnly = true)
+    public VatRegistration vatRegistration(TenantId tenant) {
+        return restaurants.findById(tenant.value())
+                .map(Restaurant::getVatRegistration)
+                .orElse(VatRegistration.VAT_REGISTERED);
+    }
+
+    /**
+     * The legal identity a receipt is issued with: the trade name diners know and the tax identity an
+     * administrator entered. Empty when the restaurant does not exist.
+     */
+    @Transactional(readOnly = true)
+    public Optional<LegalIdentity> findLegalIdentity(TenantId tenant) {
+        return restaurants.findById(tenant.value())
+                .map(restaurant -> new LegalIdentity(restaurant.getName(), restaurant.taxSettings()));
+    }
+
+    /**
+     * What a receipt freezes about the restaurant that issued it.
+     *
+     * @param tradeName the name diners know the restaurant by, which is also the fallback registered name
+     * @param tax the tax identity as it stands now; a receipt copies it rather than reading it again later
+     */
+    public record LegalIdentity(String tradeName, TaxSettings tax) {
+
+        /** The registered business name, or the trade name when the restaurant has entered none. */
+        public String registeredName() {
+            String registered = tax.registeredName();
+            return registered == null || registered.isBlank() ? tradeName : registered;
+        }
     }
 
     private static RestaurantIdentity identity(Restaurant restaurant) {

@@ -20,6 +20,7 @@ public record PublicMenuView(
         long menuVersion,
         Ordering ordering,
         Hours hours,
+        PublicTax tax,
         List<PublicPromotion> promotions,
         List<Category> categories) {
 
@@ -44,6 +45,14 @@ public record PublicMenuView(
     }
 
     public record OpeningWindow(String opensAt, String closesAt) {
+    }
+
+    /**
+     * What a diner has to be told about the prices, and nothing else of the restaurant's tax identity.
+     *
+     * @param vatRegistered false means the prices carry no VAT, so the breakdown must not claim they include it
+     */
+    public record PublicTax(boolean vatRegistered) {
     }
 
     public record Table(String label) {

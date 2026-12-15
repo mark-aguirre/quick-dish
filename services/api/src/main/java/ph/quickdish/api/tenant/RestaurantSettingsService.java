@@ -20,10 +20,12 @@ import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.common.web.ApiProblemException;
 import ph.quickdish.api.tenant.RestaurantSettingsRequests.OpeningHourRequest;
 import ph.quickdish.api.tenant.RestaurantSettingsRequests.SettingsRequest;
+import ph.quickdish.api.tenant.RestaurantSettingsRequests.TaxSettingsRequest;
 import ph.quickdish.api.tenant.RestaurantSettingsViews.OpeningHourView;
 import ph.quickdish.api.tenant.RestaurantSettingsViews.OrderingStateView;
 import ph.quickdish.api.tenant.RestaurantSettingsViews.PaymentMethodsView;
 import ph.quickdish.api.tenant.RestaurantSettingsViews.SettingsView;
+import ph.quickdish.api.tenant.RestaurantSettingsViews.TaxSettingsView;
 
 /**
  * A restaurant's self-service settings: its profile, its published opening hours, the payment methods it offers
@@ -49,6 +51,8 @@ public class RestaurantSettingsService {
             "Your PayMongo setup isn't ready yet. Ask QuickDish support to finish it.";
     private static final String CONCURRENT_CHANGE_DETAIL =
             "The settings changed while you were saving. Reload and try again.";
+    /** The stable slug a client branches on when the tax block, rather than the rest of the document, is wrong. */
+    private static final String TAX_SETTINGS_INVALID = "tax-settings-invalid";
 
     private final RestaurantRepository restaurants;
     private final OpeningHourRepository openingHours;
@@ -80,8 +84,9 @@ public class RestaurantSettingsService {
      * Replaces the editable settings.
      *
      * @throws ApiProblemException 400 for an invalid name, an unknown or foreign logo image, payment methods the
-     *         PayMongo setup does not support, or opening hours that overlap, exceed two a day or close before they
-     *         open; 404 when the tenant row is gone; 409 when the logo image was released while the save ran
+     *         PayMongo setup does not support, opening hours that overlap, exceed two a day or close before they
+     *         open, or a tax identity that fails its format rules ({@code tax-settings-invalid}); 404 when the
+     *         tenant row is gone; 409 when the logo image was released while the save ran
      */
     @Transactional
     public SettingsView replace(SettingsRequest request) {
@@ -97,6 +102,8 @@ public class RestaurantSettingsService {
         }
         restaurant.setLogoImageId(requireOwnedLogo(tenant, request.logoImageId()));
         restaurant.selectPaymentMethods(requireSupportedMethods(tenant, request.paymentMethods()));
+        VatRegistration previousRegistration = restaurant.getVatRegistration();
+        restaurant.replaceTaxSettings(taxSettings(request.tax()));
 
         openingHours.deleteByRestaurantId(tenant.value());
         for (OpeningHours.Window window : windows) {
@@ -111,6 +118,12 @@ public class RestaurantSettingsService {
         }
         LOG.info("Restaurant settings saved openingWindows={} logo={} paymentMethods={}", windows.size(),
                 restaurant.getLogoImageId() != null, restaurant.selectedPaymentMethods().map(List::size).orElse(0));
+        if (previousRegistration != restaurant.getVatRegistration()) {
+            // It changes how every later order is priced, so it is an audited event. The TIN never appears here:
+            // it is business-registry data with no place in a log.
+            LOG.info("VAT registration changed from={} to={}", previousRegistration,
+                    restaurant.getVatRegistration());
+        }
         return view(restaurant, windows);
     }
 
@@ -156,7 +169,23 @@ public class RestaurantSettingsService {
                 windows.stream().map(RestaurantSettingsService::hourView).toList(),
                 OpeningHours.TIME_ZONE, OpeningHours.openAt(clock.instant(), windows),
                 new PaymentMethodsView(supported, selected, PaymentMethod.effective(supported, selected)),
-                OrderingStateView.of(restaurant.orderingState()), restaurant.getUpdatedAt());
+                OrderingStateView.of(restaurant.orderingState()),
+                TaxSettingsView.of(restaurant.taxSettings()), restaurant.getUpdatedAt());
+    }
+
+    /**
+     * Normalizes the tax block before anything is written. The value that failed is never echoed back: the message
+     * names the field and the rule only.
+     */
+    private static TaxSettings taxSettings(TaxSettingsRequest request) {
+        try {
+            return TaxSettings.of(request.vatRegistration(), request.registeredName(), request.tin(),
+                    request.businessAddress(), request.branchCode(), request.birPermit(),
+                    request.invoiceSeries());
+        } catch (IllegalArgumentException e) {
+            LOG.debug("Tax settings refused: the document failed its own format rules");
+            throw new ApiProblemException(HttpStatus.BAD_REQUEST, e.getMessage(), TAX_SETTINGS_INVALID);
+        }
     }
 
     private static OpeningHourView hourView(OpeningHours.Window window) {

@@ -23,12 +23,15 @@ public final class StatutoryDiscountCalculator {
             long eligibleVatableGross = 0;
             long eligibleNotVatableGross = 0;
             BigDecimal exactVatableBase = BigDecimal.ZERO;
+            // A non-VAT restaurant's prices contain no VAT, so no line is VATable here however the catalog
+            // classifies it: nothing is removed and the statutory discount applies to the selling price itself.
+            boolean vatRegistered = input.taxProfile().vatRegistered();
             for (Line line : input.lines()) {
                 if (!line.statutoryDiscountEligible()) {
                     continue;
                 }
                 eligibleGross = Math.addExact(eligibleGross, line.grossCentavos());
-                if (line.taxTreatment() == TaxTreatment.VATABLE) {
+                if (vatRegistered && line.taxTreatment() == TaxTreatment.VATABLE) {
                     eligibleVatableGross = Math.addExact(eligibleVatableGross, line.grossCentavos());
                     exactVatableBase = exactVatableBase.add(BigDecimal.valueOf(line.grossCentavos())
                             .divide(StatutoryPolicy.VAT_MULTIPLIER, INTERMEDIATE_SCALE, RoundingMode.HALF_UP));

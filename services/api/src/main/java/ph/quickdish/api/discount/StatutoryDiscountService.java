@@ -27,6 +27,8 @@ import ph.quickdish.api.promotion.PromotionDefinition.PromotionType;
 import ph.quickdish.api.promotion.PromotionPolicy;
 import ph.quickdish.api.promotion.PromotionReservationService;
 import ph.quickdish.api.promotion.PromotionReservationService.ReleaseReason;
+import ph.quickdish.api.tenant.RestaurantDirectory;
+import ph.quickdish.api.tenant.VatRegistration;
 
 /** Stores encrypted claims and immutable versioned calculations for one tenant's orders. */
 @Service
@@ -45,6 +47,7 @@ public class StatutoryDiscountService {
     private final BestEligibleDiscountSelector selector;
     private final RefundCalculator refundCalculator;
     private final PromotionReservationService reservations;
+    private final RestaurantDirectory restaurants;
     private final EntityManager entityManager;
     private final JdbcClient jdbc;
     private final Clock clock;
@@ -52,7 +55,7 @@ public class StatutoryDiscountService {
     StatutoryDiscountService(StatutoryClaimRepository claims, CalculationSnapshotRepository snapshots,
             OrderDiscountSelectionRepository selections, ClaimEvidenceCipher evidenceCipher,
             BestEligibleDiscountSelector selector, PromotionReservationService reservations,
-            EntityManager entityManager, JdbcClient jdbc, Clock clock) {
+            RestaurantDirectory restaurants, EntityManager entityManager, JdbcClient jdbc, Clock clock) {
         this.claims = claims;
         this.snapshots = snapshots;
         this.selections = selections;
@@ -61,6 +64,7 @@ public class StatutoryDiscountService {
         this.selector = selector;
         this.refundCalculator = new RefundCalculator(selector);
         this.reservations = reservations;
+        this.restaurants = restaurants;
         this.entityManager = entityManager;
         this.jdbc = jdbc;
         this.clock = clock;
@@ -96,12 +100,14 @@ public class StatutoryDiscountService {
                 ClaimEvidenceCipher.mask(idReference), sealed, now));
 
         entityManager.flush();
+        VatRegistration registration = restaurants.vatRegistration(tenant);
         SelectionInput facts = selectionFacts(tenant, orderId, claim.getClaimType(), claim.getStatus(),
-                claim.getCustomerPreference());
+                claim.getCustomerPreference(), TaxProfile.of(registration));
         DiscountSelection selection = selector.select(facts);
         CalculationSnapshot snapshot = snapshots.saveAndFlush(CalculationSnapshot.create(tenant, orderId,
                 claim.getId(), claim.getClaimType(), claim.getStatus(), true,
-                facts.applications().isEmpty() ? null : PromotionPolicy.VERSION, selection.selected(), now));
+                facts.applications().isEmpty() ? null : PromotionPolicy.VERSION, selection.selected(),
+                registration, now));
         RecordedDiscountSelection recorded = storeSelection(tenant, orderId, snapshot, claim.getId(), selection,
                 claim.getCustomerPreference(), true, now);
         pointOrderAt(tenant, orderId, snapshot);
@@ -135,10 +141,12 @@ public class StatutoryDiscountService {
         Objects.requireNonNull(priced, "priced");
         Objects.requireNonNull(merchant, "merchant");
         requireOrder(tenant, orderId);
-        StatutoryCalculation calculation = calculator.calculate(input(null, priced, merchant))
+        VatRegistration registration = restaurants.vatRegistration(tenant);
+        StatutoryCalculation calculation = calculator
+                .calculate(input(null, priced, merchant, TaxProfile.of(registration)))
                 .withMerchantDiscount(merchant.merchantDiscountCentavos());
         CalculationSnapshot snapshot = snapshots.saveAndFlush(CalculationSnapshot.create(tenant, orderId,
-                null, null, null, false, merchant.policyVersion(), calculation, clock.instant()));
+                null, null, null, false, merchant.policyVersion(), calculation, registration, clock.instant()));
         pointOrderAt(tenant, orderId, snapshot);
         return snapshot;
     }
@@ -216,8 +224,11 @@ public class StatutoryDiscountService {
         // The stored lines record what the order was sold with. A decision selects between two candidates derived
         // from them - the merchant promotions, or the statutory benefit on the same eligible amount - and a
         // statutory selection may supersede a merchant application that competed with it.
+        // The registration the order was priced under at checkout, not the restaurant's current one: a decision
+        // reprices the same order the diner was quoted, so a tax setting changed since then must not move it.
+        VatRegistration registration = currentSnapshot(tenant, claim.getOrderId()).getVatRegistration();
         SelectionInput facts = selectionFacts(tenant, claim.getOrderId(), claim.getClaimType(), target,
-                claim.getCustomerPreference());
+                claim.getCustomerPreference(), TaxProfile.of(registration));
         DiscountSelection selection = selector.select(facts);
         Instant now = clock.instant();
         if (target == StatutoryClaimStatus.VERIFIED) {
@@ -228,7 +239,8 @@ public class StatutoryDiscountService {
         claims.saveAndFlush(claim);
         CalculationSnapshot snapshot = snapshots.saveAndFlush(CalculationSnapshot.create(tenant,
                 claim.getOrderId(), claim.getId(), claim.getClaimType(), target, false,
-                storedPromotionPolicyVersion(tenant, claim.getOrderId()), selection.selected(), now));
+                storedPromotionPolicyVersion(tenant, claim.getOrderId()), selection.selected(), registration,
+                now));
         storeSelection(tenant, claim.getOrderId(), snapshot, claim.getId(), selection,
                 claim.getCustomerPreference(), false, now);
         pointOrderAt(tenant, claim.getOrderId(), snapshot);
@@ -308,8 +320,10 @@ public class StatutoryDiscountService {
 
         RefundCalculator.RefundComponents refund;
         try {
+            // Priced under the registration the sale was charged under, which the charged snapshot froze.
             refund = refundCalculator.price(orderFacts(tenant, orderId), charged.calculation(),
-                    previous.calculation(), previous.getClaimType(), selectedOption, remaining, amountCentavos);
+                    previous.calculation(), previous.getClaimType(), selectedOption, remaining, amountCentavos,
+                    TaxProfile.of(charged.getVatRegistration()));
         } catch (ApiProblemException unavailable) {
             LOG.error("A refund cannot be priced order={} problem={}", order.orderNumber(),
                     unavailable.problemCode());
@@ -323,7 +337,7 @@ public class StatutoryDiscountService {
         CalculationSnapshot remainder = snapshots.saveAndFlush(CalculationSnapshot.refundRemainder(tenant, orderId,
                 previous.getClaimId(), previous.getClaimType(), previous.getClaimStatus(),
                 previous.getPromotionPolicyVersion(), previous.getCalculationVersion(),
-                previous.getPolicyVersion(), refund.remainder(), now));
+                previous.getPolicyVersion(), refund.remainder(), charged.getVatRegistration(), now));
         return new RefundRemainder(remainder.getId(), refund.amountCentavos(), refund.grossCentavos(),
                 refund.merchantDiscountCentavos(), refund.vatExemptCentavos(),
                 refund.statutoryDiscountCentavos());
@@ -449,10 +463,10 @@ public class StatutoryDiscountService {
      * meaning for a selection, so this path ignores them.
      */
     private SelectionInput selectionFacts(TenantId tenant, UUID orderId, StatutoryClaimType claimType,
-            StatutoryClaimStatus claimStatus, DiscountPreference preference) {
+            StatutoryClaimStatus claimStatus, DiscountPreference preference, TaxProfile taxProfile) {
         SelectionFacts facts = orderFacts(tenant, orderId).facts();
         return new SelectionInput(claimType, claimStatus, preference, facts.lines(), facts.applications(),
-                facts.adjustments());
+                facts.adjustments(), taxProfile);
     }
 
     /**
@@ -554,7 +568,7 @@ public class StatutoryDiscountService {
     }
 
     private static StatutoryCalculationInput input(StatutoryClaimType type, PricedOrder priced,
-            MerchantAdjustment merchant) {
+            MerchantAdjustment merchant, TaxProfile taxProfile) {
         List<StatutoryCalculationInput.Line> lines = new ArrayList<>(priced.lines().size());
         for (int position = 0; position < priced.lines().size(); position++) {
             PricedOrder.PricedLine line = priced.lines().get(position);
@@ -562,7 +576,7 @@ public class StatutoryDiscountService {
             lines.add(new StatutoryCalculationInput.Line(net, line.taxTreatment(),
                     line.statutoryDiscountEligible()));
         }
-        return new StatutoryCalculationInput(type, lines);
+        return new StatutoryCalculationInput(type, lines, taxProfile);
     }
 
     /** An absent preference is {@code BEST}: a claimant who said nothing asked for the better of the two. */

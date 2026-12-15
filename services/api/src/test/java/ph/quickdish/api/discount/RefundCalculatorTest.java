@@ -761,6 +761,33 @@ class RefundCalculatorTest {
                 RefundFacts.order().line(2, 30_000).line(1, 4_000).build());
     }
 
+    // ------------------------------------------------------------------------- a non-VAT restaurant (H1)
+
+    @Test
+    void aRefundOfANonVatOrderIsPricedUnderTheRegistrationTheSaleWasChargedUnder() {
+        // 2 x Chicken adobo at P200.00 in a restaurant whose prices carry no VAT, one unit refunded.
+        OrderFacts order = RefundFacts.order().line(2, 40_000).build();
+        StatutoryClaimType claim = StatutoryClaimType.SENIOR_CITIZEN;
+        StatutoryCalculation charged = selector.candidates(order.facts(), claim,
+                selector.classification(order.facts()), TaxProfile.NON_VAT).statutory();
+        assertThat(charged.vatExemptCentavos()).isZero();
+        assertThat(charged.payableCentavos()).isEqualTo(32_000);
+
+        RefundComponents refund = calculator.price(order, charged, charged, claim,
+                DiscountSelectionOption.STATUTORY, Map.of(RefundFacts.lineId(0), 1), null, TaxProfile.NON_VAT);
+
+        assertThat(refund.vatExemptCentavos()).isZero();
+        assertThat(refund.statutoryDiscountCentavos()).isEqualTo(4_000);
+        assertThat(refund.amountCentavos()).isEqualTo(16_000);
+        assertThat(refund.remainder().payableCentavos())
+                .isEqualTo(charged.payableCentavos() - refund.amountCentavos());
+        // Priced as if the prices carried VAT, the same refund cannot reproduce what the diner was charged, which
+        // is exactly the self-check that makes the profile reach this path at all.
+        assertThatThrownBy(() -> calculator.price(order, charged, charged, claim,
+                DiscountSelectionOption.STATUTORY, Map.of(RefundFacts.lineId(0), 1), null))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
     private static StatutoryClaimType claimOf(OrderFacts order) {
         // Shapes 3 and 4 carry a verified claim; the others are priced with no claim at all.
         boolean statutory = order.facts().lines().stream().anyMatch(line -> !line.statutoryDiscountEligible())

@@ -10,6 +10,7 @@ import java.time.Instant;
 import java.util.UUID;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.common.tenant.TenantScoped;
+import ph.quickdish.api.tenant.VatRegistration;
 
 /** Immutable persisted result of one versioned order calculation. */
 @Entity
@@ -88,6 +89,15 @@ public class CalculationSnapshot implements TenantScoped {
     @Column(name = "payable_centavos", nullable = false, updatable = false)
     private long payableCentavos;
 
+    /**
+     * The registration in force when the order was priced, frozen with the money. Null on every row written before
+     * tax settings existed, which means VAT-registered: that is how those orders were charged, and no row is
+     * rewritten.
+     */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "vat_registration", updatable = false)
+    private VatRegistration vatRegistration;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -96,9 +106,11 @@ public class CalculationSnapshot implements TenantScoped {
 
     static CalculationSnapshot create(TenantId tenant, UUID orderId, UUID claimId,
             StatutoryClaimType claimType, StatutoryClaimStatus claimStatus, boolean provisional,
-            String promotionPolicyVersion, StatutoryCalculation calculation, Instant now) {
+            String promotionPolicyVersion, StatutoryCalculation calculation, VatRegistration vatRegistration,
+            Instant now) {
         return row(Kind.CHARGE, tenant, orderId, claimId, claimType, claimStatus, provisional,
-                promotionPolicyVersion, CALCULATION_VERSION, StatutoryPolicy.VERSION, calculation, now);
+                promotionPolicyVersion, CALCULATION_VERSION, StatutoryPolicy.VERSION, calculation,
+                vatRegistration, now);
     }
 
     /**
@@ -112,15 +124,16 @@ public class CalculationSnapshot implements TenantScoped {
      */
     static CalculationSnapshot refundRemainder(TenantId tenant, UUID orderId, UUID claimId,
             StatutoryClaimType claimType, StatutoryClaimStatus claimStatus, String promotionPolicyVersion,
-            String calculationVersion, String policyVersion, StatutoryCalculation calculation, Instant now) {
+            String calculationVersion, String policyVersion, StatutoryCalculation calculation,
+            VatRegistration vatRegistration, Instant now) {
         return row(Kind.REFUND_REMAINDER, tenant, orderId, claimId, claimType, claimStatus, false,
-                promotionPolicyVersion, calculationVersion, policyVersion, calculation, now);
+                promotionPolicyVersion, calculationVersion, policyVersion, calculation, vatRegistration, now);
     }
 
     private static CalculationSnapshot row(Kind kind, TenantId tenant, UUID orderId, UUID claimId,
             StatutoryClaimType claimType, StatutoryClaimStatus claimStatus, boolean provisional,
             String promotionPolicyVersion, String calculationVersion, String policyVersion,
-            StatutoryCalculation calculation, Instant now) {
+            StatutoryCalculation calculation, VatRegistration vatRegistration, Instant now) {
         CalculationSnapshot snapshot = new CalculationSnapshot();
         snapshot.id = UUID.randomUUID();
         snapshot.kind = kind;
@@ -141,6 +154,7 @@ public class CalculationSnapshot implements TenantScoped {
         snapshot.discountCentavos = calculation.discountCentavos();
         snapshot.nonEligibleCentavos = calculation.nonEligibleCentavos();
         snapshot.payableCentavos = calculation.payableCentavos();
+        snapshot.vatRegistration = vatRegistration;
         snapshot.createdAt = now;
         return snapshot;
     }
@@ -194,6 +208,11 @@ public class CalculationSnapshot implements TenantScoped {
 
     public Instant getCreatedAt() {
         return createdAt;
+    }
+
+    /** The registration this order was charged under; a historical row with none was charged VAT-inclusive. */
+    public VatRegistration getVatRegistration() {
+        return vatRegistration == null ? VatRegistration.VAT_REGISTERED : vatRegistration;
     }
 
     public StatutoryCalculation calculation() {

@@ -254,7 +254,14 @@ class RestaurantSettingsIT {
                 settingsBody("Casa Verde", null, "", "[\"card\",\"qrph\"]"));
         refused.put("missing opening hours", "{\"name\":\"Casa Verde\"}");
         refused.put("the pause switch, which is not part of this document",
-                "{\"name\":\"Casa Verde\",\"openingHours\":[],\"acceptingOrders\":true}");
+                "{\"name\":\"Casa Verde\",\"openingHours\":[],\"acceptingOrders\":true,\"tax\":"
+                        + taxBody("Casa Verde", null, null) + "}");
+        refused.put("missing tax, which the document replaces like every other block",
+                "{\"name\":\"Casa Verde\",\"openingHours\":[],\"paymentMethods\":null}");
+        refused.put("a TIN that is not 9 or 12 digits", settingsBody("Casa Verde", null, "", "null",
+                taxBody("Casa Verde", "1234567890", null)));
+        refused.put("a blank registered name", settingsBody("Casa Verde", null, "", "null",
+                taxBody(" ", "123456789", null)));
         refused.put("a body that is not JSON", "{not json");
 
         refused.forEach((reason, body) -> {
@@ -457,6 +464,61 @@ class RestaurantSettingsIT {
         assertThat(output.getAll()).contains("Ordering resumed pausedForSeconds=");
     }
 
+    // ------------------------------------------------------------------------------------- tax and BIR
+
+    @Test
+    void theTaxIdentityRoundTripsAndAnExplicitNullClearsAFieldItAlreadyHeld() {
+        Response saved = put(SETTINGS, casaAdmin, settingsBody("Casa Verde", null, "", "null",
+                "{\"vatRegistration\":\"NON_VAT\",\"registeredName\":\"Casa Verde Foods Inc.\","
+                        + "\"tin\":\"123-456-789-000\",\"businessAddress\":\"12 Mabini St.\","
+                        + "\"branchCode\":\"0001\",\"birPermit\":\"Permit 0123-456\","
+                        + "\"invoiceSeries\":\"0001-5000\"}"));
+
+        assertThat(saved.status()).isEqualTo(200);
+        assertThat(saved.<String>json("$.tax.vatRegistration")).isEqualTo("NON_VAT");
+        assertThat(saved.<String>json("$.tax.registeredName")).isEqualTo("Casa Verde Foods Inc.");
+        // Stored as digits, printed as the BIR writes it.
+        assertThat(saved.<String>json("$.tax.tin")).isEqualTo("123-456-789-000");
+        assertThat(saved.<String>json("$.tax.businessAddress")).isEqualTo("12 Mabini St.");
+        assertThat(saved.<String>json("$.tax.branchCode")).isEqualTo("0001");
+        assertThat(saved.<String>json("$.tax.invoiceSeries")).isEqualTo("0001-5000");
+        assertThat(saved.<Boolean>json("$.tax.official")).isTrue();
+
+        // The document replaces, so an explicit null is how a restaurant clears what it entered before.
+        Response cleared = put(SETTINGS, casaAdmin, settingsBody("Casa Verde", null, "", "null",
+                taxBody("Casa Verde Foods Inc.", null, null)));
+
+        assertThat(cleared.<String>json("$.tax.tin")).isNull();
+        assertThat(cleared.<String>json("$.tax.birPermit")).isNull();
+        assertThat(cleared.<String>json("$.tax.invoiceSeries")).isNull();
+        assertThat(cleared.<Boolean>json("$.tax.official")).isFalse();
+        assertThat(cleared.<String>json("$.tax.vatRegistration")).isEqualTo("VAT_REGISTERED");
+        assertThat(get(SETTINGS, casaAdmin).<String>json("$.tax.registeredName"))
+                .isEqualTo("Casa Verde Foods Inc.");
+    }
+
+    @Test
+    void aRestaurantThatEnteredNoTaxIdentityStillReadsAPopulatedTaxBlock() {
+        Response settings = get(SETTINGS, azulAdmin);
+
+        assertThat(settings.status()).isEqualTo(200);
+        assertThat(settings.<String>json("$.tax.vatRegistration")).isEqualTo("VAT_REGISTERED");
+        assertThat(settings.<String>json("$.tax.registeredName")).isNull();
+        assertThat(settings.<Boolean>json("$.tax.official")).isFalse();
+    }
+
+    @Test
+    void aRefusedTaxIdentityStoresNothingAndNamesTheRuleRatherThanTheValue() {
+        Response refused = put(SETTINGS, casaAdmin, settingsBody("Casa Verde", null, "", "null",
+                taxBody("Casa Verde Foods Inc.", "987-654-32", null)));
+
+        assertThat(refused.status()).isEqualTo(400);
+        assertThat(refused.<String>json("$.type")).isEqualTo("urn:quickdish:problem:tax-settings-invalid");
+        // The message names the rule; the TIN the administrator typed is never echoed back.
+        assertThat(refused.body()).doesNotContain("987-654-32");
+        assertThat(get(SETTINGS, casaAdmin).<String>json("$.tax.registeredName")).isNull();
+    }
+
     // ------------------------------------------------------------------------------------------------ helpers
 
     private record Response(int status, String body, java.net.http.HttpHeaders headers) {
@@ -481,8 +543,25 @@ class RestaurantSettingsIT {
     }
 
     private static String settingsBody(String name, UUID logoImageId, String openingHours, String paymentMethods) {
-        return "{\"name\":\"%s\",\"logoImageId\":%s,\"openingHours\":[%s],\"paymentMethods\":%s}".formatted(
-                name, logoImageId == null ? "null" : "\"" + logoImageId + "\"", openingHours, paymentMethods);
+        return settingsBody(name, logoImageId, openingHours, paymentMethods, taxBody(name, null, null));
+    }
+
+    private static String settingsBody(String name, UUID logoImageId, String openingHours, String paymentMethods,
+            String tax) {
+        return "{\"name\":\"%s\",\"logoImageId\":%s,\"openingHours\":[%s],\"paymentMethods\":%s,\"tax\":%s}"
+                .formatted(name, logoImageId == null ? "null" : "\"" + logoImageId + "\"", openingHours,
+                        paymentMethods, tax);
+    }
+
+    /** The tax block the document now replaces along with everything else. */
+    private static String taxBody(String registeredName, String tin, String birPermit) {
+        return ("{\"vatRegistration\":\"VAT_REGISTERED\",\"registeredName\":\"%s\",\"tin\":%s,"
+                + "\"businessAddress\":null,\"branchCode\":null,\"birPermit\":%s,\"invoiceSeries\":null}")
+                .formatted(registeredName, quoted(tin), quoted(birPermit));
+    }
+
+    private static String quoted(String value) {
+        return value == null ? "null" : "\"" + value + "\"";
     }
 
     private Response get(String path, String token) {

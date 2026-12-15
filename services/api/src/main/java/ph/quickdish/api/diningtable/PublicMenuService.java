@@ -75,7 +75,7 @@ public class PublicMenuService {
         PromotionQueryService.PublicDeals deals = promotions.publicDeals(table.tenantId(), table.tableId(), items);
         PublicProfile profile = restaurants.findPublicProfile(table.tenantId(), clock.instant())
                 .orElseGet(() -> new PublicProfile(table.restaurantName(), table.restaurantSlug(), null, true,
-                        null, false, List.of()));
+                        null, false, true, List.of()));
         PublicMenuView view = new PublicMenuView(
                 new PublicMenuView.Restaurant(profile.name(), profile.slug(),
                         imageUrl(scene, profile.logoImageId())),
@@ -88,6 +88,7 @@ public class PublicMenuService {
                                 .map(window -> new PublicMenuView.OpeningWindow(window.opensAt(),
                                         window.closesAt()))
                                 .toList()),
+                new PublicMenuView.PublicTax(profile.vatRegistered()),
                 deals.promotions(),
                 published.categories().stream().map(category -> category(category, scene, deals)).toList());
         return new PublicMenu(view, etag(published.menuVersion(), table, view, deals.stateDigest(), profile));
@@ -144,7 +145,10 @@ public class PublicMenuService {
                 // A pause, a reworded message, a new logo and an edit to today's hours all change what the diner
                 // must see, so each one has to invalidate a cached menu.
                 String.valueOf(profile.acceptingOrders()), String.valueOf(profile.pauseNote()),
-                String.valueOf(profile.logoImageId()), String.valueOf(profile.today())));
+                String.valueOf(profile.logoImageId()), String.valueOf(profile.today()),
+                // A restaurant that switched to non-VAT changes what the price breakdown must say, so a cached
+                // menu that still claims the prices include VAT cannot be answered with 304.
+                String.valueOf(profile.vatRegistered())));
         for (PublicMenuView.Category category : view.categories()) {
             for (PublicMenuView.Product product : category.products()) {
                 if (product.mostOrderedRank() != null || product.chefRecommended()) {

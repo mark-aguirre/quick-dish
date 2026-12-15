@@ -2,6 +2,8 @@ package ph.quickdish.api.tenant;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
@@ -62,6 +64,33 @@ public class Restaurant {
     @JdbcTypeCode(SqlTypes.ARRAY)
     @Column(name = "enabled_payment_methods", columnDefinition = "text[]")
     private String[] enabledPaymentMethods;
+
+    /**
+     * Whether this restaurant's prices carry VAT. It is read on the ordering path from the row that path already
+     * locks, so the registration a new order is priced under costs no extra query.
+     */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "vat_registration", nullable = false)
+    private VatRegistration vatRegistration = VatRegistration.VAT_REGISTERED;
+
+    @Column(name = "tax_registered_name", length = 200)
+    private String taxRegisteredName;
+
+    /** Digits only, nine or twelve. Business-registry data: it is never logged and never in {@code toString}. */
+    @Column(name = "tin", length = 12)
+    private String tin;
+
+    @Column(name = "business_address", length = 300)
+    private String businessAddress;
+
+    @Column(name = "branch_code", length = 5)
+    private String branchCode;
+
+    @Column(name = "bir_permit", length = 300)
+    private String birPermit;
+
+    @Column(name = "invoice_series", length = 300)
+    private String invoiceSeries;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
@@ -125,6 +154,22 @@ public class Restaurant {
      */
     void selectPaymentMethods(List<String> methods) {
         this.enabledPaymentMethods = methods == null ? null : methods.toArray(String[]::new);
+    }
+
+    /**
+     * Replaces the whole tax identity, which is how the settings document replaces every other block: a field the
+     * administrator cleared is cleared here, so {@code tin}, {@code birPermit} and {@code invoiceSeries} are
+     * clearable at all.
+     */
+    void replaceTaxSettings(TaxSettings tax) {
+        Objects.requireNonNull(tax, "tax");
+        this.vatRegistration = tax.vatRegistration();
+        this.taxRegisteredName = tax.registeredName();
+        this.tin = tax.tin();
+        this.businessAddress = tax.businessAddress();
+        this.branchCode = tax.branchCode();
+        this.birPermit = tax.birPermit();
+        this.invoiceSeries = tax.invoiceSeries();
     }
 
     /**
@@ -200,6 +245,17 @@ public class Restaurant {
 
     UUID getLogoImageId() {
         return logoImageId;
+    }
+
+    /** The registration every new order of this restaurant is priced under. */
+    public VatRegistration getVatRegistration() {
+        return vatRegistration;
+    }
+
+    /** The tax identity as it now stands; the registered name is null until an administrator entered one. */
+    TaxSettings taxSettings() {
+        return new TaxSettings(vatRegistration, taxRegisteredName, tin, businessAddress, branchCode, birPermit,
+                invoiceSeries);
     }
 
     /** The restaurant's own choice of payment methods, or empty when it follows its PayMongo setup. */

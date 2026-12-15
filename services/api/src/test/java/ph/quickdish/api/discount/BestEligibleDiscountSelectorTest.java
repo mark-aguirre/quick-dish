@@ -490,6 +490,32 @@ class BestEligibleDiscountSelectorTest {
     }
 
     @Test
+    void bothCandidatesOfANonVatRestaurantArePricedWithNoVatRemoved() {
+        // H1: the selector holds its own calculator and builds both inputs, so a profile that stopped at the
+        // snapshot writer would leave every claimed order of a non-VAT restaurant priced VAT-inclusive.
+        List<SelectionLine> lines = List.of(line(0, 112_000, 0, true));
+        SelectionInput nonVat = new SelectionInput(StatutoryClaimType.SENIOR_CITIZEN,
+                StatutoryClaimStatus.VERIFIED, DiscountPreference.BEST, lines, List.of(), List.of(),
+                TaxProfile.NON_VAT);
+        SelectionFacts facts = new SelectionFacts(lines, List.of(), List.of());
+
+        DiscountSelection selection = selector.select(nonVat);
+        BestEligibleDiscountSelector.Candidates candidates = selector.candidates(facts,
+                StatutoryClaimType.SENIOR_CITIZEN, selector.classification(facts), TaxProfile.NON_VAT);
+
+        assertThat(selection.statutoryCandidate().vatExemptCentavos()).isZero();
+        assertThat(selection.statutoryCandidate().eligibleBaseCentavos()).isEqualTo(112_000);
+        assertThat(selection.statutoryCandidate().discountCentavos()).isEqualTo(22_400);
+        assertThat(selection.statutoryCandidate().payableCentavos()).isEqualTo(89_600);
+        assertThat(selection.merchantCandidate().payableCentavos()).isEqualTo(112_000);
+        assertThat(candidates.statutory()).isEqualTo(selection.statutoryCandidate());
+        assertThat(candidates.merchant()).isEqualTo(selection.merchantCandidate());
+        // The same facts under the default profile keep the amounts every other case here asserts.
+        assertThat(selector.candidates(facts, StatutoryClaimType.SENIOR_CITIZEN, selector.classification(facts))
+                .statutory().payableCentavos()).isEqualTo(80_000);
+    }
+
+    @Test
     void aKeptComparableApplicationOnANonEligibleLineIsPricedFromTheFactsHandedIn() {
         // The mirror of RefundCalculatorTest's recomputed-half case: the same partition over smaller facts must
         // give the smaller discount, which is what makes a fully refunded line contribute zero rather than -10.
@@ -523,7 +549,7 @@ class BestEligibleDiscountSelectorTest {
         assertThat(SelectionInput.class.getRecordComponents())
                 .extracting(java.lang.reflect.RecordComponent::getName)
                 .containsExactly("claimType", "claimStatus", "preference", "lines", "applications",
-                        "adjustments");
+                        "adjustments", "taxProfile");
         assertThat(SelectionInput.SelectionLine.class.getRecordComponents())
                 .extracting(java.lang.reflect.RecordComponent::getName)
                 .doesNotContain("orderItemId", "quantity");
