@@ -115,7 +115,7 @@ test("the sound preference persists, and only an arrival after the first load ra
 test("the kitchen prints a ticket from the board, and the next copy is marked a reprint", async ({ page, request }, testInfo) => {
   testInfo.setTimeout(180_000);
   const { tenantA } = fixture();
-  const orderNumber = await payForOneDish(request, tenantA.scene, "Chicken Adobo");
+  const orderNumber = await payForOneDish(request, tenantA.scene, "Garlic Rice");
   await signIn(page, tenantA);
   await page.goto(`${staffUrl}/kitchen`);
   await expect(page.getByText(`Order #${orderNumber}`)).toBeVisible({ timeout: 30_000 });
@@ -128,7 +128,7 @@ test("the kitchen prints a ticket from the board, and the next copy is marked a 
 
   await expect(ticket.getByTestId("kitchen-ticket-order")).toHaveText(orderNumber, { timeout: 20_000 });
   await expect(ticket.getByTestId("kitchen-ticket-banner")).toHaveText("NEW TICKET");
-  await expect(ticket.getByText("Chicken Adobo")).toBeVisible();
+  await expect(ticket.getByText("Garlic Rice")).toBeVisible();
   await expect(ticket.getByText("Table", { exact: true })).toBeVisible();
   await expect(ticket.getByText("Received")).toBeVisible();
   // The paper size is a rule in the document, which is all a test can read about a printer.
@@ -169,7 +169,7 @@ test("an administrator routes a category to a station, and the board filters to 
 
     // A category is assigned to it on the Categories page, which is the only assignment surface.
     await page.goto(`${staffUrl}/categories`);
-    await page.getByRole("button", { name: "Edit Drinks" }).click();
+    await page.getByRole("article", { name: "Drinks" }).getByRole("button", { name: "Edit category" }).click();
     await page.getByLabel("Station").selectOption(stationId!);
     await page.getByRole("button", { name: "Save category" }).click();
     await expect(page.getByText(/Category saved/)).toBeVisible({ timeout: 20_000 });
