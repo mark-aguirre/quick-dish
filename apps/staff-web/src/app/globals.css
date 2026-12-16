@@ -12,6 +12,7 @@
 @import "../styles/promotions.css";
 @import "../styles/settings.css";
 @import "../styles/staff-team.css";
+@import "../styles/reports.css";
 
 :root {
   color-scheme: light;

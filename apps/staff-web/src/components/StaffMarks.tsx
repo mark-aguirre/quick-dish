@@ -85,6 +85,14 @@ export function StaffNavIcon({ id }: StaffNavIconProps) {
         </>
       );
       break;
+    case "reports":
+      icon = (
+        <>
+          <path d="M4 20V4m0 16h16" />
+          <path d="M8 16v-4m4 4V8m4 8v-6" />
+        </>
+      );
+      break;
     case "kitchen":
       icon = (
         <>

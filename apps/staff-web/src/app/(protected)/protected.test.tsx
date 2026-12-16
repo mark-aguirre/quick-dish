@@ -12,6 +12,7 @@ import MenuPage from "./menu/page";
 import OrdersPage from "./orders/page";
 import PaymentsPage from "./payments/page";
 import PromotionsPage from "./promotions/page";
+import ReportsPage from "./reports/page";
 import TablesPage from "./tables/page";
 
 vi.mock("next/navigation", async () => (await import("../../test/next-mocks")).navigationModule());
@@ -25,6 +26,7 @@ const pages = [
   ["discounts", DiscountsPage, "Discount claims"],
   ["promotions", PromotionsPage, "Promotions"],
   ["payments", PaymentsPage, "Your payments"],
+  ["reports", ReportsPage, "Your reports"],
   ["kitchen", KitchenPage, "Your kitchen"],
 ] as const;
 
@@ -42,7 +44,7 @@ describe("protected layout", () => {
     setRequestCookies(sessionCookies(ADMIN_PROFILE));
     render(await ProtectedLayout({ children: <p>Page body</p> }));
     expect(screen.getByRole("banner")).toHaveTextContent("QuickDish");
-    expect(within(screen.getByRole("navigation", { name: "Primary" })).getAllByRole("link")).toHaveLength(10);
+    expect(within(screen.getByRole("navigation", { name: "Primary" })).getAllByRole("link")).toHaveLength(11);
     expect(screen.getByRole("main")).toHaveTextContent("Page body");
   });
 

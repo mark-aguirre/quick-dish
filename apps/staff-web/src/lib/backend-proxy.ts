@@ -19,8 +19,8 @@ interface OperationSpec<P extends StaffResourcePath = StaffResourcePath, M exten
   roles: readonly StaffRole[];
   /** What the browser sends: nothing, a JSON document or a multipart upload. */
   body: "none" | "json" | "multipart";
-  /** What the backend answers with: JSON, a binary file or a live event stream. */
-  response: "json" | "binary" | "stream";
+  /** What the backend answers with: JSON, a binary file, a CSV download or a live event stream. */
+  response: "json" | "binary" | "stream" | "csv";
 }
 
 /** Type-checks that the method exists for the path in the generated contract; regenerating the contract breaks the build, not production. */
@@ -99,6 +99,14 @@ export const STAFF_OPERATIONS = {
   deactivateStaff: operation({ method: "post", path: "/api/staff/v1/staff/{staffId}/deactivate", roles: ADMIN, body: "none", response: "json" }),
   reactivateStaff: operation({ method: "post", path: "/api/staff/v1/staff/{staffId}/reactivate", roles: ADMIN, body: "none", response: "json" }),
   sendStaffPasswordReset: operation({ method: "post", path: "/api/staff/v1/staff/{staffId}/password-reset", roles: ADMIN, body: "none", response: "json" }),
+  getSalesReport: operation({ method: "get", path: "/api/staff/v1/reports/sales", roles: ADMIN, body: "none", response: "json" }),
+  exportSalesReport: operation({ method: "get", path: "/api/staff/v1/reports/sales/export.csv", roles: ADMIN, body: "none", response: "csv" }),
+  getSalesBreakdown: operation({ method: "get", path: "/api/staff/v1/reports/breakdown", roles: ADMIN, body: "none", response: "json" }),
+  exportSalesBreakdown: operation({ method: "get", path: "/api/staff/v1/reports/breakdown/export.csv", roles: ADMIN, body: "none", response: "csv" }),
+  getPaymentReport: operation({ method: "get", path: "/api/staff/v1/reports/payments", roles: ADMIN, body: "none", response: "json" }),
+  exportPaymentReport: operation({ method: "get", path: "/api/staff/v1/reports/payments/export.csv", roles: ADMIN, body: "none", response: "csv" }),
+  getStatutoryReport: operation({ method: "get", path: "/api/staff/v1/reports/statutory-discounts", roles: ADMIN, body: "none", response: "json" }),
+  exportStatutoryReport: operation({ method: "get", path: "/api/staff/v1/reports/statutory-discounts/export.csv", roles: ADMIN, body: "none", response: "csv" }),
   getRestaurantSettings: operation({ method: "get", path: "/api/staff/v1/settings", roles: ADMIN, body: "none", response: "json" }),
   updateRestaurantSettings: operation({ method: "put", path: "/api/staff/v1/settings", roles: ADMIN, body: "json", response: "json" }),
   pauseOrdering: operation({ method: "post", path: "/api/staff/v1/settings/ordering/pause", roles: ADMIN, body: "json", response: "json" }),
@@ -132,8 +140,9 @@ const ACCEPT: Record<OperationSpec["response"], string> = {
   json: "application/json, application/problem+json",
   binary: "image/svg+xml, image/png, image/jpeg, image/webp",
   stream: "text/event-stream",
+  csv: "text/csv",
 };
-const RELAYED_CONTENT_TYPES = new Set(["application/json", "image/svg+xml", "image/png", "image/jpeg", "image/webp", "text/event-stream"]);
+const RELAYED_CONTENT_TYPES = new Set(["application/json", "image/svg+xml", "image/png", "image/jpeg", "image/webp", "text/event-stream", "text/csv"]);
 const PROBLEM_TYPE = /^urn:quickdish:problem:[a-z0-9-]{1,64}$/;
 const MAX_TITLE_LENGTH = 200;
 const CLIENT_ERROR_TITLE = "The request couldn't be completed.";
@@ -266,6 +275,14 @@ function relay(upstream: Extract<Upstream, { kind: "answered" }>, spec: Operatio
   if (hasBody) headers.set("Content-Type", contentType);
   if (spec.response !== "json") headers.set("Content-Security-Policy", "default-src 'none'; sandbox");
   if (spec.response === "stream") headers.set("X-Accel-Buffering", "no");
+  // A download needs its filename, which the API builds from the report and its date range and never from request
+  // text. Only this operation kind forwards the header, and only a value that matches the shape the API sends.
+  if (spec.response === "csv") {
+    const disposition = result.headers.get("content-disposition");
+    if (disposition && /^attachment; filename="[A-Za-z0-9_.-]{1,120}"$/.test(disposition)) {
+      headers.set("Content-Disposition", disposition);
+    }
+  }
   return new NextResponse(hasBody ? result.response.body : null, { status: result.status, headers });
 }
 
