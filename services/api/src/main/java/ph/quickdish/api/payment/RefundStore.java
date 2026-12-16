@@ -95,6 +95,44 @@ class RefundStore {
                 .single();
     }
 
+    /** One share's charged service charge and what its earlier refunds returned of it. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    ServiceChargeState shareServiceCharge(TenantId tenant, UUID shareId) {
+        return jdbc.sql("""
+                select s.service_charge_centavos as charged_centavos,
+                       coalesce((select sum(r.service_charge_centavos)
+                                   from order_refunds r
+                                  where r.restaurant_id = s.restaurant_id and r.tab_share_id = s.id
+                                    and r.status <> 'FAILED'), 0) as refunded_centavos
+                  from tab_shares s
+                 where s.restaurant_id = :tenant and s.id = :shareId
+                """)
+                .param("tenant", tenant.value())
+                .param("shareId", shareId)
+                .query((rs, row) -> new ServiceChargeState(rs.getLong("charged_centavos"),
+                        rs.getLong("refunded_centavos")))
+                .single();
+    }
+
+    /**
+     * How many money actions this restaurant has taken since {@code since}, counting both trails. A share refund
+     * is recorded in the tab's trail rather than an order's, so a cap that read only one of them would let a
+     * restaurant take twice as many.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    long moneyActionsSince(TenantId tenant, Instant since) {
+        return jdbc.sql("""
+                select (select count(*) from order_staff_actions
+                         where restaurant_id = :tenant and created_at >= :since)
+                     + (select count(*) from tab_staff_actions
+                         where restaurant_id = :tenant and created_at >= :since)
+                """)
+                .param("tenant", tenant.value())
+                .param("since", utc(since))
+                .query(Long.class)
+                .single();
+    }
+
     /** The order's charged service charge and what its earlier refunds returned of it. */
     @Transactional(propagation = Propagation.MANDATORY)
     ServiceChargeState serviceCharge(TenantId tenant, UUID orderId) {

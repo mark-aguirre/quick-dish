@@ -2,6 +2,7 @@ package ph.quickdish.api.receipt;
 
 import java.time.Clock;
 import java.time.temporal.ChronoUnit;
+import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -112,6 +113,73 @@ public class ReceiptService {
         metrics.receiptPrinted();
         LOG.info("Receipt print recorded order={} reprint={}", orderId, reprint);
         return PrintView.of(print);
+    }
+
+    /**
+     * The receipt of one paid share of a tab, for the diner holding the tab token. The caller has already proved
+     * the token names the tab the share belongs to, so this takes the share directly.
+     *
+     * @throws ApiProblemException 404 when this restaurant has no such share; 409 when it was never paid
+     */
+    public ReceiptView forShare(TenantId tenant, UUID shareId) {
+        requireShare(tenant, shareId);
+        PaidPayment payment = paidSharePayment(tenant, shareId);
+        return documents.renderShare(tenant, receiptOfShare(tenant, shareId, payment), payment);
+    }
+
+    /**
+     * The staff copy of one paid share's receipt: the same document plus the claimant's name, so the restaurant
+     * can hand a Senior or PWD claimant the invoice the law requires to name them, and the print trail.
+     *
+     * @throws ApiProblemException 404 when this restaurant has no such share; 409 when it was never paid
+     */
+    public StaffReceiptView forStaffShare(UUID shareId) {
+        TenantId tenant = TenantContext.requireTenantId();
+        requireShare(tenant, shareId);
+        PaidPayment payment = paidSharePayment(tenant, shareId);
+        return documents.renderShareForStaff(tenant, receiptOfShare(tenant, shareId, payment), payment);
+    }
+
+    /**
+     * The number of this share's receipt, or empty while it has none. It deliberately issues nothing: the staff
+     * tab screen lists shares, and listing one must not allocate a gap-free receipt number as a side effect.
+     */
+    public Optional<String> issuedShareReceiptNumber(TenantId tenant, UUID shareId) {
+        return receipts.findByRestaurantIdAndTabShareId(tenant.value(), shareId)
+                .map(Receipt::getReceiptNumber);
+    }
+
+    /** Whether this share's own payment arrived, which is the one condition under which its receipt exists. */
+    private PaidPayment paidSharePayment(TenantId tenant, UUID shareId) {
+        return payments.paidSharePayment(tenant, shareId).orElseThrow(() -> {
+            LOG.debug("A receipt was asked for a share with no confirmed payment");
+            return ReceiptProblems.notAvailable();
+        });
+    }
+
+    private void requireShare(TenantId tenant, UUID shareId) {
+        if (!query.shareExists(tenant, shareId)) {
+            LOG.debug("A receipt was asked for a share of another restaurant or none");
+            throw ReceiptProblems.notFound();
+        }
+    }
+
+    private Receipt receiptOfShare(TenantId tenant, UUID shareId, PaidPayment payment) {
+        return receipts.findByRestaurantIdAndTabShareId(tenant.value(), shareId)
+                .orElseGet(() -> issueShareOrReadBack(tenant, shareId, payment));
+    }
+
+    private Receipt issueShareOrReadBack(TenantId tenant, UUID shareId, PaidPayment payment) {
+        try {
+            return issuer.issueForShare(tenant, shareId, payment.method());
+        } catch (DataIntegrityViolationException conflict) {
+            metrics.receiptIssueConflict();
+            LOG.info("A receipt was issued concurrently for the same share; reading the issued one share={}",
+                    shareId);
+            return receipts.findByRestaurantIdAndTabShareId(tenant.value(), shareId)
+                    .orElseThrow(() -> new IllegalStateException(
+                            "A receipt conflicted with one that cannot be read back for share " + shareId));
+        }
     }
 
     /** Whether this order is paid, which is the one condition under which a receipt exists or can be issued. */

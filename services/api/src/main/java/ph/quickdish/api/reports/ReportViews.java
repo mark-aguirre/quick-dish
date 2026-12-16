@@ -37,9 +37,11 @@ final class ReportViews {
             long vatableSalesCentavos, long vatAmountCentavos,
             long vatExemptSalesCentavos, long zeroRatedSalesCentavos, long nonVatSalesCentavos,
             long refundedCentavos, long refundPendingCentavos, long netSalesCentavos, long paidOrderCount,
-            long averageOrderValueCentavos) {
+            long averageOrderValueCentavos, long tabsSettledCentavos, long tabsUnsettledCentavos,
+            long openTabCount) {
 
-        static final SalesTotals ZERO = new SalesTotals(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+        static final SalesTotals ZERO =
+                new SalesTotals(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
 
         /** The sum of two windows, used to build the report's totals from its own days so the two always agree. */
         SalesTotals plus(SalesTotals other) {
@@ -59,7 +61,10 @@ final class ReportViews {
                     netSalesCentavos + other.netSalesCentavos,
                     paidOrderCount + other.paidOrderCount,
                     averageOrderValue(netSalesCentavos + other.netSalesCentavos,
-                            paidOrderCount + other.paidOrderCount));
+                            paidOrderCount + other.paidOrderCount),
+                    tabsSettledCentavos + other.tabsSettledCentavos,
+                    tabsUnsettledCentavos + other.tabsUnsettledCentavos,
+                    Math.max(openTabCount, other.openTabCount));
         }
 
         /** Net sales per paid order, rounded half up, or zero when there were none. */

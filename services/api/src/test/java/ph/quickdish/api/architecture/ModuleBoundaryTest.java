@@ -39,7 +39,7 @@ class ModuleBoundaryTest {
     private static final String ROOT = "ph.quickdish.api.";
     private static final List<String> FEATURES = List.of(
             "tenant", "identity", "catalog", "diningtable", "ordering", "payment", "kitchen", "discount",
-            "promotion", "receipt", "reports");
+            "promotion", "receipt", "reports", "tab");
 
     @ArchTest
     static final ArchRule featuresDoNotUseEachOthersEntitiesOrRepositories =
@@ -115,6 +115,35 @@ class ModuleBoundaryTest {
                             + "RefundLineQuery and StationQuery")
                     .isEmpty();
         }
+    }
+
+    /**
+     * The four tab tables belong to {@code tab} as well: {@code ordering} places a round and moves one, and it
+     * does both through its own {@code orders} rows, never by reading a tab, a split, a share or an allocation.
+     */
+    @Test
+    void noClassInOrderingNamesTheTabTablesInSql() throws IOException {
+        Path ordering = Path.of("src/main/java/ph/quickdish/api/ordering");
+        assertThat(ordering).as("the ordering feature's source").isDirectory();
+
+        try (Stream<Path> sources = Files.walk(ordering)) {
+            List<String> offenders = sources
+                    .filter(path -> path.getFileName().toString().endsWith(".java"))
+                    .filter(path -> namesATabTable(read(path)))
+                    .map(path -> path.getFileName().toString())
+                    .toList();
+
+            assertThat(offenders)
+                    .as("tab owns tabs, tab_splits, tab_shares, tab_share_items and tab_staff_actions; ordering "
+                            + "knows only that an order may carry a tab id")
+                    .isEmpty();
+        }
+    }
+
+    private static boolean namesATabTable(String source) {
+        return source.contains("tab_splits") || source.contains("tab_shares")
+                || source.contains("tab_share_items") || source.contains("tab_staff_actions")
+                || source.contains("from tabs") || source.contains("join tabs");
     }
 
     private static boolean namesAnotherFeaturesTable(String source) {

@@ -14,6 +14,7 @@ import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -48,6 +49,7 @@ public class StatutoryDiscountService {
     private final RefundCalculator refundCalculator;
     private final PromotionReservationService reservations;
     private final RestaurantDirectory restaurants;
+    private final ApplicationEventPublisher events;
     private final EntityManager entityManager;
     private final JdbcClient jdbc;
     private final Clock clock;
@@ -55,7 +57,9 @@ public class StatutoryDiscountService {
     StatutoryDiscountService(StatutoryClaimRepository claims, CalculationSnapshotRepository snapshots,
             OrderDiscountSelectionRepository selections, ClaimEvidenceCipher evidenceCipher,
             BestEligibleDiscountSelector selector, PromotionReservationService reservations,
-            RestaurantDirectory restaurants, EntityManager entityManager, JdbcClient jdbc, Clock clock) {
+            RestaurantDirectory restaurants, ApplicationEventPublisher events, EntityManager entityManager,
+            JdbcClient jdbc, Clock clock) {
+        this.events = events;
         this.claims = claims;
         this.snapshots = snapshots;
         this.selections = selections;
@@ -173,6 +177,161 @@ public class StatutoryDiscountService {
                 .orElse(false);
     }
 
+    // ------------------------------------------------------------------------------ shares of a tab
+
+    /**
+     * Prices one unclaimed share of a tab. The share's allocated lines are already the shape a statutory
+     * calculation line has — a gross amount, a tax treatment and an eligibility flag — so the audited arithmetic
+     * needs no change at all; only the subject does.
+     *
+     * <p>It writes nothing. A plan's shares are only well defined relative to each other (the service charge is
+     * computed on the tab's post-discount total, and a claim on one share moves that total), so every share is
+     * priced first and the rows are written once the amounts are final — which is also the order the foreign keys
+     * require, since a snapshot names its share.
+     *
+     * @param netLines the share's lines with the merchant promotion already deducted
+     * @param merchant the share's allocated merchant discount, which the snapshot must carry for
+     *        {@code calculation_snapshots_payable_reconciles} to hold
+     */
+    public StatutoryCalculation priceRegularShare(TenantId tenant, List<StatutoryCalculationInput.Line> netLines,
+            MerchantAdjustment merchant) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(netLines, "netLines");
+        Objects.requireNonNull(merchant, "merchant");
+        TaxProfile profile = TaxProfile.of(restaurants.vatRegistration(tenant));
+        return calculator.calculate(new StatutoryCalculationInput(null, netLines, profile))
+                .withMerchantDiscount(merchant.merchantDiscountCentavos());
+    }
+
+    /**
+     * Prices one claimed share through the same best-eligible selection a claimed order goes through: the
+     * restaurant's promotion and the statutory benefit on one eligible amount are alternatives, never a stack, so
+     * the claimant gets the better lawful outcome and never both. Writes nothing, for the reason above.
+     *
+     * @param facts the share's own scaled facts: one line per allocation row, and the rounds' promotion
+     *        applications and adjustments scaled onto this share's weights, so the merchant candidate is the
+     *        promotion this diner actually received
+     * @throws UnlawfulDiscountPreferenceException when the payer asked to keep a promotion the law does not let
+     *         them keep, which is the same refusal a claimed order raises
+     */
+    public DiscountSelection priceClaimedShare(TenantId tenant, SelectionFacts facts, StatutoryClaimType claimType,
+            DiscountPreference preference) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(facts, "facts");
+        Objects.requireNonNull(claimType, "claimType");
+        TaxProfile profile = TaxProfile.of(restaurants.vatRegistration(tenant));
+        return selector.select(new SelectionInput(claimType, StatutoryClaimStatus.PENDING,
+                preference == null ? DiscountPreference.BEST : preference, facts.lines(), facts.applications(),
+                facts.adjustments(), profile));
+    }
+
+    /**
+     * Writes the calculation of one unclaimed share, already priced by {@link #priceRegularShare}. It runs in the
+     * caller's transaction and points at no order: a share's snapshot has {@code tab_share_id} set and
+     * {@code order_id} null, which is the honest statement that this money prices a part of a bill rather than one
+     * order.
+     *
+     * @return the snapshot the share then points at
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public UUID recordRegularShareCalculation(TenantId tenant, UUID shareId, StatutoryCalculation calculation,
+            String promotionPolicyVersion) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(shareId, "shareId");
+        Objects.requireNonNull(calculation, "calculation");
+        CalculationSnapshot snapshot = snapshots.saveAndFlush(CalculationSnapshot.createForShare(tenant, shareId,
+                null, null, null, false, promotionPolicyVersion, calculation,
+                restaurants.vatRegistration(tenant), clock.instant()));
+        return snapshot.getId();
+    }
+
+    /** The claim and the calculation one claimed share was priced under. */
+    public record ClaimedShare(UUID claimId, UUID snapshotId, StatutoryClaimStatus status,
+            RecordedDiscountSelection selection) {
+    }
+
+    /**
+     * Writes the claim, the calculation and the recorded decision of one claimed share, already priced by
+     * {@link #priceClaimedShare}. The claim is created {@code PENDING} and the snapshot provisional, exactly as a
+     * claimed order's is, so a member of staff still reviews the evidence before the share may be paid.
+     *
+     * @return the claim and snapshot the share then points at
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public ClaimedShare recordClaimedShareCalculation(TenantId tenant, UUID shareId, DiscountSelection selection,
+            ClaimEvidence evidence, String promotionPolicyVersion) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(shareId, "shareId");
+        Objects.requireNonNull(selection, "selection");
+        Objects.requireNonNull(evidence, "evidence");
+        String customerName = required(evidence.customerName(), "customerName");
+        String idType = required(evidence.idType(), "idType");
+        String idReference = required(evidence.idReference(), "idReference");
+        UUID claimId = UUID.randomUUID();
+        Instant now = clock.instant();
+        ClaimEvidenceCipher.SealedEvidence sealed = evidenceCipher.seal(tenant, claimId, customerName,
+                idReference);
+        StatutoryClaim claim = claims.saveAndFlush(StatutoryClaim.pendingForShare(tenant, claimId, shareId,
+                Objects.requireNonNull(evidence.type(), "type"), preferenceOf(evidence), idType,
+                ClaimEvidenceCipher.mask(idReference), sealed, now));
+        VatRegistration registration = restaurants.vatRegistration(tenant);
+        CalculationSnapshot snapshot = snapshots.saveAndFlush(CalculationSnapshot.createForShare(tenant, shareId,
+                claim.getId(), claim.getClaimType(), claim.getStatus(), true, promotionPolicyVersion,
+                selection.selected(), registration, now));
+        RecordedDiscountSelection recorded = recordedSelection(selection, claim.getCustomerPreference(), true);
+        selections.saveAndFlush(OrderDiscountSelection.createForShare(tenant, shareId, snapshot.getId(),
+                claim.getId(), recorded, selection.keptMerchantDiscountCentavos(), now));
+        return new ClaimedShare(claim.getId(), snapshot.getId(), claim.getStatus(), recorded);
+    }
+
+    /** The claim made on one share, with the calculation that share was charged under. */
+    @Transactional(readOnly = true)
+    public Optional<ClaimView> findForShare(TenantId tenant, UUID shareId) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(shareId, "shareId");
+        return claims.findByRestaurantIdAndTabShareId(tenant.value(), shareId)
+                .map(claim -> toShareView(tenant, claim));
+    }
+
+    /**
+     * Prices what one share still owes after a refund of it, and writes it as a {@code REFUND_REMAINDER} snapshot
+     * of that share. Every share refund is priced this way — by amount, from the share's charged snapshot — and
+     * never by re-scaling its stored lines: a whole-bill or even share holds a fraction of a unit, which
+     * {@code RefundCalculator.lineGrossCentavos} refuses, and a per-unit re-scale of a 1/N portion has no exact
+     * answer.
+     *
+     * @param previousSnapshotId the chain head: the resulting snapshot of the newest refund of this share's
+     *        payment that is not {@code FAILED}, or the share's charged snapshot when it has none
+     * @throws IllegalStateException when a component bound or the remainder identity fails, which writes nothing
+     *         and allows no provider call
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public RefundRemainder recordRefundRemainderForShare(TenantId tenant, UUID shareId, UUID previousSnapshotId,
+            long amountCentavos, Instant now) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(shareId, "shareId");
+        Objects.requireNonNull(previousSnapshotId, "previousSnapshotId");
+        Objects.requireNonNull(now, "now");
+        CalculationSnapshot previous = snapshot(tenant, previousSnapshotId);
+        if (!shareId.equals(previous.getTabShareId())) {
+            throw new IllegalArgumentException("The previous snapshot belongs to another share");
+        }
+        RefundCalculator.RefundComponents refund;
+        try {
+            refund = refundCalculator.priceShare(previous.calculation(), amountCentavos);
+        } catch (IllegalStateException broken) {
+            LOG.error("A share refund calculation failed its own check assertion={}", broken.getMessage());
+            throw broken;
+        }
+        CalculationSnapshot remainder = snapshots.saveAndFlush(CalculationSnapshot.refundRemainderForShare(tenant,
+                shareId, previous.getClaimId(), previous.getClaimType(), previous.getClaimStatus(),
+                previous.getPromotionPolicyVersion(), previous.getCalculationVersion(),
+                previous.getPolicyVersion(), refund.remainder(), previous.getVatRegistration(), now));
+        return new RefundRemainder(remainder.getId(), refund.amountCentavos(), refund.grossCentavos(),
+                refund.merchantDiscountCentavos(), refund.vatExemptCentavos(),
+                refund.statutoryDiscountCentavos());
+    }
+
     @Transactional(readOnly = true)
     public Optional<ClaimView> findForOrder(TenantId tenant, UUID orderId) {
         Objects.requireNonNull(tenant, "tenant");
@@ -220,6 +379,9 @@ public class StatutoryDiscountService {
             throw new ApiProblemException(HttpStatus.CONFLICT,
                     "The discount claim changed. Refresh it and try again.");
         }
+        if (claim.getTabShareId() != null) {
+            return decideShare(tenant, claim, actor, target, reason);
+        }
 
         // The stored lines record what the order was sold with. A decision selects between two candidates derived
         // from them - the merchant promotions, or the statutory benefit on the same eligible amount - and a
@@ -250,6 +412,52 @@ public class StatutoryDiscountService {
                     ReleaseReason.SUPERSEDED, now);
         }
         return toView(tenant, claim, snapshot);
+    }
+
+    /**
+     * Decides the claim of one share of a tab. It is deliberately not the order path: a split plan's total is
+     * frozen and its shares must sum to it, so a share is never repriced after it is written.
+     *
+     * <p>A <strong>verification</strong> therefore writes the same calculation again, as a final snapshot the
+     * share then points at: the selector treats a pending claim like a verified one, so a verification settles on
+     * exactly the numbers the plan already froze, and confirming the evidence is the whole of what it changes.
+     *
+     * <p>A <strong>rejection</strong> would raise the claimant's payable, which the frozen plan cannot express. It
+     * publishes {@link StatutoryClaimRejectedEvent} instead, which the tab feature handles in this same
+     * transaction by voiding every unpaid share, cancelling the plan and reopening the tab, so the diners split
+     * again at the undiscounted price and nobody is ever charged above the figure their page showed them.
+     */
+    private ClaimView decideShare(TenantId tenant, StatutoryClaim claim, UUID actor,
+            StatutoryClaimStatus target, String reason) {
+        UUID shareId = claim.getTabShareId();
+        CalculationSnapshot charged = snapshots
+                .findFirstByRestaurantIdAndTabShareIdOrderByCreatedAtDesc(tenant.value(), shareId)
+                .orElseThrow(() -> new IllegalStateException("A claimed share has no calculation snapshot"));
+        Instant now = clock.instant();
+        if (target == StatutoryClaimStatus.VERIFIED) {
+            claim.verify(actor, now);
+        } else {
+            claim.reject(actor, now, reason);
+        }
+        claims.saveAndFlush(claim);
+        CalculationSnapshot decided = snapshots.saveAndFlush(CalculationSnapshot.createForShare(tenant, shareId,
+                claim.getId(), claim.getClaimType(), target, false, charged.getPromotionPolicyVersion(),
+                charged.calculation(), charged.getVatRegistration(), now));
+        RecordedDiscountSelection stored = storedSelection(tenant, charged.getId());
+        if (stored != null) {
+            selections.saveAndFlush(OrderDiscountSelection.createForShare(tenant, shareId, decided.getId(),
+                    claim.getId(), new RecordedDiscountSelection(stored.selectionVersion(),
+                            stored.selectedOption(), stored.reason(), stored.merchantPayableCentavos(),
+                            stored.statutoryPayableCentavos(), stored.merchantDiscountForgoneCentavos(),
+                            stored.statutoryBenefitForgoneCentavos(), stored.excludedRewardLineCount(), false,
+                            stored.customerPreference()),
+                    charged.calculation().merchantDiscountCentavos(), now));
+        }
+        if (target == StatutoryClaimStatus.REJECTED) {
+            LOG.info("A share's statutory claim was rejected, so its split plan is voided shareIndexKnown=false");
+            events.publishEvent(new StatutoryClaimRejectedEvent(tenant, claim.getId(), shareId, now));
+        }
+        return toShareView(tenant, claim);
     }
 
     private ClaimView toView(TenantId tenant, StatutoryClaim claim, CalculationSnapshot snapshot) {
@@ -463,14 +671,36 @@ public class StatutoryDiscountService {
     private RecordedDiscountSelection storeSelection(TenantId tenant, UUID orderId, CalculationSnapshot snapshot,
             UUID claimId, DiscountSelection selection, DiscountPreference preference, boolean provisional,
             Instant now) {
-        RecordedDiscountSelection recorded = new RecordedDiscountSelection(StatutoryPolicy.SELECTION_VERSION,
-                selection.selectedOption(), selection.reason(),
-                selection.merchantCandidate().payableCentavos(), selection.statutoryCandidate().payableCentavos(),
-                selection.merchantDiscountForgoneCentavos(), selection.statutoryBenefitForgoneCentavos(),
-                selection.excludedRewardLineCount(), provisional, preference);
+        RecordedDiscountSelection recorded = recordedSelection(selection, preference, provisional);
         selections.saveAndFlush(OrderDiscountSelection.create(tenant, orderId, snapshot.getId(), claimId,
                 recorded, selection.keptMerchantDiscountCentavos(), now));
         return recorded;
+    }
+
+    /** The decision in the shape both a stored row and a response carry, so the two cannot disagree. */
+    private static RecordedDiscountSelection recordedSelection(DiscountSelection selection,
+            DiscountPreference preference, boolean provisional) {
+        return new RecordedDiscountSelection(StatutoryPolicy.SELECTION_VERSION, selection.selectedOption(),
+                selection.reason(), selection.merchantCandidate().payableCentavos(),
+                selection.statutoryCandidate().payableCentavos(), selection.merchantDiscountForgoneCentavos(),
+                selection.statutoryBenefitForgoneCentavos(), selection.excludedRewardLineCount(), provisional,
+                preference);
+    }
+
+    /**
+     * The claim of one share with the calculation that share points at. The share's own row holds that pointer,
+     * so this reads it from the snapshot rather than from an order, which a share does not have.
+     */
+    private ClaimView toShareView(TenantId tenant, StatutoryClaim claim) {
+        CalculationSnapshot snapshot = snapshots
+                .findFirstByRestaurantIdAndTabShareIdOrderByCreatedAtDesc(tenant.value(), claim.getTabShareId())
+                .orElseThrow(() -> new IllegalStateException("A claimed share has no calculation snapshot"));
+        ClaimEvidenceCipher.OpenedEvidence evidence = evidenceCipher.open(tenant, claim.getId(),
+                claim.sealedName(), claim.sealedIdReference());
+        return new ClaimView(claim.getId(), null, claim.getClaimType(), claim.getStatus(), claim.getVersion(),
+                evidence.customerName(), claim.getIdType(), claim.getIdReferenceMasked(), claim.getSubmittedAt(),
+                claim.getDecidedAt(), claim.getDecidedBy(), claim.getRejectionReason(), snapshot.getId(),
+                snapshot.isProvisional(), snapshot.calculation(), storedSelection(tenant, snapshot.getId()));
     }
 
     /** The stored selection of one snapshot, or null for a snapshot written before this calculation version. */

@@ -32,6 +32,29 @@ public class OrderPaymentQuery {
         this.jdbc = jdbc;
     }
 
+    /**
+     * The settled payment of one share of a tab, or empty when that share was never paid. A tab round has no
+     * payment of its own, so it never qualifies for a receipt at all; a share does, which is the whole of why the
+     * receiptable question is asked of the subject rather than of the order.
+     */
+    @Transactional(readOnly = true)
+    public Optional<PaidPayment> paidSharePayment(TenantId tenant, UUID shareId) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(shareId, "shareId");
+        return jdbc.sql("""
+                select p.payment_method, p.paid_at, p.provider_payment_id
+                  from payments p
+                 where p.restaurant_id = :tenant and p.tab_share_id = :shareId
+                   and %s
+                """.formatted(PAID_PREDICATE))
+                .param("tenant", tenant.value())
+                .param("shareId", shareId)
+                .query((rs, row) -> new PaidPayment(rs.getString("payment_method"),
+                        rs.getObject("paid_at", OffsetDateTime.class).toInstant(),
+                        ProviderIds.mask(rs.getString("provider_payment_id"))))
+                .optional();
+    }
+
     /** The settled payment of one order, or empty when the order was never paid. */
     @Transactional(readOnly = true)
     public Optional<PaidPayment> paidPayment(TenantId tenant, UUID orderId) {

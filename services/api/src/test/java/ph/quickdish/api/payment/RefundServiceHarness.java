@@ -63,6 +63,8 @@ final class RefundServiceHarness implements AutoCloseable {
     final OrderAmendment orders = mock(OrderAmendment.class);
     final StatutoryDiscountService calculations = mock(StatutoryDiscountService.class);
     final PromotionReservationService reservations = mock(PromotionReservationService.class);
+    final ph.quickdish.api.tab.TabQuery tabQuery = mock(ph.quickdish.api.tab.TabQuery.class);
+    final ph.quickdish.api.tab.TabActions tabActions = mock(ph.quickdish.api.tab.TabActions.class);
     final QuickDishMetrics metrics = mock(QuickDishMetrics.class);
     final Payment payment = mock(Payment.class);
     final Refund written = mock(Refund.class);
@@ -76,7 +78,8 @@ final class RefundServiceHarness implements AutoCloseable {
                         "https://api.paymongo.com", java.time.Duration.ofSeconds(3),
                         java.time.Duration.ofSeconds(10)), PaymentProperties.Reservation.defaults(),
                         PaymentProperties.Fake.none()),
-                properties, new RefundPolicy(properties), expiry, orders, calculations, reservations, metrics,
+                properties, new RefundPolicy(properties), expiry, orders, calculations, reservations, tabQuery,
+                tabActions, metrics,
                 transactionManager, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 

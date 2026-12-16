@@ -10,4 +10,11 @@ interface CalculationSnapshotRepository extends Repository<CalculationSnapshot, 
     CalculationSnapshot saveAndFlush(CalculationSnapshot snapshot);
 
     Optional<CalculationSnapshot> findByIdAndRestaurantId(UUID id, UUID restaurantId);
+
+    /**
+     * The newest calculation written for one share of a tab. A share has no order to hold the pointer an order
+     * keeps, so its current calculation is the last one written for it.
+     */
+    Optional<CalculationSnapshot> findFirstByRestaurantIdAndTabShareIdOrderByCreatedAtDesc(UUID restaurantId,
+            UUID tabShareId);
 }

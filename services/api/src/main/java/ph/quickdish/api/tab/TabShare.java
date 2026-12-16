@@ -74,10 +74,15 @@ class TabShare implements TenantScoped {
     @Column(name = "amount_due_centavos", nullable = false, updatable = false)
     private long amountDueCentavos;
 
-    @Column(name = "calculation_snapshot_id", updatable = false)
+    /**
+     * The calculation this share was priced under, and the claim behind it. Both are written once, immediately
+     * after the share row itself: a snapshot names its share and a share points at its snapshot, so one of the two
+     * has to exist first and the pointer follows.
+     */
+    @Column(name = "calculation_snapshot_id")
     private UUID calculationSnapshotId;
 
-    @Column(name = "claim_id", updatable = false)
+    @Column(name = "claim_id")
     private UUID claimId;
 
     @Column(name = "paid_at")
@@ -128,6 +133,20 @@ class TabShare implements TenantScoped {
         share.createdAt = now;
         share.updatedAt = now;
         return share;
+    }
+
+    /**
+     * Points the share at the calculation it was priced under, and at the claim behind it when it carries one.
+     * Written once, in the same transaction as the share: the two rows reference each other, so the pointer is
+     * set after the row the foreign key needs.
+     */
+    void attachCalculation(UUID calculationSnapshotId, UUID claimId, Instant now) {
+        if (this.calculationSnapshotId != null) {
+            throw new IllegalStateException("A share is priced once and never repriced");
+        }
+        this.calculationSnapshotId = Objects.requireNonNull(calculationSnapshotId, "calculationSnapshotId");
+        this.claimId = claimId;
+        this.updatedAt = now;
     }
 
     /** A hosted checkout session exists for this share: a diner is at the provider's page. */

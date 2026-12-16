@@ -13,6 +13,8 @@ import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.common.web.ApiProblemException;
 import ph.quickdish.api.common.web.ServiceUnavailableException;
 import ph.quickdish.api.diningtable.CustomerLinks;
+import ph.quickdish.api.discount.StatutoryClaimStatus;
+import ph.quickdish.api.discount.StatutoryDiscountService;
 import ph.quickdish.api.ordering.CheckoutService;
 import ph.quickdish.api.ordering.OrderRules;
 import ph.quickdish.api.ordering.OrderStatus;
@@ -23,6 +25,9 @@ import ph.quickdish.api.ordering.StartCheckoutCommand;
 import ph.quickdish.api.ordering.ZeroPayOrderRelease;
 import ph.quickdish.api.payment.CreateHostedCheckoutCommand.Line;
 import ph.quickdish.api.payment.PaymentStore.Claim;
+import ph.quickdish.api.tab.TabPaymentRelease;
+import ph.quickdish.api.tab.TabQuery;
+import ph.quickdish.api.tab.TabShareFacts;
 import ph.quickdish.api.tenant.OrderingAvailability;
 import ph.quickdish.api.tenant.OrderingState;
 
@@ -64,10 +69,17 @@ public class PaymentCheckoutService {
     private final CustomerLinks links;
     private final QuickDishMetrics metrics;
     private final OrderingAvailability ordering;
+    private final TabQuery tabs;
+    private final TabPaymentRelease tabRelease;
+    private final StatutoryDiscountService discounts;
 
     PaymentCheckoutService(CheckoutService checkouts, PayableOrderService orders, ZeroPayOrderRelease zeroPay,
             PaymentStore store, PaymentGateway gateway, PaymentProperties properties, CustomerLinks links,
-            QuickDishMetrics metrics, OrderingAvailability ordering) {
+            QuickDishMetrics metrics, OrderingAvailability ordering, TabQuery tabs,
+            TabPaymentRelease tabRelease, StatutoryDiscountService discounts) {
+        this.tabs = tabs;
+        this.tabRelease = tabRelease;
+        this.discounts = discounts;
         this.checkouts = checkouts;
         this.orders = orders;
         this.zeroPay = zeroPay;
@@ -126,6 +138,135 @@ public class PaymentCheckoutService {
             throw OrderingAvailability.paused(state.note());
         }
         return startPayment(pending, order);
+    }
+
+    /**
+     * Opens the hosted checkout for one share of a tab. The share is paid as its own PayMongo payment through the
+     * existing gateway, webhook inbox, reconciliation pass and expiry pass, so two diners paying two shares at the
+     * same moment never contend: each has its own payment row, its own provider session and its own lease.
+     *
+     * <p>Nothing about the tab changes here. The share is marked {@code PAYING} so the console and the other
+     * diners can see that someone is settling it, but only a verified webhook marks it paid and only the paid
+     * shares adding up closes the bill.
+     *
+     * <p>The provider is sent the share's own payment reference and one aggregate line naming the bill, never the
+     * dishes: a share's lines are a portion of several rounds and a line list of portions would not add up to the
+     * amount being charged.
+     *
+     * @throws ApiProblemException {@code 404} when this restaurant has no such share, {@code 409} when the share
+     *         can no longer be paid, {@code 422} when payment cannot be started, {@code 423} when ordering is
+     *         paused and the share has no session yet
+     * @throws ServiceUnavailableException {@code 503} when the provider is unavailable or busy; repeating is safe
+     */
+    public TabShareCheckout startShare(TenantId tenant, UUID shareId) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(shareId, "shareId");
+        TabShareFacts share = tabs.findShare(tenant, shareId).orElseThrow(() -> new ApiProblemException(
+                HttpStatus.NOT_FOUND, "The requested resource was not found."));
+        if (!share.status().isPayable()) {
+            LOG.info("Share payment refused: the share is {}", share.status());
+            throw shareNotPayable();
+        }
+        if (share.calculationSnapshotId() == null) {
+            throw new IllegalStateException("A planned share has no calculation to charge");
+        }
+        if (share.claimId() != null && awaitingVerification(tenant, shareId)) {
+            // The same gate a claimed order has: the evidence is reviewed before the money is taken, so the
+            // diner is told to wait rather than charged an amount a rejection would change.
+            return new TabShareCheckout(CheckoutStart.State.AWAITING_VERIFICATION, shareId, null,
+                    share.amountDueCentavos());
+        }
+        OrderingState state = ordering.state(tenant);
+        if (!state.acceptingOrders() && store.findShareSession(tenant, shareId).isEmpty()) {
+            LOG.info("Share payment refused: ordering is paused");
+            throw OrderingAvailability.paused(state.note());
+        }
+        if (share.amountDueCentavos() == 0 && share.merchantDiscountCentavos() > 0) {
+            // A promotion covered this share completely. PayMongo is never called for it and no payment row is
+            // created, because the amount check would refuse a zero one; the share settles on its own calculation.
+            tabRelease.release(tenant, shareId, share.paymentReference(), 0);
+            return new TabShareCheckout(CheckoutStart.State.ORDER_CONFIRMED, shareId, null, 0);
+        }
+        if (share.amountDueCentavos() <= 0) {
+            LOG.warn("Share payment refused: nothing to pay shareIndex={}", share.shareIndex());
+            throw paymentUnavailable();
+        }
+        HostedCheckoutSession session = obtainShareSession(tenant, share);
+        if (!tabRelease.markPaying(tenant, shareId)) {
+            throw shareNotPayable();
+        }
+        return new TabShareCheckout(CheckoutStart.State.READY_FOR_PAYMENT, shareId, session.checkoutUrl(),
+                share.amountDueCentavos());
+    }
+
+    /** What one share's checkout answers: a state, the share, the hosted page when there is one, and the amount. */
+    public record TabShareCheckout(CheckoutStart.State state, UUID shareId, String checkoutUrl,
+            long amountCentavos) {
+    }
+
+    private boolean awaitingVerification(TenantId tenant, UUID shareId) {
+        return discounts.findForShare(tenant, shareId)
+                .filter(claim -> claim.status() == StatutoryClaimStatus.PENDING)
+                .isPresent();
+    }
+
+    private HostedCheckoutSession obtainShareSession(TenantId tenant, TabShareFacts share) {
+        PaymentProperties.Reservation reservation = properties.reservation();
+        long deadline = System.nanoTime() + reservation.maxWait().toNanos();
+        while (true) {
+            Claim claim = store.claimShare(tenant, share.tabId(), share.shareId(),
+                    share.calculationSnapshotId(), share.amountDueCentavos(), gateway.provider(),
+                    properties.environment(), reservation.lease());
+            switch (claim) {
+                case Claim.Existing existing -> {
+                    return existing.session();
+                }
+                case Claim.Reserved reserved -> {
+                    return createShareSession(tenant, share);
+                }
+                case Claim.Closed closed -> {
+                    LOG.info("Share payment refused: payment is closed paymentStatus={}", closed.status());
+                    throw shareNotPayable();
+                }
+                case Claim.Busy busy -> {
+                    if (System.nanoTime() - deadline >= 0) {
+                        LOG.warn("Share checkout still being prepared by another request shareIndex={}",
+                                share.shareIndex());
+                        throw busyException();
+                    }
+                    pause(reservation.pollInterval());
+                }
+            }
+        }
+    }
+
+    private HostedCheckoutSession createShareSession(TenantId tenant, TabShareFacts share) {
+        CreateHostedCheckoutCommand command = new CreateHostedCheckoutCommand(tenant, properties.environment(),
+                share.shareId(), share.shareId(), share.paymentReference(), share.amountDueCentavos(),
+                List.of(new Line(share.providerLineName(), null, share.amountDueCentavos(), 1)),
+                links.tabShareReturnUrl(share.shareId(), false), links.tabShareReturnUrl(share.shareId(), true));
+        HostedCheckoutSession session;
+        try {
+            session = gateway.createHostedCheckout(command);
+        } catch (PaymentGatewayException e) {
+            store.releaseShare(tenant, share.shareId(), e.failureCode());
+            metrics.paymentStartFailed(e.kind() == PaymentGatewayException.Kind.RETRYABLE ? "timeout" : "provider");
+            throw e.kind() == PaymentGatewayException.Kind.RETRYABLE ? busyException() : paymentUnavailable();
+        } catch (RuntimeException e) {
+            store.releaseShare(tenant, share.shareId(), "INTERNAL_ERROR");
+            metrics.paymentStartFailed("other");
+            throw e;
+        }
+        Claim stored = store.completeShare(tenant, share.shareId(), session);
+        if (stored instanceof Claim.Existing existing) {
+            return existing.session();
+        }
+        throw shareNotPayable();
+    }
+
+    private static ApiProblemException shareNotPayable() {
+        return new ApiProblemException(HttpStatus.CONFLICT,
+                "This share can no longer be paid. Refresh the bill.", "tab-share-not-payable");
     }
 
     private CheckoutStart startPayment(PendingCheckout pending, PayableOrder order) {

@@ -35,8 +35,18 @@ class Receipt implements TenantScoped {
     @Column(name = "restaurant_id", nullable = false, updatable = false)
     private UUID restaurantId;
 
-    @Column(name = "order_id", nullable = false, updatable = false)
+    /** The order this receipt was issued for, or null when the purchaser bought one share of a tab. */
+    @Column(name = "order_id", updatable = false)
     private UUID orderId;
+
+    /**
+     * The share this receipt was issued for, or null when its subject is an order. Exactly one is always set.
+     * There is one receipt per paid share and none for the tab, because each payer is a purchaser entitled to an
+     * invoice for what they paid, and a Senior or PWD claimant in particular must hold one that names them; a
+     * single tab receipt could do neither, and issuing both would double-report the restaurant's gross receipts.
+     */
+    @Column(name = "tab_share_id", updatable = false)
+    private UUID tabShareId;
 
     @Column(name = "calculation_snapshot_id", nullable = false, updatable = false)
     private UUID calculationSnapshotId;
@@ -128,10 +138,33 @@ class Receipt implements TenantScoped {
             boolean official, VatRegistration vatRegistration, String registeredName, String tradeName,
             String tin, String businessAddress, String branchCode, String birPermit, String invoiceSeries,
             String paymentMethod, ReceiptAmounts amounts, Instant issuedAt) {
+        return row(tenant, orderId, null, calculationSnapshotId, sequenceNumber, official, vatRegistration,
+                registeredName, tradeName, tin, businessAddress, branchCode, birPermit, invoiceSeries,
+                paymentMethod, amounts, issuedAt);
+    }
+
+    /** The same document issued to the purchaser of one share of a tab. */
+    static Receipt issueForShare(TenantId tenant, UUID tabShareId, UUID calculationSnapshotId, long sequenceNumber,
+            boolean official, VatRegistration vatRegistration, String registeredName, String tradeName,
+            String tin, String businessAddress, String branchCode, String birPermit, String invoiceSeries,
+            String paymentMethod, ReceiptAmounts amounts, Instant issuedAt) {
+        return row(tenant, null, tabShareId, calculationSnapshotId, sequenceNumber, official, vatRegistration,
+                registeredName, tradeName, tin, businessAddress, branchCode, birPermit, invoiceSeries,
+                paymentMethod, amounts, issuedAt);
+    }
+
+    private static Receipt row(TenantId tenant, UUID orderId, UUID tabShareId, UUID calculationSnapshotId,
+            long sequenceNumber, boolean official, VatRegistration vatRegistration, String registeredName,
+            String tradeName, String tin, String businessAddress, String branchCode, String birPermit,
+            String invoiceSeries, String paymentMethod, ReceiptAmounts amounts, Instant issuedAt) {
+        if ((orderId == null) == (tabShareId == null)) {
+            throw new IllegalArgumentException("A receipt is issued for an order or a share, never both or neither");
+        }
         Receipt receipt = new Receipt();
         receipt.id = UUID.randomUUID();
         receipt.restaurantId = tenant.value();
         receipt.orderId = orderId;
+        receipt.tabShareId = tabShareId;
         receipt.calculationSnapshotId = calculationSnapshotId;
         receipt.sequenceNumber = sequenceNumber;
         receipt.receiptNumber = number(sequenceNumber);
@@ -175,6 +208,11 @@ class Receipt implements TenantScoped {
 
     UUID getOrderId() {
         return orderId;
+    }
+
+    /** The share this receipt was issued for, or null when its subject is an order. */
+    UUID getTabShareId() {
+        return tabShareId;
     }
 
     UUID getCalculationSnapshotId() {

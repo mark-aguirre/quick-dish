@@ -46,7 +46,7 @@ class ServiceChargeReconciliationTest {
         SalesTotals totals = new SalesTotals(gross, merchantDiscount, 0, 0, 0, serviceCharge,
                 receipt.vatableSalesCentavos(), receipt.vatAmountCentavos(), receipt.vatExemptSalesCentavos(),
                 receipt.zeroRatedSalesCentavos(), receipt.nonVatSalesCentavos(), 0, 0, amountDue, 1,
-                SalesTotals.averageOrderValue(amountDue, 1));
+                SalesTotals.averageOrderValue(amountDue, 1), 0, 0, 0);
 
         assertThat(serviceCharge).isEqualTo(8_200);
         assertThat(receipt.totalDueCentavos())
@@ -73,7 +73,7 @@ class ServiceChargeReconciliationTest {
 
         SalesTotals totals = new SalesTotals(112_000, 30_000, 0, 0, 0, serviceCharge, 0, 0, 0, 0, 0, refunded, 0,
                 payable + serviceCharge - refunded, 1,
-                SalesTotals.averageOrderValue(payable + serviceCharge - refunded, 1));
+                SalesTotals.averageOrderValue(payable + serviceCharge - refunded, 1), 0, 0, 0);
 
         assertThat(refundedServiceCharge).isEqualTo(4_100);
         assertThat(totals.netSalesCentavos()).isEqualTo(45_100);

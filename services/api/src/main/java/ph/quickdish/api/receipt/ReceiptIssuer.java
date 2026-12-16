@@ -104,6 +104,50 @@ class ReceiptIssuer {
     }
 
     /**
+     * Allocates the number and writes the row for one paid share of a tab. The caller has already established that
+     * the share's own payment arrived.
+     *
+     * <p>There is one receipt per paid share and none for the tab: four diners paying four shares through four
+     * payment instruments are four purchasers, each entitled to a document for what they paid, and one tab receipt
+     * for the whole bill would overstate one diner's purchase fourfold and leave three with nothing. The point is
+     * sharper for a statutory claim, which must be evidenced by an invoice naming the claimant and showing the
+     * benefit on <em>their</em> consumption — something a tab-level document cannot do for four different payers.
+     *
+     * @throws org.springframework.dao.DataIntegrityViolationException when another request issued this share's
+     *         receipt first, which the caller recovers from by re-reading it
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public Receipt issueForShare(TenantId tenant, UUID shareId, String paymentMethod) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(shareId, "shareId");
+        ReceiptQuery.ChargedShare share = query.chargedShare(tenant, shareId).orElseThrow(() -> {
+            LOG.warn("A receipt was asked for a share with no charged calculation share={}", shareId);
+            return ReceiptProblems.predatesReceipts();
+        });
+        List<SoldLine> lines = query.shareLines(tenant, shareId);
+        ReceiptAmounts amounts;
+        try {
+            amounts = ReceiptAmounts.of(share.snapshot(), ReceiptQuery.amountLines(share.snapshot(), lines));
+        } catch (IllegalStateException broken) {
+            LOG.error("A share receipt amount block does not reconcile share={} assertion={}", shareId,
+                    broken.getMessage());
+            throw broken;
+        }
+        LegalIdentity identity = restaurants.findLegalIdentity(tenant)
+                .orElseThrow(() -> new IllegalStateException("The restaurant of a paid share no longer exists"));
+        TaxSettings tax = identity.tax();
+        long sequence = numbers.next(tenant);
+        Receipt receipt = receipts.saveAndFlush(Receipt.issueForShare(tenant, shareId, share.snapshotId(),
+                sequence, tax.official(), share.snapshot().vatRegistration(), identity.registeredName(),
+                identity.tradeName(), tax.tin(), tax.businessAddress(), tax.branchCode(), tax.birPermit(),
+                tax.invoiceSeries(), method(paymentMethod), amounts,
+                clock.instant().truncatedTo(ChronoUnit.MICROS)));
+        metrics.receiptIssued();
+        LOG.info("Share receipt issued tabNumber={} sequence={}", share.tabNumber(), sequence);
+        return receipt;
+    }
+
+    /**
      * The payment method a receipt may print. Anything the provider named that is not one of the four canonical
      * methods is printed as none rather than as an unverified string.
      */

@@ -29,8 +29,21 @@ class Payment implements TenantScoped {
     @Column(name = "restaurant_id", nullable = false, updatable = false)
     private UUID restaurantId;
 
-    @Column(name = "order_id", nullable = false, updatable = false)
+    /** The order this payment is for, or null when the money was paid against a share of a tab. */
+    @Column(name = "order_id", updatable = false)
     private UUID orderId;
+
+    /**
+     * The tab and the share this payment is for, or null when it is for an order. Exactly one subject is always
+     * named, which the database checks, and that is the one new fact every money reader depends on: null
+     * {@code order_id} is the honest statement that this money was paid against a bill rather than against one
+     * order, so no reader can attribute a share of PHP 420 to a round of PHP 1,200.
+     */
+    @Column(name = "tab_id", updatable = false)
+    private UUID tabId;
+
+    @Column(name = "tab_share_id", updatable = false)
+    private UUID tabShareId;
 
     @Column(name = "calculation_snapshot_id", updatable = false)
     private UUID calculationSnapshotId;
@@ -200,6 +213,16 @@ class Payment implements TenantScoped {
 
     UUID getOrderId() {
         return orderId;
+    }
+
+    /** The share of a tab this payment is for, or null when its subject is an order. */
+    UUID getTabShareId() {
+        return tabShareId;
+    }
+
+    /** The tab this payment is for, or null when its subject is an order. */
+    UUID getTabId() {
+        return tabId;
     }
 
     UUID getCalculationSnapshotId() {

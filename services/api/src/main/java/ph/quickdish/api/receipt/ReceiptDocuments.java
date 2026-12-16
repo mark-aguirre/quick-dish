@@ -88,6 +88,98 @@ class ReceiptDocuments {
         return new StaffReceiptView(document, customerName, recorded, !recorded.isEmpty());
     }
 
+    /** One share's document, as the diner who paid it reads it. */
+    @Transactional(readOnly = true)
+    public ReceiptView renderShare(TenantId tenant, Receipt receipt, PaidPayment payment) {
+        return shareDocument(tenant, receipt, payment);
+    }
+
+    /** The same document with the claim holder's name and the print trail, which is the staff copy. */
+    @Transactional(readOnly = true)
+    public StaffReceiptView renderShareForStaff(TenantId tenant, Receipt receipt, PaidPayment payment) {
+        ReceiptView document = shareDocument(tenant, receipt, payment);
+        List<PrintView> recorded = prints
+                .findByRestaurantIdAndReceiptIdOrderByPrintedAtDesc(tenant.value(), receipt.getId())
+                .stream()
+                .map(PrintView::of)
+                .toList();
+        String customerName = claims.findForShare(tenant, receipt.getTabShareId())
+                .map(StatutoryDiscountService.ClaimView::customerName)
+                .orElse(null);
+        return new StaffReceiptView(document, customerName, recorded, !recorded.isEmpty());
+    }
+
+    /**
+     * One share's receipt. The lines are this payer's own parts of the rounds, which on an even split are their
+     * 1/N portions; the rest of the bill is deliberately absent, because printing it with amounts would read as a
+     * second sale of the same food.
+     */
+    private ReceiptView shareDocument(TenantId tenant, Receipt receipt, PaidPayment payment) {
+        Objects.requireNonNull(receipt, "receipt");
+        Objects.requireNonNull(payment, "payment");
+        UUID shareId = receipt.getTabShareId();
+        ReceiptQuery.ChargedShare share = query.chargedShare(tenant, shareId)
+                .orElseThrow(() -> new IllegalStateException("An issued share receipt has no charged calculation"));
+        List<SoldLine> lines = query.shareLines(tenant, shareId);
+        ReceiptAmounts amounts = receipt.amounts();
+        long refunded = refunds.totalsForShare(tenant, shareId).refundedCentavos();
+        return new ReceiptView(receipt.getReceiptNumber(), receipt.getIssuedAt(), receipt.isOfficial(),
+                ReceiptNotice.NOTICE, restaurant(receipt),
+                new OrderView(share.documentNumber(), share.openedAt(), share.tableLabel(), share.chairLabel(),
+                        null, null),
+                new PaymentView(receipt.getPaymentMethod(), payment.settledAt(), payment.maskedProviderId()),
+                AmountsView.of(amounts, refunded), lines(lines, Map.of(), Map.of()),
+                shareStatutoryDiscount(tenant, shareId, share, amounts), List.of(),
+                shareCreditNotes(tenant, shareId, receipt), CURRENCY);
+    }
+
+    /** The claim block of a share, present only when the claim actually priced it. */
+    private StatutoryDiscountView shareStatutoryDiscount(TenantId tenant, UUID shareId,
+            ReceiptQuery.ChargedShare share, ReceiptAmounts amounts) {
+        if (share.snapshot().eligibleGrossCentavos() == 0) {
+            return null;
+        }
+        return query.shareClaim(tenant, shareId)
+                .map(claim -> new StatutoryDiscountView(claim.type(), claim.status(), claim.maskedIdReference(),
+                        claim.idType(), share.snapshot().vatExemptCentavos(),
+                        amounts.statutoryDiscountCentavos()))
+                .orElse(null);
+    }
+
+    /**
+     * One entry per refund of this share that moved or may still move money, oldest first. Every share refund is
+     * priced by amount, so each note is classified against the receipt's own class mix rather than against lines.
+     */
+    private List<CreditNoteView> shareCreditNotes(TenantId tenant, UUID shareId, Receipt receipt) {
+        List<OrderRefundViews.Refund> newestFirst = refunds.refundsForShare(tenant, shareId);
+        if (newestFirst.isEmpty()) {
+            return List.of();
+        }
+        VatRegistration registration = receipt.getVatRegistration();
+        List<CreditNoteView> notes = new ArrayList<>(newestFirst.size());
+        int ordinal = 0;
+        for (int index = newestFirst.size() - 1; index >= 0; index--) {
+            OrderRefundViews.Refund refund = newestFirst.get(index);
+            ordinal++;
+            if (refund.status() == RefundStatus.FAILED) {
+                continue;
+            }
+            ReceiptAmounts.Refund components = new ReceiptAmounts.Refund(refund.amountCentavos(),
+                    refund.grossCentavos(), refund.merchantDiscountCentavos(), refund.vatExemptCentavos(),
+                    refund.statutoryDiscountCentavos(), refund.serviceChargeCentavos());
+            ReceiptAmounts classes = ReceiptAmounts.creditNoteFromMix(registration, components,
+                    receipt.amounts());
+            notes.add(new CreditNoteView(receipt.getReceiptNumber() + "-CN" + ordinal, refund.id(),
+                    refund.createdAt(), refund.reasonCode(), refund.amountCentavos(), refund.grossCentavos(),
+                    refund.merchantDiscountCentavos(), refund.serviceChargeCentavos(),
+                    classes.vatableSalesCentavos(), classes.vatAmountCentavos(),
+                    classes.vatExemptSalesCentavos(), classes.zeroRatedSalesCentavos(),
+                    classes.nonVatSalesCentavos(), refund.statutoryDiscountCentavos(), refund.status(),
+                    List.of()));
+        }
+        return List.copyOf(notes);
+    }
+
     /** Whether a print of this receipt was already recorded, which is what makes the next copy a reprint. */
     @Transactional(readOnly = true)
     public boolean printed(TenantId tenant, UUID receiptId) {

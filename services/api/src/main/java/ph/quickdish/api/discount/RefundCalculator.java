@@ -165,6 +165,32 @@ public final class RefundCalculator {
         return components(previous, remainder);
     }
 
+    /**
+     * Prices one refund of one share of a tab, as an amount remainder against the share's own charged snapshot.
+     *
+     * <p>Every share refund is priced this way — full, by amount and by line alike — and never by re-scaling the
+     * share's stored lines. The reason is {@link #lineGrossCentavos}: it refuses a line whose total is not a whole
+     * multiple of its quantity, and a share's portion of a line is a fraction of a unit in every mode except items
+     * and seats. Rather than make the pricing mode depend on the split mode, the amount is the only thing that
+     * differs between the three: a full refund takes the share's whole remaining payable, an amount refund takes
+     * what was asked for, and a line refund takes the sum of the named allocation rows, which the single-share
+     * restriction guarantees is a whole number of units.
+     *
+     * <p>What this gives up, stated plainly, is the order path's extra proof that the charged price can be rebuilt
+     * from the stored lines; the share's stored snapshot is the starting point instead. The alternative is not a
+     * stronger check but a refusal, because the stored lines of a fractional share cannot be re-priced at all.
+     * {@link #amountRemainder} still verifies the remainder identity and every component bound before anything is
+     * written and before any provider call.
+     *
+     * @param previous the chain head: the newest remainder of this share, or its charged snapshot
+     * @throws IllegalArgumentException when the amount is outside the remaining payable
+     * @throws IllegalStateException when a component bound or the remainder identity fails
+     */
+    RefundComponents priceShare(StatutoryCalculation previous, long amountCentavos) {
+        Objects.requireNonNull(previous, "previous");
+        return components(previous, amountRemainder(previous, amountCentavos));
+    }
+
     /** The refund this move between two snapshots represents, and the remainder it leaves behind. */
     record RefundComponents(long amountCentavos, long grossCentavos, long merchantDiscountCentavos,
             long vatExemptCentavos, long statutoryDiscountCentavos, StatutoryCalculation remainder) {

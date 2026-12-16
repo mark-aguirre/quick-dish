@@ -15,5 +15,8 @@ interface ReceiptRepository extends Repository<Receipt, UUID> {
     /** The receipt of one order, which the unique key makes at most one. */
     Optional<Receipt> findByRestaurantIdAndOrderId(UUID restaurantId, UUID orderId);
 
+    /** The receipt of one share of a tab, which its own unique key makes at most one. */
+    Optional<Receipt> findByRestaurantIdAndTabShareId(UUID restaurantId, UUID tabShareId);
+
     Optional<Receipt> findByRestaurantIdAndId(UUID restaurantId, UUID id);
 }

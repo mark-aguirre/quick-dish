@@ -39,6 +39,15 @@ public class CustomerLinks {
         return baseUrl + "/order/" + orderPublicId + "/return?outcome=" + (cancelled ? "cancelled" : "success");
     }
 
+    /**
+     * Where the payment provider sends a diner after paying one share of a tab. It names the share only, carries no
+     * tab token (the browser already holds that in its cookie), and the {@code outcome} is a hint for the page's
+     * wording: it never proves a payment, only a verified webhook does.
+     */
+    public String tabShareReturnUrl(UUID shareId, boolean cancelled) {
+        return baseUrl + "/tab/share/" + shareId + "/return?outcome=" + (cancelled ? "cancelled" : "success");
+    }
+
     private static String validate(String configured) {
         String problem = ENV_NAME + " must be an https URL such as https://order.example.com "
                 + "(http is allowed only for localhost), without credentials, query or fragment";

@@ -7,6 +7,7 @@ import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.Instant;
+import java.util.Objects;
 import java.util.UUID;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.common.tenant.TenantScoped;
@@ -31,8 +32,16 @@ class Refund implements TenantScoped {
     @Column(name = "restaurant_id", nullable = false, updatable = false)
     private UUID restaurantId;
 
-    @Column(name = "order_id", nullable = false, updatable = false)
+    /**
+     * The order this refund belongs to. It is null for a share refund that moved money only, and set for a share
+     * refund of named lines as well as the share, because the refund lines key on the round the units leave.
+     */
+    @Column(name = "order_id", updatable = false)
     private UUID orderId;
+
+    /** The share of a tab whose payment this refund returns, or null when the subject is an order. */
+    @Column(name = "tab_share_id", updatable = false)
+    private UUID tabShareId;
 
     @Column(name = "payment_id", nullable = false, updatable = false)
     private UUID paymentId;
@@ -165,6 +174,38 @@ class Refund implements TenantScoped {
                 actorId, clientRequestId, provider, environment, providerReason, now);
         refund.status = RefundStatus.SUCCEEDED;
         refund.settledAt = now;
+        return refund;
+    }
+
+    /**
+     * A refund of one share of a tab, committed before the provider is called. The subject is the share, whose
+     * payment is what is being returned; a share refund of named lines also records the round those units leave,
+     * which the caller sets afterwards.
+     */
+    static Refund requestedForShare(TenantId tenant, UUID shareId, UUID paymentId, UUID resultingSnapshotId,
+            RefundMode kind, long amountCentavos, long grossCentavos, long merchantDiscountCentavos,
+            long vatExemptCentavos, long statutoryDiscountCentavos, long serviceChargeCentavos, String currency,
+            OrderActionReason reasonCode, UUID actorId, UUID clientRequestId, String provider,
+            PaymentEnvironment environment, String providerReason, Instant now, Instant leaseUntil,
+            Instant nextAttemptAt) {
+        Refund refund = requested(tenant, null, paymentId, resultingSnapshotId, kind, amountCentavos,
+                grossCentavos, merchantDiscountCentavos, vatExemptCentavos, statutoryDiscountCentavos,
+                serviceChargeCentavos, currency, reasonCode, actorId, clientRequestId, provider, environment,
+                providerReason, now, leaseUntil, nextAttemptAt);
+        refund.tabShareId = Objects.requireNonNull(shareId, "shareId");
+        return refund;
+    }
+
+    /** A share refund of nothing, which is a void: it is settled on the spot and never reaches the provider. */
+    static Refund settledVoidForShare(TenantId tenant, UUID shareId, UUID paymentId, UUID resultingSnapshotId,
+            RefundMode kind, long grossCentavos, long merchantDiscountCentavos, long vatExemptCentavos,
+            long statutoryDiscountCentavos, long serviceChargeCentavos, String currency,
+            OrderActionReason reasonCode, UUID actorId, UUID clientRequestId, String provider,
+            PaymentEnvironment environment, String providerReason, Instant now) {
+        Refund refund = settledVoid(tenant, null, paymentId, resultingSnapshotId, kind, grossCentavos,
+                merchantDiscountCentavos, vatExemptCentavos, statutoryDiscountCentavos, serviceChargeCentavos,
+                currency, reasonCode, actorId, clientRequestId, provider, environment, providerReason, now);
+        refund.tabShareId = Objects.requireNonNull(shareId, "shareId");
         return refund;
     }
 

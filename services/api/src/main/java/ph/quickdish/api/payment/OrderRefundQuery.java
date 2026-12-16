@@ -91,6 +91,69 @@ public class OrderRefundQuery {
     }
 
     /**
+     * One share's refunds, newest first. It is the same read with the share as the subject: a share has its own
+     * payment, so its refunds are ordinary rows of the same table, and the act behind one is in the tab's trail
+     * rather than the order's.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public List<OrderRefundViews.Refund> refundsForShare(TenantId tenant, UUID shareId) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(shareId, "shareId");
+        List<Row> rows = jdbc.sql("""
+                select r.id, r.order_id, r.payment_id, r.kind, r.status, r.reason_code, r.amount_centavos,
+                       r.gross_centavos, r.merchant_discount_centavos, r.vat_exempt_centavos,
+                       r.statutory_discount_centavos, r.service_charge_centavos,
+                       r.currency, r.provider_refund_id, r.provider_transfer_link,
+                       r.failure_code, r.actor_id, u.display_name as actor_name, a.note, r.requested_at,
+                       r.settled_at, r.created_at, r.updated_at
+                  from order_refunds r
+                  left join staff_users u on u.restaurant_id = r.restaurant_id and u.id = r.actor_id
+                  left join tab_staff_actions a on a.restaurant_id = r.restaurant_id and a.refund_id = r.id
+                 where r.restaurant_id = :tenant and r.tab_share_id = :shareId
+                 order by r.created_at desc, r.id desc
+                 limit :limit
+                """)
+                .param("tenant", tenant.value())
+                .param("shareId", shareId)
+                .param("limit", MAX_REFUNDS_PER_ORDER)
+                .query(OrderRefundQuery::row)
+                .list();
+        return rows.stream()
+                .map(row -> new OrderRefundViews.Refund(row.id(), row.orderId(), row.paymentId(), row.mode(),
+                        row.status(), row.reasonCode(), row.note(), row.amountCentavos(), row.grossCentavos(),
+                        row.merchantDiscountCentavos(), row.vatExemptCentavos(), row.statutoryDiscountCentavos(),
+                        row.serviceChargeCentavos(), row.currency(), List.of(),
+                        ProviderIds.mask(row.providerRefundId()), row.claimLink(), row.failureCode(),
+                        row.actorId(), row.actorName(), row.requestedAt(), row.settledAt(), row.createdAt(),
+                        row.updatedAt()))
+                .toList();
+    }
+
+    /** One share's refund money, derived from its own payment's amount and its two counters. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Totals totalsForShare(TenantId tenant, UUID shareId) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(shareId, "shareId");
+        return jdbc.sql("""
+                select p.amount_centavos, p.refunded_centavos, p.refund_pending_centavos, p.status,
+                       p.provider_payment_id, p.reconciliation_code
+                  from payments p
+                 where p.restaurant_id = :tenant and p.tab_share_id = :shareId
+                """)
+                .param("tenant", tenant.value())
+                .param("shareId", shareId)
+                .query((rs, row) -> {
+                    long amount = rs.getLong("amount_centavos");
+                    long refunded = rs.getLong("refunded_centavos");
+                    long pending = rs.getLong("refund_pending_centavos");
+                    return new Totals(RefundState.of(amount, refunded, pending), refunded,
+                            refundable(rs, amount, refunded, pending), pending, unavailable(rs));
+                })
+                .optional()
+                .orElseGet(Totals::none);
+    }
+
+    /**
      * One order's refund money, derived from its payment's amount and its two counters so it can never disagree
      * with them. An order with no payment row has nothing to refund.
      */

@@ -7,6 +7,7 @@ import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.ordering.OrderPaymentRelease;
 import ph.quickdish.api.payment.WebhookInboxStore.InboxEvent;
 import ph.quickdish.api.promotion.PromotionReservationService;
+import ph.quickdish.api.tab.TabPaymentRelease;
 import ph.quickdish.api.tenant.PaymentEnvironment;
 
 /**
@@ -49,12 +50,14 @@ class PaymentSettlement {
 
     private final PaymentRepository payments;
     private final OrderPaymentRelease orders;
+    private final TabPaymentRelease tabs;
     private final PromotionReservationService reservations;
     private final PaymentProperties properties;
     private final Clock clock;
 
-    PaymentSettlement(PaymentRepository payments, OrderPaymentRelease orders,
+    PaymentSettlement(PaymentRepository payments, OrderPaymentRelease orders, TabPaymentRelease tabs,
             PromotionReservationService reservations, PaymentProperties properties, Clock clock) {
+        this.tabs = tabs;
         this.payments = payments;
         this.orders = orders;
         this.reservations = reservations;
@@ -98,6 +101,9 @@ class PaymentSettlement {
                 return Outcome.failed("PAYMENT_NOT_PENDING");
             }
         }
+        if (payment.getTabShareId() != null) {
+            return settleShare(tenant, payment, event);
+        }
         OrderPaymentRelease.Result result = orders.release(tenant, payment.getOrderId(), event.reference(),
                 payment.getAmountCentavos());
         return switch (result) {
@@ -113,6 +119,32 @@ class PaymentSettlement {
             case REFERENCE_MISMATCH -> Outcome.failed("REFERENCE_MISMATCH");
             case AMOUNT_MISMATCH -> Outcome.failed("AMOUNT_MISMATCH");
             case NOT_AWAITING_PAYMENT -> Outcome.failed("ORDER_NOT_AWAITING_PAYMENT");
+        };
+    }
+
+    /**
+     * The same settlement for money paid against one share of a tab. No promotion capacity moves here: a tab
+     * round's holds were redeemed when the food was placed, because the kitchen started cooking it then, so there
+     * is nothing left for a payment to redeem.
+     *
+     * <p>A share that was voided while its diner was at the provider's page is refused rather than settled. The
+     * inbox row records why, and the money is then money received against a part of a bill nobody owes, which an
+     * operator returns through the refund path — the one path in this product that moves money back.
+     */
+    private Outcome settleShare(TenantId tenant, Payment payment, InboxEvent event) {
+        TabPaymentRelease.Result result = tabs.release(tenant, payment.getTabShareId(), event.reference(),
+                payment.getAmountCentavos());
+        return switch (result) {
+            case RELEASED -> {
+                payment.markPaid(event.providerPaymentId(), event.paymentMethod(), clock.instant());
+                yield Outcome.processed("RELEASED");
+            }
+            case ALREADY_PAID -> Outcome.processed("ALREADY_PAID");
+            case SHARE_NOT_FOUND -> Outcome.failed("TAB_SHARE_NOT_FOUND");
+            case REFERENCE_MISMATCH -> Outcome.failed("REFERENCE_MISMATCH");
+            case AMOUNT_MISMATCH -> Outcome.failed("AMOUNT_MISMATCH");
+            case SHARE_NOT_PAYABLE -> Outcome.failed("TAB_SHARE_NOT_PAYABLE");
+            case OVERPAYMENT -> Outcome.failed("TAB_OVERPAYMENT");
         };
     }
 }

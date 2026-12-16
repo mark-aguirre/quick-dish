@@ -18,6 +18,7 @@ import ph.quickdish.api.ordering.OrderPaymentRelease;
 import ph.quickdish.api.ordering.OrderRules;
 import ph.quickdish.api.promotion.PromotionReservationService;
 import ph.quickdish.api.promotion.PromotionReservationService.ReleaseReason;
+import ph.quickdish.api.tab.TabPaymentRelease;
 import ph.quickdish.api.tenant.PaymentEnvironment;
 
 /**
@@ -74,6 +75,7 @@ public class PaymentExpiryService {
     private final PaymentGateway gateway;
     private final PaymentProperties properties;
     private final OrderPaymentRelease orders;
+    private final TabPaymentRelease tabs;
     private final OrderAmendment amendments;
     private final StatutoryDiscountService claims;
     private final PromotionReservationService reservations;
@@ -81,8 +83,10 @@ public class PaymentExpiryService {
     private final Clock clock;
 
     PaymentExpiryService(PaymentRepository payments, PaymentGateway gateway, PaymentProperties properties,
-            OrderPaymentRelease orders, OrderAmendment amendments, StatutoryDiscountService claims,
-            PromotionReservationService reservations, PlatformTransactionManager transactionManager, Clock clock) {
+            OrderPaymentRelease orders, TabPaymentRelease tabs, OrderAmendment amendments,
+            StatutoryDiscountService claims, PromotionReservationService reservations,
+            PlatformTransactionManager transactionManager, Clock clock) {
+        this.tabs = tabs;
         this.payments = payments;
         this.gateway = gateway;
         this.properties = properties;
@@ -141,6 +145,66 @@ public class PaymentExpiryService {
         };
     }
 
+    /**
+     * Closes the unpaid checkout of one share of a tab, in the same three steps and for the same reason: nothing
+     * is closed on a guess, because a session the provider still reports as payable may be paid a second later.
+     * Only a confirmed close voids the share.
+     *
+     * <p>Must be called without a transaction: it opens its own around the provider call. A share that is already
+     * paid, or whose provider call is still in flight, is reported as such and left exactly as it is, so this is
+     * safe to repeat and safe to run while a diner is at the provider's page.
+     */
+    public Outcome expireUnpaidShareCheckout(TenantId tenant, UUID shareId) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(shareId, "shareId");
+        Unpaid unpaid = transaction.execute(status -> inspectShare(tenant, shareId));
+        return switch (Objects.requireNonNull(unpaid, "unpaid")) {
+            case Unpaid.Paid ignored -> Outcome.PAID;
+            case Unpaid.Live ignored -> Outcome.ONGOING;
+            case Unpaid.NoSession ignored -> {
+                closeShare(tenant, shareId);
+                yield Outcome.CLOSED;
+            }
+            case Unpaid.Session session -> {
+                HostedCheckoutExpiry expiry;
+                try {
+                    expiry = gateway.expireHostedCheckout(new ExpireHostedCheckoutCommand(tenant,
+                            session.environment(), shareId, session.providerSessionId()));
+                } catch (PaymentGatewayException e) {
+                    LOG.warn("A share's checkout could not be closed at the provider kind={} code={}", e.kind(),
+                            e.failureCode());
+                    yield Outcome.ONGOING;
+                }
+                yield switch (expiry) {
+                    case EXPIRED -> {
+                        closeShare(tenant, shareId);
+                        yield Outcome.CLOSED;
+                    }
+                    case PAID -> Outcome.PAID;
+                    case ONGOING -> Outcome.ONGOING;
+                };
+            }
+        };
+    }
+
+    private Unpaid inspectShare(TenantId tenant, UUID shareId) {
+        Payment payment = payments.lockByRestaurantIdAndTabShareId(tenant.value(), shareId).orElse(null);
+        return payment == null ? new Unpaid.NoSession() : inspectPayment(payment);
+    }
+
+    /** The one write of a share close: the payment expires and the share is voided, together or not at all. */
+    private void closeShare(TenantId tenant, UUID shareId) {
+        transaction.executeWithoutResult(status -> {
+            Instant now = clock.instant();
+            payments.lockByRestaurantIdAndTabShareId(tenant.value(), shareId)
+                    .filter(payment -> payment.getStatus() == PaymentStatus.CREATING
+                            || payment.getStatus() == PaymentStatus.PENDING)
+                    .ifPresent(payment -> payment.markExpired(now));
+            boolean voided = tabs.voidUnpaidShare(tenant, shareId);
+            LOG.info("A share's unpaid checkout was closed shareVoided={}", voided);
+        });
+    }
+
     /** Refuses before the provider is called what step 3 would otherwise refuse after it. */
     private void requireCancellable(TenantId tenant, UUID orderId, StaffCancel cancel) {
         OrderAmendment.LockedOrder order = amendments.lockedState(tenant, orderId);
@@ -176,9 +240,11 @@ public class PaymentExpiryService {
     /** Reads what may be done about the order's payment, with the row locked for the rest of the transaction. */
     private Unpaid inspect(TenantId tenant, UUID orderId) {
         Payment payment = payments.lockByRestaurantIdAndOrderId(tenant.value(), orderId).orElse(null);
-        if (payment == null) {
-            return new Unpaid.NoSession();
-        }
+        return payment == null ? new Unpaid.NoSession() : inspectPayment(payment);
+    }
+
+    /** The same reading whichever subject the payment names, because the question is about the session. */
+    private Unpaid inspectPayment(Payment payment) {
         if (payment.getEnvironment() != properties.environment()) {
             // Stored before the deployment switched between TEST and LIVE: not this deployment's to close.
             return new Unpaid.Live();

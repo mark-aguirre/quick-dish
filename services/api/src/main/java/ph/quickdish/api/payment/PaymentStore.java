@@ -96,6 +96,12 @@ class PaymentStore {
                 && !payment.getCalculationSnapshotId().equals(calculationSnapshotId)) {
             throw new IllegalStateException("The existing payment belongs to a different calculation snapshot");
         }
+        return decide(payment, provider, environment, lease, now);
+    }
+
+    /** What the locked payment row allows, which is the same question whichever subject the payment names. */
+    private Claim decide(Payment payment, String provider, PaymentEnvironment environment, Duration lease,
+            Instant now) {
         return switch (payment.getStatus()) {
             case PENDING -> new Claim.Existing(payment.session());
             case CREATING -> {
@@ -108,6 +114,68 @@ class PaymentStore {
             }
             case PAID, FAILED, EXPIRED -> new Claim.Closed(payment.getStatus());
         };
+    }
+
+    /**
+     * The same three steps for one share of a tab. The row is an ordinary {@code payments} row with
+     * {@code tab_share_id} set and {@code order_id} null, so it flows through verification, settlement, expiry and
+     * the reconciliation pass with no new plumbing: the webhook locator finds a session by provider, environment
+     * and provider session id and never joins orders at all.
+     *
+     * <p>The only difference is the conflict target, which is the partial unique index on the share rather than
+     * the one on the order.
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    Claim claimShare(TenantId tenant, UUID tabId, UUID shareId, UUID calculationSnapshotId, long amountCentavos,
+            String provider, PaymentEnvironment environment, Duration lease) {
+        Instant now = clock.instant();
+        jdbc.sql("""
+                insert into payments (id, restaurant_id, tab_id, tab_share_id, calculation_snapshot_id, provider,
+                        environment, status, amount_centavos, created_at, updated_at)
+                values (:id, :restaurantId, :tabId, :shareId, :snapshotId, :provider, :environment, 'CREATING',
+                        :amount, :now, :now)
+                on conflict (restaurant_id, tab_share_id) do nothing
+                """)
+                .param("id", UUID.randomUUID())
+                .param("restaurantId", tenant.value())
+                .param("tabId", tabId)
+                .param("shareId", shareId)
+                .param("snapshotId", calculationSnapshotId)
+                .param("provider", provider)
+                .param("environment", environment.name())
+                .param("amount", amountCentavos)
+                .param("now", OffsetDateTime.ofInstant(now, ZoneOffset.UTC))
+                .update();
+        Payment payment = payments.lockByRestaurantIdAndTabShareId(tenant.value(), shareId)
+                .orElseThrow(() -> new IllegalStateException("The payment row of a share could not be reserved"));
+        if (payment.getAmountCentavos() != amountCentavos) {
+            throw new IllegalStateException("The existing payment amount differs from the share's amount due");
+        }
+        return decide(payment, provider, environment, lease, now);
+    }
+
+    /** Stores the provider's session on a reserved share payment, or keeps the one a concurrent caller stored. */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    Claim completeShare(TenantId tenant, UUID shareId, HostedCheckoutSession session) {
+        Payment payment = payments.lockByRestaurantIdAndTabShareId(tenant.value(), shareId)
+                .orElseThrow(() -> new IllegalStateException("The payment of a share disappeared"));
+        return store(payment, session);
+    }
+
+    /** Gives a share payment's reservation back after a failed attempt and records why, as a short code. */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    void releaseShare(TenantId tenant, UUID shareId, String failureCode) {
+        payments.lockByRestaurantIdAndTabShareId(tenant.value(), shareId)
+                .filter(payment -> payment.getStatus() == PaymentStatus.CREATING)
+                .ifPresent(payment -> payment.releaseAfterFailure(failureCode, clock.instant()));
+    }
+
+    /** The share's hosted checkout session, or empty when its payment has none yet. A read only. */
+    @Transactional(readOnly = true)
+    Optional<HostedCheckoutSession> findShareSession(TenantId tenant, UUID shareId) {
+        return payments.findByRestaurantIdAndTabShareId(tenant.value(), shareId)
+                .filter(payment -> payment.getProviderSessionId() != null)
+                .map(Payment::session);
     }
 
     /**
@@ -130,6 +198,10 @@ class PaymentStore {
     Claim complete(TenantId tenant, UUID orderId, HostedCheckoutSession session) {
         Payment payment = payments.lockByRestaurantIdAndOrderId(tenant.value(), orderId)
                 .orElseThrow(() -> new IllegalStateException("The payment of an order disappeared"));
+        return store(payment, session);
+    }
+
+    private Claim store(Payment payment, HostedCheckoutSession session) {
         if (payment.getStatus() == PaymentStatus.CREATING) {
             payment.markPending(session, clock.instant());
             return new Claim.Existing(session);

@@ -49,7 +49,9 @@ class ReportQuery {
      */
     private static final String PAID = """
             with paid as (
-                select o.id                                                   as order_id,
+                select o.id                                                   as subject_id,
+                       o.id                                                   as order_id,
+                       null::uuid                                             as tab_share_id,
                        (p.paid_at at time zone 'Asia/Manila')::date           as business_date,
                        extract(hour from (p.paid_at at time zone 'Asia/Manila'))::int as business_hour,
                        p.payment_method,
@@ -72,6 +74,33 @@ class ReportQuery {
                    and p.status = 'PAID'
                    and p.paid_at >= :from
                    and p.paid_at < :until
+                union all
+                select s.id                                                   as subject_id,
+                       null::uuid                                             as order_id,
+                       s.id                                                   as tab_share_id,
+                       (p.paid_at at time zone 'Asia/Manila')::date           as business_date,
+                       extract(hour from (p.paid_at at time zone 'Asia/Manila'))::int as business_hour,
+                       p.payment_method,
+                       p.amount_centavos,
+                       t.table_label,
+                       s.chair_label,
+                       cs.gross_centavos,
+                       cs.merchant_discount_centavos,
+                       cs.discount_centavos,
+                       cs.vat_exempt_centavos,
+                       cs.payable_centavos,
+                       s.service_charge_centavos,
+                       cs.claim_type
+                  from payments p
+                  join tab_shares s
+                    on s.restaurant_id = p.restaurant_id and s.id = p.tab_share_id
+                  join tabs t on t.restaurant_id = s.restaurant_id and t.id = s.tab_id
+                  join calculation_snapshots cs
+                    on cs.restaurant_id = s.restaurant_id and cs.id = s.calculation_snapshot_id
+                 where p.restaurant_id = :tenant
+                   and p.status = 'PAID'
+                   and p.paid_at >= :from
+                   and p.paid_at < :until
             )
             """;
 
@@ -81,15 +110,15 @@ class ReportQuery {
      */
     private static final String REFUNDS = """
             , refunds as (
-                select r.order_id,
+                select coalesce(r.tab_share_id, r.order_id) as subject_id,
                        coalesce(sum(r.amount_centavos) filter (where r.status = 'SUCCEEDED'), 0)
                            as refunded_centavos,
                        coalesce(sum(r.amount_centavos) filter (where r.status in ('REQUESTED', 'PENDING')), 0)
                            as refund_pending_centavos
                   from order_refunds r
-                  join paid pd on pd.order_id = r.order_id
+                  join paid pd on pd.subject_id = coalesce(r.tab_share_id, r.order_id)
                  where r.restaurant_id = :tenant
-                 group by r.order_id
+                 group by coalesce(r.tab_share_id, r.order_id)
             )
             """;
 
@@ -112,10 +141,14 @@ class ReportQuery {
                    coalesce(sum(rf.refunded_centavos), 0)                                as refunded_centavos,
                    coalesce(sum(rf.refund_pending_centavos), 0)                          as refund_pending_centavos,
                    count(*)                                                              as paid_order_count,
-                   count(rc.order_id)                                                    as receipted_order_count
+                   count(rc.id)                                                          as receipted_order_count,
+                   coalesce(sum(pd.amount_centavos) filter (where pd.tab_share_id is not null), 0)
+                                                                                         as tabs_settled_centavos,
+                   0::bigint                                                             as tabs_unsettled_centavos
               from paid pd
-              left join refunds rf on rf.order_id = pd.order_id
-              left join receipts rc on rc.restaurant_id = :tenant and rc.order_id = pd.order_id
+              left join refunds rf on rf.subject_id = pd.subject_id
+              left join receipts rc on rc.restaurant_id = :tenant
+                                   and coalesce(rc.tab_share_id, rc.order_id) = pd.subject_id
              group by pd.business_date
              order by pd.business_date
             """;
@@ -142,7 +175,12 @@ class ReportQuery {
                                     rs.getLong("vat_amount"), rs.getLong("vat_exempt_sales"),
                                     rs.getLong("zero_rated_sales"), rs.getLong("non_vat_sales"), refunded,
                                     rs.getLong("refund_pending_centavos"), net, paidOrders,
-                                    SalesTotals.averageOrderValue(net, paidOrders)));
+                                    SalesTotals.averageOrderValue(net, paidOrders),
+                                    // A day's own row carries the money the tabs of that day settled and
+                                    // what their closes left unpaid; the open count is a figure about now,
+                                    // not about a past day, so it is added once to the report's totals.
+                                    rs.getLong("tabs_settled_centavos"),
+                                    rs.getLong("tabs_unsettled_centavos"), 0));
                 })
                 .list();
     }
@@ -151,9 +189,10 @@ class ReportQuery {
     @Transactional(readOnly = true)
     public long receiptedOrderCount(TenantId tenant, ReportRange range) {
         return window(tenant, range, PAID + """
-                select count(rc.order_id)
+                select count(rc.id)
                   from paid pd
-                  join receipts rc on rc.restaurant_id = :tenant and rc.order_id = pd.order_id
+                  join receipts rc on rc.restaurant_id = :tenant
+                              and coalesce(rc.tab_share_id, rc.order_id) = pd.subject_id
                 """).query(Long.class).single();
     }
 
@@ -230,7 +269,7 @@ class ReportQuery {
                        sum(pd.amount_centavos)                      as collected_centavos,
                        coalesce(sum(rf.refunded_centavos), 0)       as refunded_centavos
                   from paid pd
-                  left join refunds rf on rf.order_id = pd.order_id
+                  left join refunds rf on rf.subject_id = pd.subject_id
                  group by pd.payment_method
                  order by collected_centavos desc, pd.payment_method
                 """)
@@ -248,7 +287,7 @@ class ReportQuery {
         return window(tenant, range, PAID + """
                 select r.status, count(*) as refund_count, sum(r.amount_centavos) as amount_centavos
                   from order_refunds r
-                  join paid pd on pd.order_id = r.order_id
+                  join paid pd on pd.subject_id = coalesce(r.tab_share_id, r.order_id)
                  where r.restaurant_id = :tenant
                  group by r.status
                  order by r.status
@@ -266,7 +305,7 @@ class ReportQuery {
                        coalesce(sum(rf.refunded_centavos), 0)            as refunded_centavos,
                        coalesce(sum(rf.refund_pending_centavos), 0)      as refund_pending_centavos
                   from paid pd
-                  left join refunds rf on rf.order_id = pd.order_id
+                  left join refunds rf on rf.subject_id = pd.subject_id
                 """)
                 .query((rs, row) -> new Collected(rs.getLong("collected_centavos"), rs.getLong("refunded_centavos"),
                         rs.getLong("refund_pending_centavos")))
@@ -282,7 +321,8 @@ class ReportQuery {
                        sum(pd.discount_centavos)            as discount_centavos,
                        sum(pd.vat_exempt_centavos)          as vat_exempt_centavos
                   from paid pd
-                  join statutory_claims sc on sc.restaurant_id = :tenant and sc.order_id = pd.order_id
+                  join statutory_claims sc on sc.restaurant_id = :tenant
+                    and coalesce(sc.tab_share_id, sc.order_id) = pd.subject_id
                  group by sc.claim_type, sc.status
                  order by sc.claim_type, sc.status
                 """)
@@ -303,7 +343,8 @@ class ReportQuery {
                        sum(pd.discount_centavos)                                       as discount_centavos,
                        sum(pd.vat_exempt_centavos)                                     as vat_exempt_centavos
                   from paid pd
-                  join statutory_claims sc on sc.restaurant_id = :tenant and sc.order_id = pd.order_id
+                  join statutory_claims sc on sc.restaurant_id = :tenant
+                    and coalesce(sc.tab_share_id, sc.order_id) = pd.subject_id
                  group by pd.business_date
                  order by pd.business_date
                 """)
@@ -351,13 +392,26 @@ class ReportQuery {
                     """ : "";
             return PAID + """
                         select %s                                     as label,
-                           count(distinct i.order_id)             as paid_order_count,
+                           count(distinct i.subject_id)           as paid_order_count,
                            sum(i.quantity)                        as quantity,
-                           sum(i.line_total_centavos)             as gross_centavos,
+                           sum(i.gross_centavos)                  as gross_centavos,
                            sum(i.merchant_discount_centavos)      as discount_centavos,
-                           sum(i.line_total_centavos) - sum(i.merchant_discount_centavos) as net_centavos
-                      from paid pd
-                      join order_items i on i.restaurant_id = :tenant and i.order_id = pd.order_id
+                           sum(i.gross_centavos) - sum(i.merchant_discount_centavos) as net_centavos
+                      from (
+                          select pd.subject_id, oi.restaurant_id, oi.product_id, oi.product_name, oi.quantity,
+                                 oi.line_total_centavos as gross_centavos, oi.merchant_discount_centavos
+                            from paid pd
+                            join order_items oi on oi.restaurant_id = :tenant and oi.order_id = pd.order_id
+                          union all
+                          select pd.subject_id, oi.restaurant_id, oi.product_id, oi.product_name,
+                                 coalesce(a.quantity, 0) as quantity, a.gross_centavos,
+                                 a.merchant_discount_centavos
+                            from paid pd
+                            join tab_share_items a
+                              on a.restaurant_id = :tenant and a.share_id = pd.tab_share_id
+                            join order_items oi on oi.restaurant_id = a.restaurant_id
+                                 and oi.order_id = a.order_id and oi.id = a.order_item_id
+                      ) i
                     %s
                      group by 1
                      order by %s
@@ -371,7 +425,7 @@ class ReportQuery {
                        sum(pd.merchant_discount_centavos) + sum(pd.discount_centavos) as discount_centavos,
                        sum(pd.payable_centavos) - coalesce(sum(rf.refunded_centavos), 0) as net_centavos
                   from paid pd
-                  left join refunds rf on rf.order_id = pd.order_id
+                  left join refunds rf on rf.subject_id = pd.subject_id
                  group by 1
                  order by %s
                 """.formatted(dimension.groupExpression(), dimension.orderExpression());

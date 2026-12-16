@@ -38,6 +38,12 @@ import ph.quickdish.api.payment.RefundOutcome.Disposition;
 import ph.quickdish.api.payment.RefundStore.Counters;
 import ph.quickdish.api.payment.RefundStore.SoldLine;
 import ph.quickdish.api.promotion.PromotionReservationService;
+import ph.quickdish.api.tab.TabActions;
+import ph.quickdish.api.tab.TabQuery;
+import ph.quickdish.api.tab.TabRules;
+import ph.quickdish.api.tab.TabShareFacts;
+import ph.quickdish.api.tab.TabShareLine;
+import ph.quickdish.api.tab.TabShareStatus;
 
 /**
  * Cancelling an order and refunding its payment: the two acts that move money back to a diner.
@@ -84,6 +90,8 @@ public class RefundService {
     private final OrderAmendment orders;
     private final StatutoryDiscountService calculations;
     private final PromotionReservationService reservations;
+    private final TabQuery tabs;
+    private final TabActions tabActions;
     private final QuickDishMetrics metrics;
     private final TransactionTemplate transaction;
     private final Clock clock;
@@ -91,8 +99,11 @@ public class RefundService {
     RefundService(RefundRepository refunds, RefundStore store, RefundLineQuery lines, OrderRefundQuery refundQuery,
             PaymentRepository payments, PaymentGateway gateway, PaymentProperties paymentProperties,
             RefundProperties properties, RefundPolicy policy, PaymentExpiryService expiry, OrderAmendment orders,
-            StatutoryDiscountService calculations, PromotionReservationService reservations,
-            QuickDishMetrics metrics, PlatformTransactionManager transactionManager, Clock clock) {
+            StatutoryDiscountService calculations, PromotionReservationService reservations, TabQuery tabs,
+            TabActions tabActions, QuickDishMetrics metrics, PlatformTransactionManager transactionManager,
+            Clock clock) {
+        this.tabs = tabs;
+        this.tabActions = tabActions;
         this.refunds = refunds;
         this.store = store;
         this.lines = lines;
@@ -290,6 +301,289 @@ public class RefundService {
                     providerCall(tenant, payment, order, refund, command.reasonCode()));
         });
         return finishRefund(tenant, orderId, Objects.requireNonNull(written, "written"));
+    }
+
+    /**
+     * Refunds one paid share of a tab. Must be called without a transaction: it opens its own around the provider
+     * call, exactly as the order path does.
+     *
+     * <p>Every refund invariant that matters is a property of the payment — the refunded total, the deferred
+     * reconcile trigger, the per-method eligibility window, the mode conflict and the remainder chain — and a
+     * share has its own payment, so all of them hold unchanged. What this does <strong>not</strong> reuse is
+     * {@link #createRefund}'s body, which is order-shaped at every line: it locks by order, reads the order's
+     * status for its state gate, writes an action row whose order is mandatory, reverses that order's promotion
+     * reservations and prices through the order's own facts. A share has none of those, so it has its own locking,
+     * its own gate (the share's status), its own audit row in the tab's trail, and its own pricing subject.
+     *
+     * <p>It deliberately does not reverse any promotion: the rounds were cooked and their holds redeemed when the
+     * food was placed, so giving a campaign's capacity back because one of four diners was refunded would hand
+     * back capacity that was genuinely consumed.
+     *
+     * @throws ph.quickdish.api.common.web.ApiProblemException {@code 404} for a share this restaurant does not
+     *         have, {@code 409} for every refusal of the eligibility list and for a line refund whose units are
+     *         spread over more than one share, {@code 429} when the per-restaurant cap is exhausted
+     */
+    public RefundOutcome createShareRefund(UUID tabId, UUID shareId, RefundRequestCommand command) {
+        Objects.requireNonNull(tabId, "tabId");
+        Objects.requireNonNull(shareId, "shareId");
+        Objects.requireNonNull(command, "command");
+        TenantId tenant = TenantContext.requireTenantId();
+        UUID actor = CurrentStaff.current().userId();
+        Written written = transaction.execute(status -> {
+            Instant now = clock.instant();
+            // The lock order of this product, extended: refund row, then payment, then tab, then order. This
+            // transaction inserts its refund row, so it starts at the payment.
+            Payment payment = payments.lockByRestaurantIdAndTabShareId(tenant.value(), shareId).orElse(null);
+            Optional<UUID> replay = replayedShareRefund(tenant, shareId, command.clientRequestId());
+            if (replay.isPresent()) {
+                return Written.replayedRefund(replay.get());
+            }
+            TabShareFacts share = tabs.findShare(tenant, shareId)
+                    .filter(facts -> facts.tabId().equals(tabId))
+                    .orElseThrow(TabRules::notFound);
+            if (share.status() != TabShareStatus.PAID) {
+                throw TabRules.tabShareNotPayable();
+            }
+            if (payment == null) {
+                throw RefundRules.orderNotPaid();
+            }
+            if (share.calculationSnapshotId() == null) {
+                throw RefundRules.refundCalculationUnavailable();
+            }
+            long amount = shareRefundAmount(tenant, share, command);
+            MoneyLeg leg = shareMoneyLeg(tenant, payment, share, command.mode(), amount, now);
+            requireRestaurantCap(tenant);
+            if (!(leg instanceof MoneyLeg.Requestable requestable)) {
+                throw new IllegalStateException("A refund's money gates never drop its only leg");
+            }
+            Refund refund = writeShare(tenant, shareId, payment, command.mode(), requestable.refund(),
+                    command.reasonCode(), actor, command.clientRequestId(), now);
+            tabActions.recordRefund(tenant, tabId, shareId, command.reasonCode().name(), command.note(), actor,
+                    refund.getId(), command.clientRequestId(), now);
+            if (command.mode() == RefundMode.LINES) {
+                // The units leave the round's ticket exactly as they do on the order path, which is what stops
+                // the cook making them and gives a tracked product's stock back.
+                UUID roundId = shareLineRound(tenant, shareId, command);
+                orders.voidLines(tenant, roundId, orders.lockedState(tenant, roundId).version(),
+                        command.lines().stream()
+                                .map(line -> new OrderAmendment.VoidedUnits(line.orderItemId(), line.quantity()))
+                                .toList(), now);
+            }
+            return Written.committed(leg, refund, shareProviderCall(tenant, payment, share, refund,
+                    command.reasonCode()));
+        });
+        return finishShareRefund(tenant, shareId, Objects.requireNonNull(written, "written"));
+    }
+
+    private RefundOutcome finishShareRefund(TenantId tenant, UUID shareId, Written written) {
+        if (written.replay() != null) {
+            return new RefundOutcome(Disposition.REPLAYED, shareView(tenant, shareId, written.refundId()));
+        }
+        if (written.providerCall() == null) {
+            return new RefundOutcome(Disposition.DECIDED, shareView(tenant, shareId, written.refundId()));
+        }
+        Settlement settlement = settle(tenant, written.refundId(), written.providerCall());
+        if (settlement == Settlement.REJECTED) {
+            throw RefundRules.refundProviderRejected();
+        }
+        return new RefundOutcome(settlement == Settlement.UNDECIDED ? Disposition.ACCEPTED : Disposition.DECIDED,
+                shareView(tenant, shareId, written.refundId()));
+    }
+
+    /**
+     * What a share refund takes back. The three modes differ only here: a full refund takes everything still
+     * refundable, an amount refund takes what was asked for, and a line refund takes the gross of the named
+     * allocation rows — which is a whole number of units only because those units belong to exactly one share.
+     *
+     * @throws ph.quickdish.api.common.web.ApiProblemException {@code 409 tab-line-shared} when the named units are
+     *         spread over more than one share, or sit in a share that holds portions rather than whole units
+     */
+    private long shareRefundAmount(TenantId tenant, TabShareFacts share, RefundRequestCommand command) {
+        Counters counters = store.counters(tenant, payments
+                .findByRestaurantIdAndTabShareId(tenant.value(), share.shareId())
+                .orElseThrow(RefundRules::orderNotPaid)
+                .getId());
+        return switch (command.mode()) {
+            case FULL -> counters.refundableCentavos();
+            case AMOUNT -> command.amountCentavos();
+            case LINES -> namedLineGross(tenant, share, command);
+        };
+    }
+
+    private long namedLineGross(TenantId tenant, TabShareFacts share, RefundRequestCommand command) {
+        List<UUID> named = command.lines().stream().map(RefundRequestCommand.Line::orderItemId).toList();
+        List<TabShareLine> lines = tabs.shareLines(tenant, share.shareId());
+        long gross = 0;
+        for (UUID orderItemId : named) {
+            TabShareLine line = lines.stream()
+                    .filter(candidate -> candidate.orderItemId().equals(orderItemId))
+                    .filter(candidate -> candidate.quantity() != null)
+                    .findFirst()
+                    .orElseThrow(TabRules::tabLineShared);
+            if (tabs.singleShareOf(tenant, line.orderId(), List.of(orderItemId))
+                    .filter(share.shareId()::equals).isEmpty()) {
+                // On an even split every share paid for part of that dish, so refunding it would mean one
+                // provider refund per share that must all succeed or all be unwound.
+                throw TabRules.tabLineShared();
+            }
+            gross = Math.addExact(gross, line.grossCentavos());
+        }
+        return gross;
+    }
+
+    /** The round whose ticket a line refund takes units off, which the single-share rule makes exactly one. */
+    private UUID shareLineRound(TenantId tenant, UUID shareId, RefundRequestCommand command) {
+        UUID first = command.lines().getFirst().orderItemId();
+        return tabs.shareLines(tenant, shareId).stream()
+                .filter(line -> line.orderItemId().equals(first))
+                .map(TabShareLine::orderId)
+                .findFirst()
+                .orElseThrow(TabRules::tabLineShared);
+    }
+
+    /**
+     * The money gates of a share refund. They are the payment's own gates, unchanged, because the payment being
+     * refunded is the share's own: the only thing that differs is that there is no order status to consult and no
+     * cancel to drop a leg for.
+     */
+    private MoneyLeg shareMoneyLeg(TenantId tenant, Payment payment, TabShareFacts share, RefundMode mode,
+            long amountCentavos, Instant now) {
+        Counters counters = store.counters(tenant, payment.getId());
+        if (payment.getStatus() != PaymentStatus.PAID) {
+            throw RefundRules.orderNotPaid();
+        }
+        if (payment.getProviderPaymentId() == null || EXTERNAL_REFUND.equals(payment.getReconciliationCode())
+                || payment.getEnvironment() != paymentProperties.environment()) {
+            LOG.error("A paid share cannot be refunded here paymentReference={}", share.paymentReference());
+            throw RefundRules.refundUnavailable();
+        }
+        String method = payment.getPaymentMethod();
+        if (!policy.isWithinWindow(method, payment.getPaidAt(), now)) {
+            LOG.info("A share refund was refused as too old method={}", method);
+            throw RefundRules.refundWindowClosed();
+        }
+        if (!policy.isRefundable(method)) {
+            LOG.info("A share refund was refused for its method method={}", method);
+            throw RefundRules.refundNotSupportedForMethod();
+        }
+        if (mode != RefundMode.FULL && !policy.allowsPartial(method, payment.getPaidAt(), now)) {
+            throw RefundRules.partialRefundNotSupportedForMethod(
+                    "This payment method allows full refunds only right now. Refund it in full instead.");
+        }
+        if (store.hasWaitingRefund(tenant, payment.getId())) {
+            throw RefundRules.refundInProgress();
+        }
+        requireModeAgrees(tenant, payment.getId(), mode);
+        if (amountCentavos > counters.refundableCentavos()) {
+            throw RefundRules.refundExceedsRefundable(counters.refundableCentavos());
+        }
+        if (amountCentavos > 0 && amountCentavos < RefundRules.PROVIDER_MINIMUM_CENTAVOS) {
+            LOG.info("A share refund was refused below the provider minimum amountCentavos={}", amountCentavos);
+            throw RefundRules.refundBelowProviderMinimum();
+        }
+        return new MoneyLeg.Requestable(priceShare(tenant, share, payment, counters, mode, amountCentavos, now));
+    }
+
+    /**
+     * Prices a share refund as an amount remainder against the share's own charged snapshot, which is how all
+     * three modes are priced: a whole-bill or even share holds a fraction of a unit, and the per-unit rule refuses
+     * those, so the amount is the only thing the modes differ in.
+     *
+     * <p>The service charge goes back in the same proportion as the amount it was charged on, allocated from what
+     * is left of it rather than recomputed, exactly as the order path prorates it.
+     */
+    private PricedRefund priceShare(TenantId tenant, TabShareFacts share, Payment payment, Counters counters,
+            RefundMode mode, long amountCentavos, Instant now) {
+        UUID chainHead = store.chainHeadSnapshotId(tenant, payment.getId())
+                .orElse(share.calculationSnapshotId());
+        long serviceChargeRemaining = store.shareServiceCharge(tenant, share.shareId()).remainingCentavos();
+        long foodRefundable = Math.subtractExact(counters.refundableCentavos(), serviceChargeRemaining);
+        long serviceCharge = switch (mode) {
+            case FULL -> serviceChargeRemaining;
+            case AMOUNT -> ServiceCharge.share(serviceChargeRemaining, amountCentavos,
+                    counters.refundableCentavos());
+            case LINES -> ServiceCharge.share(serviceChargeRemaining, Math.min(amountCentavos, foodRefundable),
+                    foodRefundable);
+        };
+        long food = switch (mode) {
+            case FULL -> foodRefundable;
+            case AMOUNT -> Math.subtractExact(amountCentavos, serviceCharge);
+            case LINES -> Math.min(amountCentavos, foodRefundable);
+        };
+        StatutoryDiscountService.RefundRemainder remainder = calculations.recordRefundRemainderForShare(tenant,
+                share.shareId(), chainHead, food, now);
+        return new PricedRefund(Math.addExact(remainder.amountCentavos(), serviceCharge),
+                remainder.grossCentavos(), remainder.merchantDiscountCentavos(), remainder.vatExemptCentavos(),
+                remainder.statutoryDiscountCentavos(), serviceCharge, remainder.snapshotId(), List.of());
+    }
+
+    /** Commits the share's refund row before anything is sent, exactly as the order path does. */
+    private Refund writeShare(TenantId tenant, UUID shareId, Payment payment, RefundMode mode,
+            PricedRefund priced, OrderActionReason reasonCode, UUID actor, UUID clientRequestId, Instant now) {
+        String providerReason = policy.providerReason(reasonCode);
+        Refund refund = priced.amountCentavos() == 0
+                ? Refund.settledVoidForShare(tenant, shareId, payment.getId(), priced.resultingSnapshotId(), mode,
+                        priced.grossCentavos(), priced.merchantDiscountCentavos(), priced.vatExemptCentavos(),
+                        priced.statutoryDiscountCentavos(), priced.serviceChargeCentavos(), CURRENCY, reasonCode,
+                        actor, clientRequestId, payment.getProvider(), payment.getEnvironment(), providerReason,
+                        now)
+                : Refund.requestedForShare(tenant, shareId, payment.getId(), priced.resultingSnapshotId(), mode,
+                        priced.amountCentavos(), priced.grossCentavos(), priced.merchantDiscountCentavos(),
+                        priced.vatExemptCentavos(), priced.statutoryDiscountCentavos(),
+                        priced.serviceChargeCentavos(), CURRENCY, reasonCode, actor, clientRequestId,
+                        payment.getProvider(), payment.getEnvironment(), providerReason, now,
+                        now.plus(properties.lease()), now.plus(properties.initialBackoff()));
+        Refund stored = refunds.saveAndFlush(refund);
+        if (priced.amountCentavos() == 0) {
+            store.recordVoid(tenant, payment.getId(), now);
+        } else {
+            store.addPending(tenant, payment.getId(), priced.amountCentavos(), now);
+        }
+        metrics.refundRequested(mode.name());
+        LOG.info("Share refund committed refundId={} mode={} amountCentavos={} serviceChargeCentavos={}",
+                stored.getId(), mode, priced.amountCentavos(), priced.serviceChargeCentavos());
+        return stored;
+    }
+
+    private CreateRefundCommand shareProviderCall(TenantId tenant, Payment payment, TabShareFacts share,
+            Refund refund, OrderActionReason reasonCode) {
+        if (refund == null || refund.getAmountCentavos() == 0) {
+            return null;
+        }
+        return new CreateRefundCommand(tenant, payment.getEnvironment(), refund.getId(),
+                payment.getProviderPaymentId(), payment.getPaymentMethod(), refund.getAmountCentavos(),
+                policy.providerReason(reasonCode), share.paymentReference());
+    }
+
+    /**
+     * A share refund whose caller key already named one returns that refund. The key lives on the tab's own
+     * action row, which is where a tab act is recorded.
+     */
+    private Optional<UUID> replayedShareRefund(TenantId tenant, UUID shareId, UUID clientRequestId) {
+        return tabActions.findRefundByClientRequestId(tenant, clientRequestId).map(action -> {
+            if (!shareId.equals(action.shareId()) || action.refundId() == null) {
+                throw RefundRules.requestKeyReused();
+            }
+            return action.refundId();
+        });
+    }
+
+    /** The per-restaurant cap only: a share has no per-order trail to count, and its tab must stay settleable. */
+    private void requireRestaurantCap(TenantId tenant) {
+        long inWindow = store.moneyActionsSince(tenant, hourAgo());
+        if (inWindow >= properties.caps().perRestaurantPerHour()) {
+            LOG.warn("A restaurant's money-action cap is exhausted actionsInWindow={}", inWindow);
+            throw RefundRules.rateLimited(RETRY_AFTER_SECONDS);
+        }
+    }
+
+    private OrderRefundViews.Refund shareView(TenantId tenant, UUID shareId, UUID refundId) {
+        List<OrderRefundViews.Refund> all = transaction.execute(status ->
+                refundQuery.refundsForShare(tenant, shareId));
+        return Objects.requireNonNull(all, "refunds").stream()
+                .filter(refund -> refund.id().equals(refundId))
+                .findFirst()
+                .orElseThrow(() -> new IllegalStateException("A refund is missing from its own share"));
     }
 
     private RefundOutcome finishRefund(TenantId tenant, UUID orderId, Written written) {

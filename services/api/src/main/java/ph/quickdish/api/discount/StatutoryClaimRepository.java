@@ -19,6 +19,9 @@ interface StatutoryClaimRepository extends Repository<StatutoryClaim, UUID> {
 
     Optional<StatutoryClaim> findByRestaurantIdAndOrderId(UUID restaurantId, UUID orderId);
 
+    /** The claim made on one share of a tab, which the unique key makes at most one. */
+    Optional<StatutoryClaim> findByRestaurantIdAndTabShareId(UUID restaurantId, UUID tabShareId);
+
     Optional<StatutoryClaim> findByIdAndRestaurantId(UUID id, UUID restaurantId);
 
     Page<StatutoryClaim> findByRestaurantIdAndStatus(

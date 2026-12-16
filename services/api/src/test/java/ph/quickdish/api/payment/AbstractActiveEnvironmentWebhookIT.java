@@ -69,6 +69,9 @@ abstract class AbstractActiveEnvironmentWebhookIT {
     private PaymentRepository payments;
     @Autowired
     private OrderPaymentRelease orderRelease;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private ph.quickdish.api.tab.TabPaymentRelease tabRelease;
     @Autowired
     private PromotionReservationService reservations;
     @Autowired
@@ -260,7 +263,7 @@ abstract class AbstractActiveEnvironmentWebhookIT {
         PaymentProperties switched = new PaymentProperties(environment, properties.paymongo(),
                 properties.reservation(), properties.fake());
         return new PaymentWebhookWorker(inboxStore,
-                new PaymentSettlement(payments, orderRelease, reservations, switched, clock), refundSettlement,
+                new PaymentSettlement(payments, orderRelease, tabRelease, reservations, switched, clock), refundSettlement,
                 transactions, webhookProperties, clock);
     }
 

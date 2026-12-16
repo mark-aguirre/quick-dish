@@ -2,8 +2,11 @@ package ph.quickdish.api.tab;
 
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -31,6 +34,9 @@ class TabStore implements TabQuery {
     /** The statuses a round contributes nothing from: cancelled food and food that was never paid for. */
     private static final String LIVE_ROUND = "o.status not in ('CANCELLED', 'PAYMENT_FAILED')";
 
+    /** The {@code order_items.source} value of a line a merchant campaign added. */
+    private static final String REWARD_SOURCE = "PROMOTION_REWARD";
+
     private final JdbcClient jdbc;
 
     TabStore(JdbcClient jdbc) {
@@ -51,10 +57,16 @@ class TabStore implements TabQuery {
             String chairLabel, OrderStatus status, Instant placedAt, long netCentavos, boolean live) {
     }
 
-    /** One frozen line of one live round, in the shape an allocation and a statutory calculation both need. */
+    /**
+     * One frozen line of one live round, in the shape an allocation and a statutory calculation both need.
+     *
+     * @param rewardLine whether a campaign added the line, which puts it out of a statutory claim's reach
+     * @param bundleLine whether the line belongs to a bundle instance, for the same reason
+     */
     record RoundLine(UUID orderId, UUID orderItemId, int position, String productName, int quantity,
             long lineTotalCentavos, long merchantDiscountCentavos, TaxTreatment taxTreatment,
-            boolean statutoryDiscountEligible, UUID chairId, String chairLabel) {
+            boolean statutoryDiscountEligible, boolean rewardLine, boolean bundleLine, UUID chairId,
+            String chairLabel) {
 
         /** The amount the statutory layer works from: the catalog gross less the promotion the line kept. */
         long netCentavos() {
@@ -95,6 +107,24 @@ class TabStore implements TabQuery {
                  where public_id = :publicId and access_token_hash = :hash
                 """)
                 .param("publicId", id.get())
+                .param("hash", TabTokens.hash(token))
+                .query((rs, row) -> new AuthorizedTab(rs.getObject("id", UUID.class),
+                        new TenantId(rs.getObject("restaurant_id", UUID.class))))
+                .optional();
+    }
+
+    /**
+     * The tab one token names, for the one route that has no public id to match it against: a round is addressed
+     * by the chair's scene token, and the tab token only says which bill to add it to. The token's SHA-256 is
+     * still the only form compared, and a token that names nothing answers empty rather than an error, so the
+     * caller refuses with the same {@code 404} everything else does.
+     */
+    @Transactional(readOnly = true)
+    Optional<AuthorizedTab> authorizeByToken(String token) {
+        if (!TabTokens.isWellFormed(token)) {
+            return Optional.empty();
+        }
+        return jdbc.sql("select id, restaurant_id from tabs where access_token_hash = :hash")
                 .param("hash", TabTokens.hash(token))
                 .query((rs, row) -> new AuthorizedTab(rs.getObject("id", UUID.class),
                         new TenantId(rs.getObject("restaurant_id", UUID.class))))
@@ -142,13 +172,62 @@ class TabStore implements TabQuery {
                 .list();
     }
 
+    /**
+     * One round's lines as the diner's page shows them, with the options they chose and the units the restaurant
+     * took back. It is the same shape the order status page uses, so a round reads exactly like the order it is.
+     */
+    @Transactional(readOnly = true)
+    List<ph.quickdish.api.ordering.PublicOrderView.Item> roundItems(TenantId tenant, UUID orderId) {
+        Map<UUID, List<ph.quickdish.api.ordering.PublicOrderView.Modifier>> chosen = new LinkedHashMap<>();
+        jdbc.sql("""
+                select order_item_id, group_name, option_name, price_delta_centavos
+                  from order_item_modifiers
+                 where restaurant_id = :tenant and order_id = :orderId
+                 order by position
+                """)
+                .param("tenant", tenant.value())
+                .param("orderId", orderId)
+                .query((rs, row) -> Map.entry(rs.getObject("order_item_id", UUID.class),
+                        new ph.quickdish.api.ordering.PublicOrderView.Modifier(rs.getString("group_name"),
+                                rs.getString("option_name"), rs.getLong("price_delta_centavos"))))
+                .list()
+                .forEach(entry -> chosen.computeIfAbsent(entry.getKey(), key -> new ArrayList<>())
+                        .add(entry.getValue()));
+        return jdbc.sql("""
+                select i.id, i.product_name, i.quantity, i.unit_price_centavos, i.note, i.line_total_centavos,
+                       i.merchant_discount_centavos, i.reward_promotion_name, i.bundle_promotion_name,
+                       coalesce((select sum(l.quantity) from order_refund_lines l
+                                  join order_refunds r
+                                    on r.restaurant_id = l.restaurant_id and r.id = l.refund_id
+                                 where l.restaurant_id = i.restaurant_id and l.order_item_id = i.id
+                                   and r.status <> 'FAILED'), 0) as cancelled_quantity
+                  from order_items i
+                 where i.restaurant_id = :tenant and i.order_id = :orderId
+                 order by i.position
+                """)
+                .param("tenant", tenant.value())
+                .param("orderId", orderId)
+                .query((rs, row) -> {
+                    long lineTotal = rs.getLong("line_total_centavos");
+                    long discount = rs.getLong("merchant_discount_centavos");
+                    return new ph.quickdish.api.ordering.PublicOrderView.Item(rs.getString("product_name"),
+                            rs.getInt("quantity"), rs.getLong("unit_price_centavos"), rs.getString("note"),
+                            lineTotal, discount, Math.subtractExact(lineTotal, discount),
+                            rs.getString("reward_promotion_name"), rs.getString("bundle_promotion_name"),
+                            List.copyOf(chosen.getOrDefault(rs.getObject("id", UUID.class), List.of())),
+                            rs.getInt("cancelled_quantity"));
+                })
+                .list();
+    }
+
     /** The frozen lines of this tab's live rounds, which is what a plan allocates and a share is priced from. */
     @Transactional(propagation = Propagation.MANDATORY)
     List<RoundLine> liveRoundLines(TenantId tenant, UUID tabId) {
         return jdbc.sql("""
                 select i.order_id, i.id as order_item_id, i.position, i.product_name, i.quantity,
                        i.line_total_centavos, i.merchant_discount_centavos, i.tax_treatment,
-                       i.statutory_discount_eligible, o.chair_id, o.chair_label, o.tab_round_sequence
+                       i.statutory_discount_eligible, i.source, i.bundle_instance_id,
+                       o.chair_id, o.chair_label, o.tab_round_sequence
                   from order_items i
                   join orders o on o.restaurant_id = i.restaurant_id and o.id = i.order_id
                  where i.restaurant_id = :tenant and o.tab_id = :tabId and %s
@@ -161,8 +240,10 @@ class TabStore implements TabQuery {
                         rs.getString("product_name"), rs.getInt("quantity"),
                         rs.getLong("line_total_centavos"), rs.getLong("merchant_discount_centavos"),
                         TaxTreatment.valueOf(rs.getString("tax_treatment")),
-                        rs.getBoolean("statutory_discount_eligible"), rs.getObject("chair_id", UUID.class),
-                        rs.getString("chair_label")))
+                        rs.getBoolean("statutory_discount_eligible"),
+                        REWARD_SOURCE.equals(rs.getString("source")),
+                        rs.getObject("bundle_instance_id", UUID.class) != null,
+                        rs.getObject("chair_id", UUID.class), rs.getString("chair_label")))
                 .list();
     }
 
@@ -319,17 +400,46 @@ class TabStore implements TabQuery {
                 .param("status", status == null ? null : status.name())
                 .param("limit", size)
                 .param("offset", (long) page * size)
-                .query((rs, row) -> new Summary(rs.getObject("id", UUID.class), rs.getInt("tab_number"),
-                        rs.getString("table_label"), TabStatus.valueOf(rs.getString("status")),
-                        rs.getString("closed_reason") == null ? null
-                                : TabCloseReason.valueOf(rs.getString("closed_reason")),
-                        rs.getObject("created_at", OffsetDateTime.class).toInstant(),
-                        instant(rs.getObject("closed_at", OffsetDateTime.class)),
-                        instant(rs.getObject("flagged_at", OffsetDateTime.class)),
-                        rs.getLong("round_count"), rs.getLong("share_count"), rs.getLong("paid_share_count"),
-                        rs.getInt("service_charge_rate_bp"), rs.getLong("amount_due_centavos"),
-                        rs.getLong("paid_centavos"), rs.getLong("unpaid_centavos")))
+                .query(TabStore::summaryRow)
                 .list();
+    }
+
+    private static Summary summaryRow(java.sql.ResultSet rs, int row) throws java.sql.SQLException {
+        return new Summary(rs.getObject("id", UUID.class), rs.getInt("tab_number"), rs.getString("table_label"),
+                TabStatus.valueOf(rs.getString("status")),
+                rs.getString("closed_reason") == null ? null
+                        : TabCloseReason.valueOf(rs.getString("closed_reason")),
+                rs.getObject("created_at", OffsetDateTime.class).toInstant(),
+                instant(rs.getObject("closed_at", OffsetDateTime.class)),
+                instant(rs.getObject("flagged_at", OffsetDateTime.class)),
+                rs.getLong("round_count"), rs.getLong("share_count"), rs.getLong("paid_share_count"),
+                rs.getInt("service_charge_rate_bp"), rs.getLong("amount_due_centavos"),
+                rs.getLong("paid_centavos"), rs.getLong("unpaid_centavos"));
+    }
+
+    /** One tab's summary, with the same counts the list carries, whatever its status. */
+    @Transactional(readOnly = true)
+    Optional<Summary> summary(TenantId tenant, UUID tabId) {
+        return jdbc.sql("""
+                select t.id, t.tab_number, t.table_label, t.status, t.closed_reason, t.created_at, t.closed_at,
+                       t.flagged_at, t.service_charge_rate_bp, t.amount_due_centavos, t.paid_centavos,
+                       t.unpaid_centavos,
+                       (select count(*) from orders o
+                         where o.restaurant_id = t.restaurant_id and o.tab_id = t.id)            as round_count,
+                       (select count(*) from tab_shares s
+                         join tab_splits sp on sp.restaurant_id = s.restaurant_id and sp.id = s.split_id
+                        where s.restaurant_id = t.restaurant_id and s.tab_id = t.id
+                          and sp.cancelled_at is null)                                          as share_count,
+                       (select count(*) from tab_shares s
+                        where s.restaurant_id = t.restaurant_id and s.tab_id = t.id
+                          and s.status = 'PAID')                                                as paid_share_count
+                  from tabs t
+                 where t.restaurant_id = :tenant and t.id = :tabId
+                """)
+                .param("tenant", tenant.value())
+                .param("tabId", tabId)
+                .query(TabStore::summaryRow)
+                .optional();
     }
 
     /** The tabs a sweep may flag: not closed, never flagged, and with no activity since the cutoff. */
