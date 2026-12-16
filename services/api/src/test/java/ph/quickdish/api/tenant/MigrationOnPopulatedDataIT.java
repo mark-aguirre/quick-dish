@@ -780,6 +780,64 @@ class MigrationOnPopulatedDataIT {
         assertThat(flyway("28").migrate().migrationsExecuted).isEqualTo(1);
     }
 
+    // ------------------------------------------------------------- V29 to V30: the reporting index on payments
+
+    @Test
+    void theReportingStepAddsOneIndexAndChangesNoRowNoColumnAndNoRule() {
+        migrateToTheVersionBeforeTheReportingStep();
+        Map<String, Integer> before = counts();
+        List<Map<String, Object>> paymentsBefore = jdbc.queryForList(
+                "select id, status, amount_centavos, paid_at from payments order by id");
+        int constraintsBefore = jdbc.queryForObject("select count(*) from pg_constraint c "
+                + "join pg_class t on t.oid = c.conrelid where t.relname = 'payments'", Integer.class);
+
+        assertThat(flyway("30").migrate().migrationsExecuted).isEqualTo(1);
+
+        assertThat(counts()).isEqualTo(before);
+        assertThat(jdbc.queryForList("select id, status, amount_centavos, paid_at from payments order by id"))
+                .as("every payment a restaurant had already taken reads back exactly as it was")
+                .isEqualTo(paymentsBefore);
+        assertThat(jdbc.queryForObject("select count(*) from pg_constraint c "
+                + "join pg_class t on t.oid = c.conrelid where t.relname = 'payments'", Integer.class))
+                .as("no rule was added, replaced or dropped").isEqualTo(constraintsBefore);
+        assertThat(jdbc.queryForObject("select version from flyway_schema_history order by installed_rank desc "
+                + "limit 1", String.class)).isEqualTo("30");
+    }
+
+    @Test
+    void theIndexIsPartialSoItHoldsOnlyTheRowsAReportReads() {
+        migrateToTheVersionBeforeTheReportingStep();
+        flyway("30").migrate();
+
+        String definition = jdbc.queryForObject(
+                "select indexdef from pg_indexes where indexname = 'payments_restaurant_paid_at_idx'", String.class);
+        assertThat(definition).contains("restaurant_id", "paid_at")
+                .as("a checkout writes CREATING or PENDING and must not pay for this index")
+                .contains("WHERE").contains("'PAID'");
+        assertThat(jdbc.queryForObject("select indisvalid from pg_index i join pg_class c on c.oid = i.indexrelid "
+                + "where c.relname = 'payments_restaurant_paid_at_idx'", Boolean.class)).isTrue();
+    }
+
+    @Test
+    void theReportingStepIsRepeatableOnAnAlreadyMigratedDatabase() {
+        migrateToTheVersionBeforeTheReportingStep();
+        flyway("30").migrate();
+
+        assertThat(flyway("30").migrate().migrationsExecuted).isZero();
+        assertThat(flyway("30").info().current().getVersion().getVersion()).isEqualTo("30");
+        assertThat(counts().get("payments")).isPositive();
+        // And from nothing at all, which is what a fresh deployment does.
+        flyway("30").clean();
+        assertThat(flyway("30").migrate().targetSchemaVersion).isEqualTo("30");
+        assertThat(jdbc.queryForObject("select count(*) from pg_indexes "
+                + "where indexname = 'payments_restaurant_paid_at_idx'", Integer.class)).isEqualTo(1);
+    }
+
+    private void migrateToTheVersionBeforeTheReportingStep() {
+        migrateToTheVersionBeforeTheStationStep();
+        assertThat(flyway("29").migrate().migrationsExecuted).isEqualTo(1);
+    }
+
     /** One station of a restaurant, used to probe the new table's own rules. */
     private int insertStation(UUID id, UUID restaurant, String name, int position) {
         return jdbc.update("insert into kitchen_stations (id, restaurant_id, name, display_position) "

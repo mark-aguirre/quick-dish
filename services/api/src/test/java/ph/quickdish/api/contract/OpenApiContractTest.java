@@ -1144,4 +1144,63 @@ class OpenApiContractTest {
         assertThat(String.valueOf(at(document, "paths", "/api/staff/v1/settings", "put", "description")))
                 .contains("tax-settings-invalid");
     }
+    @Test
+    void documentsTheReportsOperationsForAdminsOnlyWithBoundedRangesAndNoPersonalData() {
+        Map<String, String> operations = Map.of(
+                "/api/staff/v1/reports/sales", "getSalesReport",
+                "/api/staff/v1/reports/sales/export.csv", "exportSalesReport",
+                "/api/staff/v1/reports/breakdown", "getSalesBreakdown",
+                "/api/staff/v1/reports/breakdown/export.csv", "exportSalesBreakdown",
+                "/api/staff/v1/reports/payments", "getPaymentReport",
+                "/api/staff/v1/reports/payments/export.csv", "exportPaymentReport",
+                "/api/staff/v1/reports/statutory-discounts", "getStatutoryReport",
+                "/api/staff/v1/reports/statutory-discounts/export.csv", "exportStatutoryReport");
+        operations.forEach((route, operationId) -> {
+            Object operation = at(document, "paths", route, "get");
+            assertThat(operation).as(route).isNotNull();
+            assertThat(at(operation, "operationId")).as(route).isEqualTo(operationId);
+            assertThat(at(operation, "security")).as(route).isEqualTo(List.of(Map.of("StaffBearer", List.of())));
+            assertThat(map(at(operation, "responses")).keySet()).as(route).contains("400", "401", "403", "429");
+            assertThat(String.valueOf(at(operation, "description"))).as(route).contains("ADMIN");
+            // Both dates are required on every report, so an unbounded aggregate cannot be asked for by omission.
+            assertThat(String.valueOf(at(operation, "parameters"))).as(route)
+                    .contains("ReportFrom").contains("ReportTo");
+        });
+        for (String export : List.of("/api/staff/v1/reports/sales/export.csv",
+                "/api/staff/v1/reports/breakdown/export.csv", "/api/staff/v1/reports/payments/export.csv",
+                "/api/staff/v1/reports/statutory-discounts/export.csv")) {
+            assertThat(map(at(document, "paths", export, "get", "responses")).keySet()).as(export).contains("409");
+            assertThat(String.valueOf(at(document, "paths", export, "get", "responses", "200")))
+                    .as(export).contains("ReportCsv");
+        }
+        assertThat(at(document, "components", "parameters", "ReportFrom", "required")).isEqualTo(true);
+        assertThat(at(document, "components", "parameters", "ReportTo", "required")).isEqualTo(true);
+        assertThat(String.valueOf(at(document, "components", "parameters", "ReportTo", "description")))
+                .contains("366 days");
+        assertThat(map(at(document, "components", "responses", "ReportCsv", "content")).keySet())
+                .containsExactly("text/csv");
+        Map<String, Object> schemas = map(at(document, "components", "schemas"));
+        for (String name : List.of("ReportRange", "SalesTotals", "SalesDay", "SalesReport", "SalesBreakdownRow",
+                "SalesBreakdownPage", "PaymentStatusRow", "PaymentMethodRow", "RefundStatusRow", "PaymentReport",
+                "StatutoryClaimRow", "StatutoryTotals", "StatutoryDay", "StatutoryReport")) {
+            assertThat(at(schemas, name, "additionalProperties")).as(name).isEqualTo(false);
+            assertThat(map(at(schemas, name, "properties")).keySet()).as(name).noneMatch(property -> property
+                    .toLowerCase().matches(".*(key|bucket|secret|credential|hash|token|restaurantid|tenant"
+                            + "|publicid|orderid|claimid|paymentid|customername|idreference|email).*"));
+        }
+        // A report is a set of totals: no claim row, day row or export ever names or part-names a person.
+        assertThat(map(at(schemas, "StatutoryClaimRow", "properties")).keySet())
+                .containsExactlyInAnyOrder("claimType", "status", "claimCount", "discountCentavos",
+                        "vatExemptCentavos");
+        assertThat(at(schemas, "SalesReport", "properties", "serviceChargeSupported", "const")).isEqualTo(false);
+        assertThat(at(schemas, "PaymentReport", "properties", "providerFeesAvailable", "const")).isEqualTo(false);
+        assertThat(at(schemas, "PaymentReport", "properties", "payoutDataAvailable", "const")).isEqualTo(false);
+        assertThat(at(schemas, "ReportRange", "properties", "timeZone", "const")).isEqualTo("Asia/Manila");
+        assertThat(at(schemas, "ReportRange", "properties", "days", "maximum")).isEqualTo(366);
+        assertThat(at(schemas, "SalesDimension", "enum"))
+                .isEqualTo(List.of("ITEM", "CATEGORY", "HOUR", "TABLE", "CHAIR", "PAYMENT_METHOD"));
+        assertThat((List<Object>) at(schemas, "SalesTotals", "required"))
+                .containsExactlyInAnyOrderElementsOf(map(at(schemas, "SalesTotals", "properties")).keySet());
+        assertThat(at(schemas, "SalesReport", "properties", "currency", "const")).isEqualTo("PHP");
+    }
 }
