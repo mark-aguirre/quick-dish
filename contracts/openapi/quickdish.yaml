@@ -78,6 +78,26 @@ tags:
     description: Customer checkout at a table, called server to server by the customer BFF. Creates the payment-pending order and its PayMongo hosted checkout.
   - name: Orders
     description: Customer order status, read with the order's public id and its access token. An order may now end CANCELLED, and the payload carries what the restaurant has refunded and what is still on its way back.
+  - name: Tabs
+    description: >-
+      The running table tab: order rounds on one bill, a split plan that turns the bill into shares, and one
+      PayMongo payment per share. Only a restaurant whose `orderingMode` is `TABLE_TAB` has these routes; in
+      `PAY_PER_ORDER` every tab route answers 404 and the chair QR starts an ordinary checkout. The diner's
+      routes are addressed by the chair's scene token and then by an opaque tab token (`X-Tab-Token`), exactly as
+      the order routes use the order access token. The staff routes are for restaurant administrators (ADMIN)
+      only; kitchen staff have no access, not even read.
+
+      Deliberate refusals carry a stable problem `type` a client branches on instead of reading prose:
+      `urn:quickdish:problem:tab-settling` (409, a split plan is live, so no round can be added),
+      `tab-closed` (409, the tab is closed; a new round opens a new tab),
+      `tab-not-open` (409, the action needs an open tab),
+      `tab-round-settled` (409, a share covering that round is paid; refund it instead of cancelling it),
+      `tab-split-exists` (409, the tab already has a live plan),
+      `tab-split-paid` (409, a share of this plan is paying or paid, so the plan cannot be cancelled),
+      `tab-share-not-payable` (409 or 422, the share is void, already paid, or prices to nothing),
+      `tab-overpayment` (409, the payment would take the tab past its amount due),
+      `tab-line-shared` (409, those units were split between diners, so no single share owns them), and
+      `tab-mode-change-blocked` (409, the ordering mode cannot change while a tab is open).
   - name: Webhooks
     description: PayMongo's server-to-server callbacks. Public routes verified by the Paymongo-Signature HMAC, never by a bearer token.
   - name: Kitchen
@@ -99,8 +119,9 @@ tags:
       token; a restaurant administrator (ADMIN) reads it and records a reprint. Kitchen staff have no access.
   - name: Restaurant Settings
     description: >-
-      A restaurant's own profile, opening hours, payment methods, the accepting-orders switch and its tax identity
-      (VAT registration, TIN, registered business name and BIR permit text). Restaurant administrators (ADMIN) only.
+      A restaurant's own profile, opening hours, payment methods, the accepting-orders switch, the ordering mode
+      (pay per order, the default, or the table tab) and its tax identity (VAT registration, TIN, registered
+      business name and BIR permit text). Restaurant administrators (ADMIN) only.
   - name: Staff Management
     description: |
       A restaurant's own team: the staff list, invitations, roles, deactivation and password-reset mails. Restaurant
@@ -1777,6 +1798,289 @@ paths:
         '404': { $ref: '#/components/responses/OrderNotFound' }
         '409': { $ref: '#/components/responses/ReceiptNotAvailable' }
         '429': { $ref: '#/components/responses/RateLimited' }
+  /api/public/v1/tables/{scene}/tab:
+    parameters:
+      - name: scene
+        in: path
+        required: true
+        description: The opaque scene token from the chair's QR code (`/t/{scene}`), 32 URL-safe Base64 characters.
+        schema:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{32}$'
+    post:
+      tags: [Tabs]
+      operationId: openOrJoinTab
+      summary: Open this table's tab, or join the one already open
+      description: |
+        Called by the customer BFF (server to server). No authentication: physical presence at the table is the
+        authorisation model, and the chair's scene token is the proof of it, exactly as for the menu and checkout.
+        The first diner of a table opens its tab; every later diner of the same table joins that one, so a table
+        has at most one tab that is not closed.
+
+        The answer carries `tabToken`, a 32-character opaque capability bound to this restaurant and this tab. It
+        is the credential for every later tab call (`X-Tab-Token`). The BFF keeps it in an `HttpOnly` cookie and
+        must not put it in browser JSON; send the browser only the tab's public id. It is never logged and never a
+        URL part.
+
+        A restaurant in `PAY_PER_ORDER` has no tabs, so this route answers the same non-disclosing `404` an
+        unusable scene token gets. While the restaurant has paused ordering, opening a tab is refused with `423`;
+        a tab that is already open is still readable. Repeating the request is always safe: it returns the same
+        tab and the same token. The response is never cached.
+      security: []
+      responses:
+        '200':
+          description: The tab, open and joined, with the token that reads it.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TabSession' }
+        '404': { $ref: '#/components/responses/SceneNotFound' }
+        '409': { $ref: '#/components/responses/TabConflict' }
+        '423': { $ref: '#/components/responses/OrderingPaused' }
+        '429': { $ref: '#/components/responses/SceneTooManyRequests' }
+  /api/public/v1/tables/{scene}/rounds:
+    parameters:
+      - name: scene
+        in: path
+        required: true
+        description: The opaque scene token from the chair's QR code (`/t/{scene}`), 32 URL-safe Base64 characters.
+        schema:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{32}$'
+      - $ref: '#/components/parameters/OptionalTabToken'
+    post:
+      tags: [Tabs]
+      operationId: addRound
+      summary: Place a round of food and drink on the table's tab
+      description: |
+        Called by the customer BFF (server to server). No authentication beyond the scene token and, from the
+        second round on, the tab token: the first round of a table may arrive with no `X-Tab-Token` and opens the
+        tab itself. The body is the ordinary checkout body and carries no price, total, restaurant or table;
+        every amount is decided by the server from the catalog. `statutoryClaim` is refused with `400`, because a
+        Senior or PWD claim belongs to the share the claimant pays, not to a round several diners share.
+
+        A round is created already `NEW`: it reaches the kitchen board the moment it is placed, with stock
+        reserved and the restaurant's own promotions applied and redeemed per round. It carries no payment of its
+        own. The tab's running total rises by the round's net.
+
+        **Repeating the request** with the same `clientRequestId` and content returns `200` with the same round
+        and creates nothing; a repeat with different content is `409`. A new round answers `201`. A tab that is
+        settling refuses the round with `409 tab-settling`, and a closed one with `409 tab-closed` (ordering again
+        opens a new tab). A sold-out dish answers `409 product-sold-out` and ordering paused answers `423`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CheckoutRequest' }
+      responses:
+        '201':
+          description: The round was placed and is on the kitchen board.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TabRound' }
+        '200':
+          description: A repeat of an earlier request (same `clientRequestId`, same content). Nothing was created.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TabRound' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/SceneNotFound' }
+        '409': { $ref: '#/components/responses/TabConflict' }
+        '422': { $ref: '#/components/responses/CheckoutUnprocessable' }
+        '423': { $ref: '#/components/responses/OrderingPaused' }
+        '429': { $ref: '#/components/responses/SceneTooManyRequests' }
+  /api/public/v1/tabs/{publicId}:
+    parameters:
+      - $ref: '#/components/parameters/TabPublicId'
+      - $ref: '#/components/parameters/TabToken'
+    get:
+      tags: [Tabs]
+      operationId: getTab
+      summary: Read the tab, its rounds and what is owed
+      description: |
+        No staff authentication: the tab token is the capability, exactly as the order access token guards order
+        status. The tab is found only when the public id and the token belong to the same tab; the token is
+        compared by its SHA-256 and never stored in plaintext. One read returns the whole tab, which is why this
+        feature adds no streaming surface of its own: the diner's page polls it at the order-status cadence.
+
+        It carries no restaurant, table, chair, product, claim or payment identifier, no other tab token and never
+        a claim holder's name. A missing, malformed or wrong token, another tab's token, an unknown tab and a
+        malformed id all get the same `404`, so the route never reveals whether a tab exists. Responses are never
+        cached.
+      security: []
+      responses:
+        '200':
+          description: The tab.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Tab' }
+        '404': { $ref: '#/components/responses/TabNotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/public/v1/tabs/{publicId}/splits:
+    parameters:
+      - $ref: '#/components/parameters/TabPublicId'
+      - $ref: '#/components/parameters/TabToken'
+    post:
+      tags: [Tabs]
+      operationId: createSplit
+      summary: Split the tab into shares and fix what each one owes
+      description: |
+        No staff authentication: the tab token is the capability. The plan prices every share at once and freezes
+        the tab's amount due, so the shares sum to it exactly, to the centavo; while the plan is live the tab is
+        `SETTLING` and refuses new rounds. A table that wants more food cancels the plan (allowed while nothing is
+        paid) or orders after the tab settles.
+
+        `mode` chooses the split: `FULL` is one share for the whole bill, `EVEN` is `shareCount` equal shares,
+        `ITEMS` assigns whole units of named lines to shares, and `SEATS` is the same assignment derived from each
+        round's chair. `shareCount` is required for `EVEN` and forbidden otherwise; `assignments` is required for
+        `ITEMS` and `SEATS` and forbidden otherwise, and its quantities must cover every live unit exactly once.
+
+        At most one `statutoryClaim` may be made, and it names the share that claims it. A claimed share is priced
+        through the same best-eligible selection a claimed order is: the restaurant's promotion and the Senior or
+        PWD benefit on one eligible amount are alternatives, never a stack, so the claimant gets the better lawful
+        outcome and never both. A customer preference for the unlawful option is refused with `422`.
+
+        **Repeating the request** with the same `clientRequestId` and content returns `200` with the plan it
+        already created; a repeat with different content is `409`. The response is never cached.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateSplitRequest' }
+      responses:
+        '201':
+          description: The plan and its priced shares.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TabSplit' }
+        '200':
+          description: A repeat of an earlier request (same `clientRequestId`, same content). Nothing was created.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TabSplit' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/TabNotFound' }
+        '409': { $ref: '#/components/responses/TabConflict' }
+        '422': { $ref: '#/components/responses/TabUnprocessable' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/public/v1/tabs/{publicId}/splits/{splitId}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/TabPublicId'
+      - name: splitId
+        in: path
+        required: true
+        description: The split plan's id, as `createSplit` returned it.
+        schema: { type: string, format: uuid }
+      - $ref: '#/components/parameters/TabToken'
+    post:
+      tags: [Tabs]
+      operationId: cancelSplit
+      summary: Cancel the split plan and reopen the tab for more rounds
+      description: |
+        No staff authentication: the tab token is the capability. Cancelling returns the tab to `OPEN`, so the
+        table can order another round and ask for the bill again. It is allowed only while nothing has been paid:
+        once any share is paying or paid, the plan is a settlement in progress and the request is refused with
+        `409 tab-split-paid`. A plan that is already cancelled answers `204` as well, so a repeated tap is safe.
+      security: []
+      responses:
+        '204':
+          description: The plan is cancelled and the tab is open again.
+        '404': { $ref: '#/components/responses/TabNotFound' }
+        '409': { $ref: '#/components/responses/TabConflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/public/v1/tabs/{publicId}/shares/{shareId}/payment:
+    parameters:
+      - $ref: '#/components/parameters/TabPublicId'
+      - $ref: '#/components/parameters/TabShareId'
+      - $ref: '#/components/parameters/TabToken'
+    post:
+      tags: [Tabs]
+      operationId: startSharePayment
+      summary: Open the PayMongo hosted checkout for one share
+      description: |
+        No staff authentication: the tab token is the capability. One share is paid as its own PayMongo payment
+        through the existing gateway, webhook inbox, reconciliation pass and expiry pass, so two diners paying two
+        shares at once never contend. Repeated calls return the same provider session, and the share's own payment
+        reference is what the settlement matches.
+
+        Nothing about the tab changes when the session is created: only a verified PayMongo webhook marks a share
+        paid, and the tab closes when the paid shares sum to the plan's amount due. The database makes paying more
+        than the amount due unrepresentable.
+
+        A share that is void, already paid, or whose plan was cancelled is refused with `409
+        tab-share-not-payable`. While the restaurant has paused ordering, this refuses with `423` only when the
+        share has no hosted checkout session yet; a diner who is already paying is never stranded. The response is
+        never cached.
+      security: []
+      responses:
+        '200':
+          description: Payment is ready.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TabShareCheckoutStart' }
+        '404': { $ref: '#/components/responses/TabNotFound' }
+        '409': { $ref: '#/components/responses/TabConflict' }
+        '422': { $ref: '#/components/responses/CheckoutUnprocessable' }
+        '423': { $ref: '#/components/responses/OrderingPaused' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/CheckoutUnavailable' }
+  /api/public/v1/tabs/{publicId}/shares/{shareId}/receipt:
+    parameters:
+      - $ref: '#/components/parameters/TabPublicId'
+      - $ref: '#/components/parameters/TabShareId'
+      - $ref: '#/components/parameters/TabToken'
+    get:
+      tags: [Tabs]
+      operationId: getShareReceipt
+      summary: Read the receipt for one paid share
+      description: |
+        No staff authentication: the tab token is the capability. There is one receipt per paid share and none for
+        the tab, because the purchaser of each share is the one who must be issued an invoice for what they paid,
+        and a Senior or PWD claimant in particular must hold an invoice naming them. The receipt is issued on the
+        first call, which allocates its immutable, gap-free per-restaurant receipt number; every later call returns
+        the same document.
+
+        The document is not a BIR-accredited receipt. Until the restaurant enters its permit information it is
+        headed "System-generated receipt", `official` is false, and the standing `notice` says so.
+
+        It carries no restaurant, table, product, claim or payment identifier, and never the claim holder's name: a
+        tab token is a bearer capability, so the public copy withholds what the staff copy shows. A share with no
+        confirmed payment gets `409`. Responses are never cached.
+      security: []
+      responses:
+        '200':
+          description: The share's receipt.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Receipt' }
+        '404': { $ref: '#/components/responses/TabNotFound' }
+        '409': { $ref: '#/components/responses/ReceiptNotAvailable' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /api/webhooks/paymongo/test:
     post:
       tags: [Webhooks]
@@ -2931,6 +3235,279 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
         '429': { $ref: '#/components/responses/RateLimited' }
+  /api/staff/v1/tabs:
+    get:
+      tags: [Tabs]
+      operationId: listStaffTabs
+      summary: List the restaurant's open, settling and recently closed tabs
+      description: |
+        Requires the `ADMIN` role; `KITCHEN` gets `403`. The restaurant is taken only from the access token. A
+        paged, tenant-scoped list with a bounded page size and an allowlisted status filter, newest first. Each
+        row carries the table, when the tab opened, how many rounds it holds, the amount due, what has been paid
+        and whether the tab has been flagged as abandoned. No tab token, scene token, provider session id or
+        checkout URL is ever returned. Responses are never cached.
+      security:
+        - StaffBearer: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: status
+          in: query
+          required: false
+          description: Filter by tab status. Absent lists open and settling tabs.
+          schema: { $ref: '#/components/schemas/TabStatus' }
+      responses:
+        '200':
+          description: One page of tabs.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffTabPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/staff/v1/tabs/{tabId}:
+    parameters:
+      - $ref: '#/components/parameters/TabId'
+    get:
+      tags: [Tabs]
+      operationId: getStaffTab
+      summary: Read one tab with its rounds and shares
+      description: |
+        Requires the `ADMIN` role; `KITCHEN` gets `403`. The tab is matched together with the restaurant of the
+        access token, so another restaurant's id gets the same `404` an unknown one gets. The payload carries the
+        rounds as the kitchen has them, the split plan with every share's amount, status and receipt number, and
+        the refunds recorded against each paid share. It never carries the tab token or a claim holder's name.
+        Responses are never cached.
+      security:
+        - StaffBearer: []
+      responses:
+        '200':
+          description: The tab.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffTabDetail' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/TabNotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/staff/v1/tabs/{tabId}/close:
+    parameters:
+      - $ref: '#/components/parameters/TabId'
+    post:
+      tags: [Tabs]
+      operationId: closeTab
+      summary: Close a tab and record why
+      description: |
+        Requires the `ADMIN` role; `KITCHEN` gets `403`. An abandoned tab is flagged, never voided, and releases no
+        stock: the food was cooked and served, so the money is owed and only a person can tell a walkout from a
+        long dinner. This is how that person finishes it.
+
+        Closing is reachable from `OPEN` and from `SETTLING`, because the partly-paid walkout is the common case:
+        one diner of four pays and the other three leave. Closing a settling tab voids every planned share,
+        expires the hosted session of every paying share and then voids it, leaves every paid share alone with its
+        receipt and refund history, and records `unpaidCentavos` as the amount due less what was paid.
+
+        `SETTLED_OFFLINE` records that money was taken outside the product: it issues no receipt and is excluded
+        from net sales, because a cash drawer, a cashier role and a shift do not exist yet and a figure that
+        reconciles with nothing is worse than a gap that is visible. A tab that is already closed answers `200`
+        with its current state. Repeating the request with the same `clientRequestId` and content answers `200`
+        and writes nothing; a repeat with different content is `409`.
+      security:
+        - StaffBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CloseTabRequest' }
+      responses:
+        '200':
+          description: The tab as it now stands.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffTabDetail' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/TabNotFound' }
+        '409': { $ref: '#/components/responses/TabConflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/staff/v1/tabs/{tabId}/move:
+    parameters:
+      - $ref: '#/components/parameters/TabId'
+    post:
+      tags: [Tabs]
+      operationId: moveTab
+      summary: Move a tab to another table
+      description: |
+        Requires the `ADMIN` role; `KITCHEN` gets `403`. The party changed tables, so the bill goes with them: each
+        live round's table label is rewritten and its kitchen event republished, so the board and the next printed
+        ticket agree with the tab. The lines and their modifiers are never touched.
+
+        A target table that already has a tab that is not closed is refused with `409`, naming the table. A tab
+        that is already closed answers `200` with its current state. Repeating the request with the same
+        `clientRequestId` and the same target answers `200` and writes nothing; a repeat with a different target
+        is `409`.
+      security:
+        - StaffBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MoveTabRequest' }
+      responses:
+        '200':
+          description: The tab as it now stands.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffTabDetail' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/TabNotFound' }
+        '409': { $ref: '#/components/responses/TabConflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/staff/v1/tabs/{tabId}/shares/{shareId}/void:
+    parameters:
+      - $ref: '#/components/parameters/TabId'
+      - $ref: '#/components/parameters/TabShareId'
+    post:
+      tags: [Tabs]
+      operationId: voidShare
+      summary: Void one unpaid share of a tab
+      description: |
+        Requires the `ADMIN` role; `KITCHEN` gets `403`. A planned share can be voided outright and a paying one
+        has its hosted session expired first; a paid share is never voidable, because money that arrived is
+        unmade by a refund and nothing else. Voiding is recorded in the tab's own audit trail with the actor and
+        the reason. Repeating the request with the same `clientRequestId` and the same share answers `200` and
+        writes nothing; a repeat with different content is `409`.
+      security:
+        - StaffBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VoidShareRequest' }
+      responses:
+        '200':
+          description: The tab as it now stands.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffTabDetail' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/TabNotFound' }
+        '409': { $ref: '#/components/responses/TabConflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/staff/v1/tabs/{tabId}/shares/{shareId}/refunds:
+    parameters:
+      - $ref: '#/components/parameters/TabId'
+      - $ref: '#/components/parameters/TabShareId'
+    post:
+      tags: [Tabs]
+      operationId: refundShare
+      summary: Refund a paid share of a tab
+      description: |
+        Requires the `ADMIN` role; `KITCHEN` gets `403`, not even read. A share has its own payment, so every
+        refund invariant the order path rests on holds unchanged: the payment's refunded total, the per-method
+        eligibility window, the mode conflict and the remainder chain. The body is the same `RefundRequest` the
+        order path takes, with `expectedVersion` read from the share rather than from an order.
+
+        `mode: LINES` is offered only when the named line's units belong to exactly one share, which is true for a
+        whole-bill, by-item or by-seat split. On an even split every share paid for part of that dish, so
+        refunding it would mean one provider refund per share that must all succeed or all be unwound; the request
+        is refused with `409 tab-line-shared` and staff refund an amount from a chosen share instead. Every share
+        refund is priced as an amount remainder against the share's own charged snapshot.
+
+        The three success codes are the order path's: `200` on a replay of the same `clientRequestId`, `201` when
+        the provider decided, and `202` when no decision has been heard yet and the refund stands as `REQUESTED`.
+      security:
+        - StaffBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefundRequest' }
+      responses:
+        '201':
+          description: The refund, as the provider decided it.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderRefund' }
+        '200':
+          description: A replay of the same `clientRequestId`. The refund it already named, unchanged.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderRefund' }
+        '202':
+          description: >-
+            The provider has not decided yet. The refund is recorded as REQUESTED and the reconciliation pass
+            finishes it.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderRefund' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/TabNotFound' }
+        '409': { $ref: '#/components/responses/OrderRefundConflict' }
+        '429': { $ref: '#/components/responses/RefundRateLimited' }
+  /api/staff/v1/tabs/{tabId}/shares/{shareId}/receipt:
+    parameters:
+      - $ref: '#/components/parameters/TabId'
+      - $ref: '#/components/parameters/TabShareId'
+    get:
+      tags: [Tabs]
+      operationId: getStaffShareReceipt
+      summary: Read the staff copy of a paid share's receipt
+      description: |
+        Requires the `ADMIN` role; `KITCHEN` gets `403`. The same document the diner reads, plus what the staff
+        copy adds: the statutory claimant's name, so the restaurant can hand a Senior or PWD claimant the invoice
+        the law requires to name them, and the print trail. The receipt is issued on the first read, by staff or
+        by the diner, whichever comes first. A share with no confirmed payment gets `409`. Responses are never
+        cached.
+      security:
+        - StaffBearer: []
+      responses:
+        '200':
+          description: The share's receipt, staff copy.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffReceipt' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/TabNotFound' }
+        '409': { $ref: '#/components/responses/ReceiptNotAvailable' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /api/staff/v1/settings:
     get:
       tags: [Restaurant Settings]
@@ -2972,6 +3549,12 @@ paths:
         beside one, is a `400` carrying `urn:quickdish:problem:tax-settings-invalid`; the value is never echoed
         back. Switching `vatRegistration` changes how later orders are priced and is always allowed: orders already
         placed and the calculations frozen on them never change.
+
+        `orderingMode` is the one field this replace does not replace: absent or null leaves the stored mode
+        unchanged, so an older client or a partial form can never return a restaurant to pay-per-order by omission
+        and strand a tab that is open. Naming a different mode while any tab is open or settling is a `409`
+        carrying `urn:quickdish:problem:tab-mode-change-blocked`, checked inside this operation's own transaction
+        under the restaurant row lock it already holds, so the answer is exact rather than advisory.
 
         `logoImageId` must be an image this same restaurant uploaded with `uploadProductImage`; a null clears the
         logo. Opening hours are local Asia/Manila clock times, at most two windows a day, no window crossing
@@ -3648,6 +4231,51 @@ components:
         minimum: 1
         maximum: 100
         default: 20
+    TabPublicId:
+      name: publicId
+      in: path
+      required: true
+      description: The tab's public id, returned when the tab was opened. Knowing it is not enough to read the tab.
+      schema:
+        type: string
+        format: uuid
+    TabId:
+      name: tabId
+      in: path
+      required: true
+      description: The tab's id, as the staff list returns it. Always matched together with the signed-in restaurant.
+      schema:
+        type: string
+        format: uuid
+    TabShareId:
+      name: shareId
+      in: path
+      required: true
+      description: The share's id, as the split plan returns it. Always matched together with its tab.
+      schema:
+        type: string
+        format: uuid
+    TabToken:
+      name: X-Tab-Token
+      in: header
+      required: true
+      description: |
+        The tab's opaque access token (32 URL-safe Base64 characters), returned when the tab was opened or joined.
+        It is a header, never a URL part, so it stays out of access logs and browser history, and it is never
+        logged. A missing header is not a 400: it gets the same 404 as a wrong token.
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9_-]{32}$'
+    OptionalTabToken:
+      name: X-Tab-Token
+      in: header
+      required: false
+      description: >-
+        The tab's access token. Absent on the first round of a table, which opens the tab; required from the
+        second round on. A present but wrong token gets the same non-disclosing 404 a wrong scene token gets.
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9_-]{32}$'
   responses:
     StaffOrderNotFound:
       description: |
@@ -4043,6 +4671,63 @@ components:
         payment, one whose payment failed, and one cancelled before it was ever paid: a receipt states that money
         arrived, so only the payment record can open it. The same code answers an order placed before this product
         kept calculation snapshots, whose charged amounts cannot be reproduced honestly.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    TabNotFound:
+      description: |
+        The tab, split plan or share cannot be read this way. On a diner's route a missing, malformed or wrong tab
+        token, another tab's token, an unknown tab and a malformed id all return this same body, so nothing is
+        revealed about which applied. On a staff route it means the signed-in restaurant has no such tab or share:
+        another restaurant's id gets the same answer an unknown one gets. A restaurant whose `orderingMode` is
+        `PAY_PER_ORDER` has no tabs at all, and its tab routes answer this too.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    TabConflict:
+      description: |
+        Nothing was created or changed. The problem `type` names which rule refused the request, and it is what a
+        client branches on; `detail` is a short sentence meant for a person.
+
+        About the tab: `urn:quickdish:problem:tab-settling` (a split plan is live, so no round can be added; pay
+        the bill or cancel the plan), `tab-closed` (the tab is closed, and ordering again opens a new one),
+        `tab-not-open` (the action needs a tab that is open), `tab-mode-change-blocked` (the ordering mode cannot
+        change while a tab is open; the sentence names them) and `request-key-reused` (the `clientRequestId` has
+        already been used for different content).
+
+        About the split: `tab-split-exists` (the tab already has a live plan; cancel it first) and
+        `tab-split-paid` (a share of this plan is paying or paid, so the plan is a settlement in progress and
+        cannot be cancelled).
+
+        About a share: `tab-share-not-payable` (the share is void, already paid, or its plan was cancelled),
+        `tab-overpayment` (the payment would take the tab past its amount due, which the database refuses),
+        `tab-round-settled` (a share covering that round is paid, so the round is finished with a refund rather
+        than a cancel) and `tab-line-shared` (those units were split between diners, so no single share owns them;
+        refund an amount from one share instead).
+
+        A table that already has a tab that is not closed answers `tab-not-open` on a move, with the table named.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    TabUnprocessable:
+      description: |
+        The split plan cannot be priced as asked, and nothing was created.
+
+        The assignments do not cover every live unit exactly once: the `detail` names the first line that is
+        unassigned or assigned twice. Fix the plan and send it again with a new `clientRequestId`.
+
+        A share prices to nothing, which is not a bill anyone can pay: the problem `type` is
+        `urn:quickdish:problem:tab-share-not-payable`.
+
+        The claim named `preference: MERCHANT` while keeping the restaurant's promotion would cost the payer more
+        than the statutory benefit their share qualifies for, which the discount rules forbid. The detail names
+        what the statutory option costs instead. The two are alternatives and the unlawful one cannot be chosen;
+        resubmit with `BEST` or `STATUTORY`.
+
+        No claim holder's name and nothing from the payment provider ever appears in the body.
       content:
         application/problem+json:
           schema:
@@ -5540,10 +6225,16 @@ components:
     PublicMenu:
       type: object
       description: The orderable menu behind a scene token. It carries no restaurant or table identifier.
-      required: [restaurant, tax, table, chair, menuVersion, ordering, hours, promotions, categories]
+      required: [restaurant, tax, table, chair, menuVersion, ordering, orderingMode, hours, promotions, categories]
       properties:
         restaurant:
           $ref: '#/components/schemas/PublicRestaurant'
+        orderingMode:
+          $ref: '#/components/schemas/OrderingMode'
+          description: >-
+            Which flow this menu leads into. `PAY_PER_ORDER` renders the checkout the diner already knows;
+            `TABLE_TAB` renders "Send to kitchen" and the table's running bill. It names no setting of the
+            restaurant beyond the one the diner is about to experience.
         tax:
           $ref: '#/components/schemas/PublicTax'
           description: >-
@@ -6505,12 +7196,18 @@ components:
       description: |
         An order as the kitchen works it. It carries no customer detail, order token, payment or restaurant identifier and
         no unit price.
-      required: [id, orderNumber, tableNumber, chairNumber, status, version, totalCentavos, currency, releasedAt, statusChangedAt, items]
+      required: [id, orderNumber, tableNumber, chairNumber, roundLabel, status, version, totalCentavos, currency, releasedAt, statusChangedAt, items]
       properties:
         id:
           type: string
           format: uuid
           description: The order's id; use it in the transition route.
+        roundLabel:
+          type: [string, 'null']
+          maxLength: 40
+          description: >-
+            Which round of a table's tab this ticket is, such as `Round 2`, or null for an ordinary order. A cook
+            reads it beside the table and chair labels so a repeat visit is visible on the ticket.
         orderNumber:
           type: string
           description: Readable number, YYYYMMDD-NNNN, counted per restaurant per day in Asia/Manila.
@@ -6768,7 +7465,7 @@ components:
         omitted outright, which is why they are absent from `required`, and `refunds` is an empty array. The line's
         `cancelledQuantity`, `orderItemId`, `refundableQuantity` and the order's `cancelledAt` are sent to every
         caller, because the kitchen needs to know which units not to make.
-      required: [id, orderNumber, tableNumber, chairNumber, status, version, totalCentavos, serviceChargeCentavos, currency, createdAt, updatedAt, items, timeline, cancelledAt, receiptNumber, refunds]
+      required: [id, orderNumber, tableNumber, chairNumber, status, version, totalCentavos, serviceChargeCentavos, currency, createdAt, updatedAt, items, timeline, cancelledAt, receiptNumber, tabNumber, roundSequence, refunds]
       properties:
         id:
           type: string
@@ -6862,6 +7559,16 @@ components:
           type: [string, 'null']
           description: >-
             The order's receipt number, or null until the receipt is issued, which the first read of it does.
+        tabNumber:
+          type: [integer, 'null']
+          minimum: 1
+          description: >-
+            The tab this order is a round of, or null for an ordinary order. Sent to every caller, because a cook
+            reading one ticket of a shared bill needs to know it is one of several.
+        roundSequence:
+          type: [integer, 'null']
+          minimum: 1
+          description: Which round of that tab this order is, counted from one, or null for an ordinary order.
     StaffOrderItem:
       allOf:
         - $ref: '#/components/schemas/PublicOrderItem'
@@ -7356,6 +8063,19 @@ components:
           type: string
           minLength: 1
           maxLength: 120
+        orderingMode:
+          oneOf:
+            - $ref: '#/components/schemas/OrderingMode'
+            - type: 'null'
+          description: |
+            Which payment model the restaurant runs. **Omit it, or send null, to leave the stored mode
+            unchanged** — the one exception to this document's whole-document replace semantics, and a deliberate
+            one: reading an absent value as `PAY_PER_ORDER` would let an older client, or a partial form, return a
+            restaurant to pay-per-order by omission and strand every tab that is open. The dangerous transition
+            can only be made by naming it.
+
+            A change is refused with `409 urn:quickdish:problem:tab-mode-change-blocked` while any tab is open or
+            settling, and the sentence names them; closing or settling those tabs is a short wait, once.
         serviceChargeRateBasisPoints:
           type: [integer, 'null']
           minimum: 0
@@ -7444,13 +8164,18 @@ components:
       description: |
         One restaurant's own settings. It carries no secret, storage key, credential, provider identifier or
         restaurant id.
-      required: [name, slug, logoImageId, openingHours, timeZone, openNow, paymentMethods, ordering, serviceChargeRateBasisPoints, tax, updatedAt]
+      required: [name, slug, logoImageId, openingHours, timeZone, openNow, paymentMethods, ordering, orderingMode, serviceChargeRateBasisPoints, tax, updatedAt]
       properties:
         name:
           type: string
         slug:
           type: string
           description: Read-only. Changing it would break every printed QR code.
+        orderingMode:
+          $ref: '#/components/schemas/OrderingMode'
+          description: >-
+            Which payment model this restaurant runs. `PAY_PER_ORDER` is what every restaurant reads until an
+            administrator switches it, so the answer is the same as it was before table tabs existed.
         serviceChargeRateBasisPoints:
           $ref: '#/components/schemas/ServiceChargeRateBasisPoints'
           description: >-
@@ -8077,6 +8802,597 @@ components:
           description: The staff display name as it stood when the print was made, or null for a diner print.
         reprint:
           type: boolean
+    OrderingMode:
+      type: string
+      enum: [PAY_PER_ORDER, TABLE_TAB]
+      description: |
+        Which payment model the restaurant runs. `PAY_PER_ORDER` is the original one and the default: every order
+        is its own bill, paid before the kitchen sees it, and a chair QR starts a chair checkout. `TABLE_TAB` runs
+        the table tab: a chair QR joins the table's tab, each order is a round that reaches the kitchen
+        immediately, and the bill is settled as one or more shares at the end. The two never coexist on one
+        restaurant, because a table's staff cannot be asked to hold both in their heads at once.
+    TabStatus:
+      type: string
+      enum: [OPEN, SETTLING, CLOSED]
+      description: |
+        `OPEN` takes rounds and may be split. `SETTLING` has a live split plan, so it takes no further rounds until
+        the plan is paid or cancelled. `CLOSED` is terminal: ordering at that table again opens a new tab. Staff
+        may close a tab from either of the first two.
+    TabCloseReason:
+      type: string
+      enum: [PAID, STAFF_CLOSED, WALKOUT, SETTLED_OFFLINE, VOIDED]
+      description: >-
+        Why a tab closed. Only `PAID` is reached automatically, when the paid shares sum to the amount due.
+        `WALKOUT` and `SETTLED_OFFLINE` leave an unpaid amount the reports state rather than hide, and
+        `SETTLED_OFFLINE` issues no receipt and is excluded from net sales.
+    TabSplitMode:
+      type: string
+      enum: [FULL, EVEN, ITEMS, SEATS]
+      description: >-
+        How the bill is divided. `FULL` is one share for the whole tab, `EVEN` is N equal shares, `ITEMS` assigns
+        whole units of named lines to shares, and `SEATS` is the same assignment derived from each round's chair.
+    TabShareStatus:
+      type: string
+      enum: [PLANNED, PAYING, PAID, VOID]
+      description: >-
+        A share is `PLANNED` until a payment session exists, `PAYING` while one does, and `PAID` once a verified
+        webhook settles it. `VOID` is reachable from the first two and never from `PAID`: money that arrived is
+        unmade by a refund, which is money rather than a status.
+    TabSession:
+      type: object
+      additionalProperties: false
+      description: >-
+        The tab a diner just opened or joined, with the capability that reads it. The BFF keeps `tabToken` in an
+        HttpOnly cookie and never exposes it in browser JSON.
+      required: [tabToken, tab]
+      properties:
+        tabToken:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{32}$'
+          description: The tab's opaque access token. Never log it and never put it in a URL.
+        tab:
+          $ref: '#/components/schemas/Tab'
+    Tab:
+      type: object
+      additionalProperties: false
+      description: |
+        One table's running bill as the diners see it. It carries no restaurant, table, chair, product, claim or
+        payment identifier, and no tab token: the token is returned once, when the tab is opened or joined.
+      required: [publicId, tabNumber, tableLabel, status, openedAt, rounds, grossCentavos,
+                 merchantDiscountCentavos, payableCentavos, serviceChargeRateBasisPoints, serviceChargeCentavos,
+                 amountDueCentavos, paidCentavos, split]
+      properties:
+        publicId:
+          type: string
+          format: uuid
+          description: >-
+            The identifier in the diner's URL. Knowing it is not enough: reading the tab also needs its token.
+        tabNumber:
+          type: integer
+          minimum: 1
+          description: The tab's number for the restaurant's day, counted separately from order numbers. Shown as "Tab 7".
+        tableLabel:
+          type: string
+          maxLength: 40
+          description: The table's label as the diners saw it. A tab moved to another table carries the new one.
+        status:
+          $ref: '#/components/schemas/TabStatus'
+        openedAt:
+          type: string
+          format: date-time
+          description: When the first round opened the tab.
+        rounds:
+          type: array
+          maxItems: 50
+          description: The rounds on this bill, oldest first. A cancelled round is present and contributes nothing.
+          items:
+            $ref: '#/components/schemas/TabRound'
+        grossCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+          description: Menu value of every live round, before any discount.
+        merchantDiscountCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+          description: What the restaurant's own promotions took off the live rounds.
+        payableCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+          description: The food and drink payable, after promotions and after any statutory benefit a share took.
+        serviceChargeRateBasisPoints:
+          $ref: '#/components/schemas/ServiceChargeRateBasisPoints'
+          description: >-
+            The rate snapshotted when the tab opened, so one bill never carries two rates and a settings change
+            during dinner cannot move it.
+        serviceChargeCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+          description: >-
+            The service charge on the whole tab, computed once on the post-discount total and then allocated across
+            the shares, so the shares sum to the amount due exactly.
+        amountDueCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+          description: >-
+            The payable plus the service charge. It is a running total while the tab is open and frozen while a
+            split plan is live.
+        paidCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+          description: The sum of the paid shares. It can never exceed `amountDueCentavos`.
+        split:
+          oneOf:
+            - $ref: '#/components/schemas/TabSplit'
+            - type: 'null'
+          description: The live split plan, or null while the tab has none.
+    TabRound:
+      type: object
+      additionalProperties: false
+      description: >-
+        One order placed on the tab. It is created already on the kitchen board and carries no payment of its own;
+        the money hangs off the tab's shares.
+      required: [publicId, roundSequence, placedAt, status, chairLabel, lines, netCentavos]
+      properties:
+        publicId:
+          type: string
+          format: uuid
+        roundSequence:
+          type: integer
+          minimum: 1
+          description: The round's place on this tab, counted from one. Shown as "Round 2".
+        placedAt:
+          type: string
+          format: date-time
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+          description: >-
+            The kitchen's status of this round. A tab round is never AWAITING_PAYMENT: it is cooked before it is
+            paid for, which is the whole feature.
+        chairLabel:
+          type: [string, 'null']
+          maxLength: 40
+          description: The chair the round was ordered from, as the diner saw it.
+        lines:
+          type: array
+          maxItems: 200
+          items:
+            $ref: '#/components/schemas/PublicOrderItem'
+        netCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+          description: >-
+            What this round contributes to the tab: its line totals less the promotions applied to it.
+    TabSplit:
+      type: object
+      additionalProperties: false
+      description: >-
+        The live plan that turns the tab's amount due into shares. While it exists the tab is settling and takes no
+        further rounds, so the amount a diner is looking at on the hosted checkout page stays the amount they owe.
+      required: [id, mode, shareCount, amountDueCentavos, shares]
+      properties:
+        id:
+          type: string
+          format: uuid
+        mode:
+          $ref: '#/components/schemas/TabSplitMode'
+        shareCount:
+          type: integer
+          minimum: 1
+          maximum: 20
+          description: >-
+            How many shares the plan has. One for `FULL`, the diners' own number for `EVEN`, the number of shares
+            the assignment names for `ITEMS`, and the number of chairs that actually ordered for `SEATS`.
+        amountDueCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+          description: The frozen total of the plan. Its shares sum to it exactly, to the centavo.
+        shares:
+          type: array
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/TabShare'
+    TabShare:
+      type: object
+      additionalProperties: false
+      description: >-
+        One payer's part of the bill. A share is the money object of this feature: it has an amount, its own
+        payment, its own receipt and at most one statutory claim. There is no diner or participant identity
+        anywhere, by design.
+      required: [id, shareIndex, label, status, payableCentavos, merchantDiscountCentavos,
+                 statutoryDiscountCentavos, serviceChargeCentavos, amountDueCentavos, receiptAvailable,
+                 statutoryClaim]
+      properties:
+        id:
+          type: string
+          format: uuid
+        shareIndex:
+          type: integer
+          minimum: 0
+          maximum: 19
+          description: The share's place in the plan, counted from zero. Assignments name shares by this.
+        label:
+          type: string
+          maxLength: 60
+          description: What the diners call this share, such as "Share 2 of 4" or the chair's label on a seat split.
+        status:
+          $ref: '#/components/schemas/TabShareStatus'
+        payableCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+          description: The food and drink this share pays for, after whichever discount it was given.
+        merchantDiscountCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+          description: >-
+            The restaurant's promotion this share kept. A claimed share that took the statutory benefit instead
+            carries a smaller figure here, because the two are alternatives and never a stack.
+        statutoryDiscountCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+          description: >-
+            The Senior or PWD benefit this share was given, which is zero unless it carries a verified claim and
+            that option was the better lawful one. The diner therefore sees which of the two they got, never both.
+        serviceChargeCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+          description: This share's part of the tab's service charge, allocated pro rata by payable.
+        amountDueCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+          description: The payable plus the service charge. This is what the hosted checkout charges.
+        receiptAvailable:
+          type: boolean
+          description: True once the share is paid, which is when its receipt can be read.
+        statutoryClaim:
+          oneOf:
+            - $ref: '#/components/schemas/PublicStatutoryClaim'
+            - type: 'null'
+          description: The claim this share made, or null. It never carries the claim holder's name.
+    TabShareCheckoutStart:
+      type: object
+      additionalProperties: false
+      description: >-
+        The hosted checkout for one share. It names the share rather than an order, because a tab round has no
+        payment of its own and this money was paid against the tab. There is no access token here: the tab token
+        the caller already holds reads the share and its receipt.
+      required: [state, shareId, checkoutUrl, amountCentavos, currency]
+      properties:
+        state:
+          $ref: '#/components/schemas/CheckoutState'
+          description: READY_FOR_PAYMENT carries an approved hosted-checkout URL. The other two carry a null URL.
+        shareId:
+          type: string
+          format: uuid
+        checkoutUrl:
+          oneOf:
+            - type: string
+              format: uri
+              pattern: '^https://checkout\.paymongo\.com/'
+            - type: 'null'
+          description: Null while a statutory claim on this share awaits verification, and null for a zero-pay share.
+        amountCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+          description: What the hosted checkout charges, which is the share's `amountDueCentavos`.
+        currency:
+          type: string
+          const: PHP
+    CreateSplitRequest:
+      type: object
+      additionalProperties: false
+      description: >-
+        How to split the bill. `shareCount` is required for `EVEN` and forbidden otherwise; `assignments` is
+        required for `ITEMS` and `SEATS` and forbidden otherwise. The body carries no price, amount or share total:
+        every figure is decided by the server from the rounds it already stored.
+      required: [clientRequestId, mode]
+      properties:
+        clientRequestId:
+          $ref: '#/components/schemas/ClientRequestId'
+          description: >-
+            The diner's own key for this one plan, so a double-tapped confirm replays it instead of making a second
+            plan. A key already used for a different plan is a 409 request-key-reused.
+        mode:
+          $ref: '#/components/schemas/TabSplitMode'
+        shareCount:
+          type: integer
+          minimum: 2
+          maximum: 20
+          description: >-
+            How many people are splitting evenly. Required for `EVEN` and forbidden otherwise. On an even split the
+            statutory base of a claimant's share is their 1/N portion of the whole tab, which is the rule for group
+            dining where individual consumption cannot be determined.
+        assignments:
+          type: array
+          minItems: 1
+          maxItems: 200
+          description: >-
+            Which units belong to which share. Required for `ITEMS` and `SEATS` and forbidden otherwise. The
+            quantities named for one line must sum to that line's live quantity, so every unit is paid for exactly
+            once.
+          items:
+            $ref: '#/components/schemas/TabSplitAssignment'
+        statutoryClaim:
+          $ref: '#/components/schemas/TabShareClaimRequest'
+          description: >-
+            At most one claim per plan, naming the share that claims it. A claimed share is priced through the same
+            best-eligible selection a claimed order is, so the claimant gets the better lawful outcome and never
+            both discounts.
+    TabSplitAssignment:
+      type: object
+      additionalProperties: false
+      description: Whole units of one round's line, assigned to one share.
+      required: [roundPublicId, orderItemId, quantity, shareIndex]
+      properties:
+        roundPublicId:
+          type: string
+          format: uuid
+          description: The round the line belongs to, as the tab returned it.
+        orderItemId:
+          type: string
+          format: uuid
+          description: The line being assigned.
+        quantity:
+          type: integer
+          minimum: 1
+          maximum: 99
+          description: >-
+            Units of that line this share pays for. Whole units only: a share of a unit is not an assignment.
+        shareIndex:
+          type: integer
+          minimum: 0
+          maximum: 19
+          description: Which share pays for them.
+    TabShareClaimRequest:
+      type: object
+      additionalProperties: false
+      description: >-
+        A Senior or PWD claim made on one share. The evidence fields are the same ones a claimed order submits and
+        are validated the same way; the name and the identifier are encrypted at rest and never returned to a
+        diner's route.
+      required: [shareIndex, type, customerName, idType, idReference]
+      properties:
+        shareIndex:
+          type: integer
+          minimum: 0
+          maximum: 19
+          description: Which share of this plan is claiming. It must be a share the plan has.
+        type:
+          $ref: '#/components/schemas/StatutoryClaimType'
+        preference:
+          $ref: '#/components/schemas/DiscountPreference'
+          description: >-
+            Which of the two lawful outcomes the payer wants when both are available. Absent means `BEST`. A
+            preference for the option the law does not allow is refused with 422.
+        customerName:
+          type: string
+          minLength: 1
+          maxLength: 120
+          writeOnly: true
+          description: The claimant's name as printed on the identification. Never returned on a diner's route.
+        idType:
+          type: string
+          minLength: 1
+          maxLength: 40
+          description: The kind of identification shown, such as `SENIOR_CITIZEN_ID`.
+        idReference:
+          type: string
+          minLength: 1
+          maxLength: 40
+          writeOnly: true
+          description: The identification number. Stored encrypted; only its mask is ever read back.
+    CloseTabRequest:
+      type: object
+      additionalProperties: false
+      description: >-
+        Close this tab and say why. No amount can be named: the unpaid remainder is computed from the shares that
+        were never paid, so a walkout is a figure in the report rather than a note nobody can add up.
+      required: [clientRequestId, reason]
+      properties:
+        clientRequestId:
+          $ref: '#/components/schemas/ClientRequestId'
+          description: >-
+            The console's own key for this one act. A repeat with the same reason and note answers 200 and writes
+            nothing; a repeat with different content is a 409 request-key-reused.
+        reason:
+          type: string
+          enum: [STAFF_CLOSED, WALKOUT, SETTLED_OFFLINE, VOIDED]
+          description: >-
+            Why the tab is being closed. `PAID` is absent on purpose: it is reached only by the shares adding up to
+            the amount due, never by a person.
+        note:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: A short explanation kept with the act. Never shown to a diner.
+    MoveTabRequest:
+      type: object
+      additionalProperties: false
+      description: Move this tab, and the kitchen tickets of its live rounds, to another table.
+      required: [clientRequestId, tableId]
+      properties:
+        clientRequestId:
+          $ref: '#/components/schemas/ClientRequestId'
+          description: >-
+            The console's own key for this one act. A repeat naming the same table answers 200 and writes nothing;
+            a repeat naming a different table is a 409 request-key-reused.
+        tableId:
+          type: string
+          format: uuid
+          description: >-
+            An active table of this same restaurant with no tab of its own that is open or settling. Another
+            restaurant's table id gets the same 404 an unknown one gets.
+    VoidShareRequest:
+      type: object
+      additionalProperties: false
+      description: Void one unpaid share of this tab. A paid share is never voidable; it is refunded instead.
+      required: [clientRequestId, reasonCode]
+      properties:
+        clientRequestId:
+          $ref: '#/components/schemas/ClientRequestId'
+          description: >-
+            The console's own key for this one act. A repeat naming the same share answers 200 and writes nothing;
+            a repeat with different content is a 409 request-key-reused.
+        reasonCode:
+          $ref: '#/components/schemas/OrderActionReason'
+        note:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: A short explanation kept with the act. Required when `reasonCode` is OTHER.
+    StaffTabSummary:
+      type: object
+      additionalProperties: false
+      description: >-
+        One tab as the console lists it. It carries no tab token, scene token, provider session id or checkout URL,
+        and no claim holder's name.
+      required: [id, tabNumber, tableLabel, status, closedReason, openedAt, closedAt, flaggedAt, roundCount,
+                 shareCount, paidShareCount, amountDueCentavos, paidCentavos, unpaidCentavos, currency]
+      properties:
+        id:
+          type: string
+          format: uuid
+        tabNumber:
+          type: integer
+          minimum: 1
+        tableLabel:
+          type: string
+          maxLength: 40
+        status:
+          $ref: '#/components/schemas/TabStatus'
+        closedReason:
+          oneOf:
+            - $ref: '#/components/schemas/TabCloseReason'
+            - type: 'null'
+          description: Set exactly when the tab is closed.
+        openedAt:
+          type: string
+          format: date-time
+        closedAt:
+          type: [string, 'null']
+          format: date-time
+        flaggedAt:
+          type: [string, 'null']
+          format: date-time
+          description: >-
+            When the sweep flagged this tab as inactive for longer than the restaurant's configured window. A flag
+            is a prompt for a person, never a void: the food was served, so the money is owed and no stock goes
+            back. It clears when the table orders or pays again.
+        roundCount:
+          type: integer
+          minimum: 0
+        shareCount:
+          type: integer
+          minimum: 0
+          description: Shares in the live plan, or zero while the tab has none.
+        paidShareCount:
+          type: integer
+          minimum: 0
+        amountDueCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        paidCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        unpaidCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+          description: What a closed tab was never paid. Zero while the tab is open or settling, and zero on a PAID close.
+        currency:
+          type: string
+          const: PHP
+    StaffTabPage:
+      type: object
+      additionalProperties: false
+      description: One page of tabs, newest first (opened time, then id).
+      required: [items, page, size, totalElements, totalPages]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/StaffTabSummary'
+        page:
+          type: integer
+        size:
+          type: integer
+        totalElements:
+          type: integer
+        totalPages:
+          type: integer
+    StaffTabDetail:
+      allOf:
+        - $ref: '#/components/schemas/StaffTabSummary'
+        - type: object
+          description: >-
+            The summary plus the rounds the kitchen has and the shares the money hangs off. It never carries the
+            tab token or a claim holder's name; the staff receipt is where a claimant's name is read.
+          required: [serviceChargeRateBasisPoints, serviceChargeCentavos, grossCentavos,
+                     merchantDiscountCentavos, payableCentavos, rounds, shares, split]
+          properties:
+            serviceChargeRateBasisPoints:
+              $ref: '#/components/schemas/ServiceChargeRateBasisPoints'
+            serviceChargeCentavos:
+              $ref: '#/components/schemas/OrderCentavos'
+            grossCentavos:
+              $ref: '#/components/schemas/OrderCentavos'
+            merchantDiscountCentavos:
+              $ref: '#/components/schemas/OrderCentavos'
+            payableCentavos:
+              $ref: '#/components/schemas/OrderCentavos'
+            split:
+              oneOf:
+                - $ref: '#/components/schemas/TabSplit'
+                - type: 'null'
+              description: The live plan as the diners see it, or null while the tab has none.
+            rounds:
+              type: array
+              maxItems: 50
+              items:
+                $ref: '#/components/schemas/StaffTabRound'
+            shares:
+              type: array
+              maxItems: 20
+              items:
+                $ref: '#/components/schemas/StaffTabShare'
+    StaffTabRound:
+      type: object
+      additionalProperties: false
+      description: One round of the tab as the console shows it, with the order id the kitchen and cancel routes take.
+      required: [orderId, orderNumber, roundSequence, chairLabel, status, placedAt, netCentavos, cancellable]
+      properties:
+        orderId:
+          type: string
+          format: uuid
+          description: The restaurant's own identifier for the round. Never shown to a diner and never a token.
+        orderNumber:
+          type: string
+          maxLength: 20
+        roundSequence:
+          type: integer
+          minimum: 1
+        chairLabel:
+          type: [string, 'null']
+          maxLength: 40
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+        placedAt:
+          type: string
+          format: date-time
+        netCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        cancellable:
+          type: boolean
+          description: >-
+            False once any share covering this round is paid. Cancelling served, paid food has to move money, and
+            the path that moves money is the refund path.
+    StaffTabShare:
+      allOf:
+        - $ref: '#/components/schemas/TabShare'
+        - type: object
+          description: The share with what the console needs to settle, void or refund it.
+          required: [paymentReference, paidAt, receiptNumber, refunds]
+          properties:
+            paymentReference:
+              type: string
+              maxLength: 20
+              description: >-
+                What the settlement matches this share's payment against, such as `7-S2`. It is the restaurant's own
+                reference, not a provider identifier, and it is never a secret.
+            paidAt:
+              type: [string, 'null']
+              format: date-time
+            receiptNumber:
+              type: [string, 'null']
+              maxLength: 20
+              description: The share's receipt number, or null until the receipt is issued, which the first read of it does.
+            refunds:
+              type: array
+              maxItems: 10
+              description: This share's refunds, newest first. Empty for a share with none.
+              items:
+                $ref: '#/components/schemas/OrderRefund'
     ReportRange:
       type: object
       additionalProperties: false
@@ -8104,7 +9420,8 @@ components:
                  pwdDiscountCentavos, serviceChargeCentavos, vatableSalesCentavos, vatAmountCentavos,
                  vatExemptSalesCentavos,
                  zeroRatedSalesCentavos, nonVatSalesCentavos, refundedCentavos, refundPendingCentavos,
-                 netSalesCentavos, paidOrderCount, averageOrderValueCentavos]
+                 netSalesCentavos, paidOrderCount, averageOrderValueCentavos,
+                 tabsSettledCentavos, tabsUnsettledCentavos, openTabCount]
       properties:
         grossCentavos: { type: integer, format: int64, minimum: 0, description: Menu value of everything sold, before any discount. }
         merchantDiscountCentavos: { type: integer, format: int64, minimum: 0, description: What the restaurant's own promotions took off, as the charged calculation kept it. }
@@ -8122,6 +9439,9 @@ components:
         netSalesCentavos: { type: integer, format: int64, description: What was charged (the food and drink payable plus the service charge) less successful refunds. Negative only if a refund exceeded the charge, which the refund rules prevent. }
         paidOrderCount: { type: integer, format: int64, minimum: 0 }
         averageOrderValueCentavos: { type: integer, format: int64, minimum: 0, description: Net sales divided by paid orders, rounded half up. Zero when there were none. }
+        tabsSettledCentavos: { type: integer, format: int64, minimum: 0, description: Collected on table tabs in this window, as the paid shares were charged. It is part of net sales, not a figure beside it; zero for a restaurant that runs pay-per-order. }
+        tabsUnsettledCentavos: { type: integer, format: int64, minimum: 0, description: Food served on tabs that closed without being paid for, which is walkouts plus tabs settled outside the product. No money arrived, so none of it is in net sales; it is stated so an owner can explain the difference between money collected and food served. }
+        openTabCount: { type: integer, format: int64, minimum: 0, description: Tabs of this window that are still open or settling, so their food is served and their money has not arrived yet. }
     SalesDay:
       type: object
       additionalProperties: false

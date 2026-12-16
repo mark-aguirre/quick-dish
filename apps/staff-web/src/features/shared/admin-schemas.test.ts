@@ -17,6 +17,7 @@ import {
 const SETTINGS = {
   name: "Casa Verde",
   slug: "casa-verde",
+  orderingMode: "TABLE_TAB",
   logoImageId: "0b7e4a52-3c1d-4f6a-9d0e-5a8c2b1f7e90",
   openingHours: [
     { dayOfWeek: 1, opensAt: "11:00", closesAt: "14:00" },
@@ -46,7 +47,7 @@ describe("the restaurant settings schema", () => {
 
     expect(parsed).toEqual(SETTINGS);
     expect(Object.keys(parsed).sort()).toEqual([
-      "logoImageId", "name", "openNow", "openingHours", "ordering", "paymentMethods",
+      "logoImageId", "name", "openNow", "openingHours", "ordering", "orderingMode", "paymentMethods",
       "serviceChargeRateBasisPoints", "slug", "tax", "timeZone", "updatedAt",
     ]);
     expect(Object.keys(parsed.ordering).sort()).toEqual(["acceptingOrders", "note", "pausedAt", "updatedAt"]);
@@ -207,6 +208,8 @@ const ORDER_DETAIL = {
   createdAt: "2026-03-23T11:00:00Z",
   updatedAt: "2026-03-23T12:00:05Z",
   cancelledAt: "2026-03-23T12:00:00Z",
+  tabNumber: null,
+  roundSequence: null,
   refundState: "PARTIALLY_REFUNDED",
   refundedCentavos: 14286,
   items: [ORDER_ITEM],
@@ -315,8 +318,10 @@ describe("the staff order detail schema", () => {
   it("keeps the summary's refund fields on a page and accepts a cancelled order", () => {
     // receiptNumber and the service charge come out too: like the lines and the refunds, they belong to the
     // detail, not to a page row.
-    const { items, timeline, refunds, refundableCentavos, refundPendingCentavos, refundsUnavailable, lastAction, receiptNumber, serviceChargeCentavos, ...summary } = ORDER_DETAIL;
+    const { items, timeline, refunds, refundableCentavos, refundPendingCentavos, refundsUnavailable, lastAction, receiptNumber, serviceChargeCentavos, tabNumber, roundSequence, ...summary } = ORDER_DETAIL;
     expect(serviceChargeCentavos).toBe(0);
+    expect(tabNumber).toBeNull();
+    expect(roundSequence).toBeNull();
     expect(receiptNumber).toBe("0000000042");
     expect(items).toHaveLength(1);
     expect(timeline).toHaveLength(2);

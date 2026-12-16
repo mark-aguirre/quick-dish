@@ -27,6 +27,7 @@ export const deal: PublicPromotion = {
 
 export const menu: PublicMenu = {
   restaurant: { name: "Mang Tomas Grill", slug: "mang-tomas-grill", logoUrl: null },
+  orderingMode: "PAY_PER_ORDER",
   tax: { vatRegistered: true },
   table: { label: "Table 12" },
   chair: { label: "Chair 03" },

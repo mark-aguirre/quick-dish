@@ -9,6 +9,7 @@ const UPLOADED_LOGO = "1c8f5b63-4d2e-4a7b-8e1f-6b9d3c2a8f01";
 const OPEN: RestaurantSettings = {
   name: "Casa Verde",
   slug: "casa-verde",
+  orderingMode: "PAY_PER_ORDER",
   logoImageId: null,
   openingHours: [{ dayOfWeek: 1, opensAt: "11:00", closesAt: "22:00" }],
   timeZone: "Asia/Manila",

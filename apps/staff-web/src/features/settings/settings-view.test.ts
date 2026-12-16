@@ -30,6 +30,7 @@ import {
 const SETTINGS: RestaurantSettings = {
   name: "Casa Verde",
   slug: "casa-verde",
+  orderingMode: "PAY_PER_ORDER",
   logoImageId: "0b7e4a52-3c1d-4f6a-9d0e-5a8c2b1f7e90",
   openingHours: [
     { dayOfWeek: 1, opensAt: "17:00", closesAt: "24:00" },

@@ -30,6 +30,9 @@ function totals(overrides: Partial<SalesTotals> = {}): SalesTotals {
     netSalesCentavos: 101000,
     paidOrderCount: 4,
     averageOrderValueCentavos: 25250,
+    tabsSettledCentavos: 0,
+    tabsUnsettledCentavos: 0,
+    openTabCount: 0,
     ...overrides,
   };
 }

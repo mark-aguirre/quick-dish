@@ -34,7 +34,11 @@ import ph.quickdish.api.kitchen.KitchenFixtures;
  * additive, so its cases prove the other half of that: every restaurant that was already trading reads
  * {@code VAT_REGISTERED}, no snapshot is rewritten, and the receipt tables arrive empty and already enforcing their
  * rules. {@code V29} is additive in the same way, and its cases hold it to the promise the feature rests on: every
- * existing category stays on the default station and every ticket reads back exactly as it did.
+ * existing category stays on the default station and every ticket reads back exactly as it did. {@code V33} adds a
+ * second payment model, so its cases prove the first one is untouched: every restaurant still reads
+ * {@code PAY_PER_ORDER}, no order belongs to a tab, no payment belongs to a share, the one-payment-per-order rule
+ * survives as a partial index, the order audit trail is byte-for-byte unaltered, and the tab's own rules — one live
+ * tab per table, no overpayment, shares that sum to their plan — hold from the first moment.
  */
 @Testcontainers
 class MigrationOnPopulatedDataIT {
@@ -1041,6 +1045,237 @@ class MigrationOnPopulatedDataIT {
     private void migrateToTheVersionBeforeTheServiceChargeStep() {
         migrateToTheVersionBeforeTheStockStep();
         assertThat(flyway("31").migrate().migrationsExecuted).isEqualTo(1);
+    }
+
+    // ------------------------------------------------- V32 to V33: the table tab, order rounds and the split
+
+    @Test
+    void theTabStepLeavesEveryRestaurantOnPayPerOrderAndEveryOrderAndPaymentWithNoTab() {
+        migrateToTheVersionBeforeTheTabStep();
+        Map<String, Integer> before = counts();
+        List<Map<String, Object>> ordersBefore = jdbc.queryForList(
+                "select id, order_number, total_centavos, status from orders order by id");
+        List<Map<String, Object>> paymentsBefore = jdbc.queryForList(
+                "select id, order_id, status, amount_centavos from payments order by id");
+        List<Map<String, Object>> refundsBefore = jdbc.queryForList(
+                "select id, order_id, payment_id, amount_centavos, status from order_refunds order by id");
+
+        assertThat(flyway("33").migrate().migrationsExecuted).isEqualTo(1);
+
+        assertThat(counts()).isEqualTo(before);
+        assertThat(jdbc.queryForObject("select version from flyway_schema_history order by installed_rank desc "
+                + "limit 1", String.class)).isEqualTo("33");
+        assertThat(jdbc.queryForList("select id, order_number, total_centavos, status from orders order by id"))
+                .as("every order a restaurant had already taken reads back exactly as it was")
+                .isEqualTo(ordersBefore);
+        assertThat(jdbc.queryForList("select id, order_id, status, amount_centavos from payments order by id"))
+                .as("every payment still names the order it was taken for").isEqualTo(paymentsBefore);
+        assertThat(jdbc.queryForList("select id, order_id, payment_id, amount_centavos, status from order_refunds "
+                + "order by id")).as("every refund still names its order and its payment").isEqualTo(refundsBefore);
+        // PAY_PER_ORDER is "this restaurant behaves exactly as it did yesterday", which is the whole default.
+        assertThat(jdbc.queryForObject("select count(*) from restaurants where ordering_mode <> 'PAY_PER_ORDER'",
+                Integer.class)).as("no existing restaurant starts running table tabs").isZero();
+        assertThat(jdbc.queryForObject("""
+                select count(*) from information_schema.columns
+                where table_name = 'restaurants' and column_name = 'ordering_mode'
+                  and is_nullable = 'NO' and column_default = '''PAY_PER_ORDER''::character varying'
+                """, Integer.class)).as("NOT NULL with a constant default rewrites no row").isEqualTo(1);
+        assertThat(jdbc.queryForObject("select count(*) from orders where tab_id is not null "
+                + "or tab_round_sequence is not null", Integer.class))
+                .as("no existing order becomes a round of anything").isZero();
+        assertThat(jdbc.queryForObject("select count(*) from payments where tab_id is not null "
+                + "or tab_share_id is not null", Integer.class)).isZero();
+        for (String table : List.of("tabs", "tab_splits", "tab_shares", "tab_share_items", "tab_staff_actions",
+                "restaurant_daily_tab_counters")) {
+            assertThat(jdbc.queryForObject("select count(*) from " + table, Integer.class))
+                    .as("%s arrives empty", table).isZero();
+        }
+        // The claim, the calculation, the selection and the refund of a restaurant that was already trading all
+        // still name their order and no share.
+        assertThat(jdbc.queryForObject("select status from statutory_claims", String.class)).isEqualTo("VERIFIED");
+        assertThat(jdbc.queryForObject("select count(*) from statutory_claims where order_id is null "
+                + "or tab_share_id is not null", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from calculation_snapshots where order_id is null "
+                + "or tab_share_id is not null", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from order_refunds where tab_share_id is not null",
+                Integer.class)).isZero();
+    }
+
+    @Test
+    void theAuditTrailOfEveryOrderIsByteForByteUnalteredAndStillAppendOnly() {
+        migrateToTheVersionBeforeTheTabStep();
+        List<Map<String, Object>> actionsBefore = jdbc.queryForList("select * from order_staff_actions order by id");
+
+        flyway("33").migrate();
+
+        assertThat(jdbc.queryForList("select * from order_staff_actions order by id"))
+                .as("a tab act has its own table, so the order audit trail is not touched at all")
+                .isEqualTo(actionsBefore);
+        assertThat(jdbc.queryForObject("""
+                select count(*) from information_schema.columns
+                where table_name = 'order_staff_actions' and column_name = 'order_id' and is_nullable = 'NO'
+                """, Integer.class)).as("order_staff_actions.order_id stays NOT NULL").isEqualTo(1);
+    }
+
+    @Test
+    void theOnePaymentPerOrderRuleSurvivesAsAPartialIndexAndASubjectIsStillCompulsory() {
+        migrateToTheVersionBeforeTheTabStep();
+        flyway("33").migrate();
+        UUID orderId = jdbc.queryForObject("select order_id from payments order by id limit 1", UUID.class);
+
+        // The constraint became a partial index that accepts exactly the rows it did, so a second payment for one
+        // order is still unrepresentable.
+        assertThatThrownBy(() -> jdbc.update("""
+                insert into payments (id, restaurant_id, order_id, provider, environment, status, amount_centavos)
+                values (?, ?, ?, 'PAYMONGO', 'TEST', 'CREATING', 1000)
+                """, UUID.randomUUID(), restaurantId, orderId))
+                .as("one payment per order, still").isInstanceOf(DataIntegrityViolationException.class);
+        // And a payment that names no subject at all, which the old NOT NULL used to refuse, is refused by the
+        // check that replaced it.
+        assertThatThrownBy(() -> jdbc.update("""
+                insert into payments (id, restaurant_id, provider, environment, status, amount_centavos)
+                values (?, ?, 'PAYMONGO', 'TEST', 'CREATING', 1000)
+                """, UUID.randomUUID(), restaurantId))
+                .as("money is paid against an order or a share, never against neither")
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThat(jdbc.queryForList("select indexname from pg_indexes where tablename = 'payments'", String.class))
+                .contains("payments_restaurant_order_key", "payments_restaurant_share_key");
+        assertThat(jdbc.queryForObject("select indexdef from pg_indexes "
+                + "where indexname = 'payments_restaurant_order_key'", String.class))
+                .contains("WHERE").contains("order_id IS NOT NULL");
+    }
+
+    @Test
+    void theNewTabRulesAreEnforcedByTheDatabaseItselfFromTheFirstMoment() {
+        migrateToTheVersionBeforeTheTabStep();
+        flyway("33").migrate();
+        UUID tableId = jdbc.queryForObject("select id from dining_tables order by id limit 1", UUID.class);
+        UUID tabId = insertTab(tableId, 1, 100_000L);
+
+        // One live tab per table: the second opening finds the first instead of making a second bill.
+        assertThatThrownBy(() -> insertTab(tableId, 2, 0L))
+                .as("a table cannot have two bills at once").isInstanceOf(DataIntegrityViolationException.class);
+        // No overpayment, as a fact of the database.
+        assertThatThrownBy(() -> jdbc.update("update tabs set paid_centavos = amount_due_centavos + 1 where id = ?",
+                tabId)).isInstanceOf(DataIntegrityViolationException.class);
+        // A tab that is not closed never says why it closed, and a closed one always does.
+        assertThatThrownBy(() -> jdbc.update("update tabs set closed_reason = 'WALKOUT' where id = ?", tabId))
+                .isInstanceOf(DataIntegrityViolationException.class);
+
+        UUID splitId = insertSplit(tabId, "EVEN", 2, 100_000L);
+        // The shares of a live plan sum to it, checked when the transaction that wrote them commits.
+        assertThatThrownBy(() -> insertShare(tabId, splitId, 0, "1-S1", 40_000L))
+                .as("a plan whose shares do not add up is not a bill anyone can pay")
+                .isInstanceOf(DataIntegrityViolationException.class);
+        jdbc.execute("""
+                insert into tab_shares (id, restaurant_id, tab_id, split_id, share_index, label, status,
+                    payment_reference, payable_centavos, service_charge_centavos, amount_due_centavos)
+                values ('%1$s', '%3$s', '%4$s', '%5$s', 0, 'Share 1 of 2', 'PLANNED', '1-S1', 50000, 0, 50000),
+                       ('%2$s', '%3$s', '%4$s', '%5$s', 1, 'Share 2 of 2', 'PLANNED', '1-S2', 50000, 0, 50000);
+                """.formatted(UUID.randomUUID(), UUID.randomUUID(), restaurantId, tabId, splitId));
+        assertThat(jdbc.queryForObject("select count(*) from tab_shares where split_id = ?", Integer.class, splitId))
+                .isEqualTo(2);
+
+        // A share's amount is its payable plus its service charge, and nothing else.
+        assertThatThrownBy(() -> jdbc.update("update tab_shares set service_charge_centavos = 100 "
+                + "where payment_reference = '1-S1'"))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        // A paid share always carries the calculation its receipt is printed from, and that snapshot names the
+        // share rather than an order: one subject, which is the new fact every money reader depends on.
+        assertThatThrownBy(() -> jdbc.update("update tab_shares set status = 'PAID', paid_at = now() "
+                + "where payment_reference = '1-S1'"))
+                .as("a paid share with no stored calculation could not be receipted honestly")
+                .isInstanceOf(DataIntegrityViolationException.class);
+        // The paid share, its calculation and the tab total that must agree with it are written together, and the
+        // tab's paid total is the sum of its paid shares rather than a counter anyone increments.
+        UUID shareSnapshotId = UUID.randomUUID();
+        UUID shareId = jdbc.queryForObject("select id from tab_shares where payment_reference = '1-S1'",
+                UUID.class);
+        jdbc.execute("""
+                insert into calculation_snapshots (id, restaurant_id, tab_share_id, calculation_version,
+                    policy_version, provisional, gross_centavos, merchant_discount_centavos,
+                    eligible_gross_centavos, eligible_base_centavos, vat_exempt_centavos, discount_centavos,
+                    non_eligible_centavos, payable_centavos, created_at)
+                values ('%1$s', '%2$s', '%3$s', 'QUICKDISH_CALCULATION_3.0', 'PH_STATUTORY_DISCOUNT_1.0', false,
+                        50000, 0, 0, 0, 0, 0, 50000, 50000, now());
+                update tab_shares set status = 'PAID', paid_at = now(), calculation_snapshot_id = '%1$s'
+                 where id = '%3$s';
+                update tabs set paid_centavos = 50000 where id = '%4$s';
+                """.formatted(shareSnapshotId, restaurantId, shareId, tabId));
+        assertThat(jdbc.queryForObject("select paid_centavos from tabs where id = ?", Long.class, tabId))
+                .isEqualTo(50_000L);
+        assertThatThrownBy(() -> jdbc.update("update tabs set paid_centavos = 100000 where id = ?", tabId))
+                .as("a tab cannot claim money no share of it has been paid")
+                .isInstanceOf(DataIntegrityViolationException.class);
+        // PAID is terminal: refunds are money, not a status.
+        assertThatThrownBy(() -> jdbc.update("update tab_shares set status = 'VOID', paid_at = null, "
+                + "voided_at = now() where payment_reference = '1-S1'"))
+                .isInstanceOf(DataIntegrityViolationException.class);
+
+        assertThat(jdbc.queryForList("select convalidated from pg_constraint where conname in "
+                + "('restaurants_ordering_mode_valid', 'orders_tab_pair', 'payments_one_subject', "
+                + "'calculation_snapshots_one_subject', 'statutory_claims_one_subject', 'receipts_one_subject', "
+                + "'order_discount_selections_one_subject', 'order_refunds_has_a_subject', "
+                + "'order_refunds_lines_name_a_round')", Boolean.class)).hasSize(9).containsOnly(true);
+    }
+
+    @Test
+    void theTabStepIsRepeatableOnAnAlreadyMigratedDatabase() {
+        migrateToTheVersionBeforeTheTabStep();
+        flyway("33").migrate();
+
+        assertThat(flyway("33").migrate().migrationsExecuted).isZero();
+        assertThat(flyway("33").info().current().getVersion().getVersion()).isEqualTo("33");
+        assertThat(counts().get("orders")).isEqualTo(2);
+        assertThat(counts().get("payments")).isEqualTo(2);
+        // And from nothing at all, which is what a fresh deployment does.
+        flyway("33").clean();
+        assertThat(flyway("33").migrate().targetSchemaVersion).isEqualTo("33");
+        assertThat(jdbc.queryForObject("select count(*) from tabs", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from pg_indexes "
+                + "where indexname = 'payments_restaurant_share_key'", Integer.class)).isEqualTo(1);
+    }
+
+    private void migrateToTheVersionBeforeTheTabStep() {
+        migrateToTheVersionBeforeTheServiceChargeStep();
+        assertThat(flyway("32").migrate().migrationsExecuted).isEqualTo(1);
+    }
+
+    /** One tab of a table, with the sealed-token material the schema insists on. */
+    private UUID insertTab(UUID tableId, int number, long amountDue) {
+        UUID id = UUID.randomUUID();
+        byte[] hash = new byte[32];
+        Arrays.fill(hash, (byte) number);
+        byte[] nonce = new byte[12];
+        Arrays.fill(nonce, (byte) 5);
+        byte[] ciphertext = new byte[40];
+        Arrays.fill(ciphertext, (byte) 6);
+        jdbc.update("""
+                insert into tabs (id, restaurant_id, public_id, table_id, table_label, restaurant_name,
+                    business_date, tab_number, status, amount_due_centavos, access_token_hash,
+                    access_token_key_version, access_token_nonce, access_token_ciphertext)
+                values (?, ?, ?, ?, 'Table 7', 'Casa Verde', current_date, ?, 'OPEN', ?, ?, 1, ?, ?)
+                """, id, restaurantId, UUID.randomUUID(), tableId, number, amountDue, hash, nonce, ciphertext);
+        return id;
+    }
+
+    /** One live split plan of a tab. */
+    private UUID insertSplit(UUID tabId, String mode, int shareCount, long amountDue) {
+        UUID id = UUID.randomUUID();
+        jdbc.update("insert into tab_splits (id, restaurant_id, tab_id, mode, share_count, amount_due_centavos, "
+                + "client_request_id) values (?, ?, ?, ?, ?, ?, ?)", id, restaurantId, tabId, mode, shareCount,
+                amountDue, UUID.randomUUID());
+        return id;
+    }
+
+    /** One share of a plan, which the deferred reconciliation then has an opinion about. */
+    private int insertShare(UUID tabId, UUID splitId, int index, String reference, long amountDue) {
+        return jdbc.update("""
+                insert into tab_shares (id, restaurant_id, tab_id, split_id, share_index, label, status,
+                    payment_reference, payable_centavos, service_charge_centavos, amount_due_centavos)
+                values (?, ?, ?, ?, ?, ?, 'PLANNED', ?, ?, 0, ?)
+                """, UUID.randomUUID(), restaurantId, tabId, splitId, index, "Share " + (index + 1), reference,
+                amountDue, amountDue);
     }
 
     /** One station of a restaurant, used to probe the new table's own rules. */

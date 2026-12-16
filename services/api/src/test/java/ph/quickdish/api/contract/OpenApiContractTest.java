@@ -263,8 +263,8 @@ class OpenApiContractTest {
                         "chairCount", "enabledChairCount", "chairs")
                 .noneMatch(property -> property.toLowerCase().matches(".*(hash|cipher|nonce|secret|restaurant).*"));
         assertThat(map(at(schemas, "PublicMenu", "properties")).keySet())
-                .containsExactlyInAnyOrder("restaurant", "table", "chair", "menuVersion", "ordering", "hours",
-                        "promotions", "categories", "tax");
+                .containsExactlyInAnyOrder("restaurant", "table", "chair", "menuVersion", "ordering",
+                        "orderingMode", "hours", "promotions", "categories", "tax");
         // The diner is told whether the prices carry VAT, and nothing else of the restaurant's tax identity.
         assertThat(map(at(schemas, "PublicTax", "properties")).keySet()).containsExactly("vatRegistered");
         assertThat(map(at(schemas, "PublicRestaurant", "properties")).keySet())
@@ -563,11 +563,12 @@ class OpenApiContractTest {
         // tax is required now that the server returns it: the GET always carries a populated block, so a client
         // round-trips it into the replace unchanged.
         assertThat(at(schemas, "RestaurantSettings", "required")).isEqualTo(List.of("name", "slug", "logoImageId",
-                "openingHours", "timeZone", "openNow", "paymentMethods", "ordering",
+                "openingHours", "timeZone", "openNow", "paymentMethods", "ordering", "orderingMode",
                 "serviceChargeRateBasisPoints", "tax", "updatedAt"));
         assertThat(map(at(schemas, "RestaurantSettings", "properties")).keySet())
                 .containsExactlyInAnyOrder("name", "slug", "logoImageId", "openingHours", "timeZone", "openNow",
-                        "paymentMethods", "ordering", "serviceChargeRateBasisPoints", "updatedAt", "tax")
+                        "paymentMethods", "ordering", "orderingMode", "serviceChargeRateBasisPoints", "updatedAt",
+                        "tax")
                 .noneMatch(property -> property.toLowerCase()
                         .matches(".*(key|bucket|secret|credential|hash|token|restaurantid|tenant).*"));
         assertThat(at(schemas, "RestaurantSettings", "properties", "timeZone", "const")).isEqualTo("Asia/Manila");
@@ -754,6 +755,84 @@ class OpenApiContractTest {
         assertThat(String.valueOf(at(document, "components", "schemas", "Problem", "properties", "type",
                 "description"))).as("the Problem schema tells a client to branch on the type at all")
                 .contains("Branch on");
+    }
+
+    @Test
+    void documentsTheTabOperationsWithTheirAccessAndTheirSchemasCarryNoCapability() {
+        Map<String, String> diner = Map.of(
+                "post /api/public/v1/tables/{scene}/tab", "openOrJoinTab",
+                "post /api/public/v1/tables/{scene}/rounds", "addRound",
+                "get /api/public/v1/tabs/{publicId}", "getTab",
+                "post /api/public/v1/tabs/{publicId}/splits", "createSplit",
+                "post /api/public/v1/tabs/{publicId}/splits/{splitId}/cancel", "cancelSplit",
+                "post /api/public/v1/tabs/{publicId}/shares/{shareId}/payment", "startSharePayment",
+                "get /api/public/v1/tabs/{publicId}/shares/{shareId}/receipt", "getShareReceipt");
+        diner.forEach((route, operationId) -> {
+            String[] parts = route.split(" ");
+            Object operation = at(document, "paths", parts[1], parts[0]);
+            assertThat(operation).as(route).isNotNull();
+            assertThat(at(operation, "operationId")).as(route).isEqualTo(operationId);
+            // Public by design: the chair's QR and then the tab token are the capability, never a bearer token.
+            assertThat(at(operation, "security")).as(route).isEqualTo(List.of());
+            assertThat(at(operation, "tags")).as(route).isEqualTo(List.of("Tabs"));
+            assertThat(map(at(operation, "responses")).keySet()).as(route).contains("404", "429");
+        });
+        Map<String, String> staff = Map.of(
+                "get /api/staff/v1/tabs", "listStaffTabs",
+                "get /api/staff/v1/tabs/{tabId}", "getStaffTab",
+                "post /api/staff/v1/tabs/{tabId}/close", "closeTab",
+                "post /api/staff/v1/tabs/{tabId}/move", "moveTab",
+                "post /api/staff/v1/tabs/{tabId}/shares/{shareId}/void", "voidShare",
+                "post /api/staff/v1/tabs/{tabId}/shares/{shareId}/refunds", "refundShare",
+                "get /api/staff/v1/tabs/{tabId}/shares/{shareId}/receipt", "getStaffShareReceipt");
+        staff.forEach((route, operationId) -> {
+            String[] parts = route.split(" ");
+            Object operation = at(document, "paths", parts[1], parts[0]);
+            assertThat(operation).as(route).isNotNull();
+            assertThat(at(operation, "operationId")).as(route).isEqualTo(operationId);
+            assertThat(at(operation, "security")).as(route).isEqualTo(List.of(Map.of("StaffBearer", List.of())));
+            assertThat(String.valueOf(at(operation, "description"))).as(route).contains("`ADMIN` role");
+            assertThat(map(at(operation, "responses")).keySet()).as(route).contains("401", "403", "404", "429");
+            assertThat(at(operation, "responses", "200", "headers", "Cache-Control", "schema", "const")).as(route)
+                    .isEqualTo("no-store");
+        });
+
+        Map<String, Object> schemas = map(at(document, "components", "schemas"));
+        // The token is handed over once, by the operation that opens or joins the tab, and never read back.
+        for (String name : List.of("Tab", "TabRound", "TabSplit", "TabShare", "StaffTabSummary", "StaffTabRound",
+                "TabShareCheckoutStart", "CreateSplitRequest", "TabSplitAssignment", "CloseTabRequest",
+                "MoveTabRequest", "VoidShareRequest")) {
+            assertThat(at(schemas, name, "additionalProperties")).as(name).isEqualTo(false);
+            assertThat(map(at(schemas, name, "properties")).keySet()).as(name).noneMatch(property -> property
+                    .toLowerCase().matches(".*(key|bucket|secret|credential|hash|tabtoken|accesstoken|scene"
+                            + "|restaurantid|tenant|customername).*"));
+        }
+        assertThat(map(at(schemas, "TabSession", "properties")).keySet()).containsExactlyInAnyOrder("tabToken", "tab");
+        assertThat(String.valueOf(at(schemas, "TabSession", "properties", "tabToken", "pattern")))
+                .isEqualTo("^[A-Za-z0-9_-]{32}$");
+        // A diner's share shows which of the two lawful discounts it was given, and never the claim holder's name.
+        assertThat(map(at(schemas, "TabShare", "properties")).keySet())
+                .contains("merchantDiscountCentavos", "statutoryDiscountCentavos")
+                .doesNotContain("customerName", "idReference");
+        // The staff payloads are the summary composed with what the console needs; neither half carries the token.
+        for (String name : List.of("StaffTabDetail", "StaffTabShare")) {
+            List<?> composed = (List<?>) at(schemas, name, "allOf");
+            assertThat(map(at(composed.get(1), "properties")).keySet()).as(name).noneMatch(property -> property
+                    .toLowerCase().matches(".*(tabtoken|accesstoken|hash|secret|credential|customername).*"));
+        }
+        assertThat(at(schemas, "TabStatus", "enum")).isEqualTo(List.of("OPEN", "SETTLING", "CLOSED"));
+        assertThat(at(schemas, "TabShareStatus", "enum")).isEqualTo(List.of("PLANNED", "PAYING", "PAID", "VOID"));
+        assertThat(at(schemas, "TabSplitMode", "enum")).isEqualTo(List.of("FULL", "EVEN", "ITEMS", "SEATS"));
+        assertThat(at(schemas, "OrderingMode", "enum")).isEqualTo(List.of("PAY_PER_ORDER", "TABLE_TAB"));
+        // The evidence fields a claim submits are write-only, as the order path's already are.
+        assertThat(at(schemas, "TabShareClaimRequest", "properties", "customerName", "writeOnly")).isEqualTo(true);
+        assertThat(at(schemas, "TabShareClaimRequest", "properties", "idReference", "writeOnly")).isEqualTo(true);
+        // Omitting the mode leaves it alone, which is what makes the dangerous transition impossible by omission.
+        assertThat((List<Object>) at(schemas, "RestaurantSettingsRequest", "required"))
+                .doesNotContain("orderingMode");
+        assertThat(String.valueOf(at(schemas, "RestaurantSettingsRequest", "properties", "orderingMode",
+                "description"))).contains("unchanged");
+        assertThat(String.valueOf(at(document, "tags").toString())).contains("tab-mode-change-blocked");
     }
 
     @Test
