@@ -45,7 +45,7 @@ class SmtpEmailSenderTest {
 
     private static EmailProperties properties(String from, String fromName, String replyTo) {
         return new EmailProperties("smtp", from, fromName, replyTo, "smtp.example.test", 587, null, null, true,
-                false, TEN, TEN, TEN);
+                false, null, null, TEN, TEN, TEN);
     }
 
     private static EmailMessage message() {

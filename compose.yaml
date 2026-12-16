@@ -10,7 +10,8 @@ x-api-environment: &api-environment
   QUICKDISH_STORAGE_ACCESS_KEY: ${QUICKDISH_STORAGE_ACCESS_KEY:-}
   QUICKDISH_STORAGE_SECRET_KEY: ${QUICKDISH_STORAGE_SECRET_KEY:-}
   # Outgoing staff mail. QUICKDISH_MAIL_SENDER has no default on purpose: an omitted value fails the API's boot
-  # instead of accepting invitations and delivering nothing.
+  # instead of accepting invitations and delivering nothing. Production takes smtp (the host and credentials below)
+  # or resend (the API key below); the two sets are independent and only the chosen one is read.
   QUICKDISH_MAIL_SENDER: ${QUICKDISH_MAIL_SENDER:-}
   QUICKDISH_MAIL_FROM: ${QUICKDISH_MAIL_FROM:-}
   QUICKDISH_MAIL_FROM_NAME: ${QUICKDISH_MAIL_FROM_NAME:-QuickDish}
@@ -19,6 +20,10 @@ x-api-environment: &api-environment
   QUICKDISH_MAIL_PORT: ${QUICKDISH_MAIL_PORT:-587}
   QUICKDISH_MAIL_USERNAME: ${QUICKDISH_MAIL_USERNAME:-}
   QUICKDISH_MAIL_PASSWORD: ${QUICKDISH_MAIL_PASSWORD:-}
+  # A secret, like the SMTP password: it comes from the environment or the secret store, never from an image.
+  QUICKDISH_MAIL_RESEND_API_KEY: ${QUICKDISH_MAIL_RESEND_API_KEY:-}
+  # Empty means Resend's own API origin; it is only set to point at a stub.
+  QUICKDISH_MAIL_RESEND_BASE_URL: ${QUICKDISH_MAIL_RESEND_BASE_URL:-}
 
 services:
   postgres-e2e:

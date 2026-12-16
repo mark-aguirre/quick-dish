@@ -134,9 +134,12 @@ Prerequisites: Java 21, Node 24, pnpm 12.21.0, Docker, and Docker Compose.
 Outgoing mail is required configuration: `QUICKDISH_MAIL_SENDER` has no default, so the API refuses to start
 without it rather than accepting staff invitations and delivering nothing. Locally use `log`, which writes the
 whole message and its link to the API log; the e2e profile uses `capture`, which keeps it in memory for the
-suite. Production accepts only `smtp`, with `QUICKDISH_MAIL_FROM`, `QUICKDISH_MAIL_HOST`, the submission
-credentials and `QUICKDISH_STAFF_BASE_URL` (the console origin invitation and reset links point at). Link
-lifetimes are `QUICKDISH_INVITE_TTL` and `QUICKDISH_PASSWORD_RESET_TTL`. See
+suite. Production accepts the two senders that really deliver: `resend`, which needs
+`QUICKDISH_MAIL_RESEND_API_KEY` and `QUICKDISH_MAIL_FROM`, or `smtp`, which needs `QUICKDISH_MAIL_FROM`,
+`QUICKDISH_MAIL_HOST` and the submission credentials. The verified Resend domain is `update.quickdishhub.app`, so
+with `resend` the `from` has to be an address on it, for example `noreply@update.quickdishhub.app`; Resend refuses
+anything else. Both senders also need `QUICKDISH_STAFF_BASE_URL` (the console origin invitation and reset links
+point at). Link lifetimes are `QUICKDISH_INVITE_TTL` and `QUICKDISH_PASSWORD_RESET_TTL`. See
 [the email delivery runbook](docs/runbooks/email-delivery.md).
 
 The E2E profile serves `https://order.localtest.me:8443` and `https://app.localtest.me:8443`; its API fixture port is `18080`. `POSTGRES_PORT`, `MINIO_PORT`, `API_E2E_PORT`, and `E2E_HTTPS_PORT` can resolve host conflicts. The fake payment completion endpoint exists only with `local-e2e` and a server-only E2E secret. Startup refuses `local-e2e` together with `prod` or `production`.

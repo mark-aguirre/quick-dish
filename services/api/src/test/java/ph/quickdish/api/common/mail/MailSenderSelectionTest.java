@@ -17,7 +17,8 @@ import org.springframework.mock.env.MockEnvironment;
  * <p>The log sender writes a credential link to the log and the capture sender keeps recipients in memory, so
  * either one running in production would be a quiet security failure and an even quieter delivery failure:
  * invitations would be accepted and never arrive. Each is therefore gated twice — by the property and by its own
- * profile expression — and a production profile refuses anything but SMTP before the context is built.
+ * profile expression — and a production profile refuses anything but the two modes that really deliver, SMTP and
+ * Resend, before the context is built.
  */
 class MailSenderSelectionTest {
 
@@ -32,7 +33,7 @@ class MailSenderSelectionTest {
 
     private static EmailProperties properties(String sender) {
         return new EmailProperties(sender, "staff@quickdish.test", "QuickDish", null, "smtp.example.test", 587,
-                null, null, true, false, TEN, TEN, TEN);
+                null, null, true, false, "re_test_key", null, TEN, TEN, TEN);
     }
 
     private static MockEnvironment environment(String... profiles) {
@@ -42,7 +43,7 @@ class MailSenderSelectionTest {
     }
 
     @Test
-    void aProductionProfileAcceptsSmtpAndNothingElse() {
+    void aProductionProfileAcceptsSmtpAndResendAndNothingElse() {
         for (String profile : new String[] {"prod", "production"}) {
             for (String sender : new String[] {EmailProperties.LOG, EmailProperties.CAPTURE}) {
                 assertThatThrownBy(() -> new EmailConfiguration(properties(sender), environment(profile)))
@@ -52,14 +53,17 @@ class MailSenderSelectionTest {
                         .hasMessageContaining("never arrive");
             }
             String activeProfile = profile;
-            assertThatCode(() -> new EmailConfiguration(properties(EmailProperties.SMTP),
-                    environment(activeProfile))).doesNotThrowAnyException();
+            for (String sender : new String[] {EmailProperties.SMTP, EmailProperties.RESEND}) {
+                assertThatCode(() -> new EmailConfiguration(properties(sender), environment(activeProfile)))
+                        .as("%s under %s", sender, activeProfile).doesNotThrowAnyException();
+            }
         }
     }
 
     @Test
     void outsideProductionTheLogAndCaptureSendersAreAllowed() {
-        for (String sender : new String[] {EmailProperties.SMTP, EmailProperties.LOG, EmailProperties.CAPTURE}) {
+        for (String sender : new String[] {EmailProperties.SMTP, EmailProperties.RESEND, EmailProperties.LOG,
+                EmailProperties.CAPTURE}) {
             assertThatCode(() -> new EmailConfiguration(properties(sender), environment("test")))
                     .as(sender).doesNotThrowAnyException();
             assertThatCode(() -> new EmailConfiguration(properties(sender), environment("local-e2e")))
@@ -113,18 +117,43 @@ class MailSenderSelectionTest {
 
     @Test
     void smtpBringsItsOwnMailSenderBuiltFromOurOwnProperties() {
-        contexts.withPropertyValues("spring.profiles.active=prod", "quickdish.mail.sender=smtp")
+        contexts.withUserConfiguration(ResendEmailSender.class)
+                .withPropertyValues("spring.profiles.active=prod", "quickdish.mail.sender=smtp")
                 .run(context -> {
                     assertThat(context).hasBean("javaMailSender");
+                    assertThat(context).doesNotHaveBean(ResendEmailSender.class);
                     assertThat(context.getBean(EmailProperties.class).sender()).isEqualTo("smtp");
                 });
+    }
+
+    @Test
+    void resendBringsItsOwnSenderAndNoSmtpMailSenderAtAll() {
+        contexts.withUserConfiguration(ResendEmailSender.class, CaptureEmailSender.class, LogEmailSender.class)
+                .withPropertyValues("spring.profiles.active=prod", "quickdish.mail.sender=resend",
+                        "quickdish.mail.resend-api-key=re_test_key")
+                .run(context -> {
+                    assertThat(context).hasSingleBean(ResendEmailSender.class);
+                    assertThat(context).doesNotHaveBean("javaMailSender");
+                    assertThat(context).doesNotHaveBean(CaptureEmailSender.class);
+                    assertThat(context).doesNotHaveBean(LogEmailSender.class);
+                    assertThat(context.getBean(EmailProperties.class).resendBaseUrl())
+                            .isEqualTo(EmailProperties.DEFAULT_RESEND_BASE_URL);
+                });
+    }
+
+    @Test
+    void resendWithoutItsApiKeyDoesNotStartAtAll() {
+        contexts.withUserConfiguration(ResendEmailSender.class)
+                .withPropertyValues("spring.profiles.active=production", "quickdish.mail.sender=resend")
+                .run(context -> assertThat(context).getFailure().rootCause()
+                        .hasMessageContaining("quickdish.mail.resend-api-key"));
     }
 
     @Test
     void aMissingOrUnknownSenderStopsTheContextWithAMessageNamingTheProperty() {
         contexts.run(context -> assertThat(context).getFailure().rootCause()
                 .hasMessageContaining("quickdish.mail.sender")
-                .hasMessageContaining("smtp, log or capture"));
+                .hasMessageContaining("smtp, resend, log or capture"));
         contexts.withPropertyValues("quickdish.mail.sender=mailgun")
                 .run(context -> assertThat(context).getFailure().rootCause()
                         .hasMessageContaining("quickdish.mail.sender"));

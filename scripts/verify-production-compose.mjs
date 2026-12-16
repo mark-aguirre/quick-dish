@@ -69,6 +69,12 @@ try {
     "",
     "production API must preserve an omitted mail sender so startup fails closed instead of silently dropping invitations",
   );
+  assert.equal(
+    productionWithoutPaymentMode.services.api.environment
+      .QUICKDISH_MAIL_RESEND_API_KEY,
+    "",
+    "the Resend API key must come from the environment or the secret store, never from a default baked into Compose",
+  );
 } finally {
   rmSync(temporaryDirectory, { recursive: true, force: true });
 }

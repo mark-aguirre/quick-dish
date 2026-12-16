@@ -221,12 +221,23 @@ write_configuration() {
   # Caddy serves the console on the domain apex here, so that is where invitation and reset links point.
   set_env_value QUICKDISH_STAFF_BASE_URL      "https://${DOMAIN}"
 
-  # Mail cannot be generated: it needs an account with a provider. deploy.sh refuses production without it.
-  if [ "$(env_value QUICKDISH_MAIL_SENDER)" != smtp ] || [ -z "$(env_value QUICKDISH_MAIL_HOST)" ] ||
-     [ -z "$(env_value QUICKDISH_MAIL_FROM)" ]; then
-    die "staff invitations and password resets need an SMTP account. Set QUICKDISH_MAIL_SENDER=smtp,
-    QUICKDISH_MAIL_HOST, QUICKDISH_MAIL_FROM and the credentials in ${REPO_DIR}/.env, then run this again.
-    See docs/runbooks/email-delivery.md."
+  # Mail cannot be generated: it needs an account with a provider. deploy.sh refuses production without it. The two
+  # senders that really deliver need different things, and neither one reads the other's settings.
+  local mail_sender mail_ready=1
+  mail_sender=$(env_value QUICKDISH_MAIL_SENDER)
+  case $mail_sender in
+    smtp) [ -n "$(env_value QUICKDISH_MAIL_HOST)" ] && [ -n "$(env_value QUICKDISH_MAIL_FROM)" ] || mail_ready=0 ;;
+    resend)
+      [ -n "$(env_value QUICKDISH_MAIL_RESEND_API_KEY)" ] && [ -n "$(env_value QUICKDISH_MAIL_FROM)" ] ||
+        mail_ready=0
+      ;;
+    *) mail_ready=0 ;;
+  esac
+  if [ "$mail_ready" -eq 0 ]; then
+    die "staff invitations and password resets need an account with a mail provider. Either set
+    QUICKDISH_MAIL_SENDER=smtp with QUICKDISH_MAIL_HOST, QUICKDISH_MAIL_FROM and the submission credentials, or
+    QUICKDISH_MAIL_SENDER=resend with QUICKDISH_MAIL_RESEND_API_KEY and QUICKDISH_MAIL_FROM, in ${REPO_DIR}/.env,
+    then run this again. See docs/runbooks/email-delivery.md."
   fi
 
   [ -f "${REPO_DIR}/infra/caddy/tls.internal.conf" ] ||
@@ -240,7 +251,11 @@ write_configuration() {
 
   info "domain:   ${DOMAIN}"
   info "payments: ${PAYMENT_ENVIRONMENT}"
-  info "mail:     smtp via $(env_value QUICKDISH_MAIL_HOST)"
+  if [ "$mail_sender" = resend ]; then
+    info "mail:     resend as $(env_value QUICKDISH_MAIL_FROM)"
+  else
+    info "mail:     smtp via $(env_value QUICKDISH_MAIL_HOST)"
+  fi
   info "https:    port ${HTTPS_PORT}, certificates from Caddy's internal CA"
 }
 

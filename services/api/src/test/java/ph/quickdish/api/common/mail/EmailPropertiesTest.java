@@ -18,16 +18,21 @@ class EmailPropertiesTest {
     private static EmailProperties smtp(String from, String replyTo, String host, int port, String username,
             String password, boolean starttls, boolean ssl) {
         return new EmailProperties("smtp", from, "QuickDish", replyTo, host, port, username, password, starttls,
-                ssl, TEN, TEN, TEN);
+                ssl, null, null, TEN, TEN, TEN);
+    }
+
+    private static EmailProperties resend(String from, String apiKey, String baseUrl) {
+        return new EmailProperties("resend", from, "QuickDish", null, null, 587, null, null, true, false, apiKey,
+                baseUrl, TEN, TEN, TEN);
     }
 
     private static EmailProperties sender(String value) {
-        return new EmailProperties(value, null, "QuickDish", null, null, 587, null, null, true, false, TEN, TEN,
-                TEN);
+        return new EmailProperties(value, null, "QuickDish", null, null, 587, null, null, true, false, null, null,
+                TEN, TEN, TEN);
     }
 
     @Test
-    void theSenderIsRequiredAndIsOneOfThreeNames() {
+    void theSenderIsRequiredAndIsOneOfFourNames() {
         for (String rejected : new String[] {null, "", "  ", "mailgun", "smtps", "none"}) {
             assertThatThrownBy(() -> sender(rejected))
                     .as("sender=%s", rejected)
@@ -37,7 +42,8 @@ class EmailPropertiesTest {
         assertThat(sender("  CAPTURE ").sender()).as("trimmed and lowercased").isEqualTo("capture");
         assertThat(sender("log").sender()).isEqualTo("log");
         assertThat(new EmailProperties(" SMTP ", "staff@quickdish.test", "QuickDish", null, "smtp.example.test",
-                587, null, null, true, false, TEN, TEN, TEN).sender()).isEqualTo("smtp");
+                587, null, null, true, false, null, null, TEN, TEN, TEN).sender()).isEqualTo("smtp");
+        assertThat(resend("staff@quickdish.test", "re_test_key", null).sender()).isEqualTo("resend");
     }
 
     @Test
@@ -85,7 +91,7 @@ class EmailPropertiesTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("quickdish.mail.reply-to");
         assertThatThrownBy(() -> new EmailProperties("smtp", "staff@quickdish.test", "QuickDish\r\nBcc: x@y.test",
-                null, "smtp.example.test", 587, null, null, true, false, TEN, TEN, TEN))
+                null, "smtp.example.test", 587, null, null, true, false, null, null, TEN, TEN, TEN))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("quickdish.mail.from-name");
     }
@@ -106,18 +112,56 @@ class EmailPropertiesTest {
         for (Duration rejected : new Duration[] {null, Duration.ZERO, Duration.ofSeconds(-1),
                 Duration.ofSeconds(61), Duration.ofMinutes(5)}) {
             assertThatThrownBy(() -> new EmailProperties("log", null, "QuickDish", null, null, 587, null, null,
-                    true, false, rejected, TEN, TEN))
+                    true, false, null, null, rejected, TEN, TEN))
                     .as("connect %s", rejected)
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("quickdish.mail.connect-timeout");
             assertThatThrownBy(() -> new EmailProperties("log", null, "QuickDish", null, null, 587, null, null,
-                    true, false, TEN, rejected, TEN))
+                    true, false, null, null, TEN, rejected, TEN))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("quickdish.mail.read-timeout");
             assertThatThrownBy(() -> new EmailProperties("log", null, "QuickDish", null, null, 587, null, null,
-                    true, false, TEN, TEN, rejected))
+                    true, false, null, null, TEN, TEN, rejected))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("quickdish.mail.write-timeout");
+        }
+    }
+
+    @Test
+    void resendRequiresAnApiKeyAndAFromAddressAndNoSmtpSettingsAtAll() {
+        assertThatThrownBy(() -> resend("staff@quickdish.test", null, null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("quickdish.mail.resend-api-key");
+        assertThatThrownBy(() -> resend("staff@quickdish.test", "  ", null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("quickdish.mail.resend-api-key");
+        assertThatThrownBy(() -> resend(null, "re_test_key", null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("quickdish.mail.from");
+
+        // No host, no TLS flag and no sane port: Resend is reached over HTTPS, so none of that is required.
+        assertThatCode(() -> new EmailProperties("resend", "staff@quickdish.test", "QuickDish", null, null, 0,
+                null, null, false, false, "re_test_key", null, TEN, TEN, TEN)).doesNotThrowAnyException();
+        EmailProperties properties = resend("staff@quickdish.test", "re_test_key", null);
+        assertThat(properties.host()).isNull();
+        assertThat(properties.effectiveFrom()).isEqualTo("staff@quickdish.test");
+    }
+
+    @Test
+    void theResendBaseUrlDefaultsToResendAndAcceptsOnlyAnHttpsOriginOrALoopbackStub() {
+        assertThat(resend("staff@quickdish.test", "re_test_key", null).resendBaseUrl())
+                .isEqualTo("https://api.resend.com");
+        assertThat(resend("staff@quickdish.test", "re_test_key", "https://api.resend.com/").resendBaseUrl())
+                .as("a trailing slash is trimmed").isEqualTo("https://api.resend.com");
+        assertThat(resend("staff@quickdish.test", "re_test_key", "http://localhost:18081").resendBaseUrl())
+                .as("a loopback stub, for tests").isEqualTo("http://localhost:18081");
+
+        for (String rejected : new String[] {"http://api.resend.com", "https://api.resend.com/emails",
+                "https://key@api.resend.com", "https://api.resend.com?x=1", "not a url", "api.resend.com"}) {
+            assertThatThrownBy(() -> resend("staff@quickdish.test", "re_test_key", rejected))
+                    .as("base-url=%s", rejected)
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("quickdish.mail.resend-base-url");
         }
     }
 
@@ -130,7 +174,7 @@ class EmailPropertiesTest {
     }
 
     @Test
-    void printingThePropertiesNeverPrintsTheSmtpPassword() {
+    void printingThePropertiesNeverPrintsTheSmtpPasswordOrTheResendApiKey() {
         String printed = smtp("staff@quickdish.test", null, "smtp.example.test", 587, "apikey",
                 "super-secret-smtp-password", true, false).toString();
 
@@ -138,5 +182,9 @@ class EmailPropertiesTest {
                 .contains("username=<set>").contains("smtp.example.test");
         assertThat(smtp("staff@quickdish.test", null, "smtp.example.test", 587, null, null, true, false)
                 .toString()).contains("username=<none>");
+
+        String withResend = resend("staff@quickdish.test", "re_super_secret_api_key", null).toString();
+        assertThat(withResend).doesNotContain("re_super_secret_api_key").contains("resendApiKey=<redacted>")
+                .contains("resendBaseUrl=https://api.resend.com");
     }
 }

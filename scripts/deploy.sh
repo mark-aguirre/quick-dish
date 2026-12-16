@@ -46,7 +46,6 @@ readonly REQUIRED_PRODUCTION_KEYS=(
   QUICKDISH_STAFF_BASE_URL
   QUICKDISH_MAIL_SENDER
   QUICKDISH_MAIL_FROM
-  QUICKDISH_MAIL_HOST
 )
 
 usage() {
@@ -256,12 +255,21 @@ check_production_configuration() {
     *) die "QUICKDISH_PAYMENT_ENVIRONMENT must be TEST or LIVE, not '${payment_environment}'" ;;
   esac
 
-  # The API refuses these too, but failing here means the operator reads it before a container restarts.
+  # The API refuses these too, but failing here means the operator reads it before a container restarts. The two
+  # delivering senders need different things: smtp a submission host, resend an API key. Neither reads the other's
+  # settings, so each is required only in its own mode.
   mail_sender=$(config_value QUICKDISH_MAIL_SENDER)
   case $mail_sender in
-    smtp) ;;
-    log|capture) die "QUICKDISH_MAIL_SENDER is '${mail_sender}', which delivers no mail; production needs smtp so staff invitations and password resets actually arrive" ;;
-    *) die "QUICKDISH_MAIL_SENDER must be smtp in production, not '${mail_sender}'" ;;
+    smtp)
+      [ -n "$(config_value QUICKDISH_MAIL_HOST)" ] ||
+        die "QUICKDISH_MAIL_SENDER is smtp, so QUICKDISH_MAIL_HOST is required; set the submission host (see .env.example) or use QUICKDISH_MAIL_SENDER=resend"
+      ;;
+    resend)
+      [ -n "$(config_value QUICKDISH_MAIL_RESEND_API_KEY)" ] ||
+        die "QUICKDISH_MAIL_SENDER is resend, so QUICKDISH_MAIL_RESEND_API_KEY is required; put the key in $([ "$SECRETS_SOURCE" = infisical ] && printf 'the Infisical project' || printf '%s' "$ENV_FILE") and deploy again"
+      ;;
+    log|capture) die "QUICKDISH_MAIL_SENDER is '${mail_sender}', which delivers no mail; production needs smtp or resend so staff invitations and password resets actually arrive" ;;
+    *) die "QUICKDISH_MAIL_SENDER must be smtp or resend in production, not '${mail_sender}'" ;;
   esac
 
   staff_base_url=$(config_value QUICKDISH_STAFF_BASE_URL)

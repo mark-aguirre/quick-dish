@@ -124,9 +124,10 @@ quickdish:
   # the restaurant's own staff trust.
   staff-base-url: ${QUICKDISH_STAFF_BASE_URL:}
   # Outgoing email. 'sender' is REQUIRED and has no default, so a deployment can never accept invitations and deliver
-  # nothing by omission: 'smtp' sends, 'log' writes the whole message (link included) to the log for local
-  # development, 'capture' keeps it in memory for tests. 'log' and 'capture' cannot load under the prod or production
-  # profile. The SMTP password is a secret: keep it in the deployment secret store, never in the image.
+  # nothing by omission: 'smtp' sends through an SMTP server, 'resend' sends through Resend's HTTP API, 'log' writes
+  # the whole message (link included) to the log for local development, 'capture' keeps it in memory for tests. Only
+  # 'smtp' and 'resend' deliver, so they are the only two a prod or production profile accepts. The SMTP password and
+  # the Resend API key are secrets: keep them in the deployment secret store, never in the image.
   mail:
     sender: ${QUICKDISH_MAIL_SENDER:}
     from: ${QUICKDISH_MAIL_FROM:}
@@ -140,6 +141,11 @@ quickdish:
     # always on: an unencrypted session would put the SMTP password and every link on the wire.
     starttls: ${QUICKDISH_MAIL_STARTTLS:true}
     ssl: ${QUICKDISH_MAIL_SSL:false}
+    # Required with sender=resend, together with 'from'; none of the SMTP settings above are read then. The key is a
+    # secret. 'resend-base-url' is Resend's own origin and only changes to point a test at a stub.
+    resend-api-key: ${QUICKDISH_MAIL_RESEND_API_KEY:}
+    resend-base-url: ${QUICKDISH_MAIL_RESEND_BASE_URL:https://api.resend.com}
+    # connect-timeout and read-timeout apply to both senders; write-timeout is SMTP only.
     connect-timeout: 10s
     read-timeout: 10s
     write-timeout: 10s

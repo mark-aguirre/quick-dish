@@ -14,6 +14,8 @@ quickdish:
   staff-base-url: ${QUICKDISH_STAFF_BASE_URL:http://localhost:3001}
   mail:
     # Local development writes the whole invitation, link included, to the log: click it from the console output.
+    # To send real mail from a dev machine instead, set QUICKDISH_MAIL_SENDER=resend with QUICKDISH_MAIL_RESEND_API_KEY
+    # and a QUICKDISH_MAIL_FROM on a domain verified with Resend.
     sender: ${QUICKDISH_MAIL_SENDER:log}
   payment:
     # Local development uses the restaurant's PayMongo test-mode keys; override with QUICKDISH_PAYMENT_ENVIRONMENT.

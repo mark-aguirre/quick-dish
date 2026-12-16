@@ -12,4 +12,9 @@ public class EmailDeliveryException extends RuntimeException {
     public EmailDeliveryException(String message, Throwable cause) {
         super(message, cause);
     }
+
+    /** A provider that answered and refused: there is no exception underneath, only its answer. */
+    public EmailDeliveryException(String message) {
+        super(message);
+    }
 }

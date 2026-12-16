@@ -17,19 +17,22 @@ import org.springframework.mail.javamail.JavaMailSenderImpl;
  * messages name the property, and a startup failure that says "quickdish.mail.host is required" instead of
  * reporting a missing {@code JavaMailSender} bean.
  *
- * <p>A production profile accepts {@code sender=smtp} and nothing else. The {@code log} and {@code capture}
- * senders are also gated by their own profile expressions, so a misconfiguration has to get past two
- * independent guards before a production deployment could quietly stop delivering invitations.
+ * <p>A production profile accepts {@code sender=smtp} or {@code sender=resend}, which are the two modes that hand
+ * a message to a provider, and nothing else. The {@code log} and {@code capture} senders are also gated by their
+ * own profile expressions, so a misconfiguration has to get past two independent guards before a production
+ * deployment could quietly stop delivering invitations.
  */
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(EmailProperties.class)
 class EmailConfiguration {
 
     EmailConfiguration(EmailProperties properties, Environment environment) {
-        if (environment.matchesProfiles("prod", "production") && !EmailProperties.SMTP.equals(properties.sender())) {
-            throw new IllegalStateException("quickdish.mail.sender must be smtp under a production profile: the log "
-                    + "and capture senders deliver nothing, so invitations and password resets would be accepted and "
-                    + "never arrive");
+        boolean delivers = EmailProperties.SMTP.equals(properties.sender())
+                || EmailProperties.RESEND.equals(properties.sender());
+        if (environment.matchesProfiles("prod", "production") && !delivers) {
+            throw new IllegalStateException("quickdish.mail.sender must be smtp or resend under a production "
+                    + "profile: the log and capture senders deliver nothing, so invitations and password resets "
+                    + "would be accepted and never arrive");
         }
     }
 

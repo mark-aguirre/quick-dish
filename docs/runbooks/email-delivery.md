@@ -9,8 +9,9 @@ else in the product sends mail, so this runbook covers the whole of it.
 Configure delivery, tell a working setup from a broken one, and recover when invitations are not arriving.
 
 ## Prerequisites
-- An SMTP submission account with a provider, and a sender address on a domain verified with that provider.
-- The deployment's secret store, for the SMTP password.
+- An account with a mail provider: either a Resend account with an API key, or an SMTP submission account. Either
+  way, a sender address on a domain verified with that provider.
+- The deployment's secret store, for the Resend API key or the SMTP password.
 - `docs/runbooks/deployment.md` for where these values go in a release.
 
 ## Configuration
@@ -20,19 +21,24 @@ never accept invitations and deliver nothing by omission.
 
 | Sender | Where it may run | What it does |
 |---|---|---|
-| `smtp` | Anywhere. The only value a production profile accepts. | Sends through the SMTP server below. |
+| `resend` | Anywhere, production included. | Sends through Resend's HTTP API (`POST /emails`) with the API key below. Needs no SMTP host, port or TLS setting. |
+| `smtp` | Anywhere, production included. | Sends through the SMTP server below. |
 | `log` | Not under `prod` or `production`. | Writes the whole message, link included, to the application log. For local development: the link is the point. |
 | `capture` | Only under `test` or `local-e2e`. | Keeps the last 50 messages in memory for assertions and for `GET /api/test/v1/mail`. |
 
-`log` and `capture` are each gated twice, by the property and by a profile expression, and `scripts/deploy.sh`
-refuses them before a container is even started. A link in a log file is a usable credential, which is why.
+A production profile accepts `resend` and `smtp` and nothing else, because they are the only two that hand a
+message to a provider. `log` and `capture` are each gated twice, by the property and by a profile expression, and
+`scripts/deploy.sh` refuses them before a container is even started. A link in a log file is a usable credential,
+which is why.
 
 | Variable | Required | Notes |
 |---|---|---|
-| `QUICKDISH_MAIL_SENDER` | yes | `smtp`, `log` or `capture`. |
-| `QUICKDISH_MAIL_FROM` | with `smtp` | The sender address. Providers reject a domain you have not verified with them. |
+| `QUICKDISH_MAIL_SENDER` | yes | `resend`, `smtp`, `log` or `capture`. |
+| `QUICKDISH_MAIL_FROM` | with `resend` and `smtp` | The sender address, on a domain verified with the provider. With `resend` that is `update.quickdishhub.app`, for example `noreply@update.quickdishhub.app`. |
 | `QUICKDISH_MAIL_FROM_NAME` | no | Display name beside the address. Defaults to `QuickDish`. |
-| `QUICKDISH_MAIL_REPLY_TO` | no | Where a reply goes, for example a support mailbox. |
+| `QUICKDISH_MAIL_REPLY_TO` | no | Where a reply goes, for example a support mailbox. Sent to Resend as `reply_to`. |
+| `QUICKDISH_MAIL_RESEND_API_KEY` | with `resend` | A secret, prefixed `re_`. Keep it in the secret store, never in an image or a commit. |
+| `QUICKDISH_MAIL_RESEND_BASE_URL` | no | `https://api.resend.com` by default. Only set to point a test at a stub; https, or http on localhost. |
 | `QUICKDISH_MAIL_HOST` | with `smtp` | Submission host, for example `smtp.provider.example`. |
 | `QUICKDISH_MAIL_PORT` | no | `587` by default (STARTTLS). Use `465` with `QUICKDISH_MAIL_SSL=true`. |
 | `QUICKDISH_MAIL_USERNAME` | no | Omit for a relay that needs no credential. |
@@ -41,10 +47,41 @@ refuses them before a container is even started. A link in a log file is a usabl
 | `QUICKDISH_MAIL_SSL` | no | `false` by default. One of STARTTLS and SSL is always on. |
 | `QUICKDISH_STAFF_BASE_URL` | yes | The console origin the links point at: `<base>/invite` and `<base>/reset-password`. https, with no credentials, query or fragment. |
 
-The API builds its own mail sender from these values and does not read Spring Boot's `spring.mail.*` keys, so a
-missing host fails the boot with the name of the property rather than a message about a missing bean.
+Each mode validates only its own settings: with `resend` the SMTP host, port and TLS flags are neither required
+nor read, and with `smtp` the API key is not read. The API builds its own senders from these values and does not
+read Spring Boot's `spring.mail.*` keys, so a missing host fails the boot with the name of the property rather
+than a message about a missing bean.
 
-### Pointing the stack at a provider
+Both senders put the same message on the wire: one recipient, the configured sender and display name, the
+optional reply address, and both the plain-text and the HTML body, so every mail client can show the link. The
+connect and read timeouts (`quickdish.mail.connect-timeout`, `quickdish.mail.read-timeout`, 10 seconds each)
+apply to both; the write timeout is SMTP only.
+
+### Pointing the stack at Resend
+
+The verified sending domain is `update.quickdishhub.app`. **The `from` address must sit on it**: Resend answers a
+`from` whose domain is not verified on the account with `403 validation_error`, and until a domain is verified an
+account can only send to its own address at all.
+
+1. Confirm `update.quickdishhub.app` shows as verified at <https://resend.com/domains>, or add the domain and
+   publish the DNS records it asks for (SPF and DKIM) and wait for it.
+2. Create an API key (prefixed `re_`) and put it in the deployment's secret store as
+   `QUICKDISH_MAIL_RESEND_API_KEY`.
+3. Set `QUICKDISH_MAIL_SENDER=resend` and `QUICKDISH_MAIL_FROM=noreply@update.quickdishhub.app`.
+   `QUICKDISH_MAIL_FROM_NAME` stays `QuickDish`, so the header reads
+   `QuickDish <noreply@update.quickdishhub.app>`.
+4. Deploy. `scripts/deploy.sh` refuses production unless `QUICKDISH_MAIL_FROM` is set, the sender is `smtp` or
+   `resend`, the chosen sender's own requirement is met, and `QUICKDISH_STAFF_BASE_URL` is https.
+5. Invite yourself from the Staff screen and check the mail arrives with a working link.
+
+For a smoke test without touching the verified domain, Resend's sandbox accepts `onboarding@resend.dev` as the
+`from` and always delivers to `delivered@resend.dev`.
+
+Resend allows 10 requests per second per team across all keys. One mail is one request and the dispatcher sends
+each message once, so the limit is not a design concern here; a `429` is simply logged as a refusal and resent by
+hand.
+
+### Pointing the stack at an SMTP provider
 
 1. Create a submission account with the provider and verify the sending domain.
 2. Put the four required values and the password in the deployment's `.env` or secret store.
@@ -78,20 +115,27 @@ transaction, so "resend invite" really does stop the older mail from working.
 | `quickdish.email.sent` (Prometheus, tagged by kind) | Rises by one per invitation or reset. |
 | `quickdish.email.failures` | Stays at zero. Any increase means mail is not arriving. |
 | `quickdish.email.rejected` | Stays at zero. An increase means the queue filled: the mail server is not keeping up. |
-| Application log | `Email sent kind=STAFF_INVITE to=a***@example.com` per message. No subject, body or token is ever logged. |
-| Readiness probe | Unaffected by mail. Ordering and payment do not depend on it, so an SMTP outage must never take the API out of the load balancer. |
+| Application log | `Email sent kind=STAFF_INVITE to=a***@example.com` per message. No subject, body, token, SMTP password or Resend API key is ever logged. |
+| Readiness probe | Unaffected by mail. Ordering and payment do not depend on it, so a provider outage must never take the API out of the load balancer. |
 
 ## Troubleshooting
 
 | Symptom | Cause | What to do |
 |---|---|---|
-| Boot fails with `quickdish.mail.sender is required` | The variable is unset. | Set it. In production it must be `smtp`. |
-| Boot fails with `quickdish.mail.sender must be smtp under a production profile` | `log` or `capture` in production. | Set `smtp`. The other two deliver nothing. |
+| Boot fails with `quickdish.mail.sender is required` | The variable is unset. | Set it. In production it must be `resend` or `smtp`. |
+| Boot fails with `quickdish.mail.sender must be smtp or resend under a production profile` | `log` or `capture` in production. | Set `resend` or `smtp`. The other two deliver nothing. |
 | Boot fails with `quickdish.mail.host is required` | `smtp` with no host. | Set the submission host. |
+| Boot fails with `quickdish.mail.resend-api-key is required` | `resend` with no key. | Put the key in the secret store and redeploy. |
 | `ERROR Email delivery failed kind=... to=a***@...` | The provider refused or timed out. | Check the provider's status and the credentials, then resend from the Staff screen. The member is still listed as invited. |
+| `WARN Resend refused a message kind=... to=a***@... status=403 error=validation_error` | The `from` is not on `update.quickdishhub.app`, or the domain is not verified. | Set `QUICKDISH_MAIL_FROM` to an address on the verified domain, or finish verification at <https://resend.com/domains>. |
+| The same line with `status=401` or `status=403 error=restricted_api_key` | The API key is missing, revoked or scoped too narrowly. | Issue a new key in the Resend dashboard and update the secret store. |
+| The same line with `status=429` or `status=5xx` | Resend's own rate limit or a provider outage. | Transient. Check <https://resend-status.com>, then resend from the Staff screen. |
 | `ERROR Email dropped because the delivery queue is full` | 200 messages were already waiting. | The mail server is unreachable or very slow. Fix delivery, then resend. |
 | A person says the link does not work | It is single use and expiring, and a resend revokes the previous one. | Send a new one. Every refusal is the same message on purpose: it reveals nothing about which accounts exist. |
 | Mail arrives but the link points at the wrong host | `QUICKDISH_STAFF_BASE_URL` is wrong. | Set it to the console's own origin. It is never taken from a request header, so only this value can be wrong. |
+
+Of a Resend refusal only the status and the provider's own error code are logged. The human message beside them
+quotes the recipient's address back, so read the detail in the Resend dashboard rather than in our logs.
 
 ### Reading who changed whose access
 
@@ -129,3 +173,4 @@ A null actor means the member acted for themselves: accepting an invitation, or 
 | Date | Change |
 |---|---|
 | 2026-12-07 | First version, with staff management and password reset. |
+| 2026-12-16 | Added the `resend` sender: Resend's HTTP API as a second production-ready delivery mode beside `smtp`. |
