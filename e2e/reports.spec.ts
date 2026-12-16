@@ -149,7 +149,7 @@ test.describe("Sales and payment reports", () => {
 
     const seeded = paidTotals.reduce((sum, amount) => sum + amount, 0);
     expect(report.range.timeZone).toBe(MANILA);
-    expect(report.serviceChargeSupported).toBe(false);
+    expect(report.serviceChargeSupported).toBe(true);
     expect(report.totals.paidOrderCount).toBeGreaterThanOrEqual(paidTotals.length);
     expect(report.totals.netSalesCentavos).toBeGreaterThanOrEqual(seeded);
     // The days add up to the window, which is the identity an owner reconciles a month by.

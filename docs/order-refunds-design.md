@@ -39,6 +39,14 @@ This work adds the operational other half of the money path:
   `calculation_snapshots` row describing what the order still owes, and the refund's own component amounts are the
   difference between the previous snapshot and that one. Receipts and reports can therefore always state what was
   charged, what went back, and what remains, and the three always reconcile exactly.
+- **A proportional share of the dine-in service charge, added by roadmap item 9.** A refund gives back the food and
+  drink plus the same proportion of what remains of the order's service charge, allocated from the remainder by
+  `ServiceCharge.share` through the half-up `RefundCalculator.allocate` this document's own proration already uses.
+  Successive refunds therefore telescope and can never return more than was charged, and the refund that takes the
+  last of the base returns exactly the last of the charge. A full refund returns all of it. Line amounts stay the
+  food and drink only, because the charge belongs to no one dish; the charge is stated on the refund itself as
+  `serviceChargeCentavos`, which the components identity now carries as a fourth term. See
+  `docs/service-charge-summary.md` D8 and D9 for the rule and the alternatives weighed.
 - **A money record that a ledger can be built on.** `order_refunds` (money and provider state) and
   `order_staff_actions` (who, why, when, for every staff order action including an unpaid cancel) are insert-only
   with forward-only status, guarded by database triggers, with the payment's refunded and pending totals kept in

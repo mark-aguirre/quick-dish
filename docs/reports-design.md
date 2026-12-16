@@ -84,9 +84,10 @@ the exports add `409` for the row cap. Parameters: required `from` and `to` (`Re
 Schemas (all amounts integer centavos, `currency: PHP`):
 
 - `SalesReport` — `range`, `totals` (`SalesTotals`), `days[] SalesDay`, `receiptedOrderCount`,
-  `pendingReceiptCount`, `serviceChargeSupported: false`.
+  `pendingReceiptCount`, `serviceChargeSupported: true`.
 - `SalesTotals` / `SalesDay` — `grossCentavos`, `merchantDiscountCentavos`, `promotionDiscountCentavos`,
-  `statutoryDiscountCentavos`, `seniorDiscountCentavos`, `pwdDiscountCentavos`, `vatableSalesCentavos`,
+  `statutoryDiscountCentavos`, `seniorDiscountCentavos`, `pwdDiscountCentavos`, `serviceChargeCentavos`,
+  `vatableSalesCentavos`,
   `vatAmountCentavos`, `vatExemptSalesCentavos`, `zeroRatedSalesCentavos`, `nonVatSalesCentavos`,
   `refundedCentavos`, `refundPendingCentavos`, `netSalesCentavos`, `paidOrderCount`,
   `averageOrderValueCentavos`; `SalesDay` also carries `date`.

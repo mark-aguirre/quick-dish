@@ -56,8 +56,10 @@ rows. No data is written, no column is added or dropped, nothing is backfilled.
   nothing else: no provider fee, no settlement reference, no payout record. `providerFeesAvailable` and
   `payoutDataAvailable` are constant `false` and the screen tells the owner to reconcile the net figure against the
   PayMongo dashboard. Closing this is gap #6's own project, not a reporting change.
-- **No service charge.** QuickDish has none (gap #3), so there is no service-charge column rather than a zero one.
-  `serviceChargeSupported` is constant `false`.
+- **Service charge, since gap #3.** The sales summary and its CSV carry `serviceChargeCentavos` as its own card,
+  column and line, summed from the rate each order snapshotted, and it is part of net sales because it is part of
+  what the provider was charged. A restaurant charging none reads zero. `serviceChargeSupported` is constant
+  `true`. It is deliberately absent from the breakdown by item, category or hour: see `docs/service-charge-summary.md`.
 - **No staff audit table.** An export leaves a log line, not a row. A queryable "who exported what" needs the audit
   log of gap #15.
 - **The statutory report is not a BIR-accredited return.** It is the totals an accountant needs; the format, the
