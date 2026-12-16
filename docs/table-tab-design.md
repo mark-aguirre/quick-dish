@@ -1,46 +1,41 @@
 # Running table tab, order rounds and split bill
 
 Roadmap item 9 of the feature-gap review (`.agents/tasks/quickdish-feature-gap-review.md`, gap #4), tab-and-split
-half. The service-charge half shipped first (`docs/service-charge-summary.md`). Branch `feature/table-tab`,
-worktree `QuickDish-wt-tab`. It follows the conventions of `docs/order-refunds-design.md`,
-`docs/receipts-design.md`, `docs/stock-summary.md`, `docs/kitchen-alerts-design.md`,
-`docs/restaurant-settings-design.md`, `docs/reports-summary.md` and
-`docs/superpowers/specs/2026-12-05-discount-compliance-selection-design.md` (section 15 names shared dining as a
-follow-on and this is it): the contract first, one additive Flyway step with a populated-database case, tenant
-scoping on every query, handwritten Zod schemas annotated against the generated contract types, and a decision log
-that names the rejected alternative. The user asked for fast development, light testing, and every design decision
-made here rather than waited on. **One design pass; nothing below waits for an answer.**
+half; the service-charge half shipped first (`docs/service-charge-summary.md`). Branch `feature/table-tab`, worktree
+`QuickDish-wt-tab`. It follows the conventions of `docs/order-refunds-design.md`, `docs/receipts-design.md`,
+`docs/stock-summary.md`, `docs/restaurant-settings-design.md`, `docs/reports-summary.md` and
+`docs/superpowers/specs/2026-12-05-discount-compliance-selection-design.md` (whose section 15 names shared dining as
+a follow-on): the contract first, one additive Flyway step with a populated-database case, tenant scoping on every
+query, handwritten Zod schemas annotated against the generated contract types, and a decision log that names the
+rejected alternative. **Revision 2, answering the design review; §14 records the response to every finding.**
 
 ## 1. Overview
 
-Today every QuickDish payment is one independent order: `orders` is created `AWAITING_PAYMENT`, a verified PayMongo
-webhook releases it to the kitchen, and the README says plainly that V1 has no running table tab. Chair scope
-(`V12`) covers exactly one shared-dining case — each diner pays for their own chair — and nothing else. A table that
-wants a second round of beer on the same bill, or four friends splitting one bill, cannot be served.
-
-This work adds a second payment model, chosen per restaurant:
+Today every QuickDish payment is one independent order: `orders` is created `AWAITING_PAYMENT` and a verified
+PayMongo webhook releases it to the kitchen. Chair scope (`V12`) covers exactly one shared-dining case — each diner
+pays for their own chair. A table that wants a second round of beer on the same bill, or four friends splitting one
+bill, cannot be served. This work adds a second payment model, chosen per restaurant:
 
 - **A restaurant setting** (`ADMIN`, in the existing Settings page): `orderingMode` is `PAY_PER_ORDER` (today's
   behaviour, the default, so every existing restaurant reads and behaves exactly as it does now) or `TABLE_TAB`.
 - **Rounds.** In tab mode a diner's order is a *round* on the table's tab. It is created already `NEW` — it reaches
   the kitchen board the moment it is placed, with stock reserved per round exactly as `docs/stock-summary.md`
   describes — and it carries no payment of its own.
-- **A tab.** The first round on a table opens it; it closes when the shares paid equal the amount due, or when
-  staff close it. Staff see open tabs, their rounds, what has been paid and what is owed, and can close, void or
-  move one.
+- **A tab.** The first round on a table opens it; it closes when the shares paid equal the amount due, or when staff
+  close it (from `OPEN` or from `SETTLING`). Staff see open tabs, their rounds, what is paid and what is owed.
 - **Settling.** A *split plan* turns the tab's amount due into *shares*: one share (pay the whole tab), N even
   shares, shares by item, or shares by seat. Each share is paid as its own PayMongo payment through the existing
   gateway, webhook inbox, reconciliation pass and expiry pass. The tab closes when the paid shares sum to the plan's
   amount due, and the database makes it impossible to pay more.
-- **Money.** Merchant promotions apply per round as they do today. Senior/PWD claims are made per *share*, so the
-  statutory discount lands on the claimant's own consumption — by their items, their seat, or, on an even split,
-  their 1/N share, which is what BIR's group-dining rule prescribes. VAT comes from the unchanged discount engine.
-  The service charge is computed once on the tab's post-discount total and allocated across the shares, so the
-  shares sum to the amount due exactly, to the centavo.
+- **Money.** Merchant promotions are applied and redeemed per round. Senior/PWD claims are made per *share*, and a
+  claimed share is priced through the existing `BestEligibleDiscountSelector`, so the diner gets the better of the
+  merchant promotion and the statutory benefit on their own consumption and never both (§5.4). The service charge is
+  computed once on the tab's post-discount total and allocated across the shares, so they sum to the amount due
+  exactly, to the centavo.
 - **Receipts.** One receipt per paid share (§8), because the purchaser of each share is the one BIR says must be
   issued an invoice, and a statutory claimant must hold an invoice naming them.
-- **Refunds.** A paid share refunds through the existing `RefundService` against the share's own payment, by amount
-  or in full; a line refund is offered when the line's units belong to one share (§9).
+- **Refunds.** A paid share refunds against its own payment through a share entry point on the existing
+  `RefundService`, priced as an amount remainder from the share's charged snapshot (§9).
 
 **Technology stack (locked once this design is approved).** No new runtime or test dependency anywhere. Java 21 +
 Spring Boot with Spring Data JPA for entities, `JdbcClient` for hand-written SQL, Flyway on Postgres 17; the
@@ -57,29 +52,37 @@ is introduced. `--color-text-muted` is not touched.
 |---|---|---|---|
 | D1 | **One restaurant-wide `ordering_mode` column on `restaurants`, `PAY_PER_ORDER` by default.** | Checkout already reads and share-locks the `restaurants` row (`OrderableTableService.lockForOrder` → `RestaurantIdentity`), so the mode costs no extra query on the order path and a mode change mid-checkout serialises against the order it would affect, exactly as the pause switch and the service-charge rate already do. The default is what makes a populated database behave identically to yesterday. | A `restaurant_settings` row or a per-table mode: a second row to keep in step, and two payment models live in one service at one moment, which is the one thing a restaurant's staff cannot be asked to hold in their heads. `docs/service-charge-summary.md` D4 rejected an `ORDERING_MODE` for *channel* reasons; this column is not a channel, it is which payment model the product runs. |
 | D2 | **Pay-per-order chair scope does not coexist with tab mode.** In `TABLE_TAB` a chair QR joins the table's tab; it never starts a chair checkout. | Chair scope exists so a diner can pay for their own chair; a tab with shares by seat answers the same need and also answers the three the chair cannot (second round, one bill, even split). Allowing both at once means `POST /checkout` and `POST /rounds` both live on one scene, two kinds of money exist on one table, and "did I already pay?" has two answers. The chair keeps its ordering identity — the round records the chair, and a seat split is built from it — it just stops being a payment boundary. | Keeping chair checkout available inside tab mode: strictly more capability, and a diner who pays for their chair while the table is settling creates money the tab's amount due knows nothing about, which the no-overpayment rule then cannot state. |
-| D3 | **A round is an `orders` row with `tab_id` and `tab_round_sequence`, created already `NEW`.** | Everything a round needs is what an order already is: immutable line snapshots, stock reservation, merchant promotions, kitchen board, SSE, station routing, cancel, the two-tap flow. Making a round a new entity would fork all of it. Creating it `NEW` is the honest status: the kitchen is cooking it, and `AWAITING_PAYMENT` would be a lie that the kitchen board filter (`isOnKitchenBoard`) then has to be taught to disbelieve. | A `tab_rounds` table with its own items: a second order model, a second kitchen path and a second stock path. Keeping rounds `AWAITING_PAYMENT` until the tab is paid: the kitchen would never see them, which is the feature. |
+| D3 | **A round is an `orders` row with `tab_id` and `tab_round_sequence`, created already `NEW`, and its promotion holds are redeemed in the round transaction.** | Everything a round needs is what an order already is: immutable line snapshots, stock reservation, merchant promotions, kitchen board, SSE, station routing, cancel, the two-tap flow. Making a round a new entity would fork all of it. Creating it `NEW` is the honest status: the kitchen is cooking it, and `AWAITING_PAYMENT` would be a lie that the kitchen board filter (`isOnKitchenBoard`) then has to be taught to disbelieve. The redemption is forced by the same reasoning: `PromotionReservationService.HOLD` is 30 minutes and `PromotionReservationExpiryJob` asks the payment side about every lapsed hold, where a round with no payment row reads as `Unpaid.NoSession` → `Outcome.CLOSED` → `release(…, EXPIRED, …)`. A served round would therefore hand a limited campaign's capacity back half an hour after it was eaten and would never be counted as a redemption. Calling `reservations.redeem(tenant, roundOrderId, now)` inside the round transaction states the truth — the food is being cooked, the capacity is spent — and a redeemed hold is never due, so the expiry job can no longer reach a tab round. | A `tab_rounds` table with its own items: a second order model, a second kitchen path and a second stock path. Keeping rounds `AWAITING_PAYMENT` until the tab is paid: the kitchen would never see them, which is the feature. Teaching the expiry job to skip tab rounds: a second place that has to know what a tab is, and the redemption would still never be counted. |
 | D4 | **A tab round carries no payment row.** Money hangs off the tab's shares. | `payments_restaurant_order_key` (one payment per order) is load-bearing for the webhook lookup, settlement, the expiry pass, the receipt predicate and every report total, and a tab is precisely the case where payment is not per order. Leaving rounds paymentless keeps that key true rather than weakening it. | A payment per round, netted at settlement: the diner would authorise money per round, which is pay-per-order with extra steps. |
 | D5 | **A share payment is a `payments` row with `tab_share_id` set and `order_id` null**, with a check that exactly one of the two is present and the per-order unique key narrowed to a partial index. | The brief requires the existing gateway, webhook inbox and reconciliation, and all three key off `payments`: `WebhookCandidateLocator` looks a session up by `(provider, environment, provider_session_id)` and never joins `orders`, so a share payment flows through verification, settlement, expiry and the reconciliation pass with no new plumbing. Null `order_id` is the honest statement that this money was paid against a tab, not against one order, and the XOR check makes any other combination unrepresentable. | Pointing a share payment at an anchor round to keep `order_id` not null: every reader would then believe a payment of PHP 420 belongs to a round of PHP 1,200 — the receipt predicate would issue a receipt for the wrong thing and the reports would attribute the money to one round of several. A `tab_share_payments` table: a second copy of the most carefully tested code in the service (claim, lease, session, webhook, expiry, reconciliation). |
 | D6 | **A share, not a diner, is the money object.** There is no participant or guest entity. | A share has everything the money path needs: an amount, an allocation of lines, at most one statutory claim, one payment, its own receipt and its own refunds. A diner identity would add a durable-identity problem the product deliberately does not have ("anonymous by design") for no arithmetic gain. | Participants with assigned items: the model section 15 of the discount spec sketched. It is a bigger schema with the same money. |
 | D7 | **A split plan prices every share at once and fixes the tab's amount due.** While a plan is live the tab is `SETTLING` and refuses new rounds. | The service charge is computed on the tab total and the statutory discount on one share changes the tab's post-discount total, so share amounts are only well defined relative to each other — pricing them one at a time would let the sum drift from the total. Freezing the plan is also what makes "no overpayment" a database fact instead of a race. A table that wants more food cancels the plan (one tap, allowed while nothing is paid) or orders after it settles. | Pricing each share when it is paid: the last payer absorbs every rounding and every discount decision made after theirs, and two diners paying at once would compute two different remainders. Letting rounds continue during settlement: the amount a diner is looking at on the PayMongo page stops being the amount they owe. |
 | D8 | **Share amounts are an exact cumulative allocation, never a per-share division.** Share *k* of amount *A* over cumulative weights gets `allocate(A, W_k, W_total) - allocate(A, W_(k-1), W_total)`, the same primitive `RefundCalculator.lineAmountCentavos` already uses. | The differences telescope, so the shares sum to *A* exactly for any *N* and any weights, with at most one centavo of difference between two shares and none against the total. A diner paying PHP 333.34 of a PHP 1,000 bill split three ways is explainable; a bill that is a centavo short is not. | `A / N` with the remainder on the last share: equal to this for even splits and wrong for weighted ones, and it needs its own remainder bookkeeping. `BigDecimal` with `HALF_UP`: a second rounding mechanism on a money path that already has one. |
-| D9 | **The statutory claim belongs to the share, and the engine is unchanged.** `statutory_claims` and `calculation_snapshots` gain a nullable `tab_share_id`, their `order_id` becomes nullable, and a check requires exactly one subject. | `StatutoryDiscountCalculator` works from line rows with a tax treatment, an eligibility flag and an amount. A share's allocated line amounts are exactly that shape, so running the audited engine over them gives the claimant's VAT exemption and 20 percent on their own consumption with no change to the engine, the selector, the refund self-check or any identity the database already enforces. One claim system also keeps the compliance story single: the same review screens, the same evidence cipher, the same terminal-transition trigger. | A separate `tab_share_claims` table: two statutory systems, two audit trails and two answers to a BIR question. Claiming at round time instead: a round is not a person, and a senior who shares a round with three others would exempt their VAT too. |
+| D9 | **The statutory claim belongs to the share. The pure `StatutoryDiscountCalculator` and `BestEligibleDiscountSelector` are unchanged; `StatutoryDiscountService` gains share-keyed overloads.** `statutory_claims`, `calculation_snapshots` and `order_discount_selections` gain a nullable `tab_share_id`, their `order_id` becomes nullable, and a check requires exactly one subject. | `StatutoryDiscountCalculator` works from `StatutoryCalculationInput.Line` rows — a gross amount, a tax treatment and an eligibility flag — and a share's allocated line amounts are exactly that shape, so the audited arithmetic needs no change. The *service* is a different matter: every entry point it has is order-keyed (`createPending(TenantId, UUID orderId, ClaimEvidence)`, `createRegularSnapshot(TenantId, UUID orderId, PricedOrder)`, `findForOrder`, `recordRefundRemainder`), it takes a `PricedOrder` rather than a line list, and it writes `requireOrder(tenant, orderId)` and `pointOrderAt(...)`. Share overloads beside the order ones keep one claim system — the same review screens, the same evidence cipher, the same terminal-transition trigger — without pretending a share is an order. §7.1 names the overloads. | A separate `tab_share_claims` table: two statutory systems, two audit trails and two answers to a BIR question. Claiming at round time instead: a round is not a person, and a senior who shares a round with three others would exempt their VAT too. Making the existing methods subject-neutral: it would touch every caller of the most audited service in the codebase for no new capability. |
+| D9a | **A claimed share is priced through `BestEligibleDiscountSelector`, exactly as a claimed order is: the merchant promotion and the statutory benefit on the same eligible amount are alternatives, never a stack.** The decision is stored in `order_discount_selections` with `tab_share_id`. | The selector exists precisely because the two discounts may not both land on one eligible amount, and `UnlawfulDiscountPreferenceException` exists because the customer's `DiscountPreference` may not choose the unlawful one. Pricing a claimant's share from its *net* lines — lines already reduced by the round's merchant promotion — and then running the statutory engine over them would give that diner both, which is the one outcome the whole discount-compliance design was built to make unrepresentable. Running the selector per share with the share's own scaled facts gives the claimant the better lawful outcome and leaves the three unclaimed shares with the merchant discount they were sold. §5.4 states the mechanism. | Freezing the merchant discount per round and claiming on top of it (what an earlier draft of this document said): unlawful stacking, and it would make `order_discount_selections` a record of order pricing only, so a BIR question about a share would have no answer. Refusing a claim on any share of a round that received a promotion: legally stricter than the rule and unexplainable at the table. |
 | D10 | **On an even split the statutory base is the claimant's 1/N share of the whole tab**, and that is a deliberate compliance reading. | BIR's rule for group dining where individual consumption cannot be determined is the bill divided by the number of diners, and an even split is that situation stated by the diners themselves. The allocation (D8) produces exactly a 1/N portion of every line, with its tax treatment and eligibility preserved, so the engine computes the same number an accountant would. | Refusing claims on even splits: legally stricter than the rule and it would send every senior at a shared table to the counter. Applying the discount to the whole tab: a 20 percent discount on three other people's food. |
 | D11 | **The service charge is computed once on the tab's post-discount total and allocated across shares pro rata by payable.** | The brief requires a charge on the tab total that reconciles to the receipts, and this is the only ordering that gives both: one rounding at the tab level, then an exact allocation (D8), so `Σ share.serviceCharge = ServiceCharge.on(Σ share.payable, rate)` by construction. Computing it per share would round N times and could differ from the tab figure by up to N-1 centavos, which is a receipt an owner cannot reconcile. | Per-share computation: one fewer step, and a tab total that is not the sum of its receipts. Charging it on the pre-discount total: contradicts `docs/service-charge-summary.md`, which places the charge after promotions and after the statutory discount. |
 | D12 | **The rate is snapshotted on the tab when the tab opens**, not on each round and not at settlement. | The tab is the bill, and the promise made to the diners is the rate in force when they sat down. Snapshotting per round would let one bill carry two rates; reading it at settlement would let a rate change during dinner move the bill. A round's own `service_charge_rate_bp` stays zero in tab mode and its `service_charge_centavos` is zero, which `orders_service_charge_needs_a_rate` already permits, so the two amounts can never double-count. | Per-round snapshots: arithmetically possible, and the diner's receipt would have to explain two rates. |
 | D13 | **One receipt per paid share; no receipt is issued for the tab.** | Each payer is a purchaser, and BIR requires an invoice to be issued to the purchaser for the amount they paid; a Senior or PWD claimant in particular must hold an invoice that names them and states the discount, which a single tab-level receipt cannot do for four different payers. Issuing both would double-report the same gross receipts. §8 carries the full reasoning and what the share receipt prints. | One receipt per tab: a single document for several purchasers, no per-claimant invoice, and a VAT block that mixes an exempt claimant's share with three VATable ones. Both: the restaurant's reported gross receipts double. |
-| D14 | **A refund in tab mode is a refund of a share**, through the existing `RefundService`, against the share's own payment. | Every refund invariant that matters is a property of the payment — `payments.refunded_centavos`, the deferred reconcile trigger, the per-method eligibility window, the mode conflict, the remainder chain — and a share has its own payment. So the refund feature gains a second *subject*, not a second mechanism, and the "never give back more than this payment took" guarantee holds unchanged. | Refunding "the tab": the amount would have to be spread over several provider payments, which PayMongo does not express and the counters could not police. |
-| D15 | **A line refund is offered only when the named line's units belong to exactly one share** (full-tab, items or seats splits). On an even split, staff refund an amount from a chosen share. | On an even split one dish is paid for by every share, so refunding it means N provider refunds that must all succeed or all be unwound — a distributed transaction across an external provider, which is the one thing this codebase refuses to build. Naming the restriction is honest and leaves staff a working tool (amount refunds per share, as `docs/order-refunds-design.md` D9 already supports). | Fanning a line refund out over N payments: partial failure leaves the diner's dish half-refunded and the chain's self-check unable to reproduce the charge. |
+| D14 | **A refund in tab mode is a refund of a share, through a share entry point on the existing `RefundService`: `createShareRefund(UUID shareId, RefundRequestCommand)`.** It reuses every row, counter and lifecycle the order path uses; it does not reuse the order path's code. | Every refund invariant that matters is a property of the payment — `payments.refunded_centavos`, the deferred reconcile trigger, the per-method eligibility window, the mode conflict, the remainder chain — and a share has its own payment, so the guarantees hold unchanged. But the order path is order-shaped at every line of its body: it locks by `PaymentStore.lockByRestaurantIdAndOrderId`, reads `orders.lockedState` for the state gate, records an `order_staff_actions` row whose `order_id` is `NOT NULL`, calls `reservations.reverse(tenant, orderId, now)`, and prices through `OrderFacts`. A share has no `lockedState`, no single order and no single reservation set, so it needs its own locking, its own gate (the share's status), its own audit row (`tab_staff_actions`, D6a) and its own pricing subject (`ShareFacts`, §9). | "A refund gains a second subject, not a second mechanism" (what an earlier draft said): four of the five things `createRefund` does cannot take a share, so the claim was false and would have been discovered during implementation, not design. A `TabRefundService` with its own provider calls and counters: a second copy of the refund state machine. |
+| D15 | **A line refund is offered only when the named line's units belong to exactly one share** (full-tab, items or seats splits), and it is *priced by amount* against that share's charged snapshot while *recording* the named units in `order_refund_lines`. On an even split, staff refund an amount from a chosen share. | On an even split one dish is paid for by every share, so refunding it means N provider refunds that must all succeed or all be unwound — a distributed transaction across an external provider, which is the one thing this codebase refuses to build. The pricing half of the decision is forced by `RefundCalculator`: `lineGrossCentavos` throws `409 refund-calculation-unavailable` when `line_total % soldQuantity != 0`, and a share's portion of a line is a fraction of a unit in every mode except `ITEMS` and `SEATS`. Rather than make the pricing mode depend on the split mode, every share refund is priced by `amountRemainder` from the share's charged snapshot, and `LINES` differs only in how the amount is derived (the sum of the named `tab_share_items` rows' gross, which D15's single-share restriction guarantees is a whole number of units) and in cancelling those units on the round's ticket. | Fanning a line refund out over N payments: partial failure leaves the diner's dish half-refunded and the chain's self-check unable to reproduce the charge. Re-running the selector over the share's remaining fractional units: `lineGrossCentavos` refuses them, and a per-unit re-scale of a 1/N portion has no exact answer. |
 | D16 | **Devices join a tab by presenting a valid scene token for a chair of that table**, and get back an opaque `tabToken` (24 random bytes, SHA-256 stored plus an AES-GCM sealed copy bound to restaurant and tab) that authorises every later tab call. | Physical presence at the table is already the authorisation model for ordering, and `SceneTokenService` already proves it: the QR on the chair is the capability. Reusing it means no new secret for a diner to type and no new mechanism to expire, and the tab token is then the same shape as the order access token that already guards order status, with the same sealing, the same non-logging rule and the same "every failure answers 404" discipline. | A numeric join code shown on the table: another secret to mint, type, phish and support, with no better security — anyone who can read the code can read the QR. Per-device tokens with a merge step: a merge problem, and the devices at one table are already one party. |
-| D17 | **An abandoned unpaid tab is flagged, never voided, and releases no stock.** A sweep marks a tab with no activity for `quickdish.tabs.abandon-after` (default `PT4H`) with `flagged_at` and expires the hosted sessions of its unpaid shares through the existing expiry pass; staff then close it with a reason. | The food was cooked and served, so the money is owed and the stock is consumed: releasing units would invent dishes the restaurant does not have, which is exactly the rule `docs/stock-summary.md` D9 states ("stock goes back only for units that left the ticket"). A walkout is a business event with a name and a number, not a timeout, and only a human can tell it from a long dinner. | A timeout that voids the tab: it would silently forgive a walkout at 4 hours and quietly cancel a wedding party at 4 hours and one minute. Releasing stock on abandonment: the shelf count would disagree with the kitchen. |
+| D17 | **An abandoned unpaid tab is flagged, never voided, and releases no stock.** A sweep marks a tab with no activity for `quickdish.tabs.abandon-after` (default `PT4H`) with `flagged_at` and expires the hosted sessions of its unpaid shares through the existing expiry pass; staff then close it with a reason. `flagged_at` applies in `OPEN` and in `SETTLING`. | The food was cooked and served, so the money is owed and the stock is consumed: releasing units would invent dishes the restaurant does not have, which is exactly the rule `docs/stock-summary.md` D9 states ("stock goes back only for units that left the ticket"). A walkout is a business event with a name and a number, not a timeout, and only a human can tell it from a long dinner. | A timeout that voids the tab: it would silently forgive a walkout at 4 hours and quietly cancel a wedding party at 4 hours and one minute. Releasing stock on abandonment: the shelf count would disagree with the kitchen. |
+| D17a | **`closeTab` is reachable from `SETTLING` as well as from `OPEN`.** Closing a settling tab voids every `PLANNED` share, expires the hosted session of every `PAYING` share and then voids it, leaves every `PAID` share alone, and writes `unpaid_centavos = amount_due_centavos − paid_centavos`. | The partly-paid walkout is the common case of D17, not an edge one: one diner of four pays and the other three leave. If closing were reachable from `OPEN` only, that tab would have no exit at all — `addRound` is refused by `tab-settling`, `cancelSplit` is refused by `tab-split-paid` the moment any share is `PAYING` or `PAID`, and the sweep only sets a flag. The remedy D17 promises ("staff then close it with a reason") has to be reachable from the state the tab is actually in. | Requiring staff to cancel the plan first: the plan cannot be cancelled once a share is paid, which is exactly the situation. Allowing `cancelSplit` to drop paid shares: it would unmake a settlement that already happened. |
 | D18 | **Two diners paying two shares at once never contend; closing the tab is serialised on the tab row.** The lock order is extended to: refund row → payment → **tab** → order. | Each share has its own payment row, its own provider session and its own lease, so the existing `PaymentStore.claim` machinery already keeps two payers apart with no new code; what they share is the decision "is the tab now fully paid?", which each settlement makes while holding `select ... for update` on the tab row, recomputing the paid sum from the share rows rather than incrementing a counter it read earlier. Placing the tab between payment and order keeps the statement a statement: `PaymentSettlement` locks the payment then calls into the tab, and nothing that holds a tab lock ever reaches back for a payment. | Two diners racing on one share: already handled — the second caller finds the same session and is sent to the same page, exactly as two tabs of one order already are. An in-memory or advisory lock on the tab: correct until a second writer forgets it. A `paid_centavos` counter incremented per settlement with no recompute: a lost update closes a tab that is a share short. |
 | D19 | **No overpayment is a database fact.** `tab_shares` amounts sum to their plan's amount due (deferred constraint trigger), a plan's amount due cannot exceed the tab's, and `tabs.paid_centavos <= tabs.amount_due_centavos` is a check. | This is the same pattern `payments.refunded_centavos` and `promotion_usage_counters` already use, and it is correct for every writer forever, including a migration or a repair script. A service-level check is correct until the next code path. | A service-level sum under a row lock only: one new path away from a diner paying twice for the same food. |
 | D20 | **Cash and counter settlement stay out of scope.** Staff may close a tab as `SETTLED_OFFLINE`, which records that money was taken outside the product, issues no receipt and is excluded from net sales. | Cash is gap #5 — a cashier role, a shift, a drawer and a staff-entered order — and pretending to settle a tab in cash without those would produce revenue figures that reconcile with nothing. A close reason is one honest word in the data and leaves the gap visible instead of hidden. | A "mark as paid in cash" action: a payment with no payment, in the one report an owner trusts. |
 | D21 | **Staff may cancel a whole unpaid round; removing single lines before payment is out of scope.** | A line removal is modelled in this codebase as a refund (`docs/order-refunds-design.md` D10) because `order_items` is immutable by trigger, and there is no payment to refund on an unpaid round. Cancelling the round restores its stock through the existing path and the tab's amount due drops by exactly that round. | Relaxing the immutability trigger so unpaid lines can be deleted: it is the guarantee that what the diner was shown cannot be rewritten. A zero-amount refund on an unpaid round: a money row for money that never moved. |
 | D22 | **A round cannot be cancelled once any share that includes it is paid**; `409 tab-round-settled` points staff at the refund instead. | Cancelling served, paid food has to move money, and the path that moves money is the refund path. Letting a cancel do it implicitly would duplicate D3 of the refunds design on a second route. | A cancel that triggers refunds of every share touching the round: the fan-out D15 refuses, on the route least expecting it. |
-| D23 | **The tab feature is its own package, `ph.quickdish.api.tab`**, registered in `ModuleBoundaryTest.FEATURES`; it depends on `ordering` and `discount`, and `payment` depends on it. | It owns five tables and a lifecycle, and putting them in `ordering` would make the one package that is already the largest own two payment models. The dependency direction is forced and acyclic: a share's payment is created by `payment` (which must therefore read shares), and a round is created by `ordering` (which the tab must therefore call). `TabPaymentRelease` mirrors `OrderPaymentRelease` exactly, including `Propagation.MANDATORY`. | Putting tabs in `ordering`: an ArchUnit-clean cycle-free arrangement today and an 80-file package. Putting them in `payment`: the kitchen's rounds would be owned by the payment feature. |
+| D23 | **The tab feature is its own package, `ph.quickdish.api.tab`**, registered in `ModuleBoundaryTest.FEATURES`; it calls `ordering` and `discount`, and `payment` and `discount` read it through `TabQuery` (D30). | It owns six tables and a lifecycle, and putting them in `ordering` would make the one package that is already the largest own two payment models. The arrangement is not cycle-free and this document does not claim it is: `payment` reads shares through `TabQuery` while `tab` calls `PaymentCheckoutService.startShare`, and `ModuleBoundaryTest` does not forbid that — its rule is about entities and repositories, not cycles. What the rule does force is that the crossing happens through records, which D30 provides. `TabPaymentRelease` mirrors `OrderPaymentRelease`, including `Propagation.MANDATORY`. | Putting tabs in `ordering`: an 80-file package owning two payment models. Putting them in `payment`: the kitchen's rounds would be owned by the payment feature. |
 | D24 | **The customer tab page polls the existing order-status cadence; no new realtime channel.** | Diner realtime is gap #16 and the tab needs nothing the status page does not already do. One poll returns the whole tab. | SSE for diners: a new public streaming surface, in the release that introduces a new payment model. |
-| D25 | **`tabMode` is `ADMIN` only and is refused while any tab is open.** `409 tab-mode-change-blocked`. | Switching payment model under a table that is mid-dinner would strand a tab no screen can settle. Refusing with a sentence that names the open tabs is a five-minute wait, once. | Allowing the switch and letting open tabs drain: two payment models live at once, which D2 exists to prevent. |
+| D25 | **`orderingMode` is `ADMIN` only and is refused while any tab is open.** `409 tab-mode-change-blocked`. **A null `orderingMode` in the settings document leaves the stored mode unchanged**, and the guard runs inside `replace`'s existing transaction, after the restaurant row lock it already takes and before any field is written. | Switching payment model under a table that is mid-dinner would strand a tab no screen can settle; refusing with a sentence that names the open tabs is a five-minute wait, once. The null rule is forced by `RestaurantSettingsService.replace` being a whole-document last-write-wins save: its sibling field reads a missing value as off (`ServiceCharge.requireRate(null) == 0`), so a client that posts a document without `orderingMode` — an older build of the staff app, or a partial form — would silently return a restaurant to `PAY_PER_ORDER` and strand every open tab. Treating null as "no change" makes the dangerous transition impossible to make by omission; it can only be made by naming it. Running the guard under the lock `replace` already holds makes the check exact rather than advisory. | Rejecting a null with `400`: defensible, and it breaks every existing client of the settings endpoint on the day this ships, for a field they have never heard of. Reading null as `PAY_PER_ORDER`: the bug this rule exists to prevent. A guard outside the transaction: a tab can open between the check and the write. |
+| D27 | **Tab staff actions and tab write idempotency get their own storage: a `tab_staff_actions` table, and `client_request_id` on `tab_splits`.** | §7.3 requires a `clientRequestId` on every write and §7.2 promises replay semantics, which is a promise about a stored unique key, not about code. `order_staff_actions.order_id` is `NOT NULL` (V27) and this migration does not alter it, so a tab close, a tab move or a share void has nowhere to be recorded — and a staff action with no row is an audit trail that is missing exactly the events a disputed bill turns on. A sibling table with the same shape keeps `order_staff_actions`' constraints (the reason/action agreement, the refund link) untouched. | Relaxing `order_staff_actions.order_id` to nullable: it would weaken the one table whose job is to say which order a member of staff touched, and every reader of it would need a null branch. Recording tab actions against an arbitrary round: an audit row that names the wrong subject. |
+| D28 | **Tab numbers come from their own counter, `restaurant_daily_tab_counters`, read through a package-local `TabNumbers`.** | `OrderNumbers` is package-private in `ordering`, so `ph.quickdish.api.tab` cannot call it, and it increments `restaurant_daily_order_counters` — the order-number sequence — so a tab would consume an order number and the restaurant's tickets would skip. A second counter with the same single-upsert shape under `Propagation.MANDATORY` gives tabs their own gap-free daily sequence with the same concurrency behaviour and no coupling. | Making `OrderNumbers` public and sharing the counter: tabs and orders would interleave in one sequence, so "Order 0007" and "Tab 7" would not both exist. A sequence or a `max()+1`: a sequence leaves gaps on rollback and `max()+1` races. |
+| D29 | **A share's provider reference is `{tabNumber}-S{shareIndex+1}`, stored on `tab_shares.payment_reference`.** | `PaymentCheckoutService` sends `order.orderNumber()` as the provider reference and `PaymentSettlement` compares `event.reference()` to it inside `OrderPaymentRelease`; a share has no order number, so without a reference of its own the "share mismatch" failure §7.2 lists has nothing to compare and a misrouted provider event would be accepted. Deriving it from the tab number keeps it readable on a bank statement and unique per restaurant per day. | Reusing a round's order number: two shares of one tab would send the same reference, and the reference would name a round the money is not for. Using the share UUID: unique and unreadable, and PayMongo's reference field is short. |
+| D30 | **`payment` and `discount` read tab state through one exported read API, `TabQuery`, returning `TabShareFacts` and `TabShareLine` records.** The entities and repositories stay package-private. | `ModuleBoundaryTest.featuresDoNotUseEachOthersEntitiesOrRepositories` forbids a cross-feature entity or repository, and this feature has four consumers outside its package (`PaymentSettlement`, `PaymentExpiryService`, `PaymentReconciliationJob`, `RefundService`) plus `RefundCalculator`'s re-pricing. A single narrow read port satisfies the rule, keeps the write side inside the feature, and makes the dependency legible in one file. §7.1 names it. | Making the repositories public: the ArchUnit rule fails, and correctly — it is what stops the payment feature from writing tab rows. Passing JPA entities across the boundary: the same failure with extra lazy-loading risk. |
+| D31 | **`moveTab` rewrites the live rounds' `table_id` and `table_label` and republishes each round's kitchen event.** | `orders.table_id` and `table_label` are snapshots taken at placement, so without the rewrite the kitchen board and the printed ticket keep saying "Table 4" while the tab, the staff screen and the diner's phone say "Table 9" — and the cook delivers the food to the wrong table, which is the only consequence of a move that a diner actually feels. Only `order_items` and its modifiers are immutable by trigger; the order header is not, so the rewrite needs no trigger change. | Leaving the rounds on the old table and telling staff in the UI: cheaper, and it makes the kitchen the one screen that is wrong. Moving only future rounds: the table that was moved is the one with food in the pass. |
+| D32 | **Reporting reads a union of two subjects, not an order with extra columns.** | `ReportQuery`'s `paid` CTE inner-joins `orders` on `p.order_id`, so a share payment (whose `order_id` is null by D5) is dropped from net sales, payment methods, hourly and item breakdowns, refunds and the reconciliation header. Every figure an owner trusts would understate a tab restaurant's day by the whole of it. A union with a `subject_id` keeps one set of column names and one set of groupings. §10 states the SQL. | "`ReportQuery` gains the tab columns" (what an earlier draft said): it understates the change by an order of magnitude and would have shipped a report that silently loses revenue. A second report query for tabs: two definitions of net sales. |
 | D26 | **A share whose payable is zero because a promotion covered it is confirmed without a provider call**, mirroring `ZeroPayOrderRelease`; a zero share for any other reason is refused. | The zero-pay path is already built, already audited and already the reason `payments_amount_positive` can stay. | Creating a zero-amount payment: the check refuses it, correctly. |
 
 ## 3. State machines
@@ -89,22 +92,29 @@ is introduced. `--color-text-muted` is not touched.
 ```
                  first round placed
             ─────────────────────────▶  OPEN  ──── split plan created ────▶  SETTLING
-                                         │ ▲                                    │
-                      staff close        │ └──── plan cancelled (nothing paid) ─┤
-                      (any reason)       │                                      │
-                                         ▼                                      ▼
-                                       CLOSED  ◀──── paid shares = amount due ──┘
+                                         │ ▲                                  │   │
+                      staff close        │ └──── plan cancelled (nothing paid)┘   │ staff close
+                      (any reason)       │                                        │ (any reason)
+                                         ▼                                        ▼
+                                       CLOSED  ◀──────── paid shares = amount due ┘
 ```
 
-| State | May add rounds | May create a plan | Terminal |
-|---|---|---|---|
-| `OPEN` | yes | yes | no |
-| `SETTLING` | no (`409 tab-settling`) | no (one live plan) | no |
-| `CLOSED` | no (`409 tab-closed`; a new round opens a new tab) | no | yes |
+| State | May add rounds | May create a plan | May be closed by staff | Terminal |
+|---|---|---|---|---|
+| `OPEN` | yes | yes | yes | no |
+| `SETTLING` | no (`409 tab-settling`) | no (one live plan) | yes (D17a) | no |
+| `CLOSED` | no (`409 tab-closed`; a new round opens a new tab) | no | no (`200`, current state) | yes |
 
 `closed_reason` is one of `PAID`, `STAFF_CLOSED`, `WALKOUT`, `SETTLED_OFFLINE`, `VOIDED`. Only `PAID` is reached
-automatically. `flagged_at` (D17) is orthogonal to the state: an `OPEN` tab may be flagged and unflagged by
-activity. A `CLOSED` tab records `unpaid_centavos = amount_due - paid` so a walkout is a number in the report.
+automatically. `flagged_at` (D17) is orthogonal to the state: an `OPEN` **or** `SETTLING` tab may be flagged and
+unflagged by activity. A `CLOSED` tab records `unpaid_centavos = amount_due - paid` so a walkout is a number in the
+report.
+
+**Closing a `SETTLING` tab** (D17a), in one transaction holding the tab row lock: every `PLANNED` share becomes
+`VOID`; every `PAYING` share has its hosted session expired through `PaymentExpiryService.expireUnpaidCheckout` and
+then becomes `VOID`; every `PAID` share is left as it is, with its receipt and refund history; the live plan is
+cancelled; `unpaid_centavos` is written from the shares never paid. `paid_centavos` is not touched, so the money
+three diners did pay stays counted and the fourth diner's absence is a number rather than a missing row.
 
 ### 3.2 Share
 
@@ -131,87 +141,121 @@ claim, receipt and refund is untouched and the step is re-runnable against a res
 restaurants
   + ordering_mode              varchar(16) not null default 'PAY_PER_ORDER'   -- check in ('PAY_PER_ORDER','TABLE_TAB')
 
+restaurant_daily_tab_counters (new)             -- tabs count separately from orders (D28)
+  restaurant_id uuid not null references restaurants (id),
+  business_date date not null, last_number bigint not null,
+  primary key (restaurant_id, business_date)
+
 tabs (new)
-  id, restaurant_id, public_id, table_id, table_label, restaurant_name,
-  tab_number (daily, per restaurant, via the OrderNumbers upsert), business_date,
+  id, restaurant_id, public_id, table_id, table_label, restaurant_name, business_date date not null,
+  tab_number integer not null,                    -- the daily counter above; displayed as "Tab 7" (D28)
   status varchar(16), closed_reason varchar(20), closed_by_staff_id, closed_at, flagged_at,
   service_charge_rate_bp int not null,            -- snapshotted when the tab opens (D12)
-  amount_due_centavos  bigint not null default 0, -- recomputed from live rounds while OPEN; frozen while SETTLING
-  paid_centavos        bigint not null default 0, -- recomputed from PAID shares under the tab lock (D18)
-  unpaid_centavos      bigint not null default 0, -- written once at close
-  access_token_hash bytea not null, access_token_key_version int, access_token_nonce bytea,
-  access_token_ciphertext bytea,                  -- same sealing as orders.access_token_* (D16)
+  amount_due_centavos bigint not null default 0,  -- recomputed from live rounds while OPEN; frozen while SETTLING
+  paid_centavos bigint not null default 0,        -- recomputed from PAID shares under the tab lock (D18)
+  unpaid_centavos bigint not null default 0,      -- written once at close
+  access_token_hash bytea not null, access_token_key_version integer not null,   -- all four NOT NULL, exactly as
+  access_token_nonce bytea not null, access_token_ciphertext bytea not null,     -- orders.access_token_* (D16)
   version bigint not null default 0, created_at, updated_at
-  unique (restaurant_id, id), (restaurant_id, public_id), (restaurant_id, business_date, tab_number)
+  unique (restaurant_id, id), (restaurant_id, public_id), (restaurant_id, business_date, tab_number),
+         (access_token_hash)
+  composite fks on (restaurant_id, table_id) -> dining_tables, (restaurant_id, closed_by_staff_id) -> staff_accounts
+  check octet_length(access_token_hash) = 32 and access_token_key_version > 0
+  check octet_length(access_token_nonce) = 12 and octet_length(access_token_ciphertext) = 40  -- 24 B + GCM tag
   partial unique (restaurant_id, table_id) where status <> 'CLOSED'   -- one live tab per table
   check paid_centavos <= amount_due_centavos                          -- no overpayment (D19)
   check (status = 'CLOSED') = (closed_reason is not null)
 
 orders
-  + tab_id             uuid        references tabs (restaurant_id, id)
-  + tab_round_sequence integer
+  + tab_id uuid, tab_round_sequence integer
+  constraint orders_tab_fk foreign key (restaurant_id, tab_id) references tabs (restaurant_id, id)
   check (tab_id is null) = (tab_round_sequence is null)
   unique (restaurant_id, tab_id, tab_round_sequence)
 
 tab_splits (new)
   id, restaurant_id, tab_id, mode varchar(10), share_count int, amount_due_centavos bigint,
-  cancelled_at, created_at
-  partial unique (restaurant_id, tab_id) where cancelled_at is null    -- one live plan per tab (D7)
+  client_request_id uuid not null, cancelled_at, created_at
+  constraint tab_splits_tab_fk foreign key (restaurant_id, tab_id) references tabs (restaurant_id, id)
+  unique (restaurant_id, id), (restaurant_id, client_request_id)                 -- replay (D27)
+  partial unique (restaurant_id, tab_id) where cancelled_at is null              -- one live plan per tab (D7)
   check mode in ('FULL','EVEN','ITEMS','SEATS')
 
 tab_shares (new)
   id, restaurant_id, tab_id, split_id, share_index int, label varchar(60),
   chair_id, chair_label,                      -- set for SEATS, null otherwise
   status varchar(10) not null,                -- PLANNED | PAYING | PAID | VOID
-  gross_centavos, merchant_discount_centavos, payable_centavos,
-  service_charge_centavos, amount_due_centavos,
+  payment_reference varchar(20) not null,     -- "{tabNumber}-S{shareIndex+1}" (D29)
+  gross_centavos, merchant_discount_centavos, payable_centavos, service_charge_centavos, amount_due_centavos,
   calculation_snapshot_id, claim_id, paid_at, voided_at, version, created_at, updated_at
-  unique (restaurant_id, id), (restaurant_id, split_id, share_index)
-  check amount_due_centavos = payable_centavos + service_charge_centavos
-  check amount_due_centavos >= 0
+  unique (restaurant_id, id), (restaurant_id, split_id, share_index), (restaurant_id, payment_reference)
+  composite fks on (restaurant_id, tab_id) -> tabs, (restaurant_id, split_id) -> tab_splits,
+                   (restaurant_id, chair_id) -> dining_chairs,
+                   (restaurant_id, calculation_snapshot_id) -> calculation_snapshots
+  check amount_due_centavos = payable_centavos + service_charge_centavos and amount_due_centavos >= 0
 
 tab_share_items (new)                          -- the frozen allocation that makes a share re-priceable
-  id, restaurant_id, share_id, order_id, order_item_id, quantity int,
+  id, restaurant_id, share_id, order_id, order_item_id,
+  split_mode varchar(10) not null,             -- denormalised from the split so the check below is local
+  quantity integer,                            -- whole units for ITEMS/SEATS; null for a FULL/EVEN portion row
   gross_centavos, merchant_discount_centavos, tax_treatment, statutory_discount_eligible
   unique (restaurant_id, share_id, order_item_id)
-  fk (restaurant_id, order_id, order_item_id) -> order_items (restaurant_id, order_id, id)
+  composite fks on (restaurant_id, share_id) -> tab_shares,
+                   (restaurant_id, order_id, order_item_id) -> order_items (restaurant_id, order_id, id)
+  check split_mode in ('FULL','EVEN','ITEMS','SEATS')
+  check (quantity is not null) = (split_mode in ('ITEMS','SEATS'))   -- a 1/N portion is not a unit count
+  check quantity is null or quantity >= 1
+
+tab_staff_actions (new)                        -- the audit trail of a tab (D27)
+  id, restaurant_id, tab_id, share_id, action varchar(20) not null, reason_code varchar(30),
+  note varchar(500), actor_id uuid not null, refund_id uuid, client_request_id uuid not null, created_at
+  unique (restaurant_id, id), (restaurant_id, client_request_id)
+  composite fks on (restaurant_id, tab_id) -> tabs, (restaurant_id, share_id) -> tab_shares,
+                   (restaurant_id, actor_id) -> staff_accounts, (restaurant_id, refund_id) -> order_refunds
+  check action in ('CLOSE_TAB','MOVE_TAB','VOID_SHARE','REFUND_SHARE')
+  check (action in ('VOID_SHARE','REFUND_SHARE')) = (share_id is not null)
+  check (action = 'REFUND_SHARE') or refund_id is null
+  check note is null or note !~ '[[:cntrl:]]'
+  index (restaurant_id, tab_id, created_at)
 
 payments
-  + tab_id, tab_share_id        uuid
-  order_id                      -> drop not null                                   (D5)
+  + tab_id, tab_share_id uuid;  order_id -> drop not null                          (D5)
   check ((order_id is not null)::int + (tab_share_id is not null)::int) = 1
   check (tab_share_id is null) = (tab_id is null)
-  drop  constraint payments_restaurant_order_key
-  create unique index payments_restaurant_order_key  on payments (restaurant_id, order_id) where order_id is not null
-  create unique index payments_restaurant_share_key  on payments (restaurant_id, tab_share_id) where tab_share_id is not null
+  drop constraint payments_restaurant_order_key, then two partial unique indexes:
+       payments_restaurant_order_key on (restaurant_id, order_id)     where order_id is not null
+       payments_restaurant_share_key on (restaurant_id, tab_share_id) where tab_share_id is not null
 
-calculation_snapshots, statutory_claims, receipts
-  + tab_share_id uuid references tab_shares (restaurant_id, id)
-  order_id -> drop not null
+calculation_snapshots, statutory_claims, receipts, order_discount_selections
+  + tab_share_id uuid;  order_id -> drop not null
+  constraint <table>_share_fk foreign key (restaurant_id, tab_share_id) references tab_shares (restaurant_id, id)
   check ((order_id is not null)::int + (tab_share_id is not null)::int) = 1
-  statutory_claims: drop statutory_claims_order_key; two partial uniques (per order, per share)
-  receipts:         drop receipts_order_key;         two partial uniques (per order, per share)
+  statutory_claims / receipts: drop the per-order unique; two partial uniques (per order, per share)
+  order_discount_selections:   its snapshot_key unique already covers a share's selection one-to-one (D9a)
 
 order_refunds
-  + tab_share_id uuid references tab_shares (restaurant_id, id)
-  order_id -> drop not null
+  + tab_share_id uuid;  order_id -> drop not null
+  constraint order_refunds_share_fk foreign key (restaurant_id, tab_share_id) references tab_shares (restaurant_id, id)
   check (order_id is not null or tab_share_id is not null)
-  check (mode <> 'LINES' or order_id is not null)      -- a line refund always names its round (D15)
+  check (kind <> 'LINES' or order_id is not null)      -- a line refund always names its round (D15)
 ```
 
-**Why this is safe on a populated database.** Every new column is nullable or has a constant default, so no row is
-rewritten. Dropping `not null` is a catalogue change. Replacing `payments_restaurant_order_key` with a partial
-unique index accepts exactly the rows the constraint did (every existing row has a non-null `order_id`); the index
-is built in the migration's own transaction, which takes a brief `SHARE` lock on `payments` — acceptable for a
-single-replica deployment at deploy time and stated here so nobody is surprised. `receipts_amounts_reconcile`,
-`order_refunds_components_reconcile`, `orders_frozen_calculation_consistent` and the three immutability triggers are
-left exactly as they are: a tab round never freezes a calculation (it has no payment), and a share's snapshot never
-points at an order. New deferred constraint triggers: `tab_shares` amounts sum to their split's amount due, and
-`tabs.paid_centavos` equals the sum of its `PAID` shares.
+A share refund sets **both** `tab_share_id` (the subject whose payment is refunded) and, for `kind = 'LINES'`,
+`order_id` (the round whose units are cancelled), which is why that check is an `or` rather than the XOR the other
+four tables use: `order_refund_lines`' foreign key is `(restaurant_id, order_id, order_item_id) → order_items`, so a
+line refund has to name a round for the existing key to hold, and D15 guarantees those units belong to one share.
 
-`MigrationOnPopulatedDataIT` gains V32→V33 cases: an existing order, payment, snapshot, claim, receipt and refund
-read unchanged; `ordering_mode` is `PAY_PER_ORDER` on every existing restaurant; the partial unique index still
-refuses a second payment for one order; and the step runs from nothing.
+**Why this is safe on a populated database.** Every new column is nullable or has a constant default, so no row is
+rewritten, and dropping `not null` is a catalogue change. The partial unique index replacing
+`payments_restaurant_order_key` accepts exactly the rows the constraint did (every existing row has a non-null
+`order_id`); it is built in the migration's own transaction, which takes a brief `SHARE` lock on `payments` —
+acceptable for a single-replica deployment at deploy time and stated here so nobody is surprised.
+`receipts_amounts_reconcile`, `order_refunds_components_reconcile`, `orders_frozen_calculation_consistent` and the
+three immutability triggers are untouched: a tab round never freezes a calculation (it has no payment) and a share's
+snapshot never points at an order. New deferred constraint triggers: `tab_shares` amounts sum to their split's
+amount due, and `tabs.paid_centavos` equals the sum of its `PAID` shares. `MigrationOnPopulatedDataIT` gains V32→V33
+cases: an existing order, payment, snapshot, claim, selection, receipt and refund read unchanged; `ordering_mode` is
+`PAY_PER_ORDER` everywhere; the partial index still refuses a second payment for one order; `order_staff_actions` is
+byte-for-byte unaltered; and the step runs from nothing.
 
 ## 5. The money algorithm
 
@@ -220,8 +264,10 @@ allocation over weights `w_1..w_N` gives share *k* the difference of two cumulat
 the input exactly.
 
 1. **Round net, per round.** For each live round (status not `CANCELLED` or `PAYMENT_FAILED`), each line's net is
-   `order_items.line_total_centavos - merchant_discount_centavos`, with the merchant discount already computed and
-   frozen at round time by the unchanged promotion path.
+   `order_items.net_centavos`, the generated `line_total − merchant_discount` column (V18), with the merchant
+   discount computed and frozen at round time by the unchanged promotion path and its holds redeemed in the same
+   transaction (D3). This net is the *tab base* only; a claimed share may give part of its merchant discount up at
+   step 4, which is why the tab's amount due is not final until every share is priced.
 2. **Tab base.** `tabBase = Σ round net`. While the tab is `OPEN`, `tabs.amount_due_centavos` is this plus the
    service charge on it, recomputed on each round and shown as the running total.
 3. **Allocation to shares.** The plan assigns each live line to shares:
@@ -230,24 +276,45 @@ the input exactly.
      1/N portion of every line with that line's tax treatment and eligibility preserved (D10).
    - `ITEMS`: whole units are assigned to shares; a line's unit value is `line_total / quantity`, which
      `RefundCalculator.lineGrossCentavos` already requires to be exact and refuses otherwise.
-   - `SEATS`: the same as `ITEMS`, with the assignment derived from each round's `chair_id`. A round placed from a
-     table QR (no chair) is split evenly across the seats, because nobody can say whose it was.
-   Every assignment is written to `tab_share_items`, so a share's line set is frozen and re-priceable.
-4. **Per-share payable.** The share's `tab_share_items` rows become `StatutoryCalculationInput.Line` rows and go
-   through the unchanged `StatutoryDiscountService` — a regular calculation, or a claim when the payer claims one.
-   Out comes the share's `calculation_snapshots` row and `payable_centavos`, with VAT exemption and the 20 percent
-   applied to the claimant's own eligible amount only.
-5. **Service charge.** `tabCharge = ServiceCharge.on(Σ share.payable, tabs.service_charge_rate_bp)`, then allocated
-   across shares by cumulative allocation weighted by `payable_centavos` (D11). `Σ share.serviceCharge = tabCharge`
-   exactly. A tab whose rate is zero carries zero everywhere.
-6. **Amount due.** `share.amount_due = share.payable + share.serviceCharge`, and
-   `Σ share.amount_due = Σ share.payable + tabCharge = tab.amount_due`, asserted by the deferred trigger in §4 and
-   by `TabMoneyTest`.
+   - `SEATS`: the same as `ITEMS`, with the assignment derived from each round's `chair_id`. Every round has a
+     chair — `SceneTokenService.find` resolves `dining_chairs` only and `OrderableTableService.lockForOrder`
+     requires a non-null `chairId` — so there is no chairless round to fall back for. The two cases that do arise:
+     **two rounds from one chair** fold into that seat's share (it is one diner ordering twice), and **a chair with
+     no rounds** would price to zero, which D26 refuses; the plan therefore builds a share only for chairs that
+     have at least one round, and `shareCount` for a `SEATS` plan is the number of such chairs, not the number of
+     chairs at the table.
+   Every assignment is written to `tab_share_items`, so a share's line set is frozen and re-priceable. The row's
+   `quantity` is the whole unit count for `ITEMS` and `SEATS` and null for a `FULL` or `EVEN` portion row, where
+   the money columns carry the portion and a unit count would be a fraction (§4's check).
+4. **Per-share payable, and the one lawful discount.** A `tab_share_items` row is already the shape of a
+   `StatutoryCalculationInput.Line` — `(grossCentavos, taxTreatment, statutoryDiscountEligible)`.
+   - **A share with no claim** goes through `StatutoryDiscountService.createRegularSnapshotForShare(tenant, shareId,
+     lines, TaxProfile.of(registration), merchantAdjustment)`, where `merchantAdjustment` carries the share's
+     allocated merchant discount, so its snapshot satisfies `calculation_snapshots_payable_reconciles` (V18).
+   - **A share with a claim** is priced through `BestEligibleDiscountSelector`, because the promotion and the
+     statutory benefit on one eligible amount are alternatives and are never stacked (D9a). Its `SelectionFacts` is
+     one `SelectionLine` per `tab_share_items` row plus the `SelectionApplication`/`SelectionAdjustment` rows of each
+     round's `order_promotion_applications`/`order_promotion_adjustments`, scaled to this share by the same
+     cumulative allocation (D8) over its weight on each line, so the merchant candidate is the promotion this diner
+     actually received. `selector.candidates(facts, claimType, preference, classification)` and `select(...)` then
+     run with the payer's `DiscountPreference`, an unlawful preference raising the existing
+     `UnlawfulDiscountPreferenceException` (`422`, the same sentence as today — the mechanism behind §7.2's "claim
+     refused as unlawful" row). The decision goes to `order_discount_selections` with `tab_share_id` set and
+     `order_id` null, and the share is priced from the **selected** candidate: its snapshot's
+     `merchant_discount_centavos` is that candidate's `keptMerchantDiscountCentavos`, so a share that took the
+     statutory benefit carries a smaller merchant discount and the reconcile check holds. Entry point:
+     `createClaimedSnapshotForShare(tenant, shareId, lines, taxProfile, selectionFacts, claimEvidence)`.
+   A claimed share may therefore have a *larger* payable than plain arithmetic suggests — the statutory option can be
+   worth less than the promotion it displaces — so the tab's amount due is computed only after every selection.
+5. **Service charge.** `tabCharge = ServiceCharge.on(Σ share.payable, tabs.service_charge_rate_bp)`, allocated
+   across shares by cumulative allocation weighted by `payable_centavos` (D11), so `Σ share.serviceCharge =
+   tabCharge` exactly. A tab whose rate is zero carries zero everywhere.
+6. **Amount due.** `share.amount_due = share.payable + share.serviceCharge`, and `Σ share.amount_due =
+   tab.amount_due`, asserted by §4's deferred trigger and by `TabMoneyTest`.
 7. **Settlement.** A verified webhook marks the share `PAID`; the settling transaction recomputes
    `paid = Σ PAID share.amount_due` under the tab lock and closes the tab when `paid = plan.amount_due`.
-8. **Refund.** Unchanged: `RefundCalculator` re-prices the share from `tab_share_items` and reproduces the charged
-   snapshot component by component before any money moves, so a share whose stored rows disagree with the build's
-   policy constants refuses loudly instead of refunding a guess.
+8. **Refund.** Priced as an amount remainder against the share's charged snapshot, never by re-scaling fractional
+   units (D15, §9).
 
 ## 6. API and contract
 
@@ -279,15 +346,16 @@ reads. Rate limits reuse the existing `public` and `staff` categories.
 grossCentavos, merchantDiscountCentavos, payableCentavos, serviceChargeRateBasisPoints, serviceChargeCentavos,
 amountDueCentavos, paidCentavos, split|null}`; `TabRound {publicId, roundSequence, placedAt, status, chairLabel,
 lines[], netCentavos}`; `TabSplit {id, mode, shareCount, amountDueCentavos, shares[]}`;
-`TabShare {id, shareIndex, label, status, payableCentavos, serviceChargeCentavos, amountDueCentavos,
-receiptAvailable, statutoryClaim|null}`; `CreateSplitRequest {clientRequestId, mode, shareCount?, assignments[]?,
-statutoryClaim?}`; `StaffTabSummary`, `StaffTabDetail`, `CloseTabRequest {clientRequestId, reason, note?}`,
-`MoveTabRequest {clientRequestId, tableId}`. Changed: `RestaurantSettingsRequest.orderingMode` and
-`RestaurantSettings.orderingMode`; `PublicMenu.orderingMode` (so the diner UI knows which flow to show);
-`StaffOrderDetail.tabNumber` and `.roundSequence` (nullable); `KitchenOrder.roundLabel` (nullable);
-`SalesTotals.tabsSettledCentavos`, `.tabsUnsettledCentavos`, `.openTabCount`. `OpenApiContractTest` gains a case
-applying the existing `(key|bucket|secret|credential|hash|token)` property screen to every new schema, and asserts
-`Tab` and `StaffTabDetail` carry no `tabToken` (only `TabSession` does) and no claim holder name.
+`TabShare {id, shareIndex, label, status, payableCentavos, merchantDiscountCentavos, statutoryDiscountCentavos,
+serviceChargeCentavos, amountDueCentavos, receiptAvailable, statutoryClaim|null}` (the two discount fields are the
+selected candidate's, so the diner sees which of the two they got, never both); `CreateSplitRequest
+{clientRequestId, mode, shareCount?, assignments[]?, statutoryClaim?}`; `StaffTabSummary`, `StaffTabDetail`,
+`CloseTabRequest {clientRequestId, reason, note?}`, `MoveTabRequest {clientRequestId, tableId}`. Changed:
+`RestaurantSettingsRequest.orderingMode` (nullable, documented as "omit to leave the mode unchanged", D25) and
+`RestaurantSettings.orderingMode`; `PublicMenu.orderingMode`; `StaffOrderDetail.tabNumber` and `.roundSequence`;
+`KitchenOrder.roundLabel`; `SalesTotals.tabsSettledCentavos`, `.tabsUnsettledCentavos`, `.openTabCount`.
+`OpenApiContractTest` gains a case applying the existing `(key|bucket|secret|credential|hash|token)` property screen
+to every new schema, and asserts `Tab` and `StaffTabDetail` carry no `tabToken` and no claim holder name.
 
 **Problem codes** (all `urn:quickdish:problem:`): `tab-settling`, `tab-closed`, `tab-not-open`, `tab-round-settled`,
 `tab-split-exists`, `tab-split-paid`, `tab-share-not-payable`, `tab-overpayment`, `tab-mode-change-blocked`,
@@ -297,23 +365,56 @@ applying the existing `(key|bucket|secret|credential|hash|token)` property scree
 
 ### 7.1 Files
 
-New package `ph.quickdish.api.tab`: `Tab`, `TabRepository`, `TabSplit`, `TabShare`, `TabShareRepository`,
-`TabShareItem` (entities and repositories, private to the package); `TabService` (open/join, read, move, close),
-`TabRoundService` (places a round by calling `ordering`), `TabSplitService` (plan, price, cancel, void a share),
-`TabAllocation` (pure: the weights and the cumulative allocation), `TabMoney` (pure: the arithmetic of §5),
-`TabTokenSealer` (a copy of `OrderTokenSealer`'s shape, bound to `tab`), `TabPaymentRelease`
-(`Propagation.MANDATORY`, mirrors `OrderPaymentRelease`), `PayableShareService` (mirrors `PayableOrderService`:
-locks the share, freezes its snapshot, builds the provider line list), `TabSweepJob` (D17), `PublicTabController`,
-`PublicTabRoundController`, `StaffTabController`, `TabRules` (every problem this feature can answer).
+New package `ph.quickdish.api.tab`: `Tab`, `TabSplit`, `TabShare`, `TabShareItem`, `TabStaffAction` and their
+repositories (**package-private**); `TabNumbers` (the daily counter upsert under `Propagation.MANDATORY`, D28);
+`TabService` (open/join, read, move, close), `TabRoundService` (places a round by calling `ordering`),
+`TabSplitService` (plan, price, cancel, void a share), `TabAllocation` and `TabMoney` (pure: the weights, the
+cumulative allocation and the arithmetic of §5), `TabTokenSealer` (`OrderTokenSealer`'s shape, bound to `tab`),
+`TabPaymentRelease` (`Propagation.MANDATORY`, mirrors `OrderPaymentRelease`), `PayableShareService` (mirrors
+`PayableOrderService`: locks the share, freezes its snapshot, builds the provider line list), `TabSweepJob` (D17),
+`PublicTabController`, `PublicTabRoundController`, `PublicSharePaymentController`, `StaffTabController`, `TabRules`.
 
-Changed elsewhere: `CheckoutService` gains a round path that creates the order `NEW` with `tab_id` and publishes
-`OrderReleasedEvent` in the same transaction (the kitchen path is otherwise untouched); `Order` gains an `open(...)`
-factory; `PaymentCheckoutService` gains `startShare`; `PaymentSettlement` branches on `tab_share_id` and calls
-`TabPaymentRelease` instead of `OrderPaymentRelease`; `PaymentExpiryService` and `PaymentReconciliationJob` treat a
-share payment like an order payment and void the share instead of failing an order; `RefundService` accepts a share
-subject; `ReceiptIssuer`/`ReceiptQuery`/`ReceiptAmounts` gain the share subject (§8); `ReportQuery` gains the tab
-columns; `RestaurantSettingsService` gains `orderingMode` with the open-tab guard (D25); `OrderableTableService`
-carries the mode out of the locked restaurant row.
+**The exported read API (D30).** One public interface, `TabQuery`, implemented inside the package, is the only way
+`payment` and `discount` see tab state:
+
+```java
+public interface TabQuery {
+    Optional<TabShareFacts> findShare(TenantId tenant, UUID shareId);          // status, amounts, reference, tab id
+    List<TabShareLine> shareLines(TenantId tenant, UUID shareId);              // the frozen tab_share_items rows
+    Optional<UUID> singleShareOf(TenantId tenant, UUID orderId, Collection<UUID> orderItemIds); // D15
+}
+public record TabShareFacts(UUID shareId, UUID tabId, int tabNumber, int shareIndex, String label,
+        String paymentReference, TabShareStatus status, UUID calculationSnapshotId, UUID claimId,
+        long grossCentavos, long merchantDiscountCentavos, long payableCentavos, long serviceChargeCentavos,
+        long amountDueCentavos) {}
+public record TabShareLine(UUID orderId, UUID orderItemId, Integer quantity, long grossCentavos,
+        long merchantDiscountCentavos, TaxTreatment taxTreatment, boolean statutoryDiscountEligible) {}
+```
+
+`TabShareFacts` carries no token and no claim holder name, so nothing a reader of this port receives can leak either.
+The write side (`void`, `close`, `move`, `markPaid`) is reached only through `TabPaymentRelease`, which `payment`
+calls inside its own transaction exactly as it calls `OrderPaymentRelease`.
+`POST /api/public/v1/tabs/{publicId}/shares/{shareId}/payment` is served by `PublicSharePaymentController` in
+`ph.quickdish.api.tab` — the tab owns the route because the route's subject is a share — and it calls
+`PaymentCheckoutService.startShare`, so the controller-to-service direction matches the dependency D23 states.
+
+Changed elsewhere:
+
+| Class | Change |
+|---|---|
+| `CheckoutService` | a round path that creates the order `NEW` with `tab_id`, redeems the round's promotion holds with `reservations.redeem(tenant, roundOrderId, now)`, and publishes `OrderReleasedEvent`, all in one transaction (the kitchen path is otherwise untouched) |
+| `Order` | an `open(...)` factory |
+| `OrderableTableService` | carries `orderingMode` out of the already-locked restaurant row |
+| `StatutoryDiscountService` | four share overloads beside the order ones (D9): `createRegularSnapshotForShare(TenantId, UUID shareId, List<StatutoryCalculationInput.Line>, TaxProfile, MerchantAdjustment)` and `createClaimedSnapshotForShare(..., SelectionFacts, ClaimEvidence)` write `calculation_snapshots`/`statutory_claims`/`order_discount_selections` with `tab_share_id` set and `order_id` **null**, and skip `requireOrder`/`pointOrderAt`; `findForShare(TenantId, UUID shareId)` reads the share's claim; `recordRefundRemainderForShare(TenantId, UUID shareId, UUID previousSnapshotId, long amountCentavos, Instant)` prices the amount remainder of §9 and writes a share-keyed remainder snapshot. The pure `StatutoryDiscountCalculator` and `BestEligibleDiscountSelector` are unchanged. |
+| `PaymentCheckoutService` | `startShare(UUID shareId, ...)`, sending `TabShareFacts.paymentReference()` as the provider reference and `"QuickDish tab " + tabNumber + " share " + (shareIndex + 1)` as the single aggregate provider line (D29) |
+| `PaymentStore` | a share insert variant whose conflict target is the new partial index: `on conflict (restaurant_id, tab_share_id) do nothing`, and `lockByRestaurantIdAndTabShareId` |
+| `PaymentSettlement` | branches on `tab_share_id` and calls `TabPaymentRelease` instead of `OrderPaymentRelease`; `TabPaymentRelease.release(tenant, shareId, reference, paidCentavos)` answers `REFERENCE_MISMATCH` when `reference` is not the share's `payment_reference` (D29) |
+| `PaymentExpiryService`, `PaymentReconciliationJob` | treat a share payment like an order payment and void the share instead of failing an order |
+| `RefundService` | `createShareRefund(UUID shareId, RefundRequestCommand)` (D14, §9) |
+| `RefundCalculator` | a `ShareFacts` overload of `price` (§9); the existing `OrderFacts` overload is untouched |
+| `ReceiptIssuer`, `ReceiptQuery`, `ReceiptAmounts` | the share subject (§8) |
+| `ReportQuery` | the two-branch union of §10 |
+| `RestaurantSettingsService` | `orderingMode`, with the null-is-no-change rule and the open-tab guard inside the existing locked transaction (D25) |
 
 ### 7.2 Error handling, operation by operation
 
@@ -330,24 +431,39 @@ carries the mode out of the locked restaurant row.
 | `createSplit` | a live plan exists | yes, cancel it | `409 tab-split-exists` | INFO |
 | | assignments do not cover every live unit exactly once | yes, fix the plan | `422` naming the first unassigned or doubly assigned line | INFO |
 | | `shareCount` out of range (2..20) | yes | `400` | — |
-| | claim refused as unlawful (preference) | yes | `422` with the existing sentence | INFO, amounts only |
+| | claim refused as unlawful (preference): `BestEligibleDiscountSelector` with the payer's `DiscountPreference` raises `UnlawfulDiscountPreferenceException` on the share's scaled facts (D9a, §5.4) | yes | `422` with the existing sentence | INFO, amounts only |
 | | a share prices to zero for no promotion reason | no | `422 tab-share-not-payable` | WARN |
 | `startSharePayment` | share is `VOID`, `PAID`, or its plan was cancelled | no | `409 tab-share-not-payable` | INFO |
 | | provider timeout / busy | yes, repeat is safe | `503` with `Retry-After: 3` | WARN, failure code only |
 | | provider refuses | no | `422` with safe text, nothing from the provider | WARN, failure code only |
 | | concurrent caller holds the lease | yes | the same session, or `503` after the wait | WARN |
 | `cancelSplit` | any share is `PAYING` or `PAID` | no | `409 tab-split-paid` | INFO |
-| `closeTab` / `moveTab` / `voidShare` | tab already closed | — | `200` with the current state (idempotent by `clientRequestId`) | INFO |
+| `closeTab` / `moveTab` / `voidShare` | tab already closed | — | `200` with the current state | INFO |
+| | tab is `SETTLING` and staff close it | — | `200`; `PLANNED` shares void, `PAYING` shares have their session expired then void, `PAID` shares are untouched, `unpaid_centavos` is written (D17a) | INFO, counts only |
 | | `moveTab` target table has a live tab | no | `409` naming the table | INFO |
+| | `moveTab` succeeds | — | `200`; each live round's `table_id`/`table_label` is rewritten and its kitchen event republished (D31) | INFO |
+| | replayed `clientRequestId`, same content | — | `200` with the current state | INFO |
+| | replayed `clientRequestId`, different content | no | `409` | INFO |
 | `refundShare` | share not `PAID`, window lapsed, mode conflict, over-refund | no | the existing refund `409`s unchanged | as today |
 | | line belongs to more than one share | no | `409 tab-line-shared` | INFO |
-| settlement webhook | amount, currency, session or share mismatch | no | inbox row `failed` with a code; nothing changes | WARN with the code |
+| settlement webhook | amount, currency or session mismatch | no | inbox row `failed` with a code; nothing changes | WARN with the code |
+| | reference is not the share's `payment_reference` (D29) | no | inbox row `failed REFERENCE_MISMATCH`; nothing changes | WARN with the code |
 | | share already `PAID` | — | `processed ALREADY_PAID` | INFO |
 | | tab's paid sum would exceed the plan | no | `failed TAB_OVERPAYMENT`; nothing changes; an operator looks | ERROR |
 | `TabSweepJob` | any tab fails | yes, next sweep | nothing (no caller) | WARN per tab, INFO per batch |
 
-No tab token, scene token, order token, provider session id or checkout URL is ever logged; share amounts, counts
-and tenant ids are. A share receipt never carries the claim holder's name on the public route (`docs/receipts-design.md`
+**The replay rule, stated once.** Every write in this feature carries a `clientRequestId` and stores it: `createSplit`
+in `tab_splits.client_request_id`, and `closeTab`, `moveTab`, `voidShare` and `refundShare` in
+`tab_staff_actions.client_request_id` (D27); `refundShare` additionally keeps the existing
+`order_refunds.client_request_id`. Each is `unique (restaurant_id, client_request_id)`. A repeat of the same key with
+the same content answers `200` with the subject's current state and writes nothing; a repeat with different content
+answers `409`. "Same content" is the request body's own fields, compared against the stored row — for a close, the
+reason and the note; for a move, the target table; for a void, the share id. The uniqueness is the database's, so a
+replay that arrives while the first call is still in flight blocks on the key and then reads the committed state,
+rather than racing it.
+
+No tab token, scene token, order token, provider session id, provider reference or checkout URL is ever logged;
+share amounts, counts and tenant ids are. A share receipt never carries the claim holder's name on the public route (`docs/receipts-design.md`
 D19a, unchanged).
 
 ### 7.3 Validation of every external input
@@ -357,7 +473,8 @@ D19a, unchanged).
 | `{scene}` | exactly 32 URL-safe Base64 characters, resolved by `SceneTokenService`; anything else `404` |
 | `X-Tab-Token` | exactly 32 URL-safe Base64 characters, SHA-256 matched against the tab; any failure `404` |
 | `{publicId}`, `{tabId}`, `{shareId}`, `{splitId}` | required UUID, always matched together with the tenant; mismatch `404` |
-| `clientRequestId` | required UUID on every write; missing or malformed `400`; reused with other content `409` |
+| `clientRequestId` | required UUID on every write; missing or malformed `400`; reused with other content `409`; stored per §7.2's replay rule |
+| `orderingMode` (settings) | optional; absent or null leaves the stored mode unchanged (D25); present must be `PAY_PER_ORDER` or `TABLE_TAB`, else `400`; a change away from `TABLE_TAB` while any tab is not `CLOSED` is `409 tab-mode-change-blocked` |
 | `mode` | required, one of `FULL`, `EVEN`, `ITEMS`, `SEATS`; anything else `400` |
 | `shareCount` | required for `EVEN`, integer 2..20; required absent otherwise; else `400` |
 | `assignments` | required for `ITEMS` and `SEATS`, max 200 entries, each `{roundPublicId, orderItemId, quantity>=1, shareIndex}`; the quantities of an item must sum to its live quantity, and each `shareIndex` must be in `0..shareCount-1`; else `422` |
@@ -378,54 +495,88 @@ D19a, unchanged).
 | A line refund names one share | service (`TabSplitService.shareOf`) | It is a question about the allocation, which only the service can answer, and the answer is a sentence staff can act on. |
 | A tab round is never `AWAITING_PAYMENT` | service (`CheckoutService` round path) | The status is chosen at creation; nothing later can move an order backwards into it. |
 | Mode changes only with no open tab | service, inside the settings transaction under the restaurant row lock | The lock is already taken there, so the check is exact. |
-| Stock is reserved per round and released only by a cancel | unchanged `ProductStockService` / `OrderStockRestore` | D17: this feature adds no new release path. |
+| Stock is reserved per round and released only by a cancel | unchanged `ProductStockService` / `OrderStockRestore` | D17: this feature adds no new *stock* release path. |
+| A tab round's promotion holds are redeemed, never expired | service (`CheckoutService` round path), in the round transaction | A hold lasts 30 minutes and `PromotionReservationExpiryJob` would release a served round's capacity as `EXPIRED`, because the round has no payment row for `PaymentExpiryService.inspect` to find. Redeeming at placement makes the hold not due, so the expiry job can no longer reach it — the invariant is enforced by removing the row from the job's `where state = 'RESERVED' and holds_capacity and expires_at <= :now` predicate, not by teaching the job about tabs. `TabRoundIT` asserts that a round's reservations are `REDEEMED` immediately and that a run of the expiry job after the hold would have lapsed changes nothing. |
+| A share's claim never stacks the merchant promotion with the statutory benefit | service (`TabSplitService` → `BestEligibleDiscountSelector`), recorded in `order_discount_selections` | The choice is a comparison of two whole candidate calculations, which only the selector can make; the database's part is the stored decision row and the reconcile check that the chosen candidate's numbers satisfy. This is the same division of labour the order path already uses. |
+| One live split plan per tab, and shares that sum to it | database, partial unique index plus the deferred trigger | As for the order path: a second writer must not be able to open a second plan, and the sum must hold at commit across several inserts. |
 | Tenant isolation | every query's first predicate, `TenantScoped` on every new entity, `ModuleBoundaryTest` | The project's standing rule. |
 
 ## 8. Receipts and the BIR reasoning
 
-**One receipt per paid share (D13).** The Philippine rule a restaurant is measured against is that an invoice or
-receipt is issued to the *purchaser* for the amount of the sale to them. When four diners each pay their own share
-through their own payment instrument, there are four purchasers and four payments, and each is entitled to a
-document for what they paid; handing one of them a single tab receipt for PHP 4,000 would overstate their purchase
-fourfold and leave the other three with nothing. The point is sharper for statutory discounts: a Senior Citizen or
-PWD claim must be evidenced by an invoice that names the claimant, states their ID reference and shows the 20
-percent and the VAT exemption on *their* consumption. That document cannot exist at tab level, because a tab has no
-single claimant. And issuing both a tab receipt and share receipts would report the same gross receipts twice.
+**One receipt per paid share (D13).** The Philippine rule is that an invoice is issued to the *purchaser* for the
+amount of the sale to them. Four diners paying four shares through four payment instruments are four purchasers, each
+entitled to a document for what they paid; one tab receipt for PHP 4,000 would overstate one diner's purchase
+fourfold and leave three with nothing. The point is sharper for statutory discounts: a Senior Citizen or PWD claim
+must be evidenced by an invoice naming the claimant, stating their ID reference and showing the 20 percent and the
+VAT exemption on *their* consumption, which cannot exist at tab level because a tab has no single claimant. Issuing
+both would report the same gross receipts twice.
 
-The share receipt therefore prints: the restaurant's legal identity and permit block (unchanged), the tab number and
-round count, the share's label ("Share 2 of 4" or the seat), the share's own allocated lines with quantities and
-amounts, the VAT block computed from the share's frozen snapshot, the statutory block when the payer claimed, the
-share's service charge as its own line, the payment method, and its own gap-free receipt number from the existing
-per-restaurant counter. For an `EVEN` split the lines are the diner's 1/N portions, labelled as such, so the
-document states what the diner actually bought under BIR's group-dining reading (D10); the tab's full line list is
-printed below as reference and carries no amounts, so it cannot be mistaken for a second sale. The existing
-`receipts_amounts_reconcile` check holds unchanged because the share's amounts are a complete, self-consistent sale
-in their own right. The sum of a tab's share receipts equals the tab's amount due exactly, by §5.6.
-
-Issue-on-first-read and the sweep job are unchanged, with the receiptable predicate widened from "the order's
-payment is `PAID`" to "the subject's payment is `PAID`" — a share payment satisfies it, and a tab round, having no
-payment, never does. The non-accreditation notice, the reprint recording and the diner/staff split are untouched.
+The share receipt prints: the legal identity and permit block (unchanged), the tab number and round count, the
+share's label ("Share 2 of 4" or the seat), its own allocated lines, the VAT block from its frozen snapshot, the
+statutory block when the payer claimed, its service charge as a line, the payment method, and its own gap-free
+number from the existing per-restaurant counter. For an `EVEN` split the lines are the diner's 1/N portions,
+labelled as such (D10); the tab's full line list is printed below as reference with no amounts, so it cannot be read
+as a second sale. `receipts_amounts_reconcile` holds unchanged because a share's amounts are a complete sale in
+their own right, and a tab's share receipts sum to its amount due exactly, by §5.6. Issue-on-first-read and the
+sweep job are unchanged, with the receiptable predicate widened from "the order's payment is `PAID`" to "the
+subject's payment is `PAID`" — a tab round, having no payment, never qualifies.
 
 ## 9. Refunds
 
 A share refund reuses `POST .../refunds` semantics with the share as the subject (D14): the same `RefundRequest`,
-the same `clientRequestId`, the same provider idempotency key, the same `REQUESTED → PENDING → SUCCEEDED/FAILED`
-lifecycle, the same webhook settlement, the same `RefundReconciliationJob`, the same per-method windows and the same
-`payments.refunded_centavos` guarantee — because the payment being refunded is the share's own. The remainder
-snapshot a refund writes is share-scoped (`tab_share_id`), and `RefundCalculator` re-prices the share from
-`tab_share_items`, so its charged-reproduction self-check still runs before any money moves.
+`clientRequestId`, provider idempotency key, `REQUESTED → PENDING → SUCCEEDED/FAILED` lifecycle, webhook settlement,
+`RefundReconciliationJob`, per-method windows and `payments.refunded_centavos` guarantee, because the payment being
+refunded is the share's own. What it does *not* reuse is `createRefund`'s body, which is order-shaped throughout.
 
-- **Full refund of a share**: allowed while the share is `PAID` and inside the method's window. The tab's
-  `paid_centavos` is *not* reduced — a refund is money, not a settlement state (`docs/order-refunds-design.md` D1) —
-  and the tab stays `CLOSED`. The staff screen shows the refund against the share.
+**The share entry point.** `RefundService.createShareRefund(UUID shareId, RefundRequestCommand command)`:
+
+1. Locks the share's payment with the new `PaymentStore.lockByRestaurantIdAndTabShareId(tenant, shareId)`, then the
+   tab row (the lock order of D18 is refund → payment → tab → order).
+2. Reads the state gate from `TabQuery.findShare(...).status()` instead of `orders.lockedState`: anything other than
+   `PAID` is `409 tab-share-not-payable`.
+3. Prices the refund through a new `RefundCalculator.price(ShareFacts, ...)` overload (below).
+4. Writes `order_refunds` with `tab_share_id` set, `payment_id` the share's payment, and `order_id` plus
+   `order_refund_lines` only for `LINES`.
+5. Records the staff action in **`tab_staff_actions`** with `action = 'REFUND_SHARE'`, `share_id`, `refund_id` and
+   the reason code — not in `order_staff_actions`, whose `order_id` is `NOT NULL` and whose subject would be wrong.
+6. Does **not** call `reservations.reverse(...)`: the rounds were cooked and their holds redeemed at placement (D3),
+   so reversing them because one of four diners was refunded would hand a campaign back capacity that was genuinely
+   consumed. Reversal happens only where a round is actually cancelled, in `OrderAmendment.cancel` (§13).
+
+**`ShareFacts` and how a share is priced.** `RefundCalculator.price(OrderFacts, ...)` cannot take a share: it
+re-runs the selector over unit-scaled lines, and `lineGrossCentavos` throws `409 refund-calculation-unavailable`
+whenever `line_total % soldQuantity != 0`, which a 1/N portion of a line is in general. So:
+
+```java
+public record ShareFacts(UUID shareId, long grossCentavos, long amountDueCentavos,
+        UUID chargedSnapshotId, StatutoryClaimType claimType, DiscountSelectionOption selectedOption) {}
+```
+
+Every share refund — `FULL`, `AMOUNT` and `LINES` alike — is priced by `amountRemainder(previous, amountCentavos)`
+against the share's charged snapshot, the same primitive the order path uses for an amount refund, with
+`RefundCalculator.lineAmountCentavos` allocating the amount across the share's components. There is no unit
+re-scaling and no selector re-run, so no fractional unit is ever divided. The three modes differ only in where the
+amount comes from: `FULL` takes the share's whole `amount_due_centavos`, `AMOUNT` takes the requested amount, and
+`LINES` takes the sum of the named `tab_share_items` rows' `gross_centavos` — rows that have a non-null `quantity`,
+which §4's check confines to `ITEMS` and `SEATS` splits and which D15's single-share restriction makes exact.
+`TabQuery.singleShareOf(tenant, orderId, orderItemIds)` answers the single-share question by reading exactly those
+rows; a line with a null quantity, or units in more than one share, is `409 tab-line-shared`.
+
+`amountRemainder` still verifies the remainder identity and the component bounds against the charged snapshot before
+any provider call, and an inconsistency is an `IllegalStateException` that writes nothing. What the share path gives
+up is the order path's extra proof that the *charged* price can be rebuilt from the stored lines; the share's stored
+snapshot is the starting point instead. The alternative is not a stronger check but a refusal, because the stored
+lines of a fractional share cannot be re-priced at all.
+
+- **Full refund of a share**: allowed while `PAID` and inside the method's window. The tab's `paid_centavos` is
+  *not* reduced — a refund is money, not a settlement state (`docs/order-refunds-design.md` D1) — and the tab stays
+  `CLOSED`.
 - **Amount refund of a share**: unchanged, including the PHP 1.00 provider minimum and the mode rules.
-- **Line refund**: offered when every named line's units belong to one share (D15); it cancels those units on the
-  round's kitchen ticket exactly as today. Otherwise `409 tab-line-shared` with "Those items were split between
-  diners. Refund an amount from one share instead."
-- **Voiding a tab** (staff, reason `VOIDED`): cancels every live round through the existing `OrderAmendment.cancel`
-  (which restores stock for units still on the ticket) and fully refunds every `PAID` share through the path above.
-  A paid share that the provider will not refund now stays owed and loud, exactly as D47 of the refunds design
-  requires.
+- **Line refund**: offered when every named line's units belong to one share whose rows carry a unit count (D15,
+  so `ITEMS` and `SEATS` only); it cancels those units on the ticket as today. Otherwise `409 tab-line-shared`.
+- **Voiding a tab** (reason `VOIDED`): cancels every live round through `OrderAmendment.cancel` (which restores
+  stock for units still on the ticket, and reverses those rounds' promotion redemptions) and fully refunds every
+  `PAID` share. A paid share the provider will not refund stays owed and loud, as D47 of the refunds design requires.
 
 ## 10. Kitchen and reports
 
@@ -433,18 +584,57 @@ snapshot a refund writes is share-scoped (`tab_share_id`), and `RefundCalculator
 transaction publishes the same `OrderReleasedEvent` the webhook publishes today; `TenantOrderEventBroker`, the SSE
 stream, station routing, alerts and the two-tap `NEW → PREPARING → COMPLETED` flow need no change. The ticket gains
 a round label ("Table 4 · Round 2") next to the existing table and chair labels so a cook can see a repeat visit.
+A `moveTab` rewrites each live round's `table_id` and `table_label` and republishes its event on
+`TenantOrderEventBroker`, so the board and the next printed ticket agree with the tab (D31); `order_items` and its
+modifiers are untouched, so the immutability trigger is not involved.
 
-**Reports.** Net sales stay "the sum of confirmed payments", so share payments are counted the moment they are
-`PAID`, with the business date from `payments.paid_at` in Asia/Manila; nothing is double counted because a round has
-no payment and a share payment is unique per share. The service-charge column sums `orders.service_charge_centavos`
-(pay-per-order, where a tab round contributes zero by D12) and `tab_shares.service_charge_centavos` for `PAID`
-shares, so the two models add without overlap. The sales summary gains `openTabCount`, `tabsSettledCentavos` and
-`tabsUnsettledCentavos` (closed tabs' `unpaid_centavos`, i.e. walkouts and offline settlements), so an owner can
-explain the difference between money collected and food served. **Residual, stated and deliberate**: the breakdown
-by item, category and hour counts a round's items only once its tab is `CLOSED` with reason `PAID`, so a tab
-settling across midnight contributes to net sales on the day its shares were paid and to the breakdown on the day it
-closed. That is the same shape of divergence `docs/service-charge-summary.md` D11 already documents, and the screen
-says so in words.
+**Reports: `ReportQuery`'s `paid` CTE becomes a union of two subjects (D32).** Today it inner-joins
+`orders o on o.id = p.order_id`, which silently drops every share payment, so this is not a column change:
+
+```sql
+with paid as (
+    select o.id as subject_id, null::uuid as tab_share_id, o.table_label, o.chair_label,
+           o.service_charge_centavos, cs.*, <the existing payment columns>
+      from payments p
+      join orders o on o.restaurant_id = p.restaurant_id and o.id = p.order_id
+      join calculation_snapshots cs on cs.restaurant_id = o.restaurant_id
+                                   and cs.id = o.frozen_calculation_snapshot_id
+     where p.restaurant_id = :tenant and p.status = 'PAID'
+       and p.paid_at >= :from and p.paid_at < :until
+    union all
+    select s.id as subject_id, s.id as tab_share_id, t.table_label, s.chair_label,
+           s.service_charge_centavos, cs.*, <the same payment columns>
+      from payments p
+      join tab_shares s on s.restaurant_id = p.restaurant_id and s.id = p.tab_share_id
+      join tabs t on t.restaurant_id = s.restaurant_id and t.id = s.tab_id
+      join calculation_snapshots cs on cs.restaurant_id = s.restaurant_id
+                                   and cs.id = s.calculation_snapshot_id
+     where <the same tenant, status and window predicates>
+)
+```
+
+Both branches select the same columns in the same order, so every grouping below them — daily sales, payment
+methods, hourly, the reconciliation header, the claim breakdown — is unchanged except that it keys on `subject_id`.
+The `refunds` CTE groups by `coalesce(r.order_id, r.tab_share_id) as subject_id`; the `receipts` left join becomes
+`coalesce(rc.order_id, rc.tab_share_id) = pd.subject_id`. The service charge comes from
+`orders.service_charge_centavos` in the first branch (a tab round contributes zero by D12) and
+`tab_shares.service_charge_centavos` in the second, so the two models add without overlap, and nothing is double
+counted because a round has no payment and a share payment is unique per share.
+
+**The item, category and hour breakdown keys on the same basis as net sales.** `breakdownSql`'s line-level branch
+joins `order_items i on i.order_id = pd.order_id`, which a share has none of; it gains a second `union all` branch
+joining `tab_share_items si on si.share_id = pd.tab_share_id` (then `order_items` for the product, and
+`products`/`categories` for `CATEGORY`), with `sum(si.gross_centavos)`, `sum(si.merchant_discount_centavos)` and
+`sum(coalesce(si.quantity, 0))`. Keying on `PAID` shares rather than on `CLOSED` tabs is deliberate: the earlier
+draft counted a round's items only once its tab closed with reason `PAID`, so a tab closed `STAFF_CLOSED`, `WALKOUT`
+or `SETTLED_OFFLINE` with paid shares contributed money to net sales that no item breakdown explained. One basis for
+both figures removes the divergence instead of documenting it. The cost is that an `EVEN` split's rows carry no unit
+count, so such a row's quantity is zero while its money is right — on the screen, "Quantities exclude evenly split
+items."
+
+The sales summary gains `openTabCount`, `tabsSettledCentavos` and `tabsUnsettledCentavos` (closed tabs'
+`unpaid_centavos`, i.e. walkouts and offline settlements), so an owner can explain the difference between money
+collected and food served.
 
 ## 11. UI plan
 
@@ -458,98 +648,140 @@ tab token lives in an HttpOnly cookie `qd_tab_{publicId}` set by the proxy route
 already works, and the new routes are added to the proxy.
 
 **`apps/staff-web`**: a new `Tabs` page (`ADMIN`) listing open and settling tabs with table, opened time, rounds,
-amount due, paid and a flagged badge; a detail drawer with the rounds, the shares and their statuses, and the Close
-tab, Move tab, Void share and Refund share actions, each with a confirm dialog and a mandatory reason where the
-refund design already requires one. The Orders screen shows the tab number and round on an order; the Settings page
-gains an `Ordering mode` card with the two options, the open-tab refusal explained inline. Every new operation is
-added to the `backendProxy` operation table with `roles: ADMIN` (the count assertion in `backend-proxy.test.ts` is
-updated), and `staff-access.ts` gets the `tabs` route id.
+amount due, paid and a flagged badge; a detail drawer with the rounds and shares, and the Close tab, Move tab, Void
+share and Refund share actions, each with a confirm dialog and a mandatory reason where the refund design requires
+one. Close tab is offered on a settling tab too and its dialog names the consequence — "Three shares have not been
+paid. Closing records PHP 1,234.00 as unpaid." (D17a) — and Move tab says "The kitchen tickets for this tab will
+move with it." (D31). The Orders screen shows the tab number and round; the Settings page gains an `Ordering mode`
+card with the open-tab refusal explained inline. Every new operation joins the `backendProxy` table with
+`roles: ADMIN` (the count assertion in `backend-proxy.test.ts` is updated) and `staff-access.ts` gets the `tabs`
+route id.
 
-**Copy** (sentence case for hints and labels, title case for buttons and headings, active voice): "Send to kitchen",
-"Add another round", "Ask for the bill", "Split evenly", "Split by item", "Split by seat", "Pay this share",
-"Close tab", "Move tab", "Void share". Hints: "Your table's bill stays open until you pay it.", "Each person pays
-their own share.", "Those items were split between diners. Refund an amount from one share instead.", "This table
-already has an open tab.", "You can switch the ordering mode once every tab is closed."
+**Copy** (sentence case for hints and labels, title case for buttons and headings): "Send to kitchen", "Add another
+round", "Ask for the bill", "Split evenly", "Split by item", "Split by seat", "Pay this share", "Close tab", "Move
+tab", "Void share". Hints: "Your table's bill stays open until you pay it.", "Each person pays their own share.",
+"Those items were split between diners. Refund an amount from one share instead.", "This table already has an open
+tab.", "You can switch the ordering mode once every tab is closed.", "Quantities exclude evenly split items."
 
-Every new field is added to the handwritten Zod schemas in both apps, because Zod strips what it does not know:
-`tab`, `tabRound`, `tabSplit`, `tabShare`, `tabSession`, `staffTabSummary`, `staffTabDetail`, plus `orderingMode` on
-the settings and public-menu schemas and the three new `SalesTotals` fields.
+Every new field joins the handwritten Zod schemas in both apps, because Zod strips what it does not know: `tab`,
+`tabRound`, `tabSplit`, `tabShare`, `tabSession`, `staffTabSummary`, `staffTabDetail`, plus `orderingMode` on the
+settings and public-menu schemas and the three new `SalesTotals` fields.
 
 ## 12. Test plan (only what the end gate needs)
 
-**Unit, no database, no Spring**
-- `TabAllocationTest`: an even split of 1, 2, 3, 1000 and 999,999 centavos over 2..20 shares sums exactly; weighted
-  allocation sums exactly; no share is negative; the difference between any two even shares is at most one centavo.
-- `TabMoneyTest`: `Σ share.amountDue = tab.amountDue` with and without a service charge, with a promotion, with a
-  Senior claim on one share, and at a rate of 2000 basis points; the service charge on a tab equals the sum of the
-  share charges; a zero-rate tab carries zero everywhere.
-- `TabStateTest`, `TabShareStateTest`: every allowed transition and every refused one.
-- `TabRulesTest`: each problem code's status and sentence.
-- `ModuleBoundaryTest`: `tab` registered as a feature; no cross-feature entity or repository use; the SQL screen
-  extended so `ordering` never names `tabs`, `tab_shares` or `tab_share_items`.
-- `OpenApiContractTest`: the new operations declare security and roles; the property screen over every new schema;
-  `Tab` and `StaffTabDetail` carry no token and no claim holder name.
+**Unit — pure arithmetic and rules, no database, no Spring.** `TabAllocationTest` (an even split of 1, 2, 3, 1000
+and 999,999 centavos over 2..20 shares sums exactly; weighted allocation sums exactly; no negative share; two even
+shares differ by at most one centavo); `TabMoneyTest` (`Σ share.amountDue = tab.amountDue` with and without a
+service charge, with a promotion, with a Senior claim, and at 2000 basis points); `TabShareSelectionTest` (scaling a
+round's `order_promotion_adjustments` onto a share's weights sums to the round's adjustment exactly, and the
+selected candidate satisfies §5.4's reconcile identity); `TabStateTest`, `TabShareStateTest` and `TabRulesTest`
+(every allowed and refused transition, including close from `SETTLING`, and each problem code's status and
+sentence); `ModuleBoundaryTest` (`tab` is a feature, `featuresDoNotUseEachOthersEntitiesOrRepositories` still passes
+with `payment` and `discount` reading tab state only through `TabQuery`, and the SQL screen extended so `ordering`
+never names the four new tables); `OpenApiContractTest` (security, roles, the property screen, and no token or claim
+holder name on `Tab`/`StaffTabDetail`).
 
-**Integration, Testcontainers on Postgres 17**
+**Integration, Testcontainers on Postgres 17.** Bold items are the ones the design review forced.
 - `MigrationOnPopulatedDataIT`: the V32→V33 cases in §4.
-- `TabRoundIT`: the first round opens a tab and reaches the kitchen board immediately; a second round joins it;
-  stock is reserved per round; a sold-out round refuses and leaves the tab as it was; a round is refused while the
-  tab is settling.
-- `TabSettlementIT`: a full-tab share pays and closes the tab; an even split of four pays in four webhooks and
-  closes on the fourth; two shares settling concurrently both commit and the tab closes exactly once; a fifth
-  payment cannot be created and an overpaying event fails the inbox row without changing anything; a cancelled plan
-  frees the tab for a new round.
-- `TabStatutoryIT`: a Senior claim on one share of an even split discounts that share only, and the tab's shares
-  still sum to the amount due.
-- `TabReceiptIT`: one receipt per paid share, numbers gap-free, the share receipts sum to the tab, and a round has
-  no receipt of its own.
-- `TabRefundIT`: a full refund of a share; a line refund on an items split; `tab-line-shared` on an even split; the
-  payment's refunded counter still refuses an over-refund.
-- `TenantIsolationIT`: every new route answers 404 for another restaurant's tab, share, split and receipt.
-- `RestaurantSettingsIT`: the mode defaults to `PAY_PER_ORDER`, an admin may switch it, kitchen staff get 403, and
-  the switch is refused while a tab is open.
-- Regression, unchanged and re-run: `CheckoutIT`, `OrderRefundIT`, `ReceiptIssueIT`, `ReportQueryIT`,
-  `OrderTransitionIT`, `PromotionCheckoutIT`, `VerifiedDiscountPaymentIT`, `PaymentCheckoutIT`, `PayMongoWebhookIT`.
+- `TabRoundIT`: the first round opens a tab and reaches the kitchen board at once; a second joins it; stock is
+  reserved per round; a sold-out round refuses and leaves the tab as it was; a round is refused while settling;
+  **reservations are `REDEEMED` on placement and a later `PromotionReservationExpiryJob` run leaves them `REDEEMED`
+  with the campaign's counters unchanged** (D3); **the tab number comes from `restaurant_daily_tab_counters` and
+  order numbers are unaffected** (D28).
+- `TabSettlementIT`: a full-tab share pays and closes the tab; an even split of four closes on the fourth webhook;
+  two concurrent settlements both commit and the tab closes once; a fifth payment cannot be created and an
+  overpaying event fails the inbox row; a cancelled plan frees the tab; **a wrong reference fails the inbox row**
+  (D29); **one share of four pays and staff close the `SETTLING` tab, voiding the three unpaid shares, writing
+  `unpaid_centavos` and leaving the paid share, its receipt and `paid_centavos` intact** (D17a); **a replayed
+  `closeTab` answers `200` with no second `tab_staff_actions` row, and different content answers `409`** (D27).
+- `TabStatutoryIT`: a Senior claim on one share of an even split discounts that share only and the shares still sum
+  to the amount due; **on a round that received a promotion, a claimed share is priced from one selected candidate,
+  an `order_discount_selections` row with `tab_share_id` records it, the snapshot satisfies
+  `calculation_snapshots_payable_reconciles`, and the discount is never promotion plus statutory benefit** (D9a); an
+  unlawful `DiscountPreference` answers `422`.
+- `TabReceiptIT`: one receipt per paid share, numbers gap-free, the receipts sum to the tab, a round has none.
+- `TabRefundIT`: a full refund of a share; a line refund on an items split; `tab-line-shared` on an even split and
+  on a null-quantity row; the refunded counter still refuses an over-refund; **the refund is recorded in
+  `tab_staff_actions` and not in `order_staff_actions`, and the rounds' redemptions are untouched** (§9).
+- **`TabReportIT`** (new): a day of one order payment and three share payments reports net sales, payment methods,
+  the hourly curve, the reconciliation header and the item breakdown over all four, and the breakdown's money equals
+  net sales for a tab closed `WALKOUT` with one paid share (§10, D32).
+- `TenantIsolationIT` (404 for another restaurant's tab, share, split and receipt); `RestaurantSettingsIT` (default
+  `PAY_PER_ORDER`, admin may switch, kitchen staff 403, refused while a tab is open, and **a document with no
+  `orderingMode` leaves `TABLE_TAB` in place**, D25); and the unchanged regression set `CheckoutIT`,
+  `OrderRefundIT`, `ReceiptIssueIT`, `ReportQueryIT`, `OrderTransitionIT`, `PromotionCheckoutIT`,
+  `VerifiedDiscountPaymentIT`, `PaymentCheckoutIT`, `PayMongoWebhookIT`.
 
 **Web (Vitest)**: `SplitSheet` renders the server's share amounts and refuses an incomplete assignment before
 calling; `TabSummary` shows the running total and the rounds; the Zod schemas accept a full payload and reject a
-missing new field; the staff `TabsPage` renders open tabs and the four actions; the proxy allowlist covers every new
-operation.
-
-**End to end (Playwright)**: one new spec, `e2e/table-tab.spec.ts`, against the fake gateway — switch a restaurant
-to tab mode, place two rounds from two chairs, see both on the kitchen board, split evenly by two, pay both shares,
-see the tab close, and open both receipts. `e2e/scan-order-pay-kitchen.spec.ts` is re-run unchanged to prove
-pay-per-order did not regress.
-
-**What is hard to test**: the real PayMongo behaviour of several sessions open at one table at one time (the manual
-sandbox checklist of `docs/order-refunds-design.md` §11 is extended by one line), and a genuine four-phone split,
-which only a table of four people can exercise.
+missing field; the staff `TabsPage` renders open tabs and the four actions; the proxy allowlist covers every new
+operation. **End to end (Playwright)**: `e2e/table-tab.spec.ts` against the fake gateway — switch to tab mode, place
+two rounds from two chairs, see both on the board, split evenly by two, pay both shares, see the tab close, open both
+receipts; `e2e/scan-order-pay-kitchen.spec.ts` re-run unchanged. **Hard to test**: several live PayMongo sessions at
+one table (the manual sandbox checklist of `docs/order-refunds-design.md` §11 gains a line) and a four-phone split.
 
 ## 13. Out of scope, and the gaps this leaves
 
 - **Cash and counter settlement** (D20): gap #5, untouched. A tab can be closed as settled offline; no money is
   recorded and the amount appears as unsettled in the report.
-- **Per-line edits on an unpaid round** (D21): cancel the round instead.
-- **Line refunds across shares on an even split** (D15): refund an amount from a share instead.
+- **Per-line edits on an unpaid round** (D21): cancel the round instead. **Line refunds across shares on an even
+  split** (D15): refund an amount from a share instead. **No realtime for diners** (D24): the tab page polls.
 - **Merging or moving rounds between tabs, and moving one diner's share to another tab.** `moveTab` moves a whole
-  tab to another table and nothing finer.
+  tab to another table and nothing finer. **A diner leaving mid-meal, and tip**: neither exists in the product.
 - **Promotions evaluated across the tab.** A deal is evaluated per round, as today, so a "spend PHP 1,000" promotion
-  does not see the tab's total. Closing this means teaching the promotion engine a subject bigger than an order, and
-  it is its own project.
-- **A diner leaving mid-meal, and tip.** Neither exists in the product.
+  does not see the tab's total. Closing this means teaching the promotion engine a subject bigger than an order.
 - **A leaked chair QR photo lets a stranger read the tab and add rounds to it.** The tab shows no personal data and
   staff can close or void it, but this is a real residual risk of D16 and the honest mitigation is physical: the QR
   is on the table, and the restaurant can regenerate a chair's token.
-- **No realtime for diners** (D24): the tab page polls.
-- **The breakdown/net-sales divergence for a tab that settles across midnight** (§10).
+- **Promotion capacity is never given back on the tab path.** A round's holds are redeemed when it is placed (D3);
+  a share refund does not reverse them (§9), and a claimed share that takes the statutory benefit forgoes part of a
+  round's merchant discount without releasing that promotion's capacity. Both are the same limitation: a redemption
+  is counted per order, and a fraction of a redemption does not exist. The food was cooked, so the campaign was used.
+- **Evenly split items have no unit count in the item breakdown** (§10): their money is right and their quantity is
+  zero, because a 1/N portion is not a unit.
 
-## 14. Decisions this document makes that the brief listed as open
+## 14. Responses to the design review
 
-| Question | Answer | Where |
+Every HIGH finding is fixed in this revision, and so is every MEDIUM and NIT except the two in the Backlog below.
+Where a finding said "do A or B", this document now chooses.
+
+| # | Finding | Response |
 |---|---|---|
-| Abandoned unpaid tab | Flag after 4 hours of inactivity, expire unpaid sessions, never void automatically, never release stock; staff close with a reason that becomes a number in the report | D17 |
-| Two diners paying at once | Separate payment rows and sessions per share; the closing decision is serialised on the tab row and recomputed from the share rows; lock order refund → payment → tab → order | D18 |
-| Does chair scope coexist with tab mode | No. The mode is restaurant-wide and exclusive; a chair keeps its ordering identity and stops being a payment boundary | D1, D2, D25 |
-| How devices at one table share one tab | A valid scene token for any chair of the table yields the tab and an opaque sealed `tabToken`, the same shape as the order access token | D16 |
-| Cash or counter settlement | Out of scope; `SETTLED_OFFLINE` records it honestly and the report shows it as unsettled | D20 |
-| One receipt per tab or per share | Per share, for BIR purchaser and statutory-claimant reasons | D13, §8 |
+| 1 (H) | A claimant's share stacked a merchant promotion with the statutory discount | Fixed. D9a and §5.4 run `BestEligibleDiscountSelector.candidates/select` per claimed share over `SelectionFacts` built from the share's allocated lines, with the round's `order_promotion_applications`/`order_promotion_adjustments` scaled by the share's weights; the decision is stored in `order_discount_selections` with `tab_share_id` (the review's second option, chosen over a new table because the four sibling tables take the same nullable-subject treatment in this migration, so there is one pattern to review rather than two); the share's snapshot carries the selected candidate's `keptMerchantDiscountCentavos`, so `calculation_snapshots_payable_reconciles` holds. §7.2's "unlawful preference" row now names `UnlawfulDiscountPreferenceException`. |
+| 2 (H) | "The unchanged `StatutoryDiscountService`" was wrong | Fixed. D9 now separates the pure calculator and selector (unchanged) from the service (changed); §7.1's table lists `StatutoryDiscountService` with the four share overloads and says which write `tab_share_id` with `order_id` null. |
+| 3 (H) | The refund path could not take a share, and an even-split share could not be re-priced | Fixed. D14 and §9 define `createShareRefund`, `ShareFacts`, the lock and gate it uses, and price every mode by `amountRemainder` from the share's charged snapshot. D15 now says `LINES` is priced by the amount of the named `tab_share_items` rows (confined to `ITEMS`/`SEATS` by §4's quantity check) and records them for the ticket, which keeps `order_refund_lines`' existing foreign key valid. §9 also names where the staff action goes (`tab_staff_actions`) and states that no promotion reversal happens, with the residual recorded in §13. This is a narrower choice than the review's "run `LINES` against the round's own `OrderFacts`": the round has no charged snapshot of its own, so the round's facts cannot reproduce the amount the share was actually charged. |
+| 4 (H) | Share payments vanished from every report | Fixed. D32 and §10 give the `paid` CTE two `union all` branches with `subject_id`, re-key `refunds` and the `receipts` join on `coalesce(order_id, tab_share_id)`, and add the share branch of the item breakdown over `tab_share_items`. `TabReportIT` is new. |
+| 5 (H) | A round's promotion hold would be released as `EXPIRED` and never redeemed | Fixed. D3 redeems in the round transaction, §7.1 names the call site in `CheckoutService`, §7.4 states the invariant and why the expiry job can no longer reach a round, and `TabRoundIT` asserts it. |
+| 6 (H) | Idempotency and the staff audit trail had no storage | Fixed. §4 adds `client_request_id` to `tab_splits` and the `tab_staff_actions` table (D27); §7.2 states the replay rule once, for all five writes. |
+| 7 (H) | A partly-paid abandoned tab had no exit | Fixed. D17a; §3.1's diagram, table and new closing paragraph; the `SETTLING` rows in §7.2; the case in `TabSettlementIT`; the staff dialog copy in §11. |
+| 8 (M) | `tab_number` had no counter | Fixed. D28, `restaurant_daily_tab_counters`, `TabNumbers`, `tab_number integer not null`, display form "Tab 7". |
+| 9 (M) | A share payment had no provider reference | Fixed. D29, `tab_shares.payment_reference`, the `REFERENCE_MISMATCH` row in §7.2, the aggregate provider line and the `on conflict (restaurant_id, tab_share_id)` insert variant in §7.1. |
+| 10 (M) | `tab_share_items.quantity` could not express an even split | Fixed. §4 makes `quantity` nullable with `check ((quantity is not null) = (split_mode in ('ITEMS','SEATS')))` and denormalises `split_mode` onto the row; §5.3, §9 and §10 all read the non-null rows only. |
+| 11 (M) | Tab entities were private but `payment` and `discount` had to read them | Fixed. D30 and §7.1 define the public `TabQuery` port with `TabShareFacts`/`TabShareLine`, and name `PublicSharePaymentController` in `ph.quickdish.api.tab` as the owner of the share payment route. D23's "forced and acyclic" claim is dropped. |
+| 12 (M) | An omitted `orderingMode` would silently switch tab mode off | Fixed. D25: null leaves the stored mode unchanged, and the guard runs under the lock `replace` already holds, before any field is written. `RestaurantSettingsIT` asserts it. |
+| 13 (M) | `moveTab` left the rounds pointing at the old table | Fixed. D31 and §10: the live rounds' `table_id`/`table_label` are rewritten and each round's kitchen event republished. |
+| 14 (M) | The `SEATS` fallback described an impossible case | Fixed. §5.3 deletes the chairless-round fallback and states the two real cases: two rounds from one chair fold into that seat's share, and a chair with no rounds gets no share at all. |
+| 15 (M) | Net sales and the item breakdown used two different bases | Fixed. §10 keys the breakdown on `PAID` shares via `tab_share_items`, so the closure reason is irrelevant; the old midnight-divergence residual is removed from §13 and replaced by the honest one (an even split's rows have no unit count). |
+| 16 (N) | Wrong column name | Fixed: `check (kind <> 'LINES' or order_id is not null)`. |
+| 17 (N) | Invalid FK shorthand | Fixed: every composite foreign key is written out, including `tabs.table_id`, `tabs.closed_by_staff_id`, `tab_shares.chair_id`, `tab_shares.split_id` and the four `tab_share_id` columns. |
+| 18 (N) | Tab token columns were weaker than the order's | Fixed: all four columns `NOT NULL`, hash 32, nonce 12, ciphertext 40 (24 bytes + GCM tag), key version positive, and a unique key on the hash. |
+
+**Still unverified**, as the review noted: §11's Zod and proxy details and the Playwright fixtures; the BIR reading
+of §8 and D13 is a policy judgement this document owns. The brief's open questions are answered by D17/D17a
+(abandoned tab), D18 (two diners at once), D1/D2/D25 (chair scope), D16 (joining a tab), D20 (cash) and D13/§8
+(receipts).
+
+## 15. Backlog
+
+Two items are deliberately left out of this revision. Neither blocks implementation. The first surfaced while
+fixing finding 1; the second is the alternative finding 15 offered and the re-keying made unnecessary.
+
+1. **Share-keyed indexes on `calculation_snapshots` and `statutory_claims`.** V15 and V18 index
+   `(restaurant_id, order_id, created_at)`, where a share-keyed row sits as a null. Nothing in this feature needs a
+   share index — every share lookup goes through `tab_shares.calculation_snapshot_id` or `.claim_id`, both single-row
+   foreign keys — but the staff claim-review list filters by subject and will want one. Deferred because the right
+   index depends on how that list paginates, and an index is a one-line additive migration at any time.
+2. **A reconciliation line for paid-but-unexplained money.** Re-keying the breakdown removed the correctness
+   problem, so the line is now presentation only: it would show, for a tab closed
+   `WALKOUT` or `SETTLED_OFFLINE`, the gap between food served and money collected. §10 already exposes
+   `tabsUnsettledCentavos` for a screen to display it. Deferred to the reports gap rather than grown here.
