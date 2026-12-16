@@ -50,6 +50,11 @@ export interface CheckoutCalculation {
   discountCentavos: number;
   nonEligibleCentavos: number;
   payableCentavos: number;
+  /** The rate the order snapshotted, in basis points. Zero when the restaurant charges no service charge. */
+  serviceChargeRateBasisPoints: number;
+  serviceChargeCentavos: number;
+  /** `payableCentavos + serviceChargeCentavos`: what the diner pays. */
+  amountDueCentavos: number;
   selection: DiscountSelection | null;
 }
 
@@ -92,6 +97,10 @@ function calculationFixture(amount: number, overrides: Partial<CheckoutCalculati
     discountCentavos: 0,
     nonEligibleCentavos: LOCAL_TOTAL,
     payableCentavos: amount,
+    // A restaurant that charges no service charge, which is where every restaurant starts.
+    serviceChargeRateBasisPoints: 0,
+    serviceChargeCentavos: 0,
+    amountDueCentavos: amount,
     selection: null,
     ...overrides,
   };
@@ -153,6 +162,9 @@ export function supersededDealOrder() {
       vatExemptCentavos: 10714,
       statutoryDiscountCentavos: 17857,
       payableCentavos: 71429,
+      serviceChargeRateBasisPoints: 0,
+      serviceChargeCentavos: 0,
+      amountDueCentavos: 71429,
       provisional: false,
       selection: selectionFixture(),
     },
@@ -165,6 +177,7 @@ export function publicOrder(status: string, overrides: Record<string, unknown> =
     orderNumber: "20261124-0007",
     status,
     totalCentavos: LOCAL_TOTAL,
+    serviceChargeCentavos: 0,
     currency: "PHP",
     restaurant: { name: "Mang Tomas Grill" },
     table: { label: "Table 12" },
@@ -208,6 +221,9 @@ export function publicOrder(status: string, overrides: Record<string, unknown> =
       vatExemptCentavos: 0,
       statutoryDiscountCentavos: 0,
       payableCentavos: LOCAL_TOTAL,
+      serviceChargeRateBasisPoints: 0,
+      serviceChargeCentavos: 0,
+      amountDueCentavos: LOCAL_TOTAL,
       provisional: false,
       selection: null,
     },
@@ -230,13 +246,16 @@ export function bffStarted(overrides: CheckoutStartOverrides & { orderId?: strin
 
 /** What the same-origin quote route answers while the diner is on the checkout page. */
 export function bffQuote(
-  overrides: Partial<{ merchantDiscountCentavos: number; promotions: { name: string; type: string; activation: string; offer: string; discountCentavos: number }[]; promoCode: { outcome: string; code: string | null }; statutoryComparison: StatutoryComparison | null }> = {},
+  overrides: Partial<{ merchantDiscountCentavos: number; promotions: { name: string; type: string; activation: string; offer: string; discountCentavos: number }[]; promoCode: { outcome: string; code: string | null }; statutoryComparison: StatutoryComparison | null; serviceChargeRateBasisPoints: number; serviceChargeCentavos: number }> = {},
 ): Response {
   const discount = overrides.merchantDiscountCentavos ?? 0;
   return Response.json({
     grossCentavos: LOCAL_TOTAL,
     merchantDiscountCentavos: discount,
     postPromotionSubtotalCentavos: LOCAL_TOTAL - discount,
+    serviceChargeRateBasisPoints: overrides.serviceChargeRateBasisPoints ?? 0,
+    serviceChargeCentavos: overrides.serviceChargeCentavos ?? 0,
+    amountDueCentavos: LOCAL_TOTAL - discount + (overrides.serviceChargeCentavos ?? 0),
     currency: "PHP",
     lines: [
       { position: 0, grossCentavos: 37000, merchantDiscountCentavos: discount, netCentavos: 37000 - discount },

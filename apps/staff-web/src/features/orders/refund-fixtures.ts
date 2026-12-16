@@ -77,6 +77,8 @@ export function refund(overrides: Partial<Refund> = {}): Refund {
     merchantDiscountCentavos: 0,
     vatExemptCentavos: 0,
     statutoryDiscountCentavos: 0,
+    // A refund of an order that carried no service charge, so the amount is the food and drink alone.
+    serviceChargeCentavos: 0,
     currency: "PHP",
     lines: [],
     providerRefundId: "ref_…7890",

@@ -101,7 +101,7 @@ describe("CheckoutSummary", () => {
       checkoutUrl: null,
       amountCentavos: 35714,
       currency: "PHP",
-      calculation: { grossCentavos: 40000, merchantDiscountCentavos: 0, postPromotionGrossCentavos: 40000, eligibleGrossCentavos: 40000, eligibleBaseCentavos: 35714, vatExemptCentavos: 4286, discountCentavos: 7143, nonEligibleCentavos: 0, payableCentavos: 28571, selection: null },
+      calculation: { grossCentavos: 40000, merchantDiscountCentavos: 0, postPromotionGrossCentavos: 40000, eligibleGrossCentavos: 40000, eligibleBaseCentavos: 35714, vatExemptCentavos: 4286, discountCentavos: 7143, nonEligibleCentavos: 0, payableCentavos: 28571, serviceChargeRateBasisPoints: 0, serviceChargeCentavos: 0, amountDueCentavos: 28571, selection: null },
     });
     const fetchMock = stubFetch(pending);
     const view = renderCheckout();

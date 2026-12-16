@@ -26,6 +26,7 @@ const SETTINGS = {
   openNow: true,
   paymentMethods: { supported: ["card", "gcash", "paymaya", "qrph"], selected: ["card", "gcash"], effective: ["card", "gcash"] },
   ordering: { acceptingOrders: false, pausedAt: "2026-12-11T11:42:00Z", note: "We're catching up on orders.", updatedAt: "2026-12-11T11:42:00Z" },
+  serviceChargeRateBasisPoints: 1000,
   tax: {
     vatRegistration: "VAT_REGISTERED",
     registeredName: "Casa Verde Food Services Inc.",
@@ -45,7 +46,8 @@ describe("the restaurant settings schema", () => {
 
     expect(parsed).toEqual(SETTINGS);
     expect(Object.keys(parsed).sort()).toEqual([
-      "logoImageId", "name", "openNow", "openingHours", "ordering", "paymentMethods", "slug", "tax", "timeZone", "updatedAt",
+      "logoImageId", "name", "openNow", "openingHours", "ordering", "paymentMethods",
+      "serviceChargeRateBasisPoints", "slug", "tax", "timeZone", "updatedAt",
     ]);
     expect(Object.keys(parsed.ordering).sort()).toEqual(["acceptingOrders", "note", "pausedAt", "updatedAt"]);
     expect(Object.keys(parsed.paymentMethods).sort()).toEqual(["effective", "selected", "supported"]);
@@ -161,6 +163,8 @@ const REFUND = {
   merchantDiscountCentavos: 0,
   vatExemptCentavos: 2142,
   statutoryDiscountCentavos: 3572,
+  // An order of a restaurant that charges no service charge, so the amount is the food and drink alone.
+  serviceChargeCentavos: 0,
   currency: "PHP",
   lines: [{ orderItemId: "9f3b1c7e-4444-4444-8444-444444444444", name: "Chicken adobo", quantity: 1, grossCentavos: 20000, amountCentavos: 14286 }],
   providerRefundId: "ref_…7890",
@@ -198,6 +202,7 @@ const ORDER_DETAIL = {
   status: "CANCELLED",
   version: 4,
   totalCentavos: 32143,
+  serviceChargeCentavos: 0,
   currency: "PHP",
   createdAt: "2026-03-23T11:00:00Z",
   updatedAt: "2026-03-23T12:00:05Z",
@@ -222,8 +227,8 @@ describe("the order refund schema", () => {
     expect(Object.keys(parsed).sort()).toEqual([
       "amountCentavos", "claimLink", "createdAt", "currency", "failureCode", "grossCentavos", "id", "lines",
       "merchantDiscountCentavos", "mode", "note", "orderId", "paymentId", "providerRefundId", "reasonCode",
-      "requestedAt", "requestedBy", "requestedByName", "settledAt", "status", "statutoryDiscountCentavos",
-      "updatedAt", "vatExemptCentavos",
+      "requestedAt", "requestedBy", "requestedByName", "serviceChargeCentavos", "settledAt", "status",
+      "statutoryDiscountCentavos", "updatedAt", "vatExemptCentavos",
     ].sort());
     expect(Object.keys(parsed.lines[0]).sort()).toEqual(["amountCentavos", "grossCentavos", "name", "orderItemId", "quantity"]);
   });
@@ -308,8 +313,10 @@ describe("the staff order detail schema", () => {
   });
 
   it("keeps the summary's refund fields on a page and accepts a cancelled order", () => {
-    // receiptNumber comes out too: like the lines and the refunds, it belongs to the detail, not to a page row.
-    const { items, timeline, refunds, refundableCentavos, refundPendingCentavos, refundsUnavailable, lastAction, receiptNumber, ...summary } = ORDER_DETAIL;
+    // receiptNumber and the service charge come out too: like the lines and the refunds, they belong to the
+    // detail, not to a page row.
+    const { items, timeline, refunds, refundableCentavos, refundPendingCentavos, refundsUnavailable, lastAction, receiptNumber, serviceChargeCentavos, ...summary } = ORDER_DETAIL;
+    expect(serviceChargeCentavos).toBe(0);
     expect(receiptNumber).toBe("0000000042");
     expect(items).toHaveLength(1);
     expect(timeline).toHaveLength(2);

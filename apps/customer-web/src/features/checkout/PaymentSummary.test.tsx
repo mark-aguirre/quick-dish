@@ -15,18 +15,30 @@ function items(): CartItem[] {
   return [{ productId: PRODUCT, productName: "Pork sisig", imageUrl: IMAGE_URL, unitPriceCentavos: 20000, quantity: 2, note: "", selectedModifiers: [] }];
 }
 
-const quote = (overrides: Record<string, unknown> = {}) => ({
-  grossCentavos: 40000,
-  merchantDiscountCentavos: 8000,
-  postPromotionSubtotalCentavos: 32000,
-  currency: "PHP",
-  lines: [{ position: 0, grossCentavos: 40000, merchantDiscountCentavos: 8000, netCentavos: 32000 }],
-  promotions: [{ name: "Happy Hour", type: "PERCENTAGE", activation: "AUTOMATIC", offer: "20% off", discountCentavos: 8000 }],
-  rewardLines: [],
-  promoCode: { outcome: "NOT_ENTERED", code: null },
-  statutoryComparison: null,
-  ...overrides,
-});
+const quote = (overrides: Record<string, unknown> = {}) => {
+  const quoted: Record<string, unknown> = {
+    grossCentavos: 40000,
+    merchantDiscountCentavos: 8000,
+    postPromotionSubtotalCentavos: 32000,
+    // No service charge by default, so a quote reads exactly as it did before the charge existed.
+    serviceChargeRateBasisPoints: 0,
+    serviceChargeCentavos: 0,
+    currency: "PHP",
+    lines: [{ position: 0, grossCentavos: 40000, merchantDiscountCentavos: 8000, netCentavos: 32000 }],
+    promotions: [{ name: "Happy Hour", type: "PERCENTAGE", activation: "AUTOMATIC", offer: "20% off", discountCentavos: 8000 }],
+    rewardLines: [],
+    promoCode: { outcome: "NOT_ENTERED", code: null },
+    statutoryComparison: null,
+    ...overrides,
+  };
+  // What the diner pays, derived after the overrides so a case that moves the subtotal or adds a service
+  // charge moves the total with it, exactly as the server's own quote does.
+  return {
+    ...quoted,
+    amountDueCentavos: quoted.amountDueCentavos
+      ?? Number(quoted.postPromotionSubtotalCentavos) + Number(quoted.serviceChargeCentavos),
+  };
+};
 
 function Harness({ cart = items(), promoCode = null as string | null }: { cart?: CartItem[]; promoCode?: string | null }) {
   const { state, retry } = useCartQuote({ scene: SCENE, items: cart, promoCode });
@@ -128,6 +140,17 @@ describe("PaymentSummary with the cart quote", () => {
     expect(within(summary).queryByText(/you’re saving/i)).toBeNull();
   });
 
+  it("names the service charge with its rate and adds it to the total before payment", async () => {
+    // A 10 percent charge on the post-promotion ₱320.00, which is what the diner owes for food and drink.
+    stubQuote(Response.json(quote({ serviceChargeRateBasisPoints: 1000, serviceChargeCentavos: 3200 })));
+    render(<Harness />);
+    const summary = screen.getByRole("region", { name: "Payment summary" });
+
+    expect(await within(summary).findByText("Service charge (10%)")).toBeInTheDocument();
+    expect(within(summary).getByText("₱32.00")).toBeInTheDocument();
+    expect(within(summary).getByText("₱352.00")).toBeInTheDocument();
+  });
+
   it("lists an item a deal adds before the discount that pays for it", async () => {
     stubQuote(Response.json(quote({
       grossCentavos: 45000,
@@ -158,7 +181,7 @@ describe("PaymentSummary authoritative checkout totals", () => {
       <PaymentSummary
         quoteState={{ kind: "ready", quote: promotionQuoteSchema.parse(quote()) }}
         fallbackSubtotalCentavos={40000}
-        authoritativeCalculation={{ grossCentavos: 41000, merchantDiscountCentavos: 2000, eligibleBaseCentavos: 32000, vatExemptCentavos: 3000, discountCentavos: 4000, payableCentavos: 32000 }}
+        authoritativeCalculation={{ grossCentavos: 41000, merchantDiscountCentavos: 2000, eligibleBaseCentavos: 32000, vatExemptCentavos: 3000, discountCentavos: 4000, payableCentavos: 32000, serviceChargeRateBasisPoints: 0, serviceChargeCentavos: 0, amountDueCentavos: 32000 }}
         claimType={null}
         selection={null}
         provisional
@@ -175,7 +198,7 @@ describe("PaymentSummary authoritative checkout totals", () => {
       <PaymentSummary
         quoteState={{ kind: "idle" }}
         fallbackSubtotalCentavos={100000}
-        authoritativeCalculation={{ grossCentavos: 100000, merchantDiscountCentavos: 0, eligibleBaseCentavos: 89286, vatExemptCentavos: 10714, discountCentavos: 17857, payableCentavos: 71429 }}
+        authoritativeCalculation={{ grossCentavos: 100000, merchantDiscountCentavos: 0, eligibleBaseCentavos: 89286, vatExemptCentavos: 10714, discountCentavos: 17857, payableCentavos: 71429, serviceChargeRateBasisPoints: 0, serviceChargeCentavos: 0, amountDueCentavos: 71429 }}
         claimType="PWD"
         selection={selectionFixture({ provisional: true })}
         provisional
@@ -192,7 +215,7 @@ describe("PaymentSummary authoritative checkout totals", () => {
       <PaymentSummary
         quoteState={{ kind: "ready", quote: promotionQuoteSchema.parse(quote()) }}
         fallbackSubtotalCentavos={40000}
-        authoritativeCalculation={{ grossCentavos: 41000, merchantDiscountCentavos: 2000, eligibleBaseCentavos: 32000, vatExemptCentavos: 3000, discountCentavos: 4000, payableCentavos: 32000 }}
+        authoritativeCalculation={{ grossCentavos: 41000, merchantDiscountCentavos: 2000, eligibleBaseCentavos: 32000, vatExemptCentavos: 3000, discountCentavos: 4000, payableCentavos: 32000, serviceChargeRateBasisPoints: 0, serviceChargeCentavos: 0, amountDueCentavos: 32000 }}
         claimType={null}
         selection={null}
         onRetry={vi.fn()}
@@ -387,7 +410,7 @@ describe("the advisory comparison, before any order exists", () => {
       <PaymentSummary
         quoteState={{ kind: "ready", quote: promotionQuoteSchema.parse(quote({ statutoryComparison: comparison })) }}
         fallbackSubtotalCentavos={40000}
-        authoritativeCalculation={{ grossCentavos: 40000, merchantDiscountCentavos: 0, eligibleBaseCentavos: 35714, vatExemptCentavos: 4286, discountCentavos: 7143, payableCentavos: 28571 }}
+        authoritativeCalculation={{ grossCentavos: 40000, merchantDiscountCentavos: 0, eligibleBaseCentavos: 35714, vatExemptCentavos: 4286, discountCentavos: 7143, payableCentavos: 28571, serviceChargeRateBasisPoints: 0, serviceChargeCentavos: 0, amountDueCentavos: 28571 }}
         claimType="SENIOR_CITIZEN"
         selection={selectionFixture({ reason: "CUSTOMER_SELECTED_STATUTORY", customerPreference: "STATUTORY" })}
         onRetry={vi.fn()}

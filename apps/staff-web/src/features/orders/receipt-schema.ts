@@ -50,6 +50,7 @@ export const receiptSchema: z.ZodType<Receipt> = z.object({
   amounts: z.object({
     grossCentavos: centavos(),
     merchantDiscountCentavos: centavos(),
+    serviceChargeCentavos: centavos(),
     vatableSalesCentavos: centavos(),
     vatAmountCentavos: centavos(),
     vatExemptSalesCentavos: centavos(),
@@ -110,6 +111,7 @@ export const receiptSchema: z.ZodType<Receipt> = z.object({
         amountCentavos: centavos(),
         grossCentavos: centavos(),
         merchantDiscountCentavos: centavos(),
+        serviceChargeCentavos: centavos(),
         vatableSalesCentavos: centavos(),
         vatAmountCentavos: centavos(),
         vatExemptSalesCentavos: centavos(),

@@ -7,6 +7,7 @@ import { OpeningHoursEditor } from "./OpeningHoursEditor";
 import { OrderingSwitchCard } from "./OrderingSwitchCard";
 import { PaymentMethodsCard } from "./PaymentMethodsCard";
 import { RestaurantProfileCard } from "./RestaurantProfileCard";
+import { ServiceChargeCard } from "./ServiceChargeCard";
 import { StationsCard } from "./StationsCard";
 import { TaxSettingsCard } from "./TaxSettingsCard";
 import {
@@ -17,6 +18,7 @@ import {
   normalizeNote,
   requestFromDraft,
   selectedMethods,
+  serviceChargeError,
   taxError,
   type PaymentMethod,
   type RestaurantSettings,
@@ -81,6 +83,7 @@ export function SettingsWorkspace() {
     if (!draft || busy) return;
     const invalid = nameError(draft.name)
       ?? hoursError(draft.hours)
+      ?? serviceChargeError(draft.serviceChargePercent)
       ?? taxError(draft.tax)
       ?? (draft.paymentMethods !== null && draft.paymentMethods.length === 0 ? "Choose at least one payment method." : undefined);
     if (invalid) { setNotice({ tone: "alert", text: invalid }); return; }
@@ -166,6 +169,7 @@ export function SettingsWorkspace() {
             busy={busy}
             onChange={(paymentMethods: PaymentMethod[]) => updateDraft({ paymentMethods })}
           />
+          <ServiceChargeCard percent={draft.serviceChargePercent} busy={busy} onChange={(serviceChargePercent) => updateDraft({ serviceChargePercent })} />
           <StationsCard />
           <TaxSettingsCard
             tax={draft.tax}

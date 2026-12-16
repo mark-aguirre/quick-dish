@@ -19,6 +19,7 @@ function totals(overrides: Partial<SalesTotals> = {}): SalesTotals {
     statutoryDiscountCentavos: 4000,
     seniorDiscountCentavos: 4000,
     pwdDiscountCentavos: 0,
+    serviceChargeCentavos: 0,
     vatableSalesCentavos: 96429,
     vatAmountCentavos: 11571,
     vatExemptSalesCentavos: 2400,
@@ -39,7 +40,7 @@ const sales: SalesReport = {
   days: [{ date: TODAY, totals: totals() }],
   receiptedOrderCount: 3,
   pendingReceiptCount: 1,
-  serviceChargeSupported: false,
+  serviceChargeSupported: true,
   currency: "PHP",
 };
 

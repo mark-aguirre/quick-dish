@@ -36,6 +36,7 @@ export function receipt(overrides: Partial<Receipt> = {}): Receipt {
     amounts: {
       grossCentavos: 45000,
       merchantDiscountCentavos: 0,
+      serviceChargeCentavos: 0,
       vatableSalesCentavos: 40179,
       vatAmountCentavos: 4821,
       vatExemptSalesCentavos: 0,
@@ -94,6 +95,7 @@ export function creditNote(overrides: Partial<Receipt["creditNotes"][number]> = 
     amountCentavos: 5000,
     grossCentavos: 5000,
     merchantDiscountCentavos: 0,
+    serviceChargeCentavos: 0,
     vatableSalesCentavos: 4464,
     vatAmountCentavos: 536,
     vatExemptSalesCentavos: 0,

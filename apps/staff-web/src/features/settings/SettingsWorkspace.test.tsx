@@ -1,4 +1,4 @@
-﻿import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SettingsWorkspace } from "./SettingsWorkspace";
 import type { RestaurantSettings } from "./settings-view";
@@ -12,6 +12,7 @@ const OPEN: RestaurantSettings = {
   logoImageId: null,
   openingHours: [{ dayOfWeek: 1, opensAt: "11:00", closesAt: "22:00" }],
   timeZone: "Asia/Manila",
+  serviceChargeRateBasisPoints: 0,
   openNow: true,
   paymentMethods: { supported: ["card", "gcash", "qrph"], selected: null, effective: ["card", "gcash", "qrph"] },
   ordering: { acceptingOrders: true, pausedAt: null, note: null, updatedAt: "2026-12-11T03:00:00Z" },
@@ -181,6 +182,7 @@ describe("the settings workspace", () => {
       logoImageId: null,
       openingHours: [{ dayOfWeek: 1, opensAt: "11:00", closesAt: "23:00" }],
       paymentMethods: ["card", "gcash"],
+      serviceChargeRateBasisPoints: 0,
       tax: SAVED_TAX,
     });
     expect(await screen.findByRole("status")).toHaveTextContent("Settings saved.");

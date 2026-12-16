@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
-import { Button, Money } from "@quickdish/ui";
+import { Button, Money, serviceChargeLabel } from "@quickdish/ui";
 import { isApprovedCheckoutUrl } from "../../lib/checkout-policy";
 import type { CheckoutPolicy } from "../../lib/checkout-policy";
 import { CalculationBreakdown } from "../checkout/CalculationBreakdown";
@@ -143,10 +143,24 @@ export function OrderStatus({ orderId, variant, policy, navigate }: OrderStatusP
         {order.promotions.length > 0 || merchantDiscountCentavos(order) > 0 ? (
           <MerchantSavings order={order} />
         ) : (
-          <p className="cm-cart__total">
-            <span>Total</span>
-            <Money centavos={order.totalCentavos} />
-          </p>
+          <>
+            {order.serviceChargeCentavos > 0 && order.calculation ? (
+              <>
+                <p className="cm-cart__total">
+                  <span>Food and drink</span>
+                  <Money centavos={order.calculation.payableCentavos} />
+                </p>
+                <p className="cm-cart__total">
+                  <span>{serviceChargeLabel(order.calculation.serviceChargeRateBasisPoints)}</span>
+                  <Money centavos={order.serviceChargeCentavos} />
+                </p>
+              </>
+            ) : null}
+            <p className="cm-cart__total">
+              <span>Total</span>
+              <Money centavos={order.totalCentavos} />
+            </p>
+          </>
         )}
       </section>
     </main>
@@ -188,11 +202,19 @@ function MerchantSavings({ order }: Readonly<{ order: PublicOrder }>) {
           -<Money centavos={saved} />
         </dd>
       </div>
+      {order.serviceChargeCentavos > 0 && order.calculation ? (
+        <div>
+          <dt>{serviceChargeLabel(order.calculation.serviceChargeRateBasisPoints)}</dt>
+          <dd>
+            <Money centavos={order.serviceChargeCentavos} />
+          </dd>
+        </div>
+      ) : null}
       {order.calculation && order.statutoryClaim === null ? (
         <div className="cm-order__amount-due">
           <dt>Amount due</dt>
           <dd>
-            <Money centavos={order.calculation.payableCentavos} />
+            <Money centavos={order.calculation.amountDueCentavos} />
           </dd>
         </div>
       ) : null}

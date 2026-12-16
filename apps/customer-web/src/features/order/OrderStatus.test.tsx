@@ -321,6 +321,9 @@ describe("statutory discount status", () => {
     vatExemptCentavos: 6000,
     statutoryDiscountCentavos: 10000,
     payableCentavos: 40000,
+    serviceChargeRateBasisPoints: 0,
+    serviceChargeCentavos: 0,
+    amountDueCentavos: 40000,
     provisional: true,
     selection: null,
   };

@@ -15,6 +15,9 @@ const claimed = (): Calculation => ({
   vatExemptCentavos: 10714,
   statutoryDiscountCentavos: 17857,
   payableCentavos: 71429,
+  serviceChargeRateBasisPoints: 0,
+  serviceChargeCentavos: 0,
+  amountDueCentavos: 71429,
   provisional: false,
   selection: selectionFixture(),
 });

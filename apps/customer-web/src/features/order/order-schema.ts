@@ -12,6 +12,7 @@ export const publicOrderSchema: z.ZodType<PublicOrder> = z.object({
   orderNumber: z.string().min(1).max(40),
   status: z.enum(["AWAITING_PAYMENT", "PAYMENT_FAILED", "NEW", "ACCEPTED", "PREPARING", "READY", "COMPLETED", "CANCELLED"]),
   totalCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  serviceChargeCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   currency: z.literal("PHP"),
   restaurant: z.object({ name: z.string().max(500) }),
   table: z.object({ label: z.string().max(500) }),
@@ -70,6 +71,9 @@ export const publicOrderSchema: z.ZodType<PublicOrder> = z.object({
     vatExemptCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
     statutoryDiscountCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
     payableCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    serviceChargeRateBasisPoints: z.number().int().min(0).max(2000),
+    serviceChargeCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    amountDueCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
     provisional: z.boolean(),
     selection: z.object({
       selectionVersion: z.string().max(100),

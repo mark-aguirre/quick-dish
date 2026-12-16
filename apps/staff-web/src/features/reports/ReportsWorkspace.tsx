@@ -160,6 +160,7 @@ export function ReportsWorkspace() {
                   <article><p>Refunds</p><strong>{formatPhp(totals.refundedCentavos)}</strong><span>{formatPhp(totals.refundPendingCentavos)} still on its way back</span></article>
                   <article><p>VAT collected</p><strong>{formatPhp(totals.vatAmountCentavos)}</strong><span>From {sales.receiptedOrderCount} issued {sales.receiptedOrderCount === 1 ? "receipt" : "receipts"}</span></article>
                   <article><p>Statutory discounts</p><strong>{formatPhp(totals.statutoryDiscountCentavos)}</strong><span>Senior and PWD benefit granted</span></article>
+                  <article><p>Service charge</p><strong>{formatPhp(totals.serviceChargeCentavos)}</strong><span>Collected on these orders</span></article>
                 </div>
                 {sales.pendingReceiptCount > 0 && (
                   <p className="qr-note">{sales.pendingReceiptCount} paid {sales.pendingReceiptCount === 1 ? "order has" : "orders have"} no receipt yet, so the VAT figures do not cover {sales.pendingReceiptCount === 1 ? "it" : "them"}.</p>
@@ -169,7 +170,7 @@ export function ReportsWorkspace() {
                   <table className="qr-table">
                     <caption className="qa-sr-only">Daily sales for {range.from} to {range.to}</caption>
                     <thead>
-                      <tr><th scope="col">Date</th><th scope="col">Paid orders</th><th scope="col">Gross sales</th><th scope="col">Promotions</th><th scope="col">Statutory</th><th scope="col">VAT</th><th scope="col">Refunds</th><th scope="col">Net sales</th></tr>
+                      <tr><th scope="col">Date</th><th scope="col">Paid orders</th><th scope="col">Gross sales</th><th scope="col">Promotions</th><th scope="col">Statutory</th><th scope="col">Service charge</th><th scope="col">VAT</th><th scope="col">Refunds</th><th scope="col">Net sales</th></tr>
                     </thead>
                     <tbody>
                       {sales.days.map((day) => (
@@ -179,6 +180,7 @@ export function ReportsWorkspace() {
                           <td>{formatPhp(day.totals.grossCentavos)}</td>
                           <td>{formatPhp(day.totals.merchantDiscountCentavos)}</td>
                           <td>{formatPhp(day.totals.statutoryDiscountCentavos)}</td>
+                          <td>{formatPhp(day.totals.serviceChargeCentavos)}</td>
                           <td>{formatPhp(day.totals.vatAmountCentavos)}</td>
                           <td>{formatPhp(day.totals.refundedCentavos)}</td>
                           <td>{formatPhp(day.totals.netSalesCentavos)}</td>
@@ -192,6 +194,7 @@ export function ReportsWorkspace() {
                         <td>{formatPhp(totals.grossCentavos)}</td>
                         <td>{formatPhp(totals.merchantDiscountCentavos)}</td>
                         <td>{formatPhp(totals.statutoryDiscountCentavos)}</td>
+                        <td>{formatPhp(totals.serviceChargeCentavos)}</td>
                         <td>{formatPhp(totals.vatAmountCentavos)}</td>
                         <td>{formatPhp(totals.refundedCentavos)}</td>
                         <td>{formatPhp(totals.netSalesCentavos)}</td>

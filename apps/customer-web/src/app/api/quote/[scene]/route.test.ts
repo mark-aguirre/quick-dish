@@ -10,6 +10,10 @@ const quote = {
   grossCentavos: 40000,
   merchantDiscountCentavos: 8000,
   postPromotionSubtotalCentavos: 32000,
+  // A restaurant that charges no service charge, so the amount due is the food and drink alone.
+  serviceChargeRateBasisPoints: 0,
+  serviceChargeCentavos: 0,
+  amountDueCentavos: 32000,
   currency: "PHP",
   lines: [{ position: 0, grossCentavos: 40000, merchantDiscountCentavos: 8000, netCentavos: 32000 }],
   promotions: [{ name: "Happy Hour", type: "PERCENTAGE", activation: "AUTOMATIC", offer: "20% off", discountCentavos: 8000 }],

@@ -85,6 +85,9 @@ export const promotionQuoteSchema: z.ZodType<PromotionQuote> = z.object({
   grossCentavos: centavos,
   merchantDiscountCentavos: centavos,
   postPromotionSubtotalCentavos: centavos,
+  serviceChargeRateBasisPoints: z.number().int().min(0).max(2000),
+  serviceChargeCentavos: centavos,
+  amountDueCentavos: centavos,
   currency: z.literal("PHP"),
   lines: z
     .array(

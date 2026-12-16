@@ -32,13 +32,14 @@ describe("the receipt schema", () => {
     ]);
     expect(Object.keys(parsed.amounts).sort()).toEqual([
       "grossCentavos", "merchantDiscountCentavos", "netOfRefundsCentavos", "nonVatSalesCentavos", "refundedCentavos",
-      "statutoryDiscountCentavos", "totalDueCentavos", "vatAmountCentavos", "vatExemptSalesCentavos",
-      "vatableSalesCentavos", "zeroRatedSalesCentavos",
+      "serviceChargeCentavos", "statutoryDiscountCentavos", "totalDueCentavos", "vatAmountCentavos",
+      "vatExemptSalesCentavos", "vatableSalesCentavos", "zeroRatedSalesCentavos",
     ]);
     expect(Object.keys(parsed.creditNotes[0]!).sort()).toEqual([
       "amountCentavos", "creditNoteNumber", "grossCentavos", "issuedAt", "lines", "merchantDiscountCentavos",
-      "nonVatSalesCentavos", "reasonCode", "refundId", "status", "statutoryDiscountCentavos", "vatAmountCentavos",
-      "vatExemptSalesCentavos", "vatableSalesCentavos", "zeroRatedSalesCentavos",
+      "nonVatSalesCentavos", "reasonCode", "refundId", "serviceChargeCentavos", "status",
+      "statutoryDiscountCentavos", "vatAmountCentavos", "vatExemptSalesCentavos", "vatableSalesCentavos",
+      "zeroRatedSalesCentavos",
     ]);
   });
 

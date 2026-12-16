@@ -36,6 +36,9 @@ const calculationSchema = z.object({
   discountCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   nonEligibleCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   payableCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  serviceChargeRateBasisPoints: z.number().int().min(0).max(2000),
+  serviceChargeCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  amountDueCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   selection: selectionSchema.nullable(),
 });
 const common = {

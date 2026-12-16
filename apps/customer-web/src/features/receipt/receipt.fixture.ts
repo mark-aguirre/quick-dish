@@ -35,6 +35,7 @@ export function receiptFixture(overrides: Partial<Receipt> = {}): Receipt {
     amounts: {
       grossCentavos: 100000,
       merchantDiscountCentavos: 0,
+      serviceChargeCentavos: 0,
       vatableSalesCentavos: 89286,
       vatAmountCentavos: 10714,
       vatExemptSalesCentavos: 0,
@@ -93,6 +94,7 @@ export function receiptFixture(overrides: Partial<Receipt> = {}): Receipt {
         amountCentavos: 20000,
         grossCentavos: 20000,
         merchantDiscountCentavos: 0,
+        serviceChargeCentavos: 0,
         vatableSalesCentavos: 17857,
         vatAmountCentavos: 2143,
         vatExemptSalesCentavos: 0,

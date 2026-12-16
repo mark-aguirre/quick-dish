@@ -122,6 +122,11 @@ export function amountRows(receipt: Receipt): AmountRow[] {
     if (amounts.vatExemptSalesCentavos > 0) rows.push({ key: "vatExemptSales", label: "VAT-exempt sales", centavos: amounts.vatExemptSalesCentavos });
     if (amounts.zeroRatedSalesCentavos > 0) rows.push({ key: "zeroRatedSales", label: "Zero-rated sales", centavos: amounts.zeroRatedSalesCentavos });
   }
+  // Service charge is reported inside the sale classes above, so the row is informational: it says how much
+  // of the total is service charge, which is what a diner checks it against.
+  if (amounts.serviceChargeCentavos > 0) {
+    rows.push({ key: "serviceCharge", label: "Service charge", centavos: amounts.serviceChargeCentavos });
+  }
   if (amounts.statutoryDiscountCentavos > 0) {
     const label = receipt.statutoryDiscount ? `${statutoryLabel(receipt.statutoryDiscount.type)} discount` : "Statutory discount";
     rows.push({ key: "statutoryDiscount", label, centavos: amounts.statutoryDiscountCentavos, deduction: true });

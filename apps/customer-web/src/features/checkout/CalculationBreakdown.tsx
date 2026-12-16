@@ -1,4 +1,4 @@
-import { Money } from "@quickdish/ui";
+import { Money, serviceChargeLabel } from "@quickdish/ui";
 import { statutoryClaimLabel } from "../order/order-model";
 import type { StatutoryClaimType } from "../order/order-model";
 import type { DiscountSelection } from "./checkout-client";
@@ -11,6 +11,11 @@ export interface CalculationBreakdownValue {
   vatExemptCentavos: number;
   discountCentavos: number;
   payableCentavos: number;
+  /** The rate the order snapshotted, in basis points. Zero when the restaurant charges no service charge. */
+  serviceChargeRateBasisPoints: number;
+  serviceChargeCentavos: number;
+  /** `payableCentavos + serviceChargeCentavos`: what the diner pays. */
+  amountDueCentavos: number;
 }
 
 /** The reasons where a second lawful option was actually weighed, so a comparison sentence is true (R3). */
@@ -57,7 +62,14 @@ export function CalculationBreakdown({ calculation, claimType, selection, provis
           </>
         ) : null}
         <NotAppliedRow benefit={benefit} selection={selection} />
-        <div className="cm-calculation__total"><dt>Amount due</dt><dd><Money centavos={calculation.payableCentavos} /></dd></div>
+        {/*
+          The service charge is added after both discount options, because it is charged on what the diner
+          owes for food and drink: whichever option gave them more, the charge follows that amount down.
+        */}
+        {calculation.serviceChargeCentavos > 0 ? (
+          <div><dt>{serviceChargeLabel(calculation.serviceChargeRateBasisPoints)}</dt><dd><Money centavos={calculation.serviceChargeCentavos} /></dd></div>
+        ) : null}
+        <div className="cm-calculation__total"><dt>Amount due</dt><dd><Money centavos={calculation.amountDueCentavos} /></dd></div>
       </dl>
       {selection && COMPARED.has(selection.reason) ? (
         <p className="cm-calculation__why">{comparisonSentence(benefit, selection)}</p>

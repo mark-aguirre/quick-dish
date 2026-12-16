@@ -1,6 +1,6 @@
 "use client";
 
-import { Button, Money } from "@quickdish/ui";
+import { Button, Money, serviceChargeLabel } from "@quickdish/ui";
 import { CheckIcon } from "../../components/icons";
 import { statutoryClaimLabel } from "../order/order-model";
 import type { StatutoryClaimType } from "../order/order-model";
@@ -44,7 +44,11 @@ export function PaymentSummary({ quoteState, fallbackSubtotalCentavos, authorita
   const merchantSavingsCentavos = authoritativeCalculation?.merchantDiscountCentavos ?? quote?.merchantDiscountCentavos ?? 0;
   const vatExemptCentavos = authoritativeCalculation?.vatExemptCentavos ?? 0;
   const statutoryDiscountCentavos = authoritativeCalculation?.discountCentavos ?? 0;
-  const totalCentavos = authoritativeCalculation?.payableCentavos ?? quote?.postPromotionSubtotalCentavos ?? fallbackSubtotalCentavos;
+  // The service charge is on top of the food and drink, so it is its own row and the total includes it. The
+  // quote states the rate and the amount before any order exists, which is what makes it visible before payment.
+  const serviceChargeCentavos = authoritativeCalculation?.serviceChargeCentavos ?? quote?.serviceChargeCentavos ?? 0;
+  const serviceChargeRateBasisPoints = authoritativeCalculation?.serviceChargeRateBasisPoints ?? quote?.serviceChargeRateBasisPoints ?? 0;
+  const totalCentavos = authoritativeCalculation?.amountDueCentavos ?? quote?.amountDueCentavos ?? fallbackSubtotalCentavos;
   const totalSavingsCentavos = merchantSavingsCentavos + vatExemptCentavos + statutoryDiscountCentavos;
   const showAdvisoryDetails = authoritativeCalculation === undefined && quote !== undefined;
   const showMerchantSavingsRow = merchantSavingsCentavos > 0 && (!showAdvisoryDetails || (quote?.promotions.length ?? 0) === 0);
@@ -104,6 +108,12 @@ export function PaymentSummary({ quoteState, fallbackSubtotalCentavos, authorita
             <div className="cm-payment__discount">
               <dt>Senior / PWD discount</dt>
               <dd>−<Money centavos={statutoryDiscountCentavos} /></dd>
+            </div>
+          ) : null}
+          {serviceChargeCentavos > 0 ? (
+            <div>
+              <dt>{serviceChargeLabel(serviceChargeRateBasisPoints)}</dt>
+              <dd><Money centavos={serviceChargeCentavos} /></dd>
             </div>
           ) : null}
           <div className="cm-payment__total">

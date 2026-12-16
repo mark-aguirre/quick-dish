@@ -87,6 +87,9 @@ export function OrderDetailsDialog({ detail, onClose, onRefreshed }: Readonly<{ 
           <div><dt>Table</dt><dd><Armchair aria-hidden="true" />{detail.tableNumber}</dd></div>
           <div><dt>Status</dt><dd><OrderStatusBadge status={detail.status} /></dd></div>
           <div><dt>Created · Manila</dt><dd><Clock3 aria-hidden="true" />{formatManilaDateTime(detail.createdAt)}</dd></div>
+          {detail.serviceChargeCentavos > 0 ? (
+            <div><dt>Service charge</dt><dd className="qo-money">{formatPhp(detail.serviceChargeCentavos)}</dd></div>
+          ) : null}
           <div><dt>Total</dt><dd className="qo-money">{formatPhp(detail.totalCentavos)}</dd></div>
         </dl>
 

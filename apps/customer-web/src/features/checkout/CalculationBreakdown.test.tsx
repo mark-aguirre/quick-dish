@@ -23,7 +23,7 @@ interface Outcome {
 
 const E1_MERCHANT_WINS: Outcome = {
   claimType: "SENIOR_CITIZEN",
-  calculation: { grossCentavos: 100000, merchantDiscountCentavos: 30000, eligibleBaseCentavos: 0, vatExemptCentavos: 0, discountCentavos: 0, payableCentavos: 70000 },
+  calculation: { grossCentavos: 100000, merchantDiscountCentavos: 30000, eligibleBaseCentavos: 0, vatExemptCentavos: 0, discountCentavos: 0, payableCentavos: 70000, serviceChargeRateBasisPoints: 0, serviceChargeCentavos: 0, amountDueCentavos: 70000 },
   selection: selectionFixture({
     selectedOption: "MERCHANT",
     reason: "MERCHANT_LOWER_PAYABLE",
@@ -40,7 +40,7 @@ const E1_MERCHANT_WINS: Outcome = {
 
 const E2_STATUTORY_WINS: Outcome = {
   claimType: "SENIOR_CITIZEN",
-  calculation: { grossCentavos: 100000, merchantDiscountCentavos: 0, eligibleBaseCentavos: 89286, vatExemptCentavos: 10714, discountCentavos: 17857, payableCentavos: 71429 },
+  calculation: { grossCentavos: 100000, merchantDiscountCentavos: 0, eligibleBaseCentavos: 89286, vatExemptCentavos: 10714, discountCentavos: 17857, payableCentavos: 71429, serviceChargeRateBasisPoints: 0, serviceChargeCentavos: 0, amountDueCentavos: 71429 },
   selection: selectionFixture(),
   rows: [["Menu subtotal", "₱1,000.00"], ["Eligible amount", "₱892.86"], ["VAT exemption", "₱107.14"], ["Senior Citizen discount", "₱178.57"], ["Deal not applied", "₱100.00"], ["Amount due", "₱714.29"]],
   absent: ["Merchant savings", "Senior Citizen benefit not applied"],
@@ -50,7 +50,7 @@ const E2_STATUTORY_WINS: Outcome = {
 
 const TIE: Outcome = {
   claimType: "PWD",
-  calculation: { grossCentavos: 100000, merchantDiscountCentavos: 0, eligibleBaseCentavos: 89286, vatExemptCentavos: 10714, discountCentavos: 17857, payableCentavos: 71429 },
+  calculation: { grossCentavos: 100000, merchantDiscountCentavos: 0, eligibleBaseCentavos: 89286, vatExemptCentavos: 10714, discountCentavos: 17857, payableCentavos: 71429, serviceChargeRateBasisPoints: 0, serviceChargeCentavos: 0, amountDueCentavos: 71429 },
   selection: selectionFixture({
     reason: "EQUAL_PAYABLE_STATUTORY_PREFERRED",
     merchantPayableCentavos: 71429,
@@ -65,7 +65,7 @@ const TIE: Outcome = {
 
 const E5_NO_BENEFIT: Outcome = {
   claimType: "SENIOR_CITIZEN",
-  calculation: { grossCentavos: 100000, merchantDiscountCentavos: 25000, eligibleBaseCentavos: 0, vatExemptCentavos: 0, discountCentavos: 0, payableCentavos: 75000 },
+  calculation: { grossCentavos: 100000, merchantDiscountCentavos: 25000, eligibleBaseCentavos: 0, vatExemptCentavos: 0, discountCentavos: 0, payableCentavos: 75000, serviceChargeRateBasisPoints: 0, serviceChargeCentavos: 0, amountDueCentavos: 75000 },
   selection: selectionFixture({
     selectedOption: "MERCHANT",
     reason: "NO_STATUTORY_BENEFIT",
@@ -83,7 +83,7 @@ const E5_NO_BENEFIT: Outcome = {
 
 const CLAIM_REJECTED: Outcome = {
   claimType: "PWD",
-  calculation: { grossCentavos: 100000, merchantDiscountCentavos: 10000, eligibleBaseCentavos: 0, vatExemptCentavos: 0, discountCentavos: 0, payableCentavos: 90000 },
+  calculation: { grossCentavos: 100000, merchantDiscountCentavos: 10000, eligibleBaseCentavos: 0, vatExemptCentavos: 0, discountCentavos: 0, payableCentavos: 90000, serviceChargeRateBasisPoints: 0, serviceChargeCentavos: 0, amountDueCentavos: 90000 },
   selection: selectionFixture({
     selectedOption: "MERCHANT",
     reason: "CLAIM_REJECTED",
@@ -100,7 +100,7 @@ const CLAIM_REJECTED: Outcome = {
 
 const CUSTOMER_CHOSE_STATUTORY: Outcome = {
   claimType: "SENIOR_CITIZEN",
-  calculation: { grossCentavos: 100000, merchantDiscountCentavos: 0, eligibleBaseCentavos: 89286, vatExemptCentavos: 10714, discountCentavos: 17857, payableCentavos: 71429 },
+  calculation: { grossCentavos: 100000, merchantDiscountCentavos: 0, eligibleBaseCentavos: 89286, vatExemptCentavos: 10714, discountCentavos: 17857, payableCentavos: 71429, serviceChargeRateBasisPoints: 0, serviceChargeCentavos: 0, amountDueCentavos: 71429 },
   selection: selectionFixture({
     reason: "CUSTOMER_SELECTED_STATUTORY",
     merchantPayableCentavos: 70000,
@@ -116,7 +116,7 @@ const CUSTOMER_CHOSE_STATUTORY: Outcome = {
 
 const CUSTOMER_CHOSE_DEAL: Outcome = {
   claimType: "SENIOR_CITIZEN",
-  calculation: { grossCentavos: 100000, merchantDiscountCentavos: 30000, eligibleBaseCentavos: 0, vatExemptCentavos: 0, discountCentavos: 0, payableCentavos: 70000 },
+  calculation: { grossCentavos: 100000, merchantDiscountCentavos: 30000, eligibleBaseCentavos: 0, vatExemptCentavos: 0, discountCentavos: 0, payableCentavos: 70000, serviceChargeRateBasisPoints: 0, serviceChargeCentavos: 0, amountDueCentavos: 70000 },
   selection: selectionFixture({
     selectedOption: "MERCHANT",
     reason: "CUSTOMER_SELECTED_MERCHANT",
@@ -135,7 +135,7 @@ const CUSTOMER_CHOSE_DEAL: Outcome = {
 /** Design E3: the deal on a line the benefit could not reach is kept, so both rows are true at once. */
 const E3_BOTH_KEPT: Outcome = {
   claimType: "SENIOR_CITIZEN",
-  calculation: { grossCentavos: 150000, merchantDiscountCentavos: 5000, eligibleBaseCentavos: 89286, vatExemptCentavos: 10714, discountCentavos: 17857, payableCentavos: 116429 },
+  calculation: { grossCentavos: 150000, merchantDiscountCentavos: 5000, eligibleBaseCentavos: 89286, vatExemptCentavos: 10714, discountCentavos: 17857, payableCentavos: 116429, serviceChargeRateBasisPoints: 0, serviceChargeCentavos: 0, amountDueCentavos: 116429 },
   selection: selectionFixture({
     merchantPayableCentavos: 145000,
     statutoryPayableCentavos: 116429,
@@ -150,7 +150,7 @@ const E3_BOTH_KEPT: Outcome = {
 /** Design E4: a benefit was granted on the other lines, and the deal-priced ones keep their deal. */
 const E4_SPLIT: Outcome = {
   claimType: "PWD",
-  calculation: { grossCentavos: 120000, merchantDiscountCentavos: 20000, eligibleBaseCentavos: 89286, vatExemptCentavos: 10714, discountCentavos: 17857, payableCentavos: 71429 },
+  calculation: { grossCentavos: 120000, merchantDiscountCentavos: 20000, eligibleBaseCentavos: 89286, vatExemptCentavos: 10714, discountCentavos: 17857, payableCentavos: 71429, serviceChargeRateBasisPoints: 0, serviceChargeCentavos: 0, amountDueCentavos: 71429 },
   selection: selectionFixture({
     merchantPayableCentavos: 100000,
     statutoryPayableCentavos: 71429,
@@ -166,7 +166,7 @@ const E4_SPLIT: Outcome = {
 /** No eligible line at all, so there is no split to explain either. */
 const NOTHING_QUALIFIES: Outcome = {
   claimType: "SENIOR_CITIZEN",
-  calculation: { grossCentavos: 50000, merchantDiscountCentavos: 0, eligibleBaseCentavos: 0, vatExemptCentavos: 0, discountCentavos: 0, payableCentavos: 50000 },
+  calculation: { grossCentavos: 50000, merchantDiscountCentavos: 0, eligibleBaseCentavos: 0, vatExemptCentavos: 0, discountCentavos: 0, payableCentavos: 50000, serviceChargeRateBasisPoints: 0, serviceChargeCentavos: 0, amountDueCentavos: 50000 },
   selection: selectionFixture({
     selectedOption: "MERCHANT",
     reason: "NO_STATUTORY_BENEFIT",
@@ -220,9 +220,13 @@ async function renderOrderMount(outcome: Pick<Outcome, "calculation" | "claimTyp
       vatExemptCentavos: outcome.calculation.vatExemptCentavos,
       statutoryDiscountCentavos: outcome.calculation.discountCentavos,
       payableCentavos: outcome.calculation.payableCentavos,
+      serviceChargeRateBasisPoints: outcome.calculation.serviceChargeRateBasisPoints,
+      serviceChargeCentavos: outcome.calculation.serviceChargeCentavos,
+      amountDueCentavos: outcome.calculation.amountDueCentavos,
       provisional,
       selection: outcome.selection,
     },
+    serviceChargeCentavos: outcome.calculation.serviceChargeCentavos,
   });
   await screen.findByRole("heading", { level: 1 });
   return breakdown(provisional);
@@ -372,7 +376,7 @@ describe("the breakdown replaces the panel's own rows rather than joining them",
       <PaymentSummary
         quoteState={{ kind: "idle" }}
         fallbackSubtotalCentavos={40000}
-        authoritativeCalculation={{ grossCentavos: 40000, merchantDiscountCentavos: 0, eligibleBaseCentavos: 0, vatExemptCentavos: 0, discountCentavos: 0, payableCentavos: 40000 }}
+        authoritativeCalculation={{ grossCentavos: 40000, merchantDiscountCentavos: 0, eligibleBaseCentavos: 0, vatExemptCentavos: 0, discountCentavos: 0, payableCentavos: 40000, serviceChargeRateBasisPoints: 0, serviceChargeCentavos: 0, amountDueCentavos: 40000 }}
         claimType={null}
         selection={null}
         onRetry={vi.fn()}
@@ -403,6 +407,9 @@ describe("a historical order that has no selection to explain", () => {
         vatExemptCentavos: 6000,
         statutoryDiscountCentavos: 10000,
         payableCentavos: 40000,
+        serviceChargeRateBasisPoints: 0,
+        serviceChargeCentavos: 0,
+        amountDueCentavos: 40000,
         provisional: false,
         selection: null,
       },

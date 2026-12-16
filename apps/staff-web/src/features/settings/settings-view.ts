@@ -197,7 +197,43 @@ export interface SettingsDraft {
   hours: DayDraft[];
   /** The methods the restaurant offers, or null to follow whatever its PayMongo setup enables. */
   paymentMethods: PaymentMethod[] | null;
+  /** The service charge as the administrator types it: a percentage, or empty for none. */
+  serviceChargePercent: string;
   tax: TaxDraft;
+}
+
+/** The highest service charge an administrator may set, as a percentage. */
+export const MAX_SERVICE_CHARGE_PERCENT = 20;
+
+/**
+ * The typed percentage as basis points, or undefined when it is not a rate this form may send. Empty is zero,
+ * which is how an administrator switches the charge off. Parsing is textual rather than through `Number`, so a
+ * rate with two decimal places becomes an exact integer and never a float: `12.5` is 1250, not 1249.9999.
+ */
+export function serviceChargeBasisPoints(percent: string): number | undefined {
+  const trimmed = percent.trim();
+  if (trimmed === "") return 0;
+  const match = /^(\d{1,2})(?:\.(\d{1,2}))?$/.exec(trimmed);
+  if (!match) return undefined;
+  const hundredths = (match[2] ?? "").padEnd(2, "0");
+  const basisPoints = Number(match[1]) * 100 + Number(hundredths);
+  return basisPoints > MAX_SERVICE_CHARGE_PERCENT * 100 ? undefined : basisPoints;
+}
+
+/** The first problem with the typed service charge, or undefined when it can be sent. */
+export function serviceChargeError(percent: string): string | undefined {
+  if (serviceChargeBasisPoints(percent) === undefined) {
+    return `Enter a service charge from 0 to ${MAX_SERVICE_CHARGE_PERCENT}%, with at most two decimal places.`;
+  }
+  return undefined;
+}
+
+/** Basis points as the percentage the form shows. Zero is blank, because the charge is off. */
+export function serviceChargePercentText(basisPoints: number): string {
+  if (basisPoints === 0) return "";
+  const hundredths = basisPoints % 100;
+  const percent = (basisPoints - hundredths) / 100;
+  return hundredths === 0 ? String(percent) : `${percent}.${String(hundredths).padStart(2, "0").replace(/0$/, "")}`;
 }
 
 /**
@@ -241,6 +277,7 @@ export function draftFromSettings(settings: RestaurantSettings): SettingsDraft {
     logoImageId: settings.logoImageId,
     hours: hoursToDraft(settings.openingHours),
     paymentMethods: settings.paymentMethods.selected === null ? null : [...settings.paymentMethods.selected],
+    serviceChargePercent: serviceChargePercentText(settings.serviceChargeRateBasisPoints ?? 0),
     tax: taxDraftFromSettings(settings),
   };
 }
@@ -252,6 +289,7 @@ export function requestFromDraft(draft: SettingsDraft): RestaurantSettingsReques
     logoImageId: draft.logoImageId,
     openingHours: draftToOpeningHours(draft.hours),
     paymentMethods: draft.paymentMethods === null ? null : [...draft.paymentMethods],
+    serviceChargeRateBasisPoints: serviceChargeBasisPoints(draft.serviceChargePercent) ?? 0,
     tax: taxRequestFromDraft(draft.tax),
   };
 }

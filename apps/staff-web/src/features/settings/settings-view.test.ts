@@ -1,4 +1,4 @@
-﻿import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   dayLabel,
   draftChanged,
@@ -16,6 +16,9 @@ import {
   formatTin,
   requestFromDraft,
   selectedMethods,
+  serviceChargeBasisPoints,
+  serviceChargeError,
+  serviceChargePercentText,
   taxDraftFromSettings,
   taxError,
   taxRequestFromDraft,
@@ -34,6 +37,7 @@ const SETTINGS: RestaurantSettings = {
     { dayOfWeek: 2, opensAt: "00:00", closesAt: "02:00" },
   ],
   timeZone: "Asia/Manila",
+  serviceChargeRateBasisPoints: 0,
   openNow: true,
   paymentMethods: { supported: ["card", "gcash", "qrph"], selected: ["gcash"], effective: ["gcash"] },
   ordering: { acceptingOrders: true, pausedAt: null, note: null, updatedAt: "2026-12-11T03:00:00Z" },
@@ -252,14 +256,42 @@ describe("the tax identity", () => {
 });
 
 describe("the document a save sends", () => {
-  it("carries the trimmed name, the logo, the week and the choice, and nothing else", () => {
+  it("carries the trimmed name, the logo, the week, the choice and the service charge, and nothing else", () => {
     const request = requestFromDraft({ ...draftFromSettings(SETTINGS), name: "  Casa Verde Kitchen  " });
 
-    expect(Object.keys(request).sort()).toEqual(["logoImageId", "name", "openingHours", "paymentMethods", "tax"]);
+    expect(Object.keys(request).sort()).toEqual([
+      "logoImageId", "name", "openingHours", "paymentMethods", "serviceChargeRateBasisPoints", "tax",
+    ]);
     expect(request.name).toBe("Casa Verde Kitchen");
     expect(request.logoImageId).toBe(SETTINGS.logoImageId);
     expect(request.openingHours).toHaveLength(3);
     expect(request.paymentMethods).toEqual(["gcash"]);
+    // A whole-document save always states the rate, because an omitted field would switch the charge off.
+    expect(request.serviceChargeRateBasisPoints).toBe(0);
+  });
+
+  // The conversion is textual, so a rate with two decimal places is an exact integer and never a float.
+  it.each([
+    ["", 0],
+    ["0", 0],
+    ["10", 1000],
+    ["12.5", 1250],
+    ["12.05", 1205],
+    ["20", 2000],
+  ])("sends %s percent as %i basis points", (percent, expected) => {
+    expect(serviceChargeBasisPoints(percent)).toBe(expected);
+    expect(serviceChargeError(percent)).toBeUndefined();
+  });
+
+  it.each([["20.01"], ["21"], ["-1"], ["10.123"], ["ten"], ["1e2"]])("refuses the rate %s", (percent) => {
+    expect(serviceChargeBasisPoints(percent)).toBeUndefined();
+    expect(serviceChargeError(percent)).toContain("0 to 20%");
+  });
+
+  it("shows a stored rate back as the percentage it was typed as, and zero as blank", () => {
+    expect(serviceChargePercentText(0)).toBe("");
+    expect(serviceChargePercentText(1000)).toBe("10");
+    expect(serviceChargePercentText(1250)).toBe("12.5");
   });
 
   it("never carries the accepting-orders switch, which has its own operations", () => {
