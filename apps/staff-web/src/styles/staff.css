@@ -103,6 +103,7 @@
 
 /* Navigation */
 .qs-nav {
+  display: flex;
   grid-area: nav;
   overflow-x: auto;
   background: var(--qd-surface);
@@ -117,6 +118,20 @@
   margin: 0;
   padding: 0 calc(var(--qs-gutter) - var(--qd-space-3));
   list-style: none;
+}
+
+/*
+ * Group bands. The narrow strip has no room for headings, so the groups collapse into the one scrolling
+ * row (`display: contents` puts every list straight into the nav's flex line); the rail from 960px up
+ * turns them back into stacked blocks and prints the heading above each band.
+ */
+.qs-nav__group {
+  display: contents;
+}
+
+.qs-nav__group-title {
+  display: none;
+  margin: 0;
 }
 
 .qs-nav__link {
@@ -1992,9 +2007,36 @@
     transform: rotate(-4deg);
   }
 
+  /* The rail owns the inset, so a group separator stops short of both edges instead of crossing the rail. */
+  .qs-nav {
+    flex-direction: column;
+    padding: var(--qd-space-2) var(--qd-space-3);
+  }
+
+  .qs-nav__group {
+    display: block;
+  }
+
+  .qs-nav__group + .qs-nav__group {
+    margin-top: var(--qd-space-3);
+    padding-top: var(--qd-space-3);
+    border-top: 1px solid var(--color-border);
+  }
+
+  .qs-nav__group-title {
+    display: block;
+    padding: 0 var(--qd-space-2) var(--qd-space-1);
+    color: var(--color-text-secondary);
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.09em;
+    line-height: 1.2;
+    text-transform: uppercase;
+  }
+
   .qs-nav__list {
     gap: var(--qd-space-1);
-    padding: var(--qd-space-2) var(--qd-space-3);
+    padding: 0;
   }
 
   .qs-nav__link {

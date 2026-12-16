@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { routesFor } from "../lib/staff-access";
+import { groupedRoutesFor } from "../lib/staff-access";
 import type { StaffProfile } from "../lib/staff-access";
 import { PrimaryNav } from "./PrimaryNav";
 import { UserMenu } from "./UserMenu";
@@ -10,7 +10,11 @@ import { UserMenu } from "./UserMenu";
  * non-secret text they show.
  */
 export function AppShell({ profile, restaurantSlug, children }: Readonly<{ profile: StaffProfile; restaurantSlug: string; children: ReactNode }>) {
-  const items = routesFor(profile.roles).map(({ id, href, label }) => ({ id, href, label }));
+  const groups = groupedRoutesFor(profile.roles).map(({ id, label, routes }) => ({
+    id,
+    label,
+    items: routes.map(({ id: itemId, href, label: itemLabel }) => ({ id: itemId, href, label: itemLabel })),
+  }));
   return (
     <div className="qs-shell">
       <a className="qs-skip qd-focusable" href="#main">
@@ -28,7 +32,7 @@ export function AppShell({ profile, restaurantSlug, children }: Readonly<{ profi
             <span className="qs-brand__product">Staff console</span>
           </span>
         </p>
-        <PrimaryNav items={items} />
+        <PrimaryNav groups={groups} />
         <p className="qs-sidebar-note" aria-hidden="true">
           <span>Good food.</span>
           <span>Happy days.</span>

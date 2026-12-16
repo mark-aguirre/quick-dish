@@ -1,10 +1,30 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { canAccessRoute, homePathFor, routesFor, STAFF_ROUTES } from "./staff-access";
+import { canAccessRoute, groupedRoutesFor, homePathFor, routesFor, STAFF_ROUTE_GROUPS, STAFF_ROUTES } from "./staff-access";
 
 describe("staff route access policy", () => {
-  it("shows an administrator Menu, Categories, Tables & QR, Orders, Discount claims, Promotions, Payments, Reports, Kitchen, Staff and Settings, in that order", () => {
-    expect(routesFor(["ADMIN"]).map((route) => route.label)).toEqual(["Menu", "Categories", "Tables & QR", "Orders", "Discount claims", "Promotions", "Payments", "Reports", "Kitchen", "Staff", "Settings"]);
+  it("shows an administrator Menu, Categories, Tables & QR, Orders, Kitchen, Discount claims, Promotions, Payments, Reports, Staff and Settings, in that order", () => {
+    expect(routesFor(["ADMIN"]).map((route) => route.label)).toEqual(["Menu", "Categories", "Tables & QR", "Orders", "Kitchen", "Discount claims", "Promotions", "Payments", "Reports", "Staff", "Settings"]);
+  });
+
+  it("bands an administrator's areas into Setup, Operations, Sales and Administration", () => {
+    expect(groupedRoutesFor(["ADMIN"]).map((group) => [group.label, group.routes.map((route) => route.label)])).toEqual([
+      ["Setup", ["Menu", "Categories", "Tables & QR"]],
+      ["Operations", ["Orders", "Kitchen"]],
+      ["Sales", ["Discount claims", "Promotions", "Payments", "Reports"]],
+      ["Administration", ["Staff", "Settings"]],
+    ]);
+  });
+
+  it("leaves out a band no role of this person can open", () => {
+    expect(groupedRoutesFor(["KITCHEN"]).map((group) => [group.id, group.routes.map((route) => route.id)])).toEqual([["operations", ["kitchen"]]]);
+    expect(groupedRoutesFor([])).toEqual([]);
+  });
+
+  it("gives every area a group heading that exists", () => {
+    const groups = new Set(STAFF_ROUTE_GROUPS.map((group) => group.id));
+
+    for (const route of STAFF_ROUTES) expect(groups.has(route.group), `${route.id} names an unknown group`).toBe(true);
   });
 
   it("shows kitchen staff the Kitchen only", () => {

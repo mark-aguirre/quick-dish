@@ -79,10 +79,34 @@ describe("AppShell", () => {
   it("offers an administrator the eleven areas in order and marks the current one", () => {
     renderShell();
     const links = within(screen.getByRole("navigation", { name: "Primary" })).getAllByRole("link");
-    expect(links.map((link) => link.textContent)).toEqual(["Menu", "Categories", "Tables & QR", "Orders", "Discount claims", "Promotions", "Payments", "Reports", "Kitchen", "Staff", "Settings"]);
-    expect(links.map((link) => link.getAttribute("href"))).toEqual(["/menu", "/categories", "/tables", "/orders", "/discounts", "/promotions", "/payments", "/reports", "/kitchen", "/staff", "/settings"]);
+    expect(links.map((link) => link.textContent)).toEqual(["Menu", "Categories", "Tables & QR", "Orders", "Kitchen", "Discount claims", "Promotions", "Payments", "Reports", "Staff", "Settings"]);
+    expect(links.map((link) => link.getAttribute("href"))).toEqual(["/menu", "/categories", "/tables", "/orders", "/kitchen", "/discounts", "/promotions", "/payments", "/reports", "/staff", "/settings"]);
     expect(screen.getByRole("link", { name: "Orders" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("link", { name: "Menu" })).not.toHaveAttribute("aria-current");
+  });
+
+  it("bands the areas under their group headings", () => {
+    renderShell();
+    const lists = within(screen.getByRole("navigation", { name: "Primary" })).getAllByRole("list");
+    expect(lists.map((list) => list.getAttribute("aria-label") ?? list.getAttribute("aria-labelledby"))).toEqual([
+      "qs-nav-group-setup",
+      "qs-nav-group-operations",
+      "qs-nav-group-sales",
+      "qs-nav-group-administration",
+    ]);
+    expect(lists.map((list) => within(list).getAllByRole("link").length)).toEqual([3, 2, 4, 2]);
+    for (const heading of ["Setup", "Operations", "Sales", "Administration"]) {
+      expect(screen.getByText(heading)).toBeInTheDocument();
+    }
+  });
+
+  it("gives kitchen staff only the band that carries their area", () => {
+    navigation.pathname = "/kitchen";
+    renderShell(KITCHEN_PROFILE);
+    const lists = within(screen.getByRole("navigation", { name: "Primary" })).getAllByRole("list");
+    expect(lists).toHaveLength(1);
+    expect(screen.getByText("Operations")).toBeInTheDocument();
+    expect(screen.queryByText("Setup")).not.toBeInTheDocument();
   });
 
   it("offers kitchen staff the Kitchen only", () => {
@@ -123,11 +147,11 @@ describe("AppShell", () => {
       "Categories",
       "Tables & QR",
       "Orders",
+      "Kitchen",
       "Discount claims",
       "Promotions",
       "Payments",
       "Reports",
-      "Kitchen",
       "Staff",
       "Settings",
     ]);
