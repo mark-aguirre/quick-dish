@@ -67,6 +67,18 @@ final class ReportViews {
                     Math.max(openTabCount, other.openTabCount));
         }
 
+        /**
+         * The same totals with the window's tab figures on them. They are set once, by the report, because
+         * neither is a property of a day: the open count is about now, and an unpaid remainder belongs to the
+         * close rather than to any sale underneath it.
+         */
+        SalesTotals withTabs(long openTabCount, long tabsUnsettledCentavos) {
+            return new SalesTotals(grossCentavos, merchantDiscountCentavos, statutoryDiscountCentavos,
+                    seniorDiscountCentavos, pwdDiscountCentavos, serviceChargeCentavos, vatableSalesCentavos,
+                    vatAmountCentavos, vatExemptSalesCentavos, zeroRatedSalesCentavos, nonVatSalesCentavos,
+                    refundedCentavos, refundPendingCentavos, netSalesCentavos, paidOrderCount,
+                    averageOrderValueCentavos, tabsSettledCentavos, tabsUnsettledCentavos, openTabCount);
+        }
         /** Net sales per paid order, rounded half up, or zero when there were none. */
         static long averageOrderValue(long netSalesCentavos, long paidOrderCount) {
             if (paidOrderCount <= 0) {

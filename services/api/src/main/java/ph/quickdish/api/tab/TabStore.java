@@ -294,6 +294,19 @@ class TabStore implements TabQuery {
                 .single();
     }
 
+    /**
+     * How many split plans this tab has had, cancelled ones included. A cancelled plan keeps its shares and their
+     * payment references for ever, so the next plan's references have to be told apart from them.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    int countSplits(TenantId tenant, UUID tabId) {
+        return jdbc.sql("select count(*) from tab_splits where restaurant_id = :tenant and tab_id = :tabId")
+                .param("tenant", tenant.value())
+                .param("tabId", tabId)
+                .query(Integer.class)
+                .single();
+    }
+
     /** The next round number of one tab, which the unique key on the pair makes gap-free within the tab. */
     @Transactional(propagation = Propagation.MANDATORY)
     int nextRoundSequence(TenantId tenant, UUID tabId) {

@@ -52,6 +52,11 @@ public class ReportService {
         for (SalesDay day : days) {
             totals = totals.plus(day.totals());
         }
+        // The open-tab count is a figure about now rather than about any day in the window, and the unpaid
+        // remainder belongs to the close rather than to the sale, so both are added once to the window's totals
+        // instead of being spread over its day rows.
+        ReportQuery.TabFigures tabs = queries.tabFigures(tenant, range);
+        totals = totals.withTabs(tabs.openTabCount(), tabs.unsettledCentavos());
         return new SalesReport(range.view(), totals, days, queries.receiptedOrderCount(tenant, range));
     }
 

@@ -105,6 +105,17 @@ class SecurityConfiguration {
                         // Starting a checkout at a table: exactly one path segment (the scene token) under /tables, POST only.
                         // The controller resolves the scene (non-disclosing 404, rate limited) and the body can carry no price.
                         .requestMatchers(HttpMethod.POST, "/api/public/v1/tables/*/checkout").permitAll()
+                        // The table tab. Opening or joining one and placing a round are addressed by the chair's
+                        // scene token, exactly as checkout is; everything else is addressed by the tab's public id
+                        // and is useless without the X-Tab-Token the opening call returned, which the controllers
+                        // check and answer one non-disclosing 404 for every way of not holding.
+                        .requestMatchers(HttpMethod.POST, "/api/public/v1/tables/*/tab",
+                                "/api/public/v1/tables/*/rounds").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/public/v1/tabs/*",
+                                "/api/public/v1/tabs/*/shares/*/receipt").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/public/v1/tabs/*/splits",
+                                "/api/public/v1/tabs/*/splits/*/cancel",
+                                "/api/public/v1/tabs/*/shares/*/payment").permitAll()
                         // PayMongo's webhooks: exactly these two POST routes, one per environment. PayMongo sends no bearer
                         // token; the controller verifies the Paymongo-Signature HMAC with the restaurant's own webhook secret
                         // before it stores anything, and answers every unverifiable request with one 401.

@@ -12,6 +12,7 @@ import java.util.UUID;
 import java.util.random.RandomGenerator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -50,6 +51,7 @@ public class TabService {
     private final Clock clock;
     private final RandomGenerator random;
 
+    @Autowired
     TabService(TabRepository tabs, TabSplitRepository splits, TabShareRepository shares, TabStore store,
             TabShareViews shareViews, TabNumbers numbers, TabTokenSealer sealer, OrderableTableService tables,
             Clock clock) {
@@ -122,6 +124,20 @@ public class TabService {
         LOG.info("Tab opened tabNumber={} serviceChargeRateBasisPoints={}", opened.getTabNumber(),
                 opened.getServiceChargeRateBp());
         return new Opened(tabId, tenant, token);
+    }
+
+    /**
+     * Opens or joins the tab and reads it back, in one transaction of its own. The route needs this rather than
+     * {@link #openOrJoin}, which is {@code MANDATORY} because a round opens its tab inside the round's own
+     * transaction: a tab opened by this call and the token it returns must commit together, and a controller holds
+     * no transaction.
+     */
+    @Transactional
+    public TabViews.TabSession openSession(TableResolution table) {
+        Opened opened = openOrJoin(table);
+        Tab tab = tabs.findByRestaurantIdAndId(opened.tenantId().value(), opened.tabId())
+                .orElseThrow(() -> new IllegalStateException("A just-opened tab cannot be read"));
+        return new TabViews.TabSession(opened.tabToken(), view(opened.tenantId(), tab));
     }
 
     /** The pair (public id, token) is the only way into a tab, exactly as it is for order status. */

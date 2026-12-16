@@ -52,10 +52,20 @@ class TabNumbers {
 
     /**
      * The reference one share's payment carries, such as {@code 7-S2}. It is derived from the tab number so it
-     * stays readable on a bank statement and unique per restaurant per day, and the settlement compares it with
-     * what the provider reported before anything is marked paid.
+     * stays readable on a bank statement, and the settlement compares it with what the provider reported before
+     * anything is marked paid: without a reference of its own, a misrouted provider event would have nothing to be
+     * compared against.
+     *
+     * <p>A tab can be split more than once — a table that cancels its plan and asks for the bill again gets a
+     * second one — and a cancelled plan's shares keep their rows and their references for ever. So from the second
+     * plan on, the reference carries that plan's ordinal: {@code 7-S2} is the first plan's second share and
+     * {@code 7-2S2} the second plan's. The common case therefore reads exactly as it did, and no two shares of one
+     * restaurant can collide on the unique key.
+     *
+     * @param planOrdinal this plan's place on the tab, counted from one
      */
-    static String paymentReference(int tabNumber, int shareIndex) {
-        return tabNumber + "-S" + (shareIndex + 1);
+    static String paymentReference(int tabNumber, int planOrdinal, int shareIndex) {
+        String plan = planOrdinal <= 1 ? "" : String.valueOf(planOrdinal);
+        return tabNumber + "-" + plan + "S" + (shareIndex + 1);
     }
 }

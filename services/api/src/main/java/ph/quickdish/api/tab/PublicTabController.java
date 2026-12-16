@@ -54,10 +54,7 @@ class PublicTabController {
      */
     @PostMapping(path = "/api/public/v1/tables/{scene}/tab")
     ResponseEntity<TabViews.TabSession> openOrJoin(@PathVariable String scene, HttpServletRequest http) {
-        TableResolution table = resolve(scene, http);
-        TabService.Opened opened = tabs.openOrJoin(table);
-        return noStore(new TabViews.TabSession(opened.tabToken(),
-                tabs.read(opened.tenantId(), opened.tabId())));
+        return noStore(tabs.openSession(resolve(scene, http)));
     }
 
     /** The whole tab in one read, which is why this feature adds no streaming surface of its own. */

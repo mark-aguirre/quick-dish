@@ -186,6 +186,32 @@ class ReportQuery {
     }
 
     /** Paid orders of the window whose receipt is already issued, which is what the VAT amounts are summed from. */
+    /**
+     * The two tab figures that are about the restaurant rather than about one day: how many bills are still
+     * open or settling now, and what the bills closed in this window were never paid. Together with the money
+     * the shares did settle they are what lets an owner explain the difference between food served and money
+     * collected, which is the one number a walkout and an offline settlement both move.
+     */
+    @Transactional(readOnly = true)
+    public TabFigures tabFigures(TenantId tenant, ReportRange range) {
+        return jdbc.sql("""
+                select (select count(*) from tabs
+                         where restaurant_id = :tenant and status <> 'CLOSED')          as open_tab_count,
+                       (select coalesce(sum(unpaid_centavos), 0) from tabs
+                         where restaurant_id = :tenant and status = 'CLOSED'
+                           and closed_at >= :from and closed_at < :until)                as unsettled_centavos
+                """)
+                .param("tenant", tenant.value())
+                .param("from", range.start())
+                .param("until", range.until())
+                .query((rs, row) -> new TabFigures(rs.getLong("open_tab_count"),
+                        rs.getLong("unsettled_centavos")))
+                .single();
+    }
+
+    /** What the bills of a window left behind, which no order-shaped figure can express. */
+    record TabFigures(long openTabCount, long unsettledCentavos) {
+    }
     @Transactional(readOnly = true)
     public long receiptedOrderCount(TenantId tenant, ReportRange range) {
         return window(tenant, range, PAID + """

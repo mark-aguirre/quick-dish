@@ -136,6 +136,7 @@ public class TabSplitService {
 
         Instant now = clock.instant();
         UUID splitId = UUID.randomUUID();
+        int planOrdinal = store.countSplits(tenant, tabId) + 1;
         TabSplit split = splits.saveAndFlush(TabSplit.create(tenant, splitId, tabId, request.mode(),
                 allocation.size(), money.amountDueCentavos(), request.clientRequestId(), now));
 
@@ -152,7 +153,7 @@ public class TabSplitService {
             UUID shareId = UUID.randomUUID();
             TabShare stored = shares.saveAndFlush(TabShare.planned(tenant, shareId, tabId, splitId,
                     allocated.shareIndex(), allocated.label(), allocated.chairId(), allocated.chairLabel(),
-                    TabNumbers.paymentReference(tab.getTabNumber(), allocated.shareIndex()),
+                    TabNumbers.paymentReference(tab.getTabNumber(), planOrdinal, allocated.shareIndex()),
                     allocated.grossCentavos(), pricing.merchantDiscountCentavos(), amounts.payableCentavos(),
                     amounts.serviceChargeCentavos(), amounts.amountDueCentavos(), null, null, now));
             for (TabAllocationPlan.Line line : allocated.lines()) {
