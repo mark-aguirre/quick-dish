@@ -4669,7 +4669,7 @@ export interface components {
             totalPages: number;
             /**
              * Format: int64
-             * @description Net sales of the whole window
+             * @description The net over every row of this dimension, which each row's share is measured against, so the shares always add to 10000. The item and category dimensions are counted from the order lines, so their net is the menu value less the promotion discount the line carried: a statutory benefit and a refund belong to a whole order and cannot be attributed to a line, so they are not in those rows and this total is below the window's net sales. Every other dimension is counted from the orders, so its net is real net sales.
              */
             netCentavos: number;
             /** @constant */

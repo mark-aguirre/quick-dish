@@ -93,6 +93,15 @@ Schemas (all amounts integer centavos, `currency: PHP`):
 - `SalesBreakdownPage` — `dimension`, `rows[] SalesBreakdownRow` (`label`, `paidOrderCount`, `quantity` (null off
   the item dimension), `grossCentavos`, `discountCentavos`, `netCentavos`, `shareBasisPoints`), `page`, `size`,
   `totalRows`, `totalPages`, `netCentavos`.
+
+**What a breakdown row's money means, per dimension** (D10's consequence, stated rather than hidden). `ITEM` and
+`CATEGORY` are counted from the order lines, so `netCentavos` is the menu value less the promotion discount that
+line carried: a statutory benefit and a refund belong to a whole order and cannot be attributed to a line without
+re-running the calculator, so neither is in those rows, and the page's `netCentavos` is therefore below the
+window's net sales. `HOUR`, `TABLE`, `CHAIR` and `PAYMENT_METHOD` are counted from the orders, so `netCentavos` is
+the charged total less the refunds that settled — real net sales, and the page's total equals the sales report's.
+`shareBasisPoints` is a share of the page's own `netCentavos` in both cases, so shares always add to 100%. Rows are
+ordered by net sales except `HOUR`, which is only readable in clock order.
 - `PaymentReport` — `statuses[] PaymentStatusRow` (`status`, `count`, `amountCentavos`), `methods[]
   PaymentMethodRow` (`method`, `paidCount`, `collectedCentavos`, `refundedCentavos`, `netCentavos`),
   `refunds[] RefundStatusRow` (`status`, `count`, `amountCentavos`), `collectedCentavos`, `refundedCentavos`,

@@ -3333,7 +3333,8 @@ paths:
       description: |
         Requires the `ADMIN` role; `KITCHEN` gets `403`. The same window as `getSalesReport`, grouped by one
         dimension: item, category, hour of day, table, chair or payment method. Rows are ordered by net sales,
-        highest first. Table and chair group on the labels frozen on the order, so a later rename does not restate
+        highest first, except the hour of day, which answers "when is the rush" and is ordered by the clock.
+        Table and chair group on the labels frozen on the order, so a later rename does not restate
         history; category uses the product's current category, so re-categorising the menu does restate history by
         category (never by item or by total). Responses are never cached.
       security:
@@ -8017,7 +8018,15 @@ components:
         size: { type: integer, minimum: 1, maximum: 100 }
         totalRows: { type: integer, format: int64, minimum: 0 }
         totalPages: { type: integer, minimum: 0 }
-        netCentavos: { type: integer, format: int64, description: Net sales of the whole window, which every row's share is measured against. }
+        netCentavos:
+          type: integer
+          format: int64
+          description: >-
+            The net over every row of this dimension, which each row's share is measured against, so the shares
+            always add to 10000. The item and category dimensions are counted from the order lines, so their net is
+            the menu value less the promotion discount the line carried: a statutory benefit and a refund belong to
+            a whole order and cannot be attributed to a line, so they are not in those rows and this total is below
+            the window's net sales. Every other dimension is counted from the orders, so its net is real net sales.
         currency: { type: string, const: PHP }
     PaymentStatusRow:
       type: object
