@@ -24,8 +24,17 @@ class StatutoryClaim implements TenantScoped {
     @Column(name = "restaurant_id", nullable = false, updatable = false)
     private UUID restaurantId;
 
-    @Column(name = "order_id", nullable = false, updatable = false)
+    /** The order this claim was made on, or null when the claimant made it on a share of a tab. */
+    @Column(name = "order_id", updatable = false)
     private UUID orderId;
+
+    /**
+     * The share of a tab this claim was made on, or null when it was made on an order. Exactly one of the two is
+     * always set. A claim belongs to the share the claimant pays rather than to a round several diners ate from,
+     * because a round is not a person: a senior who shares a round with three others must not exempt their VAT.
+     */
+    @Column(name = "tab_share_id", updatable = false)
+    private UUID tabShareId;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "claim_type", nullable = false, updatable = false)
@@ -85,10 +94,32 @@ class StatutoryClaim implements TenantScoped {
     static StatutoryClaim pending(TenantId tenant, UUID id, UUID orderId, StatutoryClaimType claimType,
             DiscountPreference customerPreference, String idType, String maskedReference,
             ClaimEvidenceCipher.SealedEvidence evidence, Instant now) {
+        return row(tenant, id, orderId, null, claimType, customerPreference, idType, maskedReference, evidence,
+                now);
+    }
+
+    /**
+     * The same pending claim with a share of a tab as its subject. One claim system, one audit trail and one
+     * answer to a question about it; only the subject column differs.
+     */
+    static StatutoryClaim pendingForShare(TenantId tenant, UUID id, UUID tabShareId, StatutoryClaimType claimType,
+            DiscountPreference customerPreference, String idType, String maskedReference,
+            ClaimEvidenceCipher.SealedEvidence evidence, Instant now) {
+        return row(tenant, id, null, tabShareId, claimType, customerPreference, idType, maskedReference, evidence,
+                now);
+    }
+
+    private static StatutoryClaim row(TenantId tenant, UUID id, UUID orderId, UUID tabShareId,
+            StatutoryClaimType claimType, DiscountPreference customerPreference, String idType,
+            String maskedReference, ClaimEvidenceCipher.SealedEvidence evidence, Instant now) {
+        if ((orderId == null) == (tabShareId == null)) {
+            throw new IllegalArgumentException("A claim names an order or a share, never both or neither");
+        }
         StatutoryClaim claim = new StatutoryClaim();
         claim.id = id;
         claim.restaurantId = tenant.value();
         claim.orderId = orderId;
+        claim.tabShareId = tabShareId;
         claim.claimType = claimType;
         claim.status = StatutoryClaimStatus.PENDING;
         claim.customerPreference = customerPreference;
@@ -115,6 +146,11 @@ class StatutoryClaim implements TenantScoped {
 
     UUID getOrderId() {
         return orderId;
+    }
+
+    /** The share this claim was made on, or null when it was made on an order. */
+    UUID getTabShareId() {
+        return tabShareId;
     }
 
     StatutoryClaimType getClaimType() {

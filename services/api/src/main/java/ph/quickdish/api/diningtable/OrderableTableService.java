@@ -7,6 +7,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ph.quickdish.api.common.tenant.TenantId;
+import ph.quickdish.api.tenant.OrderingMode;
 import ph.quickdish.api.tenant.RestaurantDirectory;
 
 /** Revalidates and locks the exact table/chair relationship immediately before an order is stored. */
@@ -29,6 +30,8 @@ public class OrderableTableService {
      * @param pauseNote the restaurant's own diner-facing message, or null for the default one
      * @param serviceChargeRateBasisPoints the service charge rate as read under that same lock, so the order
      *        snapshots the rate in force without another query and without a race
+     * @param orderingMode which payment model the restaurant runs, carried out of that same locked row: a tab
+     *        opened in this transaction snapshots the rate and the mode the diners sat down under
      */
     public record OrderableTable(
             TenantId tenantId,
@@ -39,7 +42,8 @@ public class OrderableTableService {
             String restaurantName,
             boolean acceptingOrders,
             String pauseNote,
-            int serviceChargeRateBasisPoints) {
+            int serviceChargeRateBasisPoints,
+            OrderingMode orderingMode) {
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
@@ -57,6 +61,6 @@ public class OrderableTableService {
                                 .map(identity -> new OrderableTable(tenant, table.getId(), table.getLabel(),
                                         chair.getId(), chair.getLabel(), identity.name(),
                                         identity.acceptingOrders(), identity.pauseNote(),
-                                        identity.serviceChargeRateBasisPoints()))));
+                                        identity.serviceChargeRateBasisPoints(), identity.orderingMode()))));
     }
 }

@@ -37,10 +37,15 @@ class Order implements TenantScoped {
     @Column(name = "public_id", nullable = false, updatable = false)
     private UUID publicId;
 
-    @Column(name = "table_id", nullable = false, updatable = false)
+    /**
+     * The table as the diner saw it. It is a snapshot taken at placement and is rewritten in exactly one case: a
+     * tab that moves to another table takes its live rounds with it, because otherwise the kitchen board and the
+     * printed ticket would keep naming the old table and the cook would deliver the food to the wrong one.
+     */
+    @Column(name = "table_id", nullable = false)
     private UUID tableId;
 
-    @Column(name = "table_label", nullable = false, updatable = false)
+    @Column(name = "table_label", nullable = false)
     private String tableLabel;
 
     @Column(name = "chair_id", updatable = false)
@@ -93,6 +98,16 @@ class Order implements TenantScoped {
 
     @Column(name = "calculation_frozen_at")
     private Instant calculationFrozenAt;
+
+    /**
+     * The tab this order is a round of, or null for an ordinary pay-per-order order. Both tab columns are set
+     * together or not at all, which the database checks.
+     */
+    @Column(name = "tab_id", updatable = false)
+    private UUID tabId;
+
+    @Column(name = "tab_round_sequence", updatable = false)
+    private Integer tabRoundSequence;
 
     @Column(name = "client_request_id", nullable = false, updatable = false)
     private UUID clientRequestId;
@@ -155,6 +170,38 @@ class Order implements TenantScoped {
         order.createdAt = now;
         order.updatedAt = now;
         return order;
+    }
+
+    /**
+     * A round of a table's tab: the same order in every respect except that it is created already
+     * {@link OrderStatus#NEW} and carries no payment of its own. {@code NEW} is the honest status, because the
+     * kitchen is cooking it the moment it is placed; {@code AWAITING_PAYMENT} would be a statement the kitchen
+     * board filter would then have to be taught to disbelieve.
+     *
+     * <p>Its service charge rate is deliberately zero: the charge is computed once on the whole tab, so a rate on
+     * the round as well would double-count it.
+     */
+    static Order round(TenantId tenantId, UUID id, UUID tabId, int roundSequence, UUID tableId, String tableLabel,
+            UUID chairId, String chairLabel, String restaurantName, String orderNumber, LocalDate orderDate,
+            long totalCentavos, UUID clientRequestId, byte[] requestFingerprint, byte[] accessTokenHash,
+            EncryptedValue sealedAccessToken, Instant now) {
+        Order order = pending(tenantId, id, tableId, tableLabel, chairId, chairLabel, restaurantName, orderNumber,
+                orderDate, totalCentavos, 0, clientRequestId, requestFingerprint, accessTokenHash,
+                sealedAccessToken, now);
+        order.status = OrderStatus.NEW;
+        order.tabId = Objects.requireNonNull(tabId, "tabId");
+        order.tabRoundSequence = roundSequence;
+        return order;
+    }
+
+    /**
+     * The party changed tables, so this round's ticket goes with them. Only the header moves: {@code order_items}
+     * and their modifiers are immutable by trigger and are never touched.
+     */
+    void moveToTable(UUID tableId, String tableLabel, Instant now) {
+        this.tableId = Objects.requireNonNull(tableId, "tableId");
+        this.tableLabel = Objects.requireNonNull(tableLabel, "tableLabel");
+        this.updatedAt = now;
     }
 
     /**
@@ -233,8 +280,22 @@ class Order implements TenantScoped {
         return publicId;
     }
 
+    UUID getTableId() {
+        return tableId;
+    }
+
     String getTableLabel() {
         return tableLabel;
+    }
+
+    /** The tab this order is a round of, or null when it is an ordinary pay-per-order order. */
+    UUID getTabId() {
+        return tabId;
+    }
+
+    /** This round's place on its tab, counted from one, or null when the order is not a round. */
+    Integer getTabRoundSequence() {
+        return tabRoundSequence;
     }
 
     UUID getChairId() {

@@ -23,9 +23,11 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ph.quickdish.api.catalog.ProductStockService;
 import ph.quickdish.api.catalog.ProductStockService.StockDemand;
@@ -49,6 +51,7 @@ import ph.quickdish.api.promotion.PromotionApplicationService;
 import ph.quickdish.api.promotion.PromotionApplicationService.OrderBundles;
 import ph.quickdish.api.promotion.PromotionApplicationService.OrderPromotions;
 import ph.quickdish.api.promotion.PromotionContext.BundleInstance;
+import ph.quickdish.api.promotion.PromotionReservationService;
 
 /**
  * Starts a customer's checkout: prices the order on the server, stores it payment-pending with immutable item
@@ -103,6 +106,8 @@ public class CheckoutService {
     private final OrderTokenSealer sealer;
     private final OrderableTableService tables;
     private final ProductStockService stock;
+    private final PromotionReservationService reservations;
+    private final ApplicationEventPublisher published;
     private final JdbcClient jdbc;
     private final Clock clock;
     private final RandomGenerator random;
@@ -111,17 +116,21 @@ public class CheckoutService {
     CheckoutService(OrderRepository orders, OrderItemRepository items, OrderItemModifierRepository modifiers,
             OrderStatusEventRepository events, OrderPricingService pricing, PromotionApplicationService promotions,
             StatutoryDiscountService discounts, OrderNumbers numbers, OrderTokenSealer sealer,
-            OrderableTableService tables, ProductStockService stock, JdbcClient jdbc, Clock clock) {
-        this(orders, items, modifiers, events, pricing, promotions, discounts, numbers, sealer, tables, stock, jdbc,
-                clock, new SecureRandom());
+            OrderableTableService tables, ProductStockService stock, PromotionReservationService reservations,
+            ApplicationEventPublisher published, JdbcClient jdbc, Clock clock) {
+        this(orders, items, modifiers, events, pricing, promotions, discounts, numbers, sealer, tables, stock,
+                reservations, published, jdbc, clock, new SecureRandom());
     }
 
     /** For tests that need a scripted source of randomness. */
     CheckoutService(OrderRepository orders, OrderItemRepository items, OrderItemModifierRepository modifiers,
             OrderStatusEventRepository events, OrderPricingService pricing, PromotionApplicationService promotions,
             StatutoryDiscountService discounts, OrderNumbers numbers, OrderTokenSealer sealer,
-            OrderableTableService tables, ProductStockService stock, JdbcClient jdbc, Clock clock,
+            OrderableTableService tables, ProductStockService stock, PromotionReservationService reservations,
+            ApplicationEventPublisher published, JdbcClient jdbc, Clock clock,
             RandomGenerator random) {
+        this.reservations = reservations;
+        this.published = published;
         this.orders = orders;
         this.items = items;
         this.modifiers = modifiers;
@@ -241,6 +250,108 @@ public class CheckoutService {
                 payable, serviceChargeRate, serviceCharge, token, false, currentCalculation.snapshotId(),
                 currentCalculation.calculation(), currentCalculation.selection(),
                 currentCalculation.claimStatus());
+    }
+
+    /**
+     * Places one round of a table's tab. It is the checkout path with three differences, and no fourth:
+     * <ol>
+     *   <li>the order is created already {@link OrderStatus#NEW} with its tab and round number, so it reaches the
+     *       kitchen board the moment it is placed and carries no payment of its own;</li>
+     *   <li>the merchant promotion holds it took are <strong>redeemed</strong> in this same transaction, because a
+     *       hold lasts thirty minutes and the expiry pass asks the payment side about every lapsed one — a round
+     *       with no payment row would read as closed and would hand a limited campaign's capacity back half an hour
+     *       after the food was eaten, and would never be counted as a redemption;</li>
+     *   <li>{@link OrderReleasedEvent} is published here rather than by a webhook, which is what puts the round on
+     *       the board with no change to the kitchen at all.</li>
+     * </ol>
+     * Everything else — the request key, the replay, the pause check, the pricing, the promotions, the stock
+     * reservation and the immutable line snapshots — is the unchanged order path.
+     *
+     * <p>It must run inside the tab's own transaction, so the tab that is opened or joined, the round and its
+     * stock either all commit or none of them does.
+     *
+     * @param roundSequence this round's place on the tab, counted from one
+     * @throws ApiProblemException the same refusals {@link #start} raises
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public PlacedRound placeRound(StartCheckoutCommand command, UUID tabId, int roundSequence) {
+        Objects.requireNonNull(command, "command");
+        Objects.requireNonNull(tabId, "tabId");
+        if (command.statutoryClaim() != null) {
+            // A claim belongs to the share the claimant pays, not to a round several diners share: claiming at
+            // round time would exempt the VAT of everyone who ate from it.
+            throw OrderRules.invalid("A Senior Citizen or PWD claim is made when a share of the bill is paid.");
+        }
+        TableResolution table = command.table();
+        UUID key = requireClientRequestId(command.clientRequestId());
+        TenantId tenant = table.tenantId();
+        byte[] fingerprint = fingerprint(table.tableId(), table.chairId(), command.items(), null,
+                command.promoCode(), command.bundles());
+
+        lockRequestKey(tenant, key);
+        Optional<Order> earlier = orders.findByRestaurantIdAndClientRequestId(tenant.value(), key);
+        if (earlier.isPresent()) {
+            return replayRound(tenant, earlier.get(), fingerprint, tabId);
+        }
+
+        OrderableTable current = tables.lockForOrder(table).orElseThrow(OrderRules::tableUnavailable);
+        if (!current.acceptingOrders()) {
+            LOG.info("Round refused: ordering is paused");
+            throw OrderRules.orderingPaused(current.pauseNote());
+        }
+        Instant now = clock.instant();
+        OrderBundles bundles = promotions.bundleCart(tenant, current.tableId(), command.items(),
+                command.bundles(), now);
+        PricedOrder cart = pricing.price(table, bundles.items());
+        OrderPromotions applied = promotions.evaluate(tenant, current.tableId(), cart, command.promoCode(),
+                bundles.instances(), now);
+        PricedOrder priced = cart.plus(applied.rewardPricedLines());
+        stock.reserve(tenant, priced.lines().stream()
+                .map(line -> new StockDemand(line.productId(), line.productName(), line.quantity()))
+                .toList());
+        LocalDate day = LocalDate.ofInstant(now, OrderNumbers.BUSINESS_ZONE);
+        String orderNumber = numbers.next(tenant, day);
+        UUID orderId = UUID.randomUUID();
+        String token = OrderTokens.generate(random);
+
+        Order order = orders.saveAndFlush(Order.round(tenant, orderId, tabId, roundSequence, current.tableId(),
+                current.tableLabel(), current.chairId(), current.chairLabel(), current.restaurantName(),
+                orderNumber, day, priced.totalCentavos(), key, fingerprint, OrderTokens.hash(token),
+                sealer.seal(token, tenant, orderId), now));
+        List<UUID> itemIds = storeSnapshots(tenant, orderId, priced, applied, bundles, cart.lines().size(), now);
+        promotions.record(tenant, orderId, applied, itemIds, now);
+        events.save(new OrderStatusEvent(tenant, orderId, 1, OrderStatus.NEW, now));
+
+        MerchantAdjustment merchant = MerchantAdjustment.fromGrossLines(applied.policyVersion(),
+                applied.lineDiscountCentavos());
+        CurrentCalculation calculation = discounts.createRegularCalculation(tenant, orderId, priced, merchant);
+        // The food is being cooked, so the capacity those campaigns were holding is really spent. A redeemed hold
+        // is never due, which is how the expiry pass stops being able to reach a round at all.
+        int redeemed = reservations.redeem(tenant, orderId, now);
+
+        long net = calculation.calculation().payableCentavos();
+        LOG.info("Tab round placed orderNumber={} roundSequence={} lines={} merchantDiscountCentavos={} "
+                        + "redemptions={} netCentavos={}", orderNumber, roundSequence, priced.lines().size(),
+                applied.merchantDiscountCentavos(), redeemed, net);
+        published.publishEvent(new OrderReleasedEvent(tenant, orderId, order.getPublicId(), orderNumber,
+                order.getTableLabel(), order.getVersion(), now));
+        return new PlacedRound(orderId, order.getPublicId(), orderNumber, roundSequence, order.getStatus(), now,
+                net, false);
+    }
+
+    /**
+     * A repeat of a round request returns the round it already placed. A key that named an order of another tab,
+     * or an order that is no round at all, is a reused key: the diner would otherwise be shown someone else's food.
+     */
+    private PlacedRound replayRound(TenantId tenant, Order earlier, byte[] fingerprint, UUID tabId) {
+        if (!MessageDigest.isEqual(earlier.getRequestFingerprint(), fingerprint)
+                || !tabId.equals(earlier.getTabId())) {
+            throw OrderRules.requestKeyReused();
+        }
+        LOG.info("Tab round replayed orderNumber={} status={}", earlier.getOrderNumber(), earlier.getStatus());
+        return new PlacedRound(earlier.getId(), earlier.getPublicId(), earlier.getOrderNumber(),
+                earlier.getTabRoundSequence(), earlier.getStatus(), earlier.getCreatedAt(),
+                earlier.getStatus() == OrderStatus.CANCELLED ? 0 : earlier.getTotalCentavos(), true);
     }
 
     private PendingCheckout replay(Order earlier, byte[] fingerprint) {

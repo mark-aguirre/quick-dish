@@ -29,6 +29,10 @@ public final class RestaurantSettingsRequests {
      * @param logoImageId an image this restaurant uploaded, or null to clear the logo
      * @param openingHours every published window; an empty list publishes none
      * @param paymentMethods the methods to offer at checkout, or null to follow the PayMongo setup
+     * @param orderingMode which payment model to run. It is the one field this replace does not replace: absent or
+     *        null leaves the stored mode unchanged, because reading an absent value as {@code PAY_PER_ORDER} would
+     *        let an older client or a partial form return a restaurant to pay-per-order by omission and strand
+     *        every tab that is open. The dangerous transition can only be made by naming it
      * @param serviceChargeRateBasisPoints the dine-in service charge to add to every new order, in basis points.
      *        Absent or null switches it off, which is what a whole-document replace means. The bounds are checked
      *        here so a rate outside them is a plain bad request, and again in {@link ServiceCharge} so no other
@@ -38,6 +42,7 @@ public final class RestaurantSettingsRequests {
      */
     public record SettingsRequest(
             @NotBlank @Size(max = 120) String name,
+            OrderingMode orderingMode,
             UUID logoImageId,
             @NotNull @Size(max = OpeningHours.MAX_WINDOWS) List<@Valid OpeningHourRequest> openingHours,
             @Size(min = 1, max = 4) List<@NotBlank String> paymentMethods,

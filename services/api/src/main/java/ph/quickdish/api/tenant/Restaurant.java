@@ -82,6 +82,15 @@ public class Restaurant {
     @Column(name = "service_charge_rate_bp", nullable = false)
     private int serviceChargeRateBp;
 
+    /**
+     * Which payment model this restaurant runs. It is read on the order path from the row checkout already
+     * share-locks, so the mode costs no extra query and a change made mid-checkout serialises against the order it
+     * would affect, exactly as the pause switch and the service-charge rate already do.
+     */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "ordering_mode", nullable = false, length = 16)
+    private OrderingMode orderingMode = OrderingMode.PAY_PER_ORDER;
+
     @Column(name = "tax_registered_name", length = 200)
     private String taxRegisteredName;
 
@@ -191,6 +200,17 @@ public class Restaurant {
     }
 
     /**
+     * Switches the payment model. A null is "leave it unchanged" and never "switch tabs off": the settings save is
+     * a whole-document replace, so an older client, or a partial form, would otherwise return a restaurant to
+     * pay-per-order and strand every open tab by omitting a field it has never heard of.
+     */
+    void setOrderingMode(OrderingMode mode) {
+        if (mode != null) {
+            this.orderingMode = mode;
+        }
+    }
+
+    /**
      * Stops new orders. Repeating a pause keeps the original {@code pausedAt} (the switch is idempotent) but takes
      * the latest note, so staff can reword the message diners see without reopening.
      */
@@ -272,6 +292,11 @@ public class Restaurant {
 
     public int getServiceChargeRateBp() {
         return serviceChargeRateBp;
+    }
+
+    /** The payment model this restaurant runs; a row written before the column existed reads pay-per-order. */
+    public OrderingMode getOrderingMode() {
+        return orderingMode == null ? OrderingMode.PAY_PER_ORDER : orderingMode;
     }
 
     /** The tax identity as it now stands; the registered name is null until an administrator entered one. */

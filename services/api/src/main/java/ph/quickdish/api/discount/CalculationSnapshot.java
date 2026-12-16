@@ -39,8 +39,17 @@ public class CalculationSnapshot implements TenantScoped {
     @Column(name = "restaurant_id", nullable = false, updatable = false)
     private UUID restaurantId;
 
-    @Column(name = "order_id", nullable = false, updatable = false)
+    /** The order this calculation prices, or null when its subject is a share of a tab. */
+    @Column(name = "order_id", updatable = false)
     private UUID orderId;
+
+    /**
+     * The share of a tab this calculation prices, or null when its subject is an order. Exactly one of the two is
+     * always set, which the database checks: a snapshot that named both, or neither, would leave every money
+     * reader guessing what it priced.
+     */
+    @Column(name = "tab_share_id", updatable = false)
+    private UUID tabShareId;
 
     @Column(name = "claim_id", updatable = false)
     private UUID claimId;
@@ -108,9 +117,31 @@ public class CalculationSnapshot implements TenantScoped {
             StatutoryClaimType claimType, StatutoryClaimStatus claimStatus, boolean provisional,
             String promotionPolicyVersion, StatutoryCalculation calculation, VatRegistration vatRegistration,
             Instant now) {
-        return row(Kind.CHARGE, tenant, orderId, claimId, claimType, claimStatus, provisional,
+        return row(Kind.CHARGE, tenant, orderId, null, claimId, claimType, claimStatus, provisional,
                 promotionPolicyVersion, CALCULATION_VERSION, StatutoryPolicy.VERSION, calculation,
                 vatRegistration, now);
+    }
+
+    /**
+     * The same charge calculation with a share of a tab as its subject. The arithmetic is identical — a share's
+     * allocated line amounts are the same shape an order's are — so only the subject column differs.
+     */
+    static CalculationSnapshot createForShare(TenantId tenant, UUID tabShareId, UUID claimId,
+            StatutoryClaimType claimType, StatutoryClaimStatus claimStatus, boolean provisional,
+            String promotionPolicyVersion, StatutoryCalculation calculation, VatRegistration vatRegistration,
+            Instant now) {
+        return row(Kind.CHARGE, tenant, null, tabShareId, claimId, claimType, claimStatus, provisional,
+                promotionPolicyVersion, CALCULATION_VERSION, StatutoryPolicy.VERSION, calculation,
+                vatRegistration, now);
+    }
+
+    /** What one share still owes after a refund of it, which is an ordinary remainder row of that share. */
+    static CalculationSnapshot refundRemainderForShare(TenantId tenant, UUID tabShareId, UUID claimId,
+            StatutoryClaimType claimType, StatutoryClaimStatus claimStatus, String promotionPolicyVersion,
+            String calculationVersion, String policyVersion, StatutoryCalculation calculation,
+            VatRegistration vatRegistration, Instant now) {
+        return row(Kind.REFUND_REMAINDER, tenant, null, tabShareId, claimId, claimType, claimStatus, false,
+                promotionPolicyVersion, calculationVersion, policyVersion, calculation, vatRegistration, now);
     }
 
     /**
@@ -126,19 +157,23 @@ public class CalculationSnapshot implements TenantScoped {
             StatutoryClaimType claimType, StatutoryClaimStatus claimStatus, String promotionPolicyVersion,
             String calculationVersion, String policyVersion, StatutoryCalculation calculation,
             VatRegistration vatRegistration, Instant now) {
-        return row(Kind.REFUND_REMAINDER, tenant, orderId, claimId, claimType, claimStatus, false,
+        return row(Kind.REFUND_REMAINDER, tenant, orderId, null, claimId, claimType, claimStatus, false,
                 promotionPolicyVersion, calculationVersion, policyVersion, calculation, vatRegistration, now);
     }
 
-    private static CalculationSnapshot row(Kind kind, TenantId tenant, UUID orderId, UUID claimId,
+    private static CalculationSnapshot row(Kind kind, TenantId tenant, UUID orderId, UUID tabShareId, UUID claimId,
             StatutoryClaimType claimType, StatutoryClaimStatus claimStatus, boolean provisional,
             String promotionPolicyVersion, String calculationVersion, String policyVersion,
             StatutoryCalculation calculation, VatRegistration vatRegistration, Instant now) {
+        if ((orderId == null) == (tabShareId == null)) {
+            throw new IllegalArgumentException("A calculation prices an order or a share, never both or neither");
+        }
         CalculationSnapshot snapshot = new CalculationSnapshot();
         snapshot.id = UUID.randomUUID();
         snapshot.kind = kind;
         snapshot.restaurantId = tenant.value();
         snapshot.orderId = orderId;
+        snapshot.tabShareId = tabShareId;
         snapshot.claimId = claimId;
         snapshot.calculationVersion = calculationVersion;
         snapshot.policyVersion = policyVersion;
@@ -173,8 +208,14 @@ public class CalculationSnapshot implements TenantScoped {
         return kind;
     }
 
+    /** The order this calculation priced, or null when its subject is a share. */
     public UUID getOrderId() {
         return orderId;
+    }
+
+    /** The share this calculation priced, or null when its subject is an order. */
+    public UUID getTabShareId() {
+        return tabShareId;
     }
 
     public UUID getClaimId() {

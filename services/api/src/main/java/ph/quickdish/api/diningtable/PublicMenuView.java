@@ -3,6 +3,7 @@ package ph.quickdish.api.diningtable;
 import java.util.List;
 import java.util.UUID;
 import ph.quickdish.api.promotion.PromotionQueryService.PublicPromotion;
+import ph.quickdish.api.tenant.OrderingMode;
 
 /**
  * The customer-facing menu behind a table's scene token. It names the restaurant and table by display text only
@@ -19,6 +20,7 @@ public record PublicMenuView(
         Chair chair,
         long menuVersion,
         Ordering ordering,
+        OrderingMode orderingMode,
         Hours hours,
         PublicTax tax,
         List<PublicPromotion> promotions,

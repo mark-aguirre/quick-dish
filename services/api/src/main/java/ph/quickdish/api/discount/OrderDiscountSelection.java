@@ -25,8 +25,16 @@ public class OrderDiscountSelection implements TenantScoped {
     @Column(name = "restaurant_id", nullable = false, updatable = false)
     private UUID restaurantId;
 
-    @Column(name = "order_id", nullable = false, updatable = false)
+    /** The order whose pricing this decision is, or null when the subject is a share of a tab. */
+    @Column(name = "order_id", updatable = false)
     private UUID orderId;
+
+    /**
+     * The share of a tab whose pricing this decision is, or null when the subject is an order. Exactly one of the
+     * two is always set, so a question about a share's discount has an answer in the same place an order's does.
+     */
+    @Column(name = "tab_share_id", updatable = false)
+    private UUID tabShareId;
 
     @Column(name = "snapshot_id", nullable = false, updatable = false)
     private UUID snapshotId;
@@ -84,10 +92,28 @@ public class OrderDiscountSelection implements TenantScoped {
      */
     static OrderDiscountSelection create(TenantId tenant, UUID orderId, UUID snapshotId, UUID claimId,
             RecordedDiscountSelection selection, long keptMerchantDiscountCentavos, Instant now) {
+        return row(tenant, orderId, null, snapshotId, claimId, selection, keptMerchantDiscountCentavos, now);
+    }
+
+    /**
+     * The same recorded decision with a share of a tab as its subject. A claimed share is priced through the same
+     * selector a claimed order is, so the decision is stored in the same place and in the same shape.
+     */
+    static OrderDiscountSelection createForShare(TenantId tenant, UUID tabShareId, UUID snapshotId, UUID claimId,
+            RecordedDiscountSelection selection, long keptMerchantDiscountCentavos, Instant now) {
+        return row(tenant, null, tabShareId, snapshotId, claimId, selection, keptMerchantDiscountCentavos, now);
+    }
+
+    private static OrderDiscountSelection row(TenantId tenant, UUID orderId, UUID tabShareId, UUID snapshotId,
+            UUID claimId, RecordedDiscountSelection selection, long keptMerchantDiscountCentavos, Instant now) {
+        if ((orderId == null) == (tabShareId == null)) {
+            throw new IllegalArgumentException("A selection prices an order or a share, never both or neither");
+        }
         OrderDiscountSelection row = new OrderDiscountSelection();
         row.id = UUID.randomUUID();
         row.restaurantId = tenant.value();
         row.orderId = orderId;
+        row.tabShareId = tabShareId;
         row.snapshotId = snapshotId;
         row.claimId = claimId;
         row.selectionVersion = selection.selectionVersion();

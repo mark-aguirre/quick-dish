@@ -49,9 +49,11 @@ public class RestaurantDirectory {
      * @param pauseNote the restaurant's own diner-facing message, or null for the default one
      * @param serviceChargeRateBasisPoints the dine-in service charge rate in force, which a new order snapshots
      *        from the same locked row rather than reading again later
+     * @param orderingMode which payment model the restaurant runs, read from that same locked row so the ordering
+     *        path decides between a checkout and a round with no extra query and no race
      */
     public record RestaurantIdentity(String name, String slug, boolean acceptingOrders, String pauseNote,
-            int serviceChargeRateBasisPoints) {
+            int serviceChargeRateBasisPoints, OrderingMode orderingMode) {
     }
 
     /**
@@ -62,6 +64,7 @@ public class RestaurantDirectory {
      * @param openNow informational only, computed from the published hours. Hours never stop ordering.
      * @param vatRegistered whether the listed prices carry VAT, which is the only thing a diner is told about the
      *        restaurant's tax identity
+     * @param orderingMode which flow the diner's app renders: today's checkout, or the table's running tab
      */
     public record PublicProfile(
             String name,
@@ -71,6 +74,7 @@ public class RestaurantDirectory {
             String pauseNote,
             boolean openNow,
             boolean vatRegistered,
+            OrderingMode orderingMode,
             List<OpeningWindow> today) {
     }
 
@@ -121,7 +125,7 @@ public class RestaurantDirectory {
                     return new PublicProfile(restaurant.getName(), restaurant.getSlug(),
                             restaurant.getLogoImageId(), restaurant.isAcceptingOrders(),
                             restaurant.getOrderingPauseNote(), OpeningHours.openAt(at, today),
-                            restaurant.getVatRegistration().vatRegistered(),
+                            restaurant.getVatRegistration().vatRegistered(), restaurant.getOrderingMode(),
                             today.stream().map(RestaurantDirectory::window).toList());
                 });
     }
@@ -175,7 +179,8 @@ public class RestaurantDirectory {
 
     private static RestaurantIdentity identity(Restaurant restaurant) {
         return new RestaurantIdentity(restaurant.getName(), restaurant.getSlug(), restaurant.isAcceptingOrders(),
-                restaurant.getOrderingPauseNote(), restaurant.getServiceChargeRateBp());
+                restaurant.getOrderingPauseNote(), restaurant.getServiceChargeRateBp(),
+                restaurant.getOrderingMode());
     }
 
     private static OpeningWindow window(OpeningHours.Window window) {

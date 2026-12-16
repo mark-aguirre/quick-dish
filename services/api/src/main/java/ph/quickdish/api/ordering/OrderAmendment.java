@@ -128,6 +128,39 @@ public class OrderAmendment {
     }
 
     /**
+     * Moves every live round of one tab to another table and republishes each round's kitchen event.
+     *
+     * <p>{@code orders.table_id} and {@code table_label} are snapshots taken at placement, so without this the
+     * kitchen board and the printed ticket would keep saying "Table 4" while the tab, the staff screen and the
+     * diner's phone say "Table 9" — and the cook would deliver the food to the wrong table, which is the only
+     * consequence of a move a diner actually feels. Only the order header moves: {@code order_items} and their
+     * modifiers are immutable by trigger and are never touched.
+     *
+     * @return how many rounds moved
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public int moveTabRounds(TenantId tenant, UUID tabId, UUID tableId, String tableLabel, Instant at) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(tabId, "tabId");
+        Objects.requireNonNull(tableId, "tableId");
+        Objects.requireNonNull(tableLabel, "tableLabel");
+        List<Order> rounds = orders.findByRestaurantIdAndTabIdOrderByTabRoundSequenceAsc(tenant.value(), tabId);
+        int moved = 0;
+        for (Order round : rounds) {
+            if (!round.getStatus().isOnKitchenBoard()) {
+                continue;
+            }
+            round.moveToTable(tableId, tableLabel, at);
+            orders.saveAndFlush(round);
+            events.publishEvent(new OrderAmendedEvent(tenant, round.getId(), round.getOrderNumber(), tableLabel,
+                    round.getVersion(), at));
+            moved++;
+        }
+        LOG.info("Tab rounds moved to another table rounds={}", moved);
+        return moved;
+    }
+
+    /**
      * The order's status and version under its row lock, for the gates that decide what may be done to it.
      *
      * @throws ph.quickdish.api.common.web.ApiProblemException {@code 404} when the restaurant has no such order

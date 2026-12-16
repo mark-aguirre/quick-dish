@@ -19,6 +19,8 @@ import ph.quickdish.api.common.tenant.TenantContext;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.common.web.ApiProblemException;
 import ph.quickdish.api.discount.ServiceCharge;
+import ph.quickdish.api.tab.TabQuery;
+import ph.quickdish.api.tab.TabRules;
 import ph.quickdish.api.tenant.RestaurantSettingsRequests.OpeningHourRequest;
 import ph.quickdish.api.tenant.RestaurantSettingsRequests.SettingsRequest;
 import ph.quickdish.api.tenant.RestaurantSettingsRequests.TaxSettingsRequest;
@@ -55,20 +57,25 @@ public class RestaurantSettingsService {
     /** The stable slug a client branches on when the tax block, rather than the rest of the document, is wrong. */
     private static final String TAX_SETTINGS_INVALID = "tax-settings-invalid";
 
+    /** How many table names a mode-change refusal lists before it stops naming them. */
+    private static final int OPEN_TAB_NAMES = 5;
+
     private final RestaurantRepository restaurants;
     private final OpeningHourRepository openingHours;
     private final PaymentCredentialService credentials;
     private final ProductImageService images;
+    private final TabQuery tabs;
     private final Clock clock;
     private final String configuredPaymentEnvironment;
 
     RestaurantSettingsService(RestaurantRepository restaurants, OpeningHourRepository openingHours,
-            PaymentCredentialService credentials, ProductImageService images, Clock clock,
+            PaymentCredentialService credentials, ProductImageService images, TabQuery tabs, Clock clock,
             @Value("${quickdish.payment.environment:}") String configuredPaymentEnvironment) {
         this.restaurants = restaurants;
         this.openingHours = openingHours;
         this.credentials = credentials;
         this.images = images;
+        this.tabs = tabs;
         this.clock = clock;
         this.configuredPaymentEnvironment = configuredPaymentEnvironment;
     }
@@ -96,11 +103,15 @@ public class RestaurantSettingsService {
         Restaurant restaurant = restaurants.findWithWriteLockById(tenant.value()).orElseThrow(this::tenantMissing);
 
         List<OpeningHours.Window> windows = windowsOf(request.openingHours());
+        // Before any field is written and under the lock this transaction already holds, so the check is exact
+        // rather than advisory: a tab cannot be opened between the refusal and the save.
+        requireModeChangeAllowed(tenant, restaurant.getOrderingMode(), request.orderingMode());
         try {
             restaurant.rename(request.name());
         } catch (IllegalArgumentException e) {
             throw invalid("Enter a restaurant name of 1 to 120 characters without control characters.");
         }
+        restaurant.setOrderingMode(request.orderingMode());
         restaurant.setLogoImageId(requireOwnedLogo(tenant, request.logoImageId()));
         restaurant.selectPaymentMethods(requireSupportedMethods(tenant, request.paymentMethods()));
         try {
@@ -170,10 +181,28 @@ public class RestaurantSettingsService {
         return OrderingStateView.of(state);
     }
 
+    /**
+     * Refuses a change of payment model while a table is mid-dinner. Switching under an open tab would strand a
+     * bill no screen can settle, so the refusal names the tables that are still open: it is a five-minute wait,
+     * once. A null requested mode is "leave it unchanged" and therefore never reaches the tab query at all.
+     */
+    private void requireModeChangeAllowed(TenantId tenant, OrderingMode stored, OrderingMode requested) {
+        if (requested == null || requested == stored) {
+            return;
+        }
+        List<String> openTabs = tabs.liveTabTableLabels(tenant, OPEN_TAB_NAMES);
+        if (openTabs.isEmpty()) {
+            return;
+        }
+        LOG.info("Ordering mode change refused: tabs are still open openTabs={}", openTabs.size());
+        throw TabRules.modeChangeBlocked(String.join(", ", openTabs));
+    }
+
     private SettingsView view(Restaurant restaurant, List<OpeningHours.Window> windows) {
         List<String> supported = supportedMethods(restaurant.tenantId());
         List<String> selected = restaurant.selectedPaymentMethods().orElse(null);
-        return new SettingsView(restaurant.getName(), restaurant.getSlug(), restaurant.getLogoImageId(),
+        return new SettingsView(restaurant.getName(), restaurant.getSlug(), restaurant.getOrderingMode(),
+                restaurant.getLogoImageId(),
                 windows.stream().map(RestaurantSettingsService::hourView).toList(),
                 OpeningHours.TIME_ZONE, OpeningHours.openAt(clock.instant(), windows),
                 new PaymentMethodsView(supported, selected, PaymentMethod.effective(supported, selected)),

@@ -1,6 +1,7 @@
 package ph.quickdish.api.ordering;
 
 import jakarta.persistence.LockModeType;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.Lock;
@@ -17,6 +18,9 @@ interface OrderRepository extends Repository<Order, UUID> {
 
     /** The order a restaurant already created for a client request key, if any. */
     Optional<Order> findByRestaurantIdAndClientRequestId(UUID restaurantId, UUID clientRequestId);
+
+    /** The rounds of one tab, oldest first, which a move rewrites and the kitchen then sees again. */
+    List<Order> findByRestaurantIdAndTabIdOrderByTabRoundSequenceAsc(UUID restaurantId, UUID tabId);
 
     /** The order, locked (SELECT ... FOR UPDATE) until the surrounding transaction ends. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)

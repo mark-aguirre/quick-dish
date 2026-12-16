@@ -19,6 +19,7 @@ import ph.quickdish.api.catalog.PublishedMenu.PublishedProduct;
 import ph.quickdish.api.promotion.PromotionQueryService;
 import ph.quickdish.api.tenant.OpeningHours;
 import ph.quickdish.api.tenant.OrderingAvailability;
+import ph.quickdish.api.tenant.OrderingMode;
 import ph.quickdish.api.tenant.RestaurantDirectory;
 import ph.quickdish.api.tenant.RestaurantDirectory.PublicProfile;
 
@@ -75,7 +76,7 @@ public class PublicMenuService {
         PromotionQueryService.PublicDeals deals = promotions.publicDeals(table.tenantId(), table.tableId(), items);
         PublicProfile profile = restaurants.findPublicProfile(table.tenantId(), clock.instant())
                 .orElseGet(() -> new PublicProfile(table.restaurantName(), table.restaurantSlug(), null, true,
-                        null, false, true, List.of()));
+                        null, false, true, OrderingMode.PAY_PER_ORDER, List.of()));
         PublicMenuView view = new PublicMenuView(
                 new PublicMenuView.Restaurant(profile.name(), profile.slug(),
                         imageUrl(scene, profile.logoImageId())),
@@ -83,6 +84,7 @@ public class PublicMenuService {
                 new PublicMenuView.Chair(table.chairLabel()),
                 published.menuVersion(),
                 ordering(profile),
+                profile.orderingMode(),
                 new PublicMenuView.Hours(OpeningHours.TIME_ZONE, profile.openNow(),
                         profile.today().stream()
                                 .map(window -> new PublicMenuView.OpeningWindow(window.opensAt(),
@@ -148,7 +150,10 @@ public class PublicMenuService {
                 String.valueOf(profile.logoImageId()), String.valueOf(profile.today()),
                 // A restaurant that switched to non-VAT changes what the price breakdown must say, so a cached
                 // menu that still claims the prices include VAT cannot be answered with 304.
-                String.valueOf(profile.vatRegistered())));
+                String.valueOf(profile.vatRegistered()),
+                // A restaurant that switched payment model changes which flow the diner's app renders, so a
+                // cached menu that still leads into the old one cannot be answered with 304 either.
+                String.valueOf(profile.orderingMode())));
         for (PublicMenuView.Category category : view.categories()) {
             for (PublicMenuView.Product product : category.products()) {
                 if (product.mostOrderedRank() != null || product.chefRecommended()) {

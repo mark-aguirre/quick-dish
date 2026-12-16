@@ -51,8 +51,9 @@ create table restaurant_daily_tab_counters (
 
 -- A tab is the bill of one table. Its access token is the same shape and the same discipline as an order's: the
 -- plaintext is never stored, access_token_hash is its SHA-256 and the only form used to find a tab, and the sealed
--- copy lets a repeated open-or-join return the same token. The ciphertext is 24 token bytes plus the 16-byte GCM
--- tag. Money is whole PHP centavos (bigint) throughout.
+-- copy lets a repeated open-or-join return the same token. The token is 24 random bytes written as 32 URL-safe
+-- Base64 characters, and the cipher seals that text, so the ciphertext is 32 bytes plus the 16-byte GCM tag, in
+-- the same way orders store 43 characters as 59 bytes. Money is whole PHP centavos (bigint) throughout.
 create table tabs (
     id                       uuid primary key,
     restaurant_id            uuid         not null references restaurants (id),
@@ -117,7 +118,7 @@ create table tabs (
     constraint tabs_access_token_hash_length check (octet_length(access_token_hash) = 32),
     constraint tabs_access_token_key_version_positive check (access_token_key_version > 0),
     constraint tabs_access_token_nonce_length check (octet_length(access_token_nonce) = 12),
-    constraint tabs_access_token_ciphertext_length check (octet_length(access_token_ciphertext) = 40),
+    constraint tabs_access_token_ciphertext_length check (octet_length(access_token_ciphertext) = 48),
     constraint tabs_version_non_negative check (version >= 0)
 );
 -- One live tab per table. Two writers racing to open a tab must not both win, and only an index can say so for
