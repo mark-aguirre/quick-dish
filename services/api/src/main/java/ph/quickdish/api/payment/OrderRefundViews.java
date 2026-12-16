@@ -29,7 +29,8 @@ public final class OrderRefundViews {
      */
     public record Refund(UUID id, UUID orderId, UUID paymentId, RefundMode mode, RefundStatus status,
             OrderActionReason reasonCode, String note, long amountCentavos, long grossCentavos,
-            long merchantDiscountCentavos, long vatExemptCentavos, long statutoryDiscountCentavos, String currency,
+            long merchantDiscountCentavos, long vatExemptCentavos, long statutoryDiscountCentavos,
+            long serviceChargeCentavos, String currency,
             List<Line> lines, String providerRefundId, String claimLink, String failureCode, UUID requestedBy,
             String requestedByName, Instant requestedAt, Instant settledAt, Instant createdAt, Instant updatedAt) {
     }

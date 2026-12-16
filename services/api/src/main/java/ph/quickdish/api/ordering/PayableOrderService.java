@@ -90,22 +90,25 @@ public class PayableOrderService {
 
     /**
      * The provider is sent the order's own lines only when they still add up to what the customer pays. As soon as
-     * a merchant promotion or a statutory discount makes the payable amount differ from the catalog gross, the
-     * provider gets one aggregate line for the order instead, so the amount it charges always reconciles.
+     * a merchant promotion, a statutory discount or a service charge makes the charged amount differ from the
+     * catalog gross, the provider gets one aggregate line for the order instead, so the amount it charges always
+     * reconciles. A service charge is in that list for the same reason the discounts are: it is a real part of the
+     * bill that is not one of the dishes, and a line list that left it out would not add up.
      */
     private PayableOrder payable(TenantId tenant, Order order) {
         UUID orderId = order.getId();
         UUID snapshotId = order.getCurrentCalculationSnapshotId();
         SnapshotState snapshot = snapshotId == null ? null : snapshot(tenant, snapshotId);
-        boolean aggregate = snapshot != null
-                && (snapshot.claimId() != null || snapshot.grossCentavos() != snapshot.payableCentavos());
+        long serviceCharge = order.getServiceChargeCentavos();
+        long amountDue = Math.addExact(order.getTotalCentavos(), serviceCharge);
+        boolean aggregate = serviceCharge != 0 || (snapshot != null
+                && (snapshot.claimId() != null || snapshot.grossCentavos() != snapshot.payableCentavos()));
         List<PayableOrder.Line> lines = aggregate
-                ? List.of(new PayableOrder.Line("QuickDish order " + order.getOrderNumber(), null,
-                        order.getTotalCentavos(), 1))
+                ? List.of(new PayableOrder.Line("QuickDish order " + order.getOrderNumber(), null, amountDue, 1))
                 : detailedLines(tenant, orderId, order.getTotalCentavos());
         return new PayableOrder(orderId, tenant, order.getPublicId(), order.getOrderNumber(), order.getStatus(),
                 snapshotId, order.getTotalCentavos(),
-                snapshot == null ? 0 : snapshot.merchantDiscountCentavos(), lines);
+                snapshot == null ? 0 : snapshot.merchantDiscountCentavos(), serviceCharge, lines);
     }
 
     private List<PayableOrder.Line> detailedLines(TenantId tenant, UUID orderId, long expectedTotal) {

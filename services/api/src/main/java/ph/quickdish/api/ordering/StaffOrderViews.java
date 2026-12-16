@@ -31,7 +31,7 @@ public final class StaffOrderViews {
      * @param tableNumber the table's label as the customer saw it when ordering
      * @param status where the order is
      * @param version optimistic-lock version
-     * @param totalCentavos the order total
+     * @param totalCentavos the order total the diner was charged, service charge included
      * @param currency always {@code PHP}
      * @param createdAt when the order was placed
      * @param updatedAt when the order last changed
@@ -58,12 +58,16 @@ public final class StaffOrderViews {
      *        much is left; null in every ordinary case and omitted for a kitchen caller
      * @param lastAction the most recent staff act on this order, null when there has been none, and omitted for a
      *        kitchen caller
+     * @param totalCentavos the order total the diner was charged, service charge included
+     * @param serviceChargeCentavos the service charge inside {@code totalCentavos}, zero for a restaurant that
+     *        charges none. It goes to every caller, a kitchen token included: it is the order's own money, not a
+     *        refund detail, and a staff member reading the ticket needs the same total the diner was shown
      * @param receiptNumber the order's receipt number, or null until the receipt is issued, which the first read
      *        of it does
      */
     public record OrderDetail(UUID id, String orderNumber, String tableNumber, String chairNumber,
             OrderStatus status, long version,
-            long totalCentavos, String currency, Instant createdAt, Instant updatedAt,
+            long totalCentavos, long serviceChargeCentavos, String currency, Instant createdAt, Instant updatedAt,
             List<Item> items, List<PublicOrderView.TimelineEntry> timeline, Instant cancelledAt,
             String receiptNumber,
             List<OrderRefundViews.Refund> refunds,

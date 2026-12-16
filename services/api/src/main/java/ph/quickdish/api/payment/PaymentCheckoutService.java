@@ -95,7 +95,8 @@ public class PaymentCheckoutService {
         PendingCheckout pending = checkouts.start(command);
         if (pending.awaitingVerification()) {
             return new Started(CheckoutStart.awaitingVerification(pending.publicId(), pending.orderToken(),
-                    pending.calculation(), pending.selection()), !pending.replayed());
+                    pending.calculation(), pending.selection(), pending.serviceChargeRateBasisPoints()),
+                    !pending.replayed());
         }
         PayableOrder order = orders.freezeForPayment(pending.tenantId(), pending.orderId())
                 .orElseThrow(() -> new IllegalStateException("A just-created order cannot be read"));
@@ -135,25 +136,25 @@ public class PaymentCheckoutService {
             LOG.info("Checkout refused: the order was cancelled orderNumber={}", order.orderNumber());
             throw OrderRules.orderCancelled();
         }
-        if (order.totalCentavos() == 0 && order.merchantDiscountCentavos() > 0) {
+        if (order.amountDueCentavos() == 0 && order.merchantDiscountCentavos() > 0) {
             // A promotion covered the whole order. PayMongo is never called for it; the order is released on its
             // own frozen zero-pay calculation, and a repeat of this request finds it already confirmed.
             zeroPay.confirm(pending.tenantId(), order.orderId());
             return CheckoutStart.confirmed(order.publicId(), pending.orderToken(), pending.calculation(),
-                    pending.selection());
+                    pending.selection(), pending.serviceChargeRateBasisPoints());
         }
         if (order.status() != OrderStatus.AWAITING_PAYMENT) {
             LOG.info("Checkout refused: order is not awaiting payment orderNumber={} status={}",
                     order.orderNumber(), order.status());
             throw orderNotPayable();
         }
-        if (order.totalCentavos() <= 0) {
+        if (order.amountDueCentavos() <= 0) {
             LOG.warn("Checkout refused: nothing to pay orderNumber={}", order.orderNumber());
             throw paymentUnavailable();
         }
         HostedCheckoutSession session = obtainSession(pending.tenantId(), order);
         return CheckoutStart.ready(order.publicId(), pending.orderToken(), session.checkoutUrl(),
-                pending.calculation(), pending.selection());
+                pending.calculation(), pending.selection(), pending.serviceChargeRateBasisPoints());
     }
 
     private HostedCheckoutSession obtainSession(TenantId tenant, PayableOrder order) {
@@ -161,7 +162,7 @@ public class PaymentCheckoutService {
         long deadline = System.nanoTime() + reservation.maxWait().toNanos();
         while (true) {
             Claim claim = store.claim(tenant, order.orderId(), order.calculationSnapshotId(),
-                    order.totalCentavos(), gateway.provider(), properties.environment(), reservation.lease());
+                    order.amountDueCentavos(), gateway.provider(), properties.environment(), reservation.lease());
             switch (claim) {
                 case Claim.Existing existing -> {
                     return existing.session();
@@ -214,7 +215,7 @@ public class PaymentCheckoutService {
                 .toList();
         UUID publicId = order.publicId();
         return new CreateHostedCheckoutCommand(tenant, properties.environment(), order.orderId(), publicId,
-                order.orderNumber(), order.totalCentavos(), lines, links.orderReturnUrl(publicId, false),
+                order.orderNumber(), order.amountDueCentavos(), lines, links.orderReturnUrl(publicId, false),
                 links.orderReturnUrl(publicId, true));
     }
 

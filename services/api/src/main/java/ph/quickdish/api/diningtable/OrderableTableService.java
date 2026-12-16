@@ -27,6 +27,8 @@ public class OrderableTableService {
      * @param acceptingOrders the restaurant's pause switch as read under the lock this service holds, so a caller
      *        can refuse a new order without another query and without a race
      * @param pauseNote the restaurant's own diner-facing message, or null for the default one
+     * @param serviceChargeRateBasisPoints the service charge rate as read under that same lock, so the order
+     *        snapshots the rate in force without another query and without a race
      */
     public record OrderableTable(
             TenantId tenantId,
@@ -36,7 +38,8 @@ public class OrderableTableService {
             String chairLabel,
             String restaurantName,
             boolean acceptingOrders,
-            String pauseNote) {
+            String pauseNote,
+            int serviceChargeRateBasisPoints) {
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
@@ -53,6 +56,7 @@ public class OrderableTableService {
                         .flatMap(chair -> restaurants.lockActiveIdentity(tenant)
                                 .map(identity -> new OrderableTable(tenant, table.getId(), table.getLabel(),
                                         chair.getId(), chair.getLabel(), identity.name(),
-                                        identity.acceptingOrders(), identity.pauseNote()))));
+                                        identity.acceptingOrders(), identity.pauseNote(),
+                                        identity.serviceChargeRateBasisPoints()))));
     }
 }

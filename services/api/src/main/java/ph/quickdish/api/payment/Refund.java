@@ -64,6 +64,13 @@ class Refund implements TenantScoped {
     @Column(name = "statutory_discount_centavos", nullable = false, updatable = false)
     private long statutoryDiscountCentavos;
 
+    /**
+     * The part of the amount that is service charge going back. It is the fourth term of the row's own identity:
+     * {@code amount = gross - merchantDiscount - vatExempt - statutoryDiscount + serviceCharge}.
+     */
+    @Column(name = "service_charge_centavos", nullable = false, updatable = false)
+    private long serviceChargeCentavos;
+
     @Column(nullable = false, updatable = false, length = 3)
     private String currency;
 
@@ -128,11 +135,13 @@ class Refund implements TenantScoped {
      */
     static Refund requested(TenantId tenant, UUID orderId, UUID paymentId, UUID resultingSnapshotId, RefundMode kind,
             long amountCentavos, long grossCentavos, long merchantDiscountCentavos, long vatExemptCentavos,
-            long statutoryDiscountCentavos, String currency, OrderActionReason reasonCode, UUID actorId,
+            long statutoryDiscountCentavos, long serviceChargeCentavos, String currency,
+            OrderActionReason reasonCode, UUID actorId,
             UUID clientRequestId, String provider, PaymentEnvironment environment, String providerReason,
             Instant now, Instant leaseUntil, Instant nextAttemptAt) {
         Refund refund = base(tenant, orderId, paymentId, resultingSnapshotId, kind, amountCentavos, grossCentavos,
-                merchantDiscountCentavos, vatExemptCentavos, statutoryDiscountCentavos, currency, reasonCode,
+                merchantDiscountCentavos, vatExemptCentavos, statutoryDiscountCentavos, serviceChargeCentavos,
+                currency, reasonCode,
                 actorId, clientRequestId, provider, environment, providerReason, now);
         refund.status = RefundStatus.REQUESTED;
         refund.leaseExpiresAt = leaseUntil;
@@ -146,11 +155,13 @@ class Refund implements TenantScoped {
      */
     static Refund settledVoid(TenantId tenant, UUID orderId, UUID paymentId, UUID resultingSnapshotId, RefundMode kind,
             long grossCentavos, long merchantDiscountCentavos, long vatExemptCentavos,
-            long statutoryDiscountCentavos, String currency, OrderActionReason reasonCode, UUID actorId,
+            long statutoryDiscountCentavos, long serviceChargeCentavos, String currency,
+            OrderActionReason reasonCode, UUID actorId,
             UUID clientRequestId, String provider, PaymentEnvironment environment, String providerReason,
             Instant now) {
         Refund refund = base(tenant, orderId, paymentId, resultingSnapshotId, kind, 0, grossCentavos,
-                merchantDiscountCentavos, vatExemptCentavos, statutoryDiscountCentavos, currency, reasonCode,
+                merchantDiscountCentavos, vatExemptCentavos, statutoryDiscountCentavos, serviceChargeCentavos,
+                currency, reasonCode,
                 actorId, clientRequestId, provider, environment, providerReason, now);
         refund.status = RefundStatus.SUCCEEDED;
         refund.settledAt = now;
@@ -159,7 +170,8 @@ class Refund implements TenantScoped {
 
     private static Refund base(TenantId tenant, UUID orderId, UUID paymentId, UUID resultingSnapshotId,
             RefundMode kind, long amountCentavos, long grossCentavos, long merchantDiscountCentavos,
-            long vatExemptCentavos, long statutoryDiscountCentavos, String currency, OrderActionReason reasonCode,
+            long vatExemptCentavos, long statutoryDiscountCentavos, long serviceChargeCentavos,
+            String currency, OrderActionReason reasonCode,
             UUID actorId, UUID clientRequestId, String provider, PaymentEnvironment environment,
             String providerReason, Instant now) {
         Refund refund = new Refund();
@@ -174,6 +186,7 @@ class Refund implements TenantScoped {
         refund.merchantDiscountCentavos = merchantDiscountCentavos;
         refund.vatExemptCentavos = vatExemptCentavos;
         refund.statutoryDiscountCentavos = statutoryDiscountCentavos;
+        refund.serviceChargeCentavos = serviceChargeCentavos;
         refund.currency = currency;
         refund.reasonCode = reasonCode;
         refund.actorId = actorId;

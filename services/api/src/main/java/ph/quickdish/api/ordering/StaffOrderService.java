@@ -52,7 +52,8 @@ public class StaffOrderService {
 
     private static final String CURRENCY = "PHP";
     private static final String SUMMARY_COLUMNS = """
-            select o.id, o.order_number, o.table_label, o.chair_label, o.status, o.version, o.total_centavos, o.created_at,
+            select o.id, o.order_number, o.table_label, o.chair_label, o.status, o.version,
+                   o.total_centavos + o.service_charge_centavos as total_centavos, o.created_at,
                    o.updated_at,
                    (select max(e.occurred_at) from order_status_events e
                      where e.restaurant_id = o.restaurant_id and e.order_id = o.id
@@ -205,7 +206,9 @@ public class StaffOrderService {
         List<OrderRefundViews.Refund> history = administrator ? refunds.refundsForOrder(tenant, orderId) : List.of();
         return new OrderDetail(order.getId(), order.getOrderNumber(), order.getTableLabel(), order.getChairLabel(),
                 order.getStatus(),
-                order.getVersion(), order.getTotalCentavos(), CURRENCY, order.getCreatedAt(), order.getUpdatedAt(),
+                order.getVersion(),
+                Math.addExact(order.getTotalCentavos(), order.getServiceChargeCentavos()),
+                order.getServiceChargeCentavos(), CURRENCY, order.getCreatedAt(), order.getUpdatedAt(),
                 lines, entries, cancelledAt, receipts.receiptNumber(tenant, orderId), history,
                 administrator ? state(totals) : null,
                 administrator ? refunded(totals) : null,

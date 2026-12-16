@@ -70,6 +70,21 @@ class Order implements TenantScoped {
     @Column(name = "total_centavos", nullable = false, updatable = false)
     private long totalCentavos;
 
+    /**
+     * The service charge rate in force when this order was created, in basis points. It is snapshotted and never
+     * updatable, so a restaurant that changes its rate tomorrow does not change what this diner was charged.
+     */
+    @Column(name = "service_charge_rate_bp", nullable = false, updatable = false)
+    private int serviceChargeRateBp;
+
+    /**
+     * The service charge this order carries, which is {@code ServiceCharge.on(totalCentavos, rate)}. Like
+     * {@code total_centavos} it is written by the calculation path's own SQL while the order is unfrozen, so it is
+     * not updatable through JPA either: the two amounts have exactly one writer and cannot drift apart.
+     */
+    @Column(name = "service_charge_centavos", nullable = false, updatable = false)
+    private long serviceChargeCentavos;
+
     @Column(name = "current_calculation_snapshot_id")
     private UUID currentCalculationSnapshotId;
 
@@ -113,7 +128,7 @@ class Order implements TenantScoped {
     /** A new payment-pending order; every value has already been validated and priced. */
     static Order pending(TenantId tenantId, UUID id, UUID tableId, String tableLabel, UUID chairId,
             String chairLabel, String restaurantName, String orderNumber, LocalDate orderDate, long totalCentavos,
-            UUID clientRequestId, byte[] requestFingerprint, byte[] accessTokenHash,
+            int serviceChargeRateBp, UUID clientRequestId, byte[] requestFingerprint, byte[] accessTokenHash,
             EncryptedValue sealedAccessToken, Instant now) {
         Order order = new Order(tenantId.value());
         order.id = id;
@@ -127,6 +142,10 @@ class Order implements TenantScoped {
         order.orderDate = orderDate;
         order.status = OrderStatus.AWAITING_PAYMENT;
         order.totalCentavos = totalCentavos;
+        order.serviceChargeRateBp = serviceChargeRateBp;
+        // The amount is left at zero here on purpose: the calculation path writes it in this same transaction,
+        // from this rate and the payable it settles on, and is the one writer of both amounts thereafter.
+        order.serviceChargeCentavos = 0;
         order.clientRequestId = clientRequestId;
         order.requestFingerprint = requestFingerprint;
         order.accessTokenHash = accessTokenHash;
@@ -245,6 +264,14 @@ class Order implements TenantScoped {
 
     long getTotalCentavos() {
         return totalCentavos;
+    }
+
+    int getServiceChargeRateBp() {
+        return serviceChargeRateBp;
+    }
+
+    long getServiceChargeCentavos() {
+        return serviceChargeCentavos;
     }
 
     UUID getCurrentCalculationSnapshotId() {

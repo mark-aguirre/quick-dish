@@ -72,7 +72,8 @@ class ReceiptQuery {
                            and e.status = 'CANCELLED') as cancelled_at,
                        cs.id as snapshot_id, cs.vat_registration, cs.gross_centavos,
                        cs.merchant_discount_centavos, cs.eligible_gross_centavos, cs.eligible_base_centavos,
-                       cs.vat_exempt_centavos, cs.discount_centavos, cs.payable_centavos
+                       cs.vat_exempt_centavos, cs.discount_centavos, cs.payable_centavos,
+                       o.service_charge_centavos
                   from orders o
                   join calculation_snapshots cs
                     on cs.restaurant_id = o.restaurant_id and cs.id = o.frozen_calculation_snapshot_id
@@ -90,7 +91,7 @@ class ReceiptQuery {
                                 rs.getLong("gross_centavos"), rs.getLong("merchant_discount_centavos"),
                                 rs.getLong("eligible_gross_centavos"), rs.getLong("eligible_base_centavos"),
                                 rs.getLong("vat_exempt_centavos"), rs.getLong("discount_centavos"),
-                                rs.getLong("payable_centavos"))))
+                                rs.getLong("payable_centavos"), rs.getLong("service_charge_centavos"))))
                 .optional();
     }
 

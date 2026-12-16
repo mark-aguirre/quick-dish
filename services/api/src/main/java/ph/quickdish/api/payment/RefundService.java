@@ -22,6 +22,7 @@ import ph.quickdish.api.common.observability.QuickDishMetrics;
 import ph.quickdish.api.common.tenant.TenantContext;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.discount.RefundCalculator;
+import ph.quickdish.api.discount.ServiceCharge;
 import ph.quickdish.api.discount.StatutoryCalculation;
 import ph.quickdish.api.discount.StatutoryDiscountService;
 import ph.quickdish.api.identity.CurrentStaff;
@@ -447,6 +448,25 @@ public class RefundService {
      * Prices the refund as the difference between the order's current remainder and the one this refund leaves,
      * and spreads that amount across the units it takes back. The remainder is written as its own calculation
      * snapshot; the order's charged snapshot is never touched, because what was charged is history.
+     *
+     * <h2>The service charge rule</h2>
+     *
+     * <p>The service charge goes back in the same proportion as the amount it was charged on, allocated from what
+     * is left of it rather than recomputed, which is exactly how {@code RefundCalculator} prorates the merchant
+     * discount, the VAT a claim removed and the statutory discount. The proportion is read from the mode:
+     * <ul>
+     *   <li><strong>Full</strong>: everything still refundable goes back, so the whole remaining charge does.</li>
+     *   <li><strong>By amount</strong>: the amount a staff member named is what the diner gets back in total, so
+     *       it is split between the remaining food and drink and the remaining service charge in proportion. A
+     *       staff member typing the remaining refundable amount therefore returns both in full.</li>
+     *   <li><strong>By line</strong>: the lines give back food and drink, and the charge follows the share of the
+     *       remaining food and drink payable they took.</li>
+     * </ul>
+     *
+     * <p>Every one of the three is one half-up allocation of the <em>remaining</em> charge, so successive refunds
+     * telescope: they can never add up to more than was charged, and the one that takes the last of the base
+     * returns exactly the last of the charge. Only the food and drink part enters the statutory calculator, so the
+     * refund arithmetic and its charged-reproduction self-check are untouched by this feature.
      */
     private PricedRefund price(TenantId tenant, UUID orderId, Payment payment, Counters counters, RefundMode mode,
             Long amountCentavos, List<RefundRequestCommand.Line> requested, Instant now) {
@@ -459,14 +479,34 @@ public class RefundService {
             case AMOUNT -> Map.of();
             case LINES -> requestedUnits(requested, refundable);
         };
+        long serviceChargeRemaining = store.serviceCharge(tenant, orderId).remainingCentavos();
+        // What is refundable is the remaining food and drink plus the remaining service charge, so the food part
+        // of a full or by-amount refund is the named total less the charge's own share of it.
+        long foodRefundable = Math.subtractExact(counters.refundableCentavos(), serviceChargeRemaining);
+        long requestedServiceCharge = switch (mode) {
+            case FULL -> serviceChargeRemaining;
+            case AMOUNT -> ServiceCharge.share(serviceChargeRemaining, amountCentavos,
+                    counters.refundableCentavos());
+            case LINES -> 0;
+        };
+        Long foodAmount = switch (mode) {
+            case FULL -> foodRefundable;
+            case AMOUNT -> Math.subtractExact(amountCentavos, requestedServiceCharge);
+            case LINES -> null;
+        };
         StatutoryDiscountService.RefundRemainder remainder = mode == RefundMode.LINES
                 ? calculations.recordRefundRemainder(tenant, orderId, chainHead, remaining(sold, refundable, units),
                         null, now)
-                : calculations.recordRefundRemainder(tenant, orderId, chainHead, null,
-                        mode == RefundMode.FULL ? counters.refundableCentavos() : amountCentavos, now);
-        return new PricedRefund(remainder.amountCentavos(), remainder.grossCentavos(),
+                : calculations.recordRefundRemainder(tenant, orderId, chainHead, null, foodAmount, now);
+        long serviceCharge = mode == RefundMode.LINES
+                ? ServiceCharge.share(serviceChargeRemaining, remainder.amountCentavos(), foodRefundable)
+                : requestedServiceCharge;
+        return new PricedRefund(Math.addExact(remainder.amountCentavos(), serviceCharge),
+                remainder.grossCentavos(),
                 remainder.merchantDiscountCentavos(), remainder.vatExemptCentavos(),
-                remainder.statutoryDiscountCentavos(), remainder.snapshotId(),
+                remainder.statutoryDiscountCentavos(), serviceCharge, remainder.snapshotId(),
+                // The line amounts carry the food and drink only: each one is what that dish gave back, and the
+                // service charge belongs to the refund rather than to any one line.
                 refundLines(sold, units, remainder.amountCentavos()));
     }
 
@@ -561,11 +601,13 @@ public class RefundService {
         Refund refund = priced.amountCentavos() == 0
                 ? Refund.settledVoid(tenant, orderId, payment.getId(), priced.resultingSnapshotId(), mode,
                         priced.grossCentavos(), priced.merchantDiscountCentavos(), priced.vatExemptCentavos(),
-                        priced.statutoryDiscountCentavos(), CURRENCY, reasonCode, actor, clientRequestId,
+                        priced.statutoryDiscountCentavos(), priced.serviceChargeCentavos(), CURRENCY, reasonCode,
+                        actor, clientRequestId,
                         payment.getProvider(), payment.getEnvironment(), providerReason, now)
                 : Refund.requested(tenant, orderId, payment.getId(), priced.resultingSnapshotId(), mode,
                         priced.amountCentavos(), priced.grossCentavos(), priced.merchantDiscountCentavos(),
-                        priced.vatExemptCentavos(), priced.statutoryDiscountCentavos(), CURRENCY, reasonCode, actor,
+                        priced.vatExemptCentavos(), priced.statutoryDiscountCentavos(),
+                        priced.serviceChargeCentavos(), CURRENCY, reasonCode, actor,
                         clientRequestId, payment.getProvider(), payment.getEnvironment(), providerReason, now,
                         now.plus(properties.lease()), now.plus(properties.initialBackoff()));
         Refund stored = refunds.saveAndFlush(refund);
@@ -576,8 +618,8 @@ public class RefundService {
             store.addPending(tenant, payment.getId(), priced.amountCentavos(), now);
         }
         metrics.refundRequested(mode.name());
-        LOG.info("Refund committed refundId={} mode={} amountCentavos={}", stored.getId(), mode,
-                priced.amountCentavos());
+        LOG.info("Refund committed refundId={} mode={} amountCentavos={} serviceChargeCentavos={}", stored.getId(),
+                mode, priced.amountCentavos(), priced.serviceChargeCentavos());
         return stored;
     }
 
@@ -764,10 +806,15 @@ public class RefundService {
         }
     }
 
-    /** One refund's amount, its components, the remainder snapshot it wrote and the units it takes back. */
+    /**
+     * One refund's amount, its components, the remainder snapshot it wrote and the units it takes back.
+     *
+     * @param amountCentavos what the diner gets back in total: the food and drink part plus the service charge
+     * @param serviceChargeCentavos the part of that amount which is service charge
+     */
     private record PricedRefund(long amountCentavos, long grossCentavos, long merchantDiscountCentavos,
-            long vatExemptCentavos, long statutoryDiscountCentavos, UUID resultingSnapshotId,
-            List<RefundStore.RefundLine> lines) {
+            long vatExemptCentavos, long statutoryDiscountCentavos, long serviceChargeCentavos,
+            UUID resultingSnapshotId, List<RefundStore.RefundLine> lines) {
     }
 
     /** What transaction A committed, and what the provider must now be told. */

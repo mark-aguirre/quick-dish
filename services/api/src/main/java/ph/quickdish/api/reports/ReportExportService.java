@@ -71,7 +71,8 @@ public class ReportExportService {
         refuseOverCap(report.days().size() + 1L);
         ReportCsv csv = new ReportCsv(sink.open());
         csv.row("Date", "Paid orders", "Gross sales", "Promotion discounts", "Senior discount", "PWD discount",
-                "Statutory discounts", "VATable sales", "VAT", "VAT-exempt sales", "Zero-rated sales",
+                "Statutory discounts", "Service charge", "VATable sales", "VAT", "VAT-exempt sales",
+                "Zero-rated sales",
                 "Non-VAT sales", "Refunds", "Refunds in progress", "Net sales", "Average order value");
         for (SalesDay day : report.days()) {
             salesRow(csv, day.date().toString(), day.totals());
@@ -152,6 +153,7 @@ public class ReportExportService {
                 ReportCsv.amount(totals.merchantDiscountCentavos()),
                 ReportCsv.amount(totals.seniorDiscountCentavos()), ReportCsv.amount(totals.pwdDiscountCentavos()),
                 ReportCsv.amount(totals.statutoryDiscountCentavos()),
+                ReportCsv.amount(totals.serviceChargeCentavos()),
                 ReportCsv.amount(totals.vatableSalesCentavos()), ReportCsv.amount(totals.vatAmountCentavos()),
                 ReportCsv.amount(totals.vatExemptSalesCentavos()),
                 ReportCsv.amount(totals.zeroRatedSalesCentavos()), ReportCsv.amount(totals.nonVatSalesCentavos()),

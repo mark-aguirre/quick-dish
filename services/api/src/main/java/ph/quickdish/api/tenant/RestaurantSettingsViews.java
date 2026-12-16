@@ -17,6 +17,8 @@ public final class RestaurantSettingsViews {
     /**
      * @param slug read-only; changing it would break every printed QR code
      * @param openNow informational only, computed from the published hours. Hours never stop ordering.
+     * @param serviceChargeRateBasisPoints the dine-in service charge added to every new order, in basis points.
+     *        Zero means the restaurant charges none, which is how every restaurant reads until one is set
      */
     public record SettingsView(
             String name,
@@ -27,6 +29,7 @@ public final class RestaurantSettingsViews {
             boolean openNow,
             PaymentMethodsView paymentMethods,
             OrderingStateView ordering,
+            int serviceChargeRateBasisPoints,
             TaxSettingsView tax,
             Instant updatedAt) {
     }

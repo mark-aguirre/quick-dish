@@ -11,6 +11,9 @@ import ph.quickdish.api.payment.RefundState;
  * no restaurant, table, product or option identifier and no token or hash; the only identifier is the order's own
  * public id. Money is whole PHP centavos.
  *
+ * @param totalCentavos what the diner owes in total, service charge included
+ * @param serviceChargeCentavos the service charge inside {@code totalCentavos}, zero for a restaurant that charges
+ *        none
  * @param receiptAvailable true once the payment is confirmed, which is when the receipt can be read with the same
  *        token. Order status does not decide it: an abandoned checkout is cancelled without a payment
  */
@@ -19,6 +22,7 @@ public record PublicOrderView(
         String orderNumber,
         OrderStatus status,
         long totalCentavos,
+        long serviceChargeCentavos,
         String currency,
         Restaurant restaurant,
         Table table,
@@ -101,7 +105,8 @@ public record PublicOrderView(
      */
     public record Calculation(String version, long grossCentavos, long merchantDiscountCentavos,
             long postPromotionGrossCentavos, long eligibleBaseCentavos, long vatExemptCentavos,
-            long statutoryDiscountCentavos, long payableCentavos, boolean provisional,
+            long statutoryDiscountCentavos, long payableCentavos, int serviceChargeRateBasisPoints,
+            long serviceChargeCentavos, long amountDueCentavos, boolean provisional,
             RecordedDiscountSelection selection) {
     }
 }

@@ -14,21 +14,29 @@ import ph.quickdish.api.common.tenant.TenantId;
  * @param publicId the id the customer sees
  * @param orderNumber readable number such as {@code 20260323-0007}
  * @param status the order's current status
- * @param totalCentavos what the customer owes
+ * @param totalCentavos what the customer owes for food and drink, before the service charge
  * @param merchantDiscountCentavos what the restaurant's promotions took off the order
- * @param lines the charged lines; {@code unitAmountCentavos x quantity} summed equals {@code totalCentavos}
+ * @param serviceChargeCentavos the dine-in service charge on {@code totalCentavos}, zero for a restaurant that
+ *        charges none
+ * @param lines the charged lines; {@code unitAmountCentavos x quantity} summed equals {@code amountDueCentavos()}
  */
 public record PayableOrder(UUID orderId, TenantId tenantId, UUID publicId, String orderNumber, OrderStatus status,
-        UUID calculationSnapshotId, long totalCentavos, long merchantDiscountCentavos, List<Line> lines) {
+        UUID calculationSnapshotId, long totalCentavos, long merchantDiscountCentavos, long serviceChargeCentavos,
+        List<Line> lines) {
 
     public PayableOrder {
         lines = List.copyOf(lines);
     }
 
-    /** An order no merchant promotion touched. */
+    /** An order no merchant promotion touched and no service charge applies to. */
     public PayableOrder(UUID orderId, TenantId tenantId, UUID publicId, String orderNumber, OrderStatus status,
             UUID calculationSnapshotId, long totalCentavos, List<Line> lines) {
-        this(orderId, tenantId, publicId, orderNumber, status, calculationSnapshotId, totalCentavos, 0, lines);
+        this(orderId, tenantId, publicId, orderNumber, status, calculationSnapshotId, totalCentavos, 0, 0, lines);
+    }
+
+    /** What the provider charges: the food and drink payable plus the service charge on it. */
+    public long amountDueCentavos() {
+        return Math.addExact(totalCentavos, serviceChargeCentavos);
     }
 
     /**

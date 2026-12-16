@@ -21,6 +21,7 @@ import java.util.regex.Pattern;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 import ph.quickdish.api.common.tenant.TenantId;
+import ph.quickdish.api.discount.ServiceCharge;
 
 /** A restaurant: the tenant. Its id is the tenant key of every tenant-owned row. */
 @Entity
@@ -72,6 +73,14 @@ public class Restaurant {
     @Enumerated(EnumType.STRING)
     @Column(name = "vat_registration", nullable = false)
     private VatRegistration vatRegistration = VatRegistration.VAT_REGISTERED;
+
+    /**
+     * The dine-in service charge this restaurant adds, in basis points: zero is off, which is where every
+     * restaurant starts and what every restaurant that existed before this column read. It is read on the ordering
+     * path from the row that path already share-locks, so snapshotting it onto a new order costs no extra query.
+     */
+    @Column(name = "service_charge_rate_bp", nullable = false)
+    private int serviceChargeRateBp;
 
     @Column(name = "tax_registered_name", length = 200)
     private String taxRegisteredName;
@@ -173,6 +182,15 @@ public class Restaurant {
     }
 
     /**
+     * Sets the dine-in service charge rate, in basis points. Zero switches it off, which is what an administrator
+     * clearing the field means and what the whole-document replace does when the field is absent. Orders already
+     * created keep the rate they snapshotted, so this only changes what the next order is charged.
+     */
+    void setServiceChargeRateBp(int rateBasisPoints) {
+        this.serviceChargeRateBp = ServiceCharge.requireRate(rateBasisPoints);
+    }
+
+    /**
      * Stops new orders. Repeating a pause keeps the original {@code pausedAt} (the switch is idempotent) but takes
      * the latest note, so staff can reword the message diners see without reopening.
      */
@@ -250,6 +268,10 @@ public class Restaurant {
     /** The registration every new order of this restaurant is priced under. */
     public VatRegistration getVatRegistration() {
         return vatRegistration;
+    }
+
+    public int getServiceChargeRateBp() {
+        return serviceChargeRateBp;
     }
 
     /** The tax identity as it now stands; the registered name is null until an administrator entered one. */

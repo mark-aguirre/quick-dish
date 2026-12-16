@@ -40,6 +40,19 @@ class RefundStore {
     record SoldLine(UUID orderItemId, String productName, int quantity, long lineTotalCentavos) {
     }
 
+    /**
+     * The order's service charge as it was charged, and what its earlier refunds already gave back of it. A
+     * {@code FAILED} refund is excluded, exactly as it is from the payment's own counters: money that never left
+     * is not money returned.
+     */
+    record ServiceChargeState(long chargedCentavos, long refundedCentavos) {
+
+        /** What is still to go back, which the next refund takes its share of. */
+        long remainingCentavos() {
+            return Math.subtractExact(chargedCentavos, refundedCentavos);
+        }
+    }
+
     /** One line a refund takes back, already priced by the per-line rule. */
     record RefundLine(UUID orderItemId, int quantity, long grossCentavos, long amountCentavos) {
     }
@@ -79,6 +92,25 @@ class RefundStore {
                 .param("paymentId", paymentId)
                 .query((rs, row) -> new Counters(rs.getLong("amount_centavos"), rs.getLong("refunded_centavos"),
                         rs.getLong("refund_pending_centavos")))
+                .single();
+    }
+
+    /** The order's charged service charge and what its earlier refunds returned of it. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    ServiceChargeState serviceCharge(TenantId tenant, UUID orderId) {
+        return jdbc.sql("""
+                select o.service_charge_centavos as charged_centavos,
+                       coalesce((select sum(r.service_charge_centavos)
+                                   from order_refunds r
+                                  where r.restaurant_id = o.restaurant_id and r.order_id = o.id
+                                    and r.status <> 'FAILED'), 0) as refunded_centavos
+                  from orders o
+                 where o.restaurant_id = :tenant and o.id = :orderId
+                """)
+                .param("tenant", tenant.value())
+                .param("orderId", orderId)
+                .query((rs, row) -> new ServiceChargeState(rs.getLong("charged_centavos"),
+                        rs.getLong("refunded_centavos")))
                 .single();
     }
 

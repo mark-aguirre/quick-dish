@@ -9,6 +9,7 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.util.List;
 import java.util.UUID;
+import ph.quickdish.api.discount.ServiceCharge;
 
 /**
  * What a restaurant administrator may send. Shape and bounds are checked here by bean validation; the rules that
@@ -28,6 +29,10 @@ public final class RestaurantSettingsRequests {
      * @param logoImageId an image this restaurant uploaded, or null to clear the logo
      * @param openingHours every published window; an empty list publishes none
      * @param paymentMethods the methods to offer at checkout, or null to follow the PayMongo setup
+     * @param serviceChargeRateBasisPoints the dine-in service charge to add to every new order, in basis points.
+     *        Absent or null switches it off, which is what a whole-document replace means. The bounds are checked
+     *        here so a rate outside them is a plain bad request, and again in {@link ServiceCharge} so no other
+     *        writer can get past them
      * @param tax the whole tax identity. It is required because the document replaces: exempting one object would
      *        leave the TIN, the permit and the invoice series unclearable
      */
@@ -36,6 +41,7 @@ public final class RestaurantSettingsRequests {
             UUID logoImageId,
             @NotNull @Size(max = OpeningHours.MAX_WINDOWS) List<@Valid OpeningHourRequest> openingHours,
             @Size(min = 1, max = 4) List<@NotBlank String> paymentMethods,
+            @Min(0) @Max(ServiceCharge.MAX_RATE_BASIS_POINTS) Integer serviceChargeRateBasisPoints,
             @NotNull TaxSettingsRequest tax) {
     }
 

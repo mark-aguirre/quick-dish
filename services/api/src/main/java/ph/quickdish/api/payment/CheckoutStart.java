@@ -2,6 +2,7 @@ package ph.quickdish.api.payment;
 
 import java.util.UUID;
 import ph.quickdish.api.discount.RecordedDiscountSelection;
+import ph.quickdish.api.discount.ServiceCharge;
 import ph.quickdish.api.discount.StatutoryCalculation;
 
 /** Discriminated result of creating an order and, when allowed, its hosted payment session. */
@@ -21,39 +22,62 @@ public record CheckoutStart(
         ORDER_CONFIRMED
     }
 
+    /**
+     * @param serviceChargeRateBasisPoints the rate the order snapshotted at creation, zero when the restaurant
+     *        charges no service charge
+     */
     public static CheckoutStart ready(UUID publicId, String token, String url, StatutoryCalculation calculation,
-            RecordedDiscountSelection selection) {
-        return new CheckoutStart(State.READY_FOR_PAYMENT, publicId, token, url, calculation.payableCentavos(),
-                "PHP", Calculation.from(calculation, selection));
+            RecordedDiscountSelection selection, int serviceChargeRateBasisPoints) {
+        return start(State.READY_FOR_PAYMENT, publicId, token, url, calculation, selection,
+                serviceChargeRateBasisPoints);
     }
 
     public static CheckoutStart awaitingVerification(UUID publicId, String token,
-            StatutoryCalculation calculation, RecordedDiscountSelection selection) {
-        return new CheckoutStart(State.AWAITING_VERIFICATION, publicId, token, null,
-                calculation.payableCentavos(), "PHP", Calculation.from(calculation, selection));
+            StatutoryCalculation calculation, RecordedDiscountSelection selection,
+            int serviceChargeRateBasisPoints) {
+        return start(State.AWAITING_VERIFICATION, publicId, token, null, calculation, selection,
+                serviceChargeRateBasisPoints);
     }
 
     /** A zero-pay order: no provider session exists and none will be created. */
     public static CheckoutStart confirmed(UUID publicId, String token, StatutoryCalculation calculation,
-            RecordedDiscountSelection selection) {
-        return new CheckoutStart(State.ORDER_CONFIRMED, publicId, token, null, calculation.payableCentavos(),
-                "PHP", Calculation.from(calculation, selection));
+            RecordedDiscountSelection selection, int serviceChargeRateBasisPoints) {
+        return start(State.ORDER_CONFIRMED, publicId, token, null, calculation, selection,
+                serviceChargeRateBasisPoints);
+    }
+
+    /**
+     * The one place the diner-facing amount is assembled: the food and drink payable plus the service charge on
+     * it. Every state goes through it, so none of the three can state a different total from the others.
+     */
+    private static CheckoutStart start(State state, UUID publicId, String token, String url,
+            StatutoryCalculation calculation, RecordedDiscountSelection selection, int rateBasisPoints) {
+        Calculation amounts = Calculation.from(calculation, selection, rateBasisPoints);
+        return new CheckoutStart(state, publicId, token, url, amounts.amountDueCentavos(), "PHP", amounts);
     }
 
     /**
      * Public-safe calculation components; claim evidence is intentionally absent.
      *
+     * @param serviceChargeCentavos the service charge on {@code payableCentavos}; the statutory layer never
+     *        reaches it, and a promotion or a statutory discount reduces it only by reducing that payable
+     * @param amountDueCentavos {@code payableCentavos + serviceChargeCentavos}: what the diner pays
      * @param selection which of the two alternative benefits this calculation granted, or null when the order
      *        carries no claim
      */
     public record Calculation(long grossCentavos, long merchantDiscountCentavos, long postPromotionGrossCentavos,
             long eligibleGrossCentavos, long eligibleBaseCentavos, long vatExemptCentavos, long discountCentavos,
-            long nonEligibleCentavos, long payableCentavos, RecordedDiscountSelection selection) {
-        static Calculation from(StatutoryCalculation value, RecordedDiscountSelection selection) {
+            long nonEligibleCentavos, long payableCentavos, int serviceChargeRateBasisPoints,
+            long serviceChargeCentavos, long amountDueCentavos, RecordedDiscountSelection selection) {
+
+        static Calculation from(StatutoryCalculation value, RecordedDiscountSelection selection,
+                int rateBasisPoints) {
+            long serviceCharge = ServiceCharge.on(value.payableCentavos(), rateBasisPoints);
             return new Calculation(value.grossCentavos(), value.merchantDiscountCentavos(),
                     value.postPromotionGrossCentavos(), value.eligibleGrossCentavos(),
                     value.eligibleBaseCentavos(), value.vatExemptCentavos(), value.discountCentavos(),
-                    value.nonEligibleCentavos(), value.payableCentavos(), selection);
+                    value.nonEligibleCentavos(), value.payableCentavos(), rateBasisPoints, serviceCharge,
+                    Math.addExact(value.payableCentavos(), serviceCharge), selection);
         }
     }
 

@@ -185,7 +185,7 @@ class ReceiptDocuments {
             }
             ReceiptAmounts.Refund components = new ReceiptAmounts.Refund(refund.amountCentavos(),
                     refund.grossCentavos(), refund.merchantDiscountCentavos(), refund.vatExemptCentavos(),
-                    refund.statutoryDiscountCentavos());
+                    refund.statutoryDiscountCentavos(), refund.serviceChargeCentavos());
             boolean byLine = refund.mode() == RefundMode.LINES && !refund.lines().isEmpty();
             ReceiptAmounts classes = byLine
                     ? ReceiptAmounts.creditNoteFromLines(registration, components,
@@ -193,7 +193,8 @@ class ReceiptDocuments {
                     : ReceiptAmounts.creditNoteFromMix(registration, components, receipt.amounts());
             notes.add(new CreditNoteView(receipt.getReceiptNumber() + "-CN" + ordinal, refund.id(),
                     refund.createdAt(), refund.reasonCode(), refund.amountCentavos(), refund.grossCentavos(),
-                    refund.merchantDiscountCentavos(), classes.vatableSalesCentavos(),
+                    refund.merchantDiscountCentavos(), refund.serviceChargeCentavos(),
+                    classes.vatableSalesCentavos(),
                     classes.vatAmountCentavos(), classes.vatExemptSalesCentavos(),
                     classes.zeroRatedSalesCentavos(), classes.nonVatSalesCentavos(),
                     refund.statutoryDiscountCentavos(), refund.status(),

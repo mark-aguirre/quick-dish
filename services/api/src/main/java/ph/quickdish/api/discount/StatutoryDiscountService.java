@@ -397,16 +397,25 @@ public class StatutoryDiscountService {
         }
     }
 
+    /**
+     * Points the order at its new calculation, and recomputes the service charge from the rate the order
+     * snapshotted at creation. This is the one writer of both amounts, which is why they can never disagree: a
+     * claim that is verified or rejected moves the payable, and the charge on it moves with it. It is guarded by
+     * {@code frozen_calculation_snapshot_id is null}, so once payment has started neither amount can move.
+     */
     private void pointOrderAt(TenantId tenant, UUID orderId, CalculationSnapshot snapshot) {
+        long payable = snapshot.calculation().payableCentavos();
         int changed = jdbc.sql("""
                 update orders
                    set total_centavos = :payable,
+                       service_charge_centavos = :serviceCharge,
                        current_calculation_snapshot_id = :snapshot,
                        updated_at = :updated
                  where restaurant_id = :tenant and id = :orderId
                    and frozen_calculation_snapshot_id is null
                 """)
-                .param("payable", snapshot.calculation().payableCentavos())
+                .param("payable", payable)
+                .param("serviceCharge", ServiceCharge.on(payable, serviceChargeRate(tenant, orderId)))
                 .param("snapshot", snapshot.getId())
                 .param("updated", OffsetDateTime.ofInstant(clock.instant(), ZoneOffset.UTC))
                 .param("tenant", tenant.value())
@@ -415,6 +424,20 @@ public class StatutoryDiscountService {
         if (changed != 1) {
             throw new IllegalStateException("The order calculation is frozen");
         }
+    }
+
+    /** The rate the order snapshotted when it was created, which is never the restaurant's current one. */
+    private int serviceChargeRate(TenantId tenant, UUID orderId) {
+        return jdbc.sql("""
+                select service_charge_rate_bp
+                  from orders
+                 where restaurant_id = :tenant and id = :orderId
+                """)
+                .param("tenant", tenant.value())
+                .param("orderId", orderId)
+                .query(Integer.class)
+                .optional()
+                .orElse(0);
     }
 
     private Optional<UUID> currentSnapshotId(TenantId tenant, UUID orderId) {

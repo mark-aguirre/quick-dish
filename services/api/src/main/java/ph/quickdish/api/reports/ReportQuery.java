@@ -61,6 +61,7 @@ class ReportQuery {
                        cs.discount_centavos,
                        cs.vat_exempt_centavos,
                        cs.payable_centavos,
+                       o.service_charge_centavos,
                        cs.claim_type
                   from payments p
                   join orders o
@@ -101,12 +102,13 @@ class ReportQuery {
                    coalesce(sum(pd.discount_centavos)
                        filter (where pd.claim_type = 'SENIOR_CITIZEN'), 0)               as senior_discount,
                    coalesce(sum(pd.discount_centavos) filter (where pd.claim_type = 'PWD'), 0) as pwd_discount,
+                   sum(pd.service_charge_centavos)                                       as service_charge,
                    coalesce(sum(rc.vatable_sales_centavos), 0)                           as vatable_sales,
                    coalesce(sum(rc.vat_amount_centavos), 0)                              as vat_amount,
                    coalesce(sum(rc.vat_exempt_sales_centavos), 0)                        as vat_exempt_sales,
                    coalesce(sum(rc.zero_rated_sales_centavos), 0)                        as zero_rated_sales,
                    coalesce(sum(rc.non_vat_sales_centavos), 0)                           as non_vat_sales,
-                   sum(pd.payable_centavos)                                              as charged_centavos,
+                   sum(pd.payable_centavos + pd.service_charge_centavos)                 as charged_centavos,
                    coalesce(sum(rf.refunded_centavos), 0)                                as refunded_centavos,
                    coalesce(sum(rf.refund_pending_centavos), 0)                          as refund_pending_centavos,
                    count(*)                                                              as paid_order_count,
@@ -135,7 +137,8 @@ class ReportQuery {
                     return new SalesDay(rs.getObject("business_date", LocalDate.class),
                             new SalesTotals(rs.getLong("gross_centavos"), rs.getLong("merchant_discount"),
                                     rs.getLong("statutory_discount"), rs.getLong("senior_discount"),
-                                    rs.getLong("pwd_discount"), rs.getLong("vatable_sales"),
+                                    rs.getLong("pwd_discount"), rs.getLong("service_charge"),
+                                    rs.getLong("vatable_sales"),
                                     rs.getLong("vat_amount"), rs.getLong("vat_exempt_sales"),
                                     rs.getLong("zero_rated_sales"), rs.getLong("non_vat_sales"), refunded,
                                     rs.getLong("refund_pending_centavos"), net, paidOrders,

@@ -18,6 +18,7 @@ import ph.quickdish.api.catalog.ProductImageService;
 import ph.quickdish.api.common.tenant.TenantContext;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.common.web.ApiProblemException;
+import ph.quickdish.api.discount.ServiceCharge;
 import ph.quickdish.api.tenant.RestaurantSettingsRequests.OpeningHourRequest;
 import ph.quickdish.api.tenant.RestaurantSettingsRequests.SettingsRequest;
 import ph.quickdish.api.tenant.RestaurantSettingsRequests.TaxSettingsRequest;
@@ -102,6 +103,11 @@ public class RestaurantSettingsService {
         }
         restaurant.setLogoImageId(requireOwnedLogo(tenant, request.logoImageId()));
         restaurant.selectPaymentMethods(requireSupportedMethods(tenant, request.paymentMethods()));
+        try {
+            restaurant.setServiceChargeRateBp(ServiceCharge.requireRate(request.serviceChargeRateBasisPoints()));
+        } catch (IllegalArgumentException e) {
+            throw invalid(e.getMessage());
+        }
         VatRegistration previousRegistration = restaurant.getVatRegistration();
         restaurant.replaceTaxSettings(taxSettings(request.tax()));
 
@@ -116,8 +122,10 @@ public class RestaurantSettingsService {
             LOG.info("Settings save refused: the restaurant changed while it was being saved");
             throw new ApiProblemException(HttpStatus.CONFLICT, CONCURRENT_CHANGE_DETAIL);
         }
-        LOG.info("Restaurant settings saved openingWindows={} logo={} paymentMethods={}", windows.size(),
-                restaurant.getLogoImageId() != null, restaurant.selectedPaymentMethods().map(List::size).orElse(0));
+        LOG.info("Restaurant settings saved openingWindows={} logo={} paymentMethods={} "
+                        + "serviceChargeRateBasisPoints={}", windows.size(),
+                restaurant.getLogoImageId() != null, restaurant.selectedPaymentMethods().map(List::size).orElse(0),
+                restaurant.getServiceChargeRateBp());
         if (previousRegistration != restaurant.getVatRegistration()) {
             // It changes how every later order is priced, so it is an audited event. The TIN never appears here:
             // it is business-registry data with no place in a log.
@@ -169,7 +177,7 @@ public class RestaurantSettingsService {
                 windows.stream().map(RestaurantSettingsService::hourView).toList(),
                 OpeningHours.TIME_ZONE, OpeningHours.openAt(clock.instant(), windows),
                 new PaymentMethodsView(supported, selected, PaymentMethod.effective(supported, selected)),
-                OrderingStateView.of(restaurant.orderingState()),
+                OrderingStateView.of(restaurant.orderingState()), restaurant.getServiceChargeRateBp(),
                 TaxSettingsView.of(restaurant.taxSettings()), restaurant.getUpdatedAt());
     }
 

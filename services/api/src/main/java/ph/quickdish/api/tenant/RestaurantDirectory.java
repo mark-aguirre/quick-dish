@@ -47,8 +47,11 @@ public class RestaurantDirectory {
      * answers the pause question from the row it already read.
      *
      * @param pauseNote the restaurant's own diner-facing message, or null for the default one
+     * @param serviceChargeRateBasisPoints the dine-in service charge rate in force, which a new order snapshots
+     *        from the same locked row rather than reading again later
      */
-    public record RestaurantIdentity(String name, String slug, boolean acceptingOrders, String pauseNote) {
+    public record RestaurantIdentity(String name, String slug, boolean acceptingOrders, String pauseNote,
+            int serviceChargeRateBasisPoints) {
     }
 
     /**
@@ -135,6 +138,17 @@ public class RestaurantDirectory {
     }
 
     /**
+     * The dine-in service charge rate a new order of this restaurant would be charged, in basis points. A
+     * restaurant row that is gone reads zero, which is "charges none": a quote must never invent a charge.
+     */
+    @Transactional(readOnly = true)
+    public int serviceChargeRateBasisPoints(TenantId tenant) {
+        return restaurants.findById(tenant.value())
+                .map(Restaurant::getServiceChargeRateBp)
+                .orElse(0);
+    }
+
+    /**
      * The legal identity a receipt is issued with: the trade name diners know and the tax identity an
      * administrator entered. Empty when the restaurant does not exist.
      */
@@ -161,7 +175,7 @@ public class RestaurantDirectory {
 
     private static RestaurantIdentity identity(Restaurant restaurant) {
         return new RestaurantIdentity(restaurant.getName(), restaurant.getSlug(), restaurant.isAcceptingOrders(),
-                restaurant.getOrderingPauseNote());
+                restaurant.getOrderingPauseNote(), restaurant.getServiceChargeRateBp());
     }
 
     private static OpeningWindow window(OpeningHours.Window window) {

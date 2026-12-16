@@ -58,7 +58,8 @@ public class OrderRefundQuery {
         List<Row> rows = jdbc.sql("""
                 select r.id, r.order_id, r.payment_id, r.kind, r.status, r.reason_code, r.amount_centavos,
                        r.gross_centavos, r.merchant_discount_centavos, r.vat_exempt_centavos,
-                       r.statutory_discount_centavos, r.currency, r.provider_refund_id, r.provider_transfer_link,
+                       r.statutory_discount_centavos, r.service_charge_centavos,
+                       r.currency, r.provider_refund_id, r.provider_transfer_link,
                        r.failure_code, r.actor_id, u.display_name as actor_name, a.note, r.requested_at,
                        r.settled_at, r.created_at, r.updated_at
                   from order_refunds r
@@ -81,6 +82,7 @@ public class OrderRefundQuery {
                 .map(row -> new OrderRefundViews.Refund(row.id(), row.orderId(), row.paymentId(), row.mode(),
                         row.status(), row.reasonCode(), row.note(), row.amountCentavos(), row.grossCentavos(),
                         row.merchantDiscountCentavos(), row.vatExemptCentavos(), row.statutoryDiscountCentavos(),
+                row.serviceChargeCentavos(),
                         row.currency(), List.copyOf(lines.getOrDefault(row.id(), List.of())),
                         ProviderIds.mask(row.providerRefundId()), row.claimLink(), row.failureCode(),
                         row.actorId(), row.actorName(), row.requestedAt(), row.settledAt(), row.createdAt(),
@@ -222,7 +224,8 @@ public class OrderRefundQuery {
                 OrderActionReason.valueOf(rs.getString("reason_code")), rs.getString("note"),
                 rs.getLong("amount_centavos"), rs.getLong("gross_centavos"),
                 rs.getLong("merchant_discount_centavos"), rs.getLong("vat_exempt_centavos"),
-                rs.getLong("statutory_discount_centavos"), currency(rs), rs.getString("provider_refund_id"),
+                rs.getLong("statutory_discount_centavos"), rs.getLong("service_charge_centavos"),
+                currency(rs), rs.getString("provider_refund_id"),
                 rs.getString("provider_transfer_link"), rs.getString("failure_code"),
                 rs.getObject("actor_id", UUID.class), rs.getString("actor_name"), instant(rs, "requested_at"),
                 instant(rs, "settled_at"), instant(rs, "created_at"), instant(rs, "updated_at"));
@@ -240,7 +243,8 @@ public class OrderRefundQuery {
 
     private record Row(UUID id, UUID orderId, UUID paymentId, RefundMode mode, RefundStatus status,
             OrderActionReason reasonCode, String note, long amountCentavos, long grossCentavos,
-            long merchantDiscountCentavos, long vatExemptCentavos, long statutoryDiscountCentavos, String currency,
+            long merchantDiscountCentavos, long vatExemptCentavos, long statutoryDiscountCentavos,
+            long serviceChargeCentavos, String currency,
             String providerRefundId, String claimLink, String failureCode, UUID actorId, String actorName,
             Instant requestedAt, Instant settledAt, Instant createdAt, Instant updatedAt) {
     }

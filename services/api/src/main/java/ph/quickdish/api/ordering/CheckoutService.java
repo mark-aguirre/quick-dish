@@ -35,6 +35,7 @@ import ph.quickdish.api.diningtable.OrderableTableService;
 import ph.quickdish.api.diningtable.OrderableTableService.OrderableTable;
 import ph.quickdish.api.diningtable.TableResolution;
 import ph.quickdish.api.discount.MerchantAdjustment;
+import ph.quickdish.api.discount.ServiceCharge;
 import ph.quickdish.api.discount.StatutoryCalculation;
 import ph.quickdish.api.discount.StatutoryDiscountService;
 import ph.quickdish.api.discount.StatutoryDiscountService.CurrentCalculation;
@@ -188,9 +189,12 @@ public class CheckoutService {
         UUID orderId = UUID.randomUUID();
         String token = OrderTokens.generate(random);
 
+        // The rate comes from the restaurant row lockForOrder already share-locked, and is snapshotted onto the
+        // order: a rate changed after this point never moves this diner's bill.
+        int serviceChargeRate = current.serviceChargeRateBasisPoints();
         Order order = orders.saveAndFlush(Order.pending(tenant, orderId, current.tableId(), current.tableLabel(),
                 current.chairId(), current.chairLabel(), current.restaurantName(), orderNumber, day,
-                priced.totalCentavos(), key, fingerprint, OrderTokens.hash(token),
+                priced.totalCentavos(), serviceChargeRate, key, fingerprint, OrderTokens.hash(token),
                 sealer.seal(token, tenant, orderId), now));
         List<UUID> itemIds = storeSnapshots(tenant, orderId, priced, applied, bundles, cart.lines().size(), now);
         promotions.record(tenant, orderId, applied, itemIds, now);
@@ -225,13 +229,18 @@ public class CheckoutService {
         }
 
         long payable = currentCalculation.calculation().payableCentavos();
+        // The same pure function the calculation path wrote the order's own column with, from the same two
+        // inputs, so the response and the stored row agree by construction rather than by a second read.
+        long serviceCharge = ServiceCharge.on(payable, serviceChargeRate);
         LOG.info("Pending order created orderNumber={} lines={} rewardLines={} merchantDiscountCentavos={} "
-                        + "promotions={} codeOutcome={} totalCentavos={} claimStatus={}", orderNumber,
-                priced.lines().size(), applied.rewardLines().size(), applied.merchantDiscountCentavos(),
-                applied.promotions().size(), applied.codeOutcome(), payable, currentCalculation.claimStatus());
+                        + "promotions={} codeOutcome={} totalCentavos={} serviceChargeCentavos={} claimStatus={}",
+                orderNumber, priced.lines().size(), applied.rewardLines().size(),
+                applied.merchantDiscountCentavos(), applied.promotions().size(), applied.codeOutcome(), payable,
+                serviceCharge, currentCalculation.claimStatus());
         return new PendingCheckout(order.getId(), tenant, order.getPublicId(), orderNumber, order.getStatus(),
-                payable, token, false, currentCalculation.snapshotId(), currentCalculation.calculation(),
-                currentCalculation.selection(), currentCalculation.claimStatus());
+                payable, serviceChargeRate, serviceCharge, token, false, currentCalculation.snapshotId(),
+                currentCalculation.calculation(), currentCalculation.selection(),
+                currentCalculation.claimStatus());
     }
 
     private PendingCheckout replay(Order earlier, byte[] fingerprint) {
@@ -250,8 +259,10 @@ public class CheckoutService {
                 .orElseGet(() -> legacyCalculation(earlier));
         LOG.info("Pending order replayed orderNumber={} status={} claimStatus={}", earlier.getOrderNumber(),
                 earlier.getStatus(), current.claimStatus());
+        long payable = current.calculation().payableCentavos();
         return new PendingCheckout(earlier.getId(), earlier.tenantId(), earlier.getPublicId(),
-                earlier.getOrderNumber(), earlier.getStatus(), current.calculation().payableCentavos(), token, true,
+                earlier.getOrderNumber(), earlier.getStatus(), payable, earlier.getServiceChargeRateBp(),
+                ServiceCharge.on(payable, earlier.getServiceChargeRateBp()), token, true,
                 current.snapshotId(), current.calculation(), current.selection(), current.claimStatus());
     }
 
@@ -270,8 +281,10 @@ public class CheckoutService {
             String token = sealer.open(order.sealedAccessToken(), order.getAccessTokenHash(), tenant, orderId);
             CurrentCalculation current = discounts.findCurrentCalculation(tenant, orderId)
                     .orElseGet(() -> legacyCalculation(order));
+            long payable = current.calculation().payableCentavos();
             return new PendingCheckout(orderId, tenant, order.getPublicId(), order.getOrderNumber(),
-                    order.getStatus(), current.calculation().payableCentavos(), token, true,
+                    order.getStatus(), payable, order.getServiceChargeRateBp(),
+                    ServiceCharge.on(payable, order.getServiceChargeRateBp()), token, true,
                     current.snapshotId(), current.calculation(), current.selection(), current.claimStatus());
         });
     }

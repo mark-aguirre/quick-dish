@@ -79,6 +79,7 @@ public final class ReceiptViews {
     public record AmountsView(
             long grossCentavos,
             long merchantDiscountCentavos,
+            long serviceChargeCentavos,
             long vatableSalesCentavos,
             long vatAmountCentavos,
             long vatExemptSalesCentavos,
@@ -91,6 +92,7 @@ public final class ReceiptViews {
 
         static AmountsView of(ReceiptAmounts amounts, long refundedCentavos) {
             return new AmountsView(amounts.grossCentavos(), amounts.merchantDiscountCentavos(),
+                    amounts.serviceChargeCentavos(),
                     amounts.vatableSalesCentavos(), amounts.vatAmountCentavos(), amounts.vatExemptSalesCentavos(),
                     amounts.zeroRatedSalesCentavos(), amounts.nonVatSalesCentavos(),
                     amounts.statutoryDiscountCentavos(), amounts.totalDueCentavos(), refundedCentavos,
@@ -129,6 +131,7 @@ public final class ReceiptViews {
      */
     public record CreditNoteView(String creditNoteNumber, UUID refundId, Instant issuedAt,
             OrderActionReason reasonCode, long amountCentavos, long grossCentavos, long merchantDiscountCentavos,
+            long serviceChargeCentavos,
             long vatableSalesCentavos, long vatAmountCentavos, long vatExemptSalesCentavos,
             long zeroRatedSalesCentavos, long nonVatSalesCentavos, long statutoryDiscountCentavos,
             RefundStatus status, List<CreditNoteLineView> lines) {

@@ -27,16 +27,19 @@ final class ReportViews {
     /**
      * One window's sales.
      *
+     * @param serviceChargeCentavos service charge collected on these orders, as each order snapshotted it. It is
+     *        part of what was charged and so part of net sales, never a deduction from it
      * @param vatableSalesCentavos and the four tax amounts after it cover the receipted orders only, because they
      *        are summed from the frozen receipt rows rather than recomputed
      */
     record SalesTotals(long grossCentavos, long merchantDiscountCentavos, long statutoryDiscountCentavos,
-            long seniorDiscountCentavos, long pwdDiscountCentavos, long vatableSalesCentavos, long vatAmountCentavos,
+            long seniorDiscountCentavos, long pwdDiscountCentavos, long serviceChargeCentavos,
+            long vatableSalesCentavos, long vatAmountCentavos,
             long vatExemptSalesCentavos, long zeroRatedSalesCentavos, long nonVatSalesCentavos,
             long refundedCentavos, long refundPendingCentavos, long netSalesCentavos, long paidOrderCount,
             long averageOrderValueCentavos) {
 
-        static final SalesTotals ZERO = new SalesTotals(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+        static final SalesTotals ZERO = new SalesTotals(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
 
         /** The sum of two windows, used to build the report's totals from its own days so the two always agree. */
         SalesTotals plus(SalesTotals other) {
@@ -45,6 +48,7 @@ final class ReportViews {
                     statutoryDiscountCentavos + other.statutoryDiscountCentavos,
                     seniorDiscountCentavos + other.seniorDiscountCentavos,
                     pwdDiscountCentavos + other.pwdDiscountCentavos,
+                    serviceChargeCentavos + other.serviceChargeCentavos,
                     vatableSalesCentavos + other.vatableSalesCentavos,
                     vatAmountCentavos + other.vatAmountCentavos,
                     vatExemptSalesCentavos + other.vatExemptSalesCentavos,
@@ -74,10 +78,10 @@ final class ReportViews {
             long pendingReceiptCount, boolean serviceChargeSupported, String currency) {
 
         SalesReport(RangeView range, SalesTotals totals, List<SalesDay> days, long receiptedOrderCount) {
-            // Service charge is not a feature of this product, so the flag is a constant false rather than a
-            // zero column that would read as one.
+            // Service charge is a feature of this product, so the flag is a constant true and
+            // totals.serviceChargeCentavos is a real column that reads zero for a restaurant charging none.
             this(range, totals, days, receiptedOrderCount,
-                    Math.max(0, totals.paidOrderCount() - receiptedOrderCount), false, CURRENCY);
+                    Math.max(0, totals.paidOrderCount() - receiptedOrderCount), true, CURRENCY);
         }
     }
 

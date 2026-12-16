@@ -22,6 +22,10 @@ public final class PromotionQuoteViews {
     /**
      * What the cart would cost right now. Advisory only: no order, reservation, usage or analytics event exists.
      *
+     * @param serviceChargeCentavos the restaurant's service charge on {@code postPromotionSubtotalCentavos}. A
+     *        cart that also names a claim intent will pay it on the statutory payable instead, so this is the
+     *        merchant option's charge and checkout states the final one
+     * @param amountDueCentavos {@code postPromotionSubtotalCentavos + serviceChargeCentavos}
      * @param statutoryComparison what each of the two lawful options would cost this cart, or null when the quote
      *        carried no claim intent and when the comparison could not be built
      */
@@ -29,6 +33,9 @@ public final class PromotionQuoteViews {
             long grossCentavos,
             long merchantDiscountCentavos,
             long postPromotionSubtotalCentavos,
+            int serviceChargeRateBasisPoints,
+            long serviceChargeCentavos,
+            long amountDueCentavos,
             String currency,
             List<QuoteLineView> lines,
             List<QuotePromotionView> promotions,

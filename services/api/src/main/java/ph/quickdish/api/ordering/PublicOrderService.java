@@ -15,6 +15,7 @@ import ph.quickdish.api.discount.DiscountPreference;
 import ph.quickdish.api.discount.DiscountSelectionOption;
 import ph.quickdish.api.discount.DiscountSelectionReason;
 import ph.quickdish.api.discount.RecordedDiscountSelection;
+import ph.quickdish.api.discount.ServiceCharge;
 import ph.quickdish.api.ordering.PublicOrderView.Item;
 import ph.quickdish.api.ordering.PublicOrderView.Modifier;
 import ph.quickdish.api.ordering.PublicOrderView.Promotion;
@@ -122,11 +123,14 @@ public class PublicOrderService {
                             promotion.activationMode().name(), promotion.discountCentavos(),
                             promotion.granted()))
                     .toList();
-            PricingView pricing = pricing(holder);
+            PricingView pricing = pricing(holder, order.getServiceChargeRateBp());
             // Whether a receipt can be read is the payment's own answer, taken from the money side's port.
             boolean receiptAvailable = paidPayments.paidPayment(tenant, holder.orderId()).isPresent();
+            // The headline total is what the diner owes, service charge included, which is the one number the
+            // status page and the payment screen have to agree on.
             return new PublicOrderView(order.getPublicId(), order.getOrderNumber(), order.getStatus(),
-                    order.getTotalCentavos(), CURRENCY, new PublicOrderView.Restaurant(order.getRestaurantName()),
+                    pricing.calculation().amountDueCentavos(), pricing.calculation().serviceChargeCentavos(),
+                    CURRENCY, new PublicOrderView.Restaurant(order.getRestaurantName()),
                     new PublicOrderView.Table(order.getTableLabel()),
                     order.getChairLabel() == null ? null : new PublicOrderView.Chair(order.getChairLabel()),
                     order.getCreatedAt(), lines, timeline, applied, pricing.claim(), pricing.calculation(),
@@ -155,7 +159,7 @@ public class PublicOrderService {
                 CURRENCY, cancelledAt, reason, money.claimLink());
     }
 
-    private PricingView pricing(Holder holder) {
+    private PricingView pricing(Holder holder, int serviceChargeRateBasisPoints) {
         return jdbc.sql("""
                 select cs.calculation_version, cs.gross_centavos, cs.merchant_discount_centavos,
                        cs.post_promotion_gross_centavos, cs.eligible_base_centavos,
@@ -198,11 +202,16 @@ public class PublicOrderService {
                                     row.getInt("excluded_reward_line_count"),
                                     row.getBoolean("selection_provisional"),
                                     preference == null ? null : DiscountPreference.valueOf(preference));
+                    long payable = row.getLong("payable_centavos");
+                    // Recomputed from the order's own snapshotted rate and this snapshot's payable, which is the
+                    // same pure function that wrote the order's stored amount, so the two cannot disagree.
+                    long serviceCharge = ServiceCharge.on(payable, serviceChargeRateBasisPoints);
                     PublicOrderView.Calculation calculation = new PublicOrderView.Calculation(version,
                             row.getLong("gross_centavos"), row.getLong("merchant_discount_centavos"),
                             row.getLong("post_promotion_gross_centavos"), row.getLong("eligible_base_centavos"),
                             row.getLong("vat_exempt_centavos"), row.getLong("discount_centavos"),
-                            row.getLong("payable_centavos"), row.getBoolean("provisional"), selection);
+                            payable, serviceChargeRateBasisPoints, serviceCharge,
+                            Math.addExact(payable, serviceCharge), row.getBoolean("provisional"), selection);
                     return new PricingView(claim, calculation);
                 })
                 .single();

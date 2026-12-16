@@ -87,6 +87,13 @@ class Receipt implements TenantScoped {
     @Column(name = "merchant_discount_centavos", nullable = false, updatable = false)
     private long merchantDiscountCentavos;
 
+    /**
+     * The service charge this sale carried. It is stated for the document's own line and is already inside the
+     * sale classes below, so the reconcile constraint on this table needs no term for it.
+     */
+    @Column(name = "service_charge_centavos", nullable = false, updatable = false)
+    private long serviceChargeCentavos;
+
     @Column(name = "vatable_sales_centavos", nullable = false, updatable = false)
     private long vatableSalesCentavos;
 
@@ -141,6 +148,7 @@ class Receipt implements TenantScoped {
         receipt.paymentMethod = paymentMethod;
         receipt.grossCentavos = amounts.grossCentavos();
         receipt.merchantDiscountCentavos = amounts.merchantDiscountCentavos();
+        receipt.serviceChargeCentavos = amounts.serviceChargeCentavos();
         receipt.vatableSalesCentavos = amounts.vatableSalesCentavos();
         receipt.vatAmountCentavos = amounts.vatAmountCentavos();
         receipt.vatExemptSalesCentavos = amounts.vatExemptSalesCentavos();
@@ -227,7 +235,8 @@ class Receipt implements TenantScoped {
 
     /** The frozen amount block, read back in the shape the credit notes are allocated against. */
     ReceiptAmounts amounts() {
-        return new ReceiptAmounts(grossCentavos, merchantDiscountCentavos, vatableSalesCentavos, vatAmountCentavos,
+        return new ReceiptAmounts(grossCentavos, merchantDiscountCentavos, serviceChargeCentavos,
+                vatableSalesCentavos, vatAmountCentavos,
                 vatExemptSalesCentavos, zeroRatedSalesCentavos, nonVatSalesCentavos, statutoryDiscountCentavos,
                 totalDueCentavos);
     }

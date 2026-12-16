@@ -34,6 +34,7 @@ import ph.quickdish.api.diningtable.TableResolution;
 import ph.quickdish.api.discount.BestEligibleDiscountSelector;
 import ph.quickdish.api.discount.DiscountSelection;
 import ph.quickdish.api.discount.SelectionInput;
+import ph.quickdish.api.discount.ServiceCharge;
 import ph.quickdish.api.discount.StatutoryClaimType;
 import ph.quickdish.api.ordering.CheckoutItems;
 import ph.quickdish.api.ordering.OrderPricingService;
@@ -70,6 +71,7 @@ import ph.quickdish.api.promotion.PromotionQuoteViews.QuotePromotionView;
 import ph.quickdish.api.promotion.PromotionQuoteViews.QuoteRewardLineView;
 import ph.quickdish.api.promotion.PromotionQuoteViews.QuoteView;
 import ph.quickdish.api.promotion.PromotionQuoteViews.StatutoryComparisonView;
+import ph.quickdish.api.tenant.RestaurantDirectory;
 
 /**
  * The live promotions of one restaurant, read for a scene: the deals a diner may be shown with the menu, and the
@@ -91,15 +93,18 @@ public class PromotionQueryService {
     private final CatalogPricingService catalog;
     private final PromotionEngine engine;
     private final BestEligibleDiscountSelector selector;
+    private final RestaurantDirectory restaurants;
     private final Clock clock;
 
     PromotionQueryService(JdbcClient jdbc, OrderPricingService pricing, CatalogPricingService catalog,
-            PromotionEngine engine, BestEligibleDiscountSelector selector, Clock clock) {
+            PromotionEngine engine, BestEligibleDiscountSelector selector, RestaurantDirectory restaurants,
+            Clock clock) {
         this.jdbc = jdbc;
         this.pricing = pricing;
         this.catalog = catalog;
         this.engine = engine;
         this.selector = selector;
+        this.restaurants = restaurants;
         this.clock = clock;
     }
 
@@ -174,7 +179,8 @@ public class PromotionQueryService {
                 rewardProducts(table.tenantId(), candidates), bundles.instances());
         PromotionEvaluation evaluation = engine.evaluate(context, candidates);
         return view(context, priced, evaluation, candidates,
-                statutoryComparison(context, evaluation, request.statutoryClaimIntent()));
+                statutoryComparison(context, evaluation, request.statutoryClaimIntent()),
+                restaurants.serviceChargeRateBasisPoints(table.tenantId()));
     }
 
     /**
@@ -515,7 +521,8 @@ public class PromotionQueryService {
     }
 
     private static QuoteView view(PromotionContext context, PricedOrder priced, PromotionEvaluation evaluation,
-            List<PromotionDefinition> candidates, StatutoryComparisonView statutoryComparison) {
+            List<PromotionDefinition> candidates, StatutoryComparisonView statutoryComparison,
+            int serviceChargeRateBasisPoints) {
         Map<Integer, Long> discountByLine = new LinkedHashMap<>();
         for (ComponentAdjustment adjustment : evaluation.componentAdjustments()) {
             discountByLine.merge(adjustment.linePosition(), adjustment.discountCentavos(), Long::sum);
@@ -539,8 +546,12 @@ public class PromotionQueryService {
                         reward.promotionName()))
                 .toList();
         String appliedCode = evaluation.codeOutcome() == CodeOutcome.APPLIED ? context.normalizedCode() : null;
+        long serviceCharge = ServiceCharge.on(evaluation.postPromotionSubtotalCentavos(),
+                serviceChargeRateBasisPoints);
         return new QuoteView(evaluation.grossCentavos(), evaluation.merchantDiscountCentavos(),
-                evaluation.postPromotionSubtotalCentavos(), PromotionQuoteViews.CURRENCY, lines, promotions, rewards,
+                evaluation.postPromotionSubtotalCentavos(), serviceChargeRateBasisPoints, serviceCharge,
+                Math.addExact(evaluation.postPromotionSubtotalCentavos(), serviceCharge),
+                PromotionQuoteViews.CURRENCY, lines, promotions, rewards,
                 new QuoteCodeView(evaluation.codeOutcome(), appliedCode), statutoryComparison);
     }
 

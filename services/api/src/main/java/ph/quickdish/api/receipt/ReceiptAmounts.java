@@ -25,10 +25,18 @@ import ph.quickdish.api.tenant.VatRegistration;
  * <p>{@code totalDue = vatableSales + vatAmount + vatExemptSales + zeroRatedSales + nonVatSales
  * - statutoryDiscount} is an identity of the frozen calculation, not an approximation, so it is asserted here:
  * frozen rows that disagree with each other are a fault worth a 500, not a document that does not add up.
+ *
+ * <p>A service charge is reported <strong>inside</strong> those classes, not beside them. For a VAT-registered
+ * restaurant it is part of gross receipts, so it joins the VATable amount and is divided with it, which is what
+ * keeps {@code vatableSales + vatAmount = vatableGross} exact with no second rounding; for a non-VAT restaurant it
+ * joins non-VAT sales. A Senior Citizen or PWD claim never reaches it — the claim applies to the goods sold, and
+ * the service charge is not one of them — so its VAT stays even on a claimed order. {@code serviceChargeCentavos}
+ * is carried as well so the document can print the line, and the identity above therefore holds unchanged.
  */
 public record ReceiptAmounts(
         long grossCentavos,
         long merchantDiscountCentavos,
+        long serviceChargeCentavos,
         long vatableSalesCentavos,
         long vatAmountCentavos,
         long vatExemptSalesCentavos,
@@ -41,10 +49,14 @@ public record ReceiptAmounts(
     static final int INTERMEDIATE_SCALE = 6;
 
     public ReceiptAmounts {
-        if (grossCentavos < 0 || merchantDiscountCentavos < 0 || vatableSalesCentavos < 0 || vatAmountCentavos < 0
+        if (grossCentavos < 0 || merchantDiscountCentavos < 0 || serviceChargeCentavos < 0
+                || vatableSalesCentavos < 0 || vatAmountCentavos < 0
                 || vatExemptSalesCentavos < 0 || zeroRatedSalesCentavos < 0 || nonVatSalesCentavos < 0
                 || statutoryDiscountCentavos < 0 || totalDueCentavos < 0) {
             throw new IllegalStateException("A receipt amount is negative");
+        }
+        if (serviceChargeCentavos > totalDueCentavos) {
+            throw new IllegalStateException("A receipt's service charge is larger than the total it is part of");
         }
         long classes = vatableSalesCentavos + vatAmountCentavos + vatExemptSalesCentavos + zeroRatedSalesCentavos
                 + nonVatSalesCentavos;
@@ -73,10 +85,27 @@ public record ReceiptAmounts(
             long eligibleBaseCentavos,
             long vatExemptCentavos,
             long statutoryDiscountCentavos,
-            long payableCentavos) {
+            long payableCentavos,
+            long serviceChargeCentavos) {
+
+        /** A sale of a restaurant that charges no service charge, which is every sale before the feature. */
+        public Snapshot(VatRegistration vatRegistration, long grossCentavos, long merchantDiscountCentavos,
+                long eligibleGrossCentavos, long eligibleBaseCentavos, long vatExemptCentavos,
+                long statutoryDiscountCentavos, long payableCentavos) {
+            this(vatRegistration, grossCentavos, merchantDiscountCentavos, eligibleGrossCentavos,
+                    eligibleBaseCentavos, vatExemptCentavos, statutoryDiscountCentavos, payableCentavos, 0);
+        }
 
         public Snapshot {
             Objects.requireNonNull(vatRegistration, "vatRegistration");
+            if (serviceChargeCentavos < 0) {
+                throw new IllegalStateException("A service charge is never negative");
+            }
+        }
+
+        /** What the diner was charged: the food and drink payable plus the service charge on it. */
+        public long totalDueCentavos() {
+            return Math.addExact(payableCentavos, serviceChargeCentavos);
         }
 
         /** The amount the statutory layer worked from: the catalog gross less the merchant promotions kept. */
@@ -126,8 +155,12 @@ public record ReceiptAmounts(
 
         if (!snapshot.vatRegistration().vatRegistered()) {
             require(snapshot.vatExemptCentavos() == 0, "a non-VAT sale cannot have had VAT removed from it");
-            return new ReceiptAmounts(snapshot.grossCentavos(), snapshot.merchantDiscountCentavos(), 0, 0, 0, 0,
-                    postPromotionGross, snapshot.statutoryDiscountCentavos(), snapshot.payableCentavos());
+            // There is no VAT in this restaurant's prices and none in its service charge, so the whole sale, the
+            // charge included, is reported under non-VAT sales.
+            return new ReceiptAmounts(snapshot.grossCentavos(), snapshot.merchantDiscountCentavos(),
+                    snapshot.serviceChargeCentavos(), 0, 0, 0, 0,
+                    Math.addExact(postPromotionGross, snapshot.serviceChargeCentavos()),
+                    snapshot.statutoryDiscountCentavos(), snapshot.totalDueCentavos());
         }
 
         long vatableGross = 0;
@@ -157,15 +190,25 @@ public record ReceiptAmounts(
                 case ZERO_RATED -> zeroRatedSales = Math.addExact(zeroRatedSales, line.netCentavos());
             }
         }
+        // The service charge is a VATable amount of this sale like any other, and it is added to the same exact
+        // sum before the one rounding, so the VAT on the whole VATable amount is still the remainder by
+        // subtraction. A claim never exempts it, so it is added here and not in the eligible branch above.
+        long serviceCharge = snapshot.serviceChargeCentavos();
+        if (serviceCharge > 0) {
+            vatableGross = Math.addExact(vatableGross, serviceCharge);
+            exactVatableSales = exactVatableSales.add(BigDecimal.valueOf(serviceCharge)
+                    .divide(StatutoryPolicy.VAT_MULTIPLIER, INTERMEDIATE_SCALE, RoundingMode.HALF_UP));
+        }
         long vatableBase = Math.subtractExact(
                 Math.subtractExact(snapshot.eligibleBaseCentavos(), eligibleVatExempt), eligibleZeroRated);
         require(vatableBase >= 0, "the claimed base is smaller than the exempt lines it contains");
         long vatableSales = exactVatableSales.setScale(0, RoundingMode.HALF_UP).longValueExact();
-        return new ReceiptAmounts(snapshot.grossCentavos(), snapshot.merchantDiscountCentavos(), vatableSales,
+        return new ReceiptAmounts(snapshot.grossCentavos(), snapshot.merchantDiscountCentavos(), serviceCharge,
+                vatableSales,
                 Math.subtractExact(vatableGross, vatableSales),
                 Math.addExact(Math.addExact(vatExemptSales, eligibleVatExempt), vatableBase),
                 Math.addExact(zeroRatedSales, eligibleZeroRated), 0, snapshot.statutoryDiscountCentavos(),
-                snapshot.payableCentavos());
+                snapshot.totalDueCentavos());
     }
 
     /**
@@ -221,10 +264,19 @@ public record ReceiptAmounts(
                 case ZERO_RATED -> zeroRatedSales = Math.addExact(zeroRatedSales, share);
             }
         }
+        // The service charge going back with this refund is credited to the same VATable amount it was reported
+        // under, before the one rounding, exactly as the sale reports it.
+        long serviceCharge = refund.serviceChargeCentavos();
+        if (serviceCharge > 0) {
+            vatableGross = Math.addExact(vatableGross, serviceCharge);
+            exactVatableSales = exactVatableSales.add(BigDecimal.valueOf(serviceCharge)
+                    .divide(StatutoryPolicy.VAT_MULTIPLIER, INTERMEDIATE_SCALE, RoundingMode.HALF_UP));
+        }
         long vatableBase = Math.subtractExact(eligibleVatable, refund.vatExemptCentavos());
         require(vatableBase >= 0, "a credit note removes more VAT than its claimed lines carry");
         long vatableSales = exactVatableSales.setScale(0, RoundingMode.HALF_UP).longValueExact();
-        return new ReceiptAmounts(refund.grossCentavos(), refund.merchantDiscountCentavos(), vatableSales,
+        return new ReceiptAmounts(refund.grossCentavos(), refund.merchantDiscountCentavos(), serviceCharge,
+                vatableSales,
                 Math.subtractExact(vatableGross, vatableSales),
                 Math.addExact(Math.addExact(vatExemptSales, eligibleVatExempt), vatableBase),
                 Math.addExact(zeroRatedSales, eligibleZeroRated), 0, refund.statutoryDiscountCentavos(),
@@ -260,11 +312,16 @@ public record ReceiptAmounts(
         // A receipt with no class at all to credit (nothing was sold VATable, exempt or zero-rated) cannot have a
         // refund with an amount: the frozen rows would disagree.
         require(total > 0 || credited == 0, "a credit note names classes the receipt does not have");
-        long vatableSales = BigDecimal.valueOf(parts[0])
+        // The service charge is not part of the class mix the food amount is spread over: it has one class of its
+        // own on the sale, so it is credited straight back to the VATable amount instead of being allocated.
+        long serviceCharge = refund.serviceChargeCentavos();
+        long vatableCredited = Math.addExact(parts[0], serviceCharge);
+        long vatableSales = BigDecimal.valueOf(vatableCredited)
                 .divide(StatutoryPolicy.VAT_MULTIPLIER, INTERMEDIATE_SCALE, RoundingMode.HALF_UP)
                 .setScale(0, RoundingMode.HALF_UP).longValueExact();
-        return new ReceiptAmounts(refund.grossCentavos(), refund.merchantDiscountCentavos(), vatableSales,
-                Math.subtractExact(parts[0], vatableSales), parts[1], parts[2], 0,
+        return new ReceiptAmounts(refund.grossCentavos(), refund.merchantDiscountCentavos(), serviceCharge,
+                vatableSales,
+                Math.subtractExact(vatableCredited, vatableSales), parts[1], parts[2], 0,
                 refund.statutoryDiscountCentavos(), refund.amountCentavos());
     }
 
@@ -273,7 +330,14 @@ public record ReceiptAmounts(
      * {@code amount = gross - merchantDiscount - vatExempt - statutoryDiscount}.
      */
     public record Refund(long amountCentavos, long grossCentavos, long merchantDiscountCentavos,
-            long vatExemptCentavos, long statutoryDiscountCentavos) {
+            long vatExemptCentavos, long statutoryDiscountCentavos, long serviceChargeCentavos) {
+
+        /** A refund of an order that carried no service charge. */
+        public Refund(long amountCentavos, long grossCentavos, long merchantDiscountCentavos,
+                long vatExemptCentavos, long statutoryDiscountCentavos) {
+            this(amountCentavos, grossCentavos, merchantDiscountCentavos, vatExemptCentavos,
+                    statutoryDiscountCentavos, 0);
+        }
 
         /** The post-promotion amount that went back, before the VAT a claim had removed from it. */
         public long postPromotionGrossCentavos() {
@@ -283,8 +347,10 @@ public record ReceiptAmounts(
 
     private static ReceiptAmounts nonVatCreditNote(Refund refund) {
         require(refund.vatExemptCentavos() == 0, "a non-VAT credit note cannot give VAT back");
-        return new ReceiptAmounts(refund.grossCentavos(), refund.merchantDiscountCentavos(), 0, 0, 0, 0,
-                refund.postPromotionGrossCentavos(), refund.statutoryDiscountCentavos(), refund.amountCentavos());
+        return new ReceiptAmounts(refund.grossCentavos(), refund.merchantDiscountCentavos(),
+                refund.serviceChargeCentavos(), 0, 0, 0, 0,
+                Math.addExact(refund.postPromotionGrossCentavos(), refund.serviceChargeCentavos()),
+                refund.statutoryDiscountCentavos(), refund.amountCentavos());
     }
 
     /** The cumulative allocation the refund calculator uses, so parts never gain or lose a centavo in total. */
