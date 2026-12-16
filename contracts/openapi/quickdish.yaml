@@ -4597,7 +4597,13 @@ components:
         price the merchant option; a request that names a `statutoryClaimIntent` is also answered with
         `statutoryComparison`. A claimed order's final amount is the better of the merchant and statutory options,
         which is decided at checkout.
-      required: [grossCentavos, merchantDiscountCentavos, postPromotionSubtotalCentavos, currency, lines,
+
+        `serviceChargeCentavos` is the restaurant's service charge on `postPromotionSubtotalCentavos`, and
+        `amountDueCentavos = postPromotionSubtotalCentavos + serviceChargeCentavos`. A cart that also names a
+        `statutoryClaimIntent` pays the service charge on the statutory payable instead, so the quote's service
+        charge is the merchant option's; checkout states the final one.
+      required: [grossCentavos, merchantDiscountCentavos, postPromotionSubtotalCentavos,
+        serviceChargeRateBasisPoints, serviceChargeCentavos, amountDueCentavos, currency, lines,
         promotions, rewardLines, promoCode, statutoryComparison]
       properties:
         grossCentavos:
@@ -4605,6 +4611,12 @@ components:
         merchantDiscountCentavos:
           $ref: '#/components/schemas/OrderCentavos'
         postPromotionSubtotalCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        serviceChargeRateBasisPoints:
+          $ref: '#/components/schemas/ServiceChargeRateBasisPoints'
+        serviceChargeCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        amountDueCentavos:
           $ref: '#/components/schemas/OrderCentavos'
         currency: { type: string, const: PHP }
         lines:
@@ -6170,7 +6182,11 @@ components:
         the same eligible amount, never layers: `merchantDiscountCentavos` is the merchant discount the selected
         option granted, and
         `payableCentavos = grossCentavos - merchantDiscountCentavos - vatExemptCentavos - discountCentavos`.
-      required: [grossCentavos, merchantDiscountCentavos, postPromotionGrossCentavos, eligibleGrossCentavos, eligibleBaseCentavos, vatExemptCentavos, discountCentavos, nonEligibleCentavos, payableCentavos, selection]
+
+        The service charge sits outside that identity, because it is not food and drink: it is charged on
+        `payableCentavos`, so a promotion and a Senior Citizen or PWD discount both reduce it, and
+        `amountDueCentavos = payableCentavos + serviceChargeCentavos` is what the diner pays.
+      required: [grossCentavos, merchantDiscountCentavos, postPromotionGrossCentavos, eligibleGrossCentavos, eligibleBaseCentavos, vatExemptCentavos, discountCentavos, nonEligibleCentavos, payableCentavos, serviceChargeRateBasisPoints, serviceChargeCentavos, amountDueCentavos, selection]
       properties:
         grossCentavos:
           $ref: '#/components/schemas/OrderCentavos'
@@ -6190,6 +6206,15 @@ components:
           $ref: '#/components/schemas/OrderCentavos'
         payableCentavos:
           $ref: '#/components/schemas/OrderCentavos'
+        serviceChargeRateBasisPoints:
+          $ref: '#/components/schemas/ServiceChargeRateBasisPoints'
+          description: The rate this order was created under. It is snapshotted, so a later settings change never moves it.
+        serviceChargeCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+          description: The service charge on `payableCentavos`, rounded half up to the centavo. Zero when the restaurant charges none.
+        amountDueCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+          description: '`payableCentavos + serviceChargeCentavos`: what the diner pays and what the payment provider is sent.'
         selection:
           oneOf:
             - $ref: '#/components/schemas/DiscountSelection'
@@ -6224,6 +6249,9 @@ components:
           description: Null while a statutory claim awaits verification, and null for a confirmed zero-pay order.
         amountCentavos:
           $ref: '#/components/schemas/OrderCentavos'
+          description: >-
+            What the hosted checkout charges, which is `calculation.amountDueCentavos`: the food and drink payable
+            plus the service charge.
         currency:
           type: string
           const: PHP
@@ -6234,6 +6262,14 @@ components:
       format: int64
       minimum: 0
       description: Whole Philippine peso centavos (100 = PHP 1.00). Never a decimal. An order total can exceed a single price.
+    ServiceChargeRateBasisPoints:
+      type: integer
+      minimum: 0
+      maximum: 2000
+      description: |
+        The service charge rate in basis points: 0 is off and 1000 is 10 percent. Basis points rather than a
+        decimal percentage, so a rate with two decimal places is an exact integer and never a float. The ceiling
+        is 2000, which is 20 percent.
     OrderStatus:
       type: string
       enum: [AWAITING_PAYMENT, PAYMENT_FAILED, NEW, ACCEPTED, PREPARING, READY, COMPLETED, CANCELLED]
@@ -6245,7 +6281,7 @@ components:
     PublicOrder:
       type: object
       description: An order as its holder sees it. It carries no restaurant, table, product or option identifier.
-      required: [id, orderNumber, status, totalCentavos, currency, restaurant, table, chair, createdAt, items, timeline, promotions, statutoryClaim, calculation, refund, receiptAvailable]
+      required: [id, orderNumber, status, totalCentavos, serviceChargeCentavos, currency, restaurant, table, chair, createdAt, items, timeline, promotions, statutoryClaim, calculation, refund, receiptAvailable]
       properties:
         id:
           type: string
@@ -6260,6 +6296,11 @@ components:
           $ref: '#/components/schemas/OrderStatus'
         totalCentavos:
           $ref: '#/components/schemas/OrderCentavos'
+          description: >-
+            What the diner owes in total, service charge included. It equals `calculation.amountDueCentavos`.
+        serviceChargeCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+          description: The service charge inside `totalCentavos`. Zero for an order of a restaurant that charges none.
         currency:
           type: string
           const: PHP
@@ -6344,7 +6385,10 @@ components:
         the same eligible amount, never layers: `merchantDiscountCentavos` is the merchant discount the selected
         option granted, and `payableCentavos = grossCentavos - merchantDiscountCentavos - vatExemptCentavos -
         statutoryDiscountCentavos`.
-      required: [version, grossCentavos, merchantDiscountCentavos, postPromotionGrossCentavos, eligibleBaseCentavos, vatExemptCentavos, statutoryDiscountCentavos, payableCentavos, provisional, selection]
+
+        The service charge sits outside that identity: it is charged on `payableCentavos`, and
+        `amountDueCentavos = payableCentavos + serviceChargeCentavos` is what the diner pays.
+      required: [version, grossCentavos, merchantDiscountCentavos, postPromotionGrossCentavos, eligibleBaseCentavos, vatExemptCentavos, statutoryDiscountCentavos, payableCentavos, serviceChargeRateBasisPoints, serviceChargeCentavos, amountDueCentavos, provisional, selection]
       properties:
         version: { type: string }
         grossCentavos: { $ref: '#/components/schemas/OrderCentavos' }
@@ -6354,6 +6398,9 @@ components:
         vatExemptCentavos: { $ref: '#/components/schemas/OrderCentavos' }
         statutoryDiscountCentavos: { $ref: '#/components/schemas/OrderCentavos' }
         payableCentavos: { $ref: '#/components/schemas/OrderCentavos' }
+        serviceChargeRateBasisPoints: { $ref: '#/components/schemas/ServiceChargeRateBasisPoints' }
+        serviceChargeCentavos: { $ref: '#/components/schemas/OrderCentavos' }
+        amountDueCentavos: { $ref: '#/components/schemas/OrderCentavos' }
         provisional: { type: boolean }
         selection:
           oneOf:
@@ -6721,7 +6768,7 @@ components:
         omitted outright, which is why they are absent from `required`, and `refunds` is an empty array. The line's
         `cancelledQuantity`, `orderItemId`, `refundableQuantity` and the order's `cancelledAt` are sent to every
         caller, because the kitchen needs to know which units not to make.
-      required: [id, orderNumber, tableNumber, chairNumber, status, version, totalCentavos, currency, createdAt, updatedAt, items, timeline, cancelledAt, receiptNumber, refunds]
+      required: [id, orderNumber, tableNumber, chairNumber, status, version, totalCentavos, serviceChargeCentavos, currency, createdAt, updatedAt, items, timeline, cancelledAt, receiptNumber, refunds]
       properties:
         id:
           type: string
@@ -6741,6 +6788,10 @@ components:
           minimum: 0
         totalCentavos:
           $ref: '#/components/schemas/OrderCentavos'
+          description: What the diner was charged in total, service charge included.
+        serviceChargeCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+          description: The service charge inside `totalCentavos`. Zero for an order of a restaurant that charges none.
         currency:
           type: string
           const: PHP
@@ -6961,10 +7012,12 @@ components:
       description: >-
         One refund of one payment, as recorded. The components say what the diner is getting back and what it is
         made of, so a receipt can state the VAT and the statutory discount that went back, not just a total:
-        amountCentavos = grossCentavos - merchantDiscountCentavos - vatExemptCentavos - statutoryDiscountCentavos.
-        The provider's own refund identifier is masked, and no credential or provider payload is ever included.
+        amountCentavos = grossCentavos - merchantDiscountCentavos - vatExemptCentavos - statutoryDiscountCentavos
+        + serviceChargeCentavos. The provider's own refund identifier is masked, and no credential or provider
+        payload is ever included.
       required: [id, orderId, paymentId, mode, status, reasonCode, note, amountCentavos, grossCentavos,
-        merchantDiscountCentavos, vatExemptCentavos, statutoryDiscountCentavos, currency, lines, providerRefundId,
+        merchantDiscountCentavos, vatExemptCentavos, statutoryDiscountCentavos, serviceChargeCentavos, currency,
+        lines, providerRefundId,
         claimLink, failureCode, requestedBy, requestedByName, requestedAt, settledAt, createdAt, updatedAt]
       properties:
         id:
@@ -6991,6 +7044,12 @@ components:
         merchantDiscountCentavos: { $ref: '#/components/schemas/OrderCentavos' }
         vatExemptCentavos: { $ref: '#/components/schemas/OrderCentavos' }
         statutoryDiscountCentavos: { $ref: '#/components/schemas/OrderCentavos' }
+        serviceChargeCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+          description: >-
+            The part of `amountCentavos` that is service charge going back. It is allocated from what is left of
+            the order's service charge in the same proportion as the amount this refund takes back, so successive
+            refunds never return more than was charged and the last one returns exactly the remainder.
         currency:
           type: string
           const: PHP
@@ -7297,6 +7356,14 @@ components:
           type: string
           minLength: 1
           maxLength: 120
+        serviceChargeRateBasisPoints:
+          type: [integer, 'null']
+          minimum: 0
+          maximum: 2000
+          description: |
+            The service charge to add to every order, in basis points: 0 is off and 1000 is 10 percent. Absent or
+            null switches it off, which is what this whole-document replace means. Changing it only affects orders
+            created afterwards: every order snapshots the rate in force when it was created.
         tax:
           $ref: '#/components/schemas/TaxSettingsRequest'
           description: >-
@@ -7377,13 +7444,18 @@ components:
       description: |
         One restaurant's own settings. It carries no secret, storage key, credential, provider identifier or
         restaurant id.
-      required: [name, slug, logoImageId, openingHours, timeZone, openNow, paymentMethods, ordering, tax, updatedAt]
+      required: [name, slug, logoImageId, openingHours, timeZone, openNow, paymentMethods, ordering, serviceChargeRateBasisPoints, tax, updatedAt]
       properties:
         name:
           type: string
         slug:
           type: string
           description: Read-only. Changing it would break every printed QR code.
+        serviceChargeRateBasisPoints:
+          $ref: '#/components/schemas/ServiceChargeRateBasisPoints'
+          description: >-
+            The service charge added to every new order, in basis points. 0 means the restaurant charges none,
+            which is how every restaurant reads until an administrator sets a rate.
         logoImageId:
           type: [string, 'null']
           format: uuid
@@ -7789,11 +7861,18 @@ components:
         equals `vatableSales + vatAmount + vatExemptSales + zeroRatedSales + nonVatSales - statutoryDiscount`
         exactly, with no rounding residue. A VAT-registered sale carries `nonVatSalesCentavos` 0; a non-VAT sale
         carries the whole sale under `nonVatSalesCentavos` and 0 in the four VAT classes.
-      required: [grossCentavos, merchantDiscountCentavos, vatableSalesCentavos, vatAmountCentavos, vatExemptSalesCentavos, zeroRatedSalesCentavos, nonVatSalesCentavos, statutoryDiscountCentavos, totalDueCentavos, refundedCentavos, netOfRefundsCentavos]
+
+        `serviceChargeCentavos` is stated so the document can print the line, and it is already inside those
+        classes: a VAT-registered restaurant reports it under VATable sales and its VAT, because a service charge
+        is part of gross receipts, and a non-VAT restaurant reports it under non-VAT sales. A Senior Citizen or
+        PWD claim never exempts it, so its VAT stays.
+      required: [grossCentavos, merchantDiscountCentavos, serviceChargeCentavos, vatableSalesCentavos, vatAmountCentavos, vatExemptSalesCentavos, zeroRatedSalesCentavos, nonVatSalesCentavos, statutoryDiscountCentavos, totalDueCentavos, refundedCentavos, netOfRefundsCentavos]
       properties:
         grossCentavos:
           $ref: '#/components/schemas/OrderCentavos'
         merchantDiscountCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+        serviceChargeCentavos:
           $ref: '#/components/schemas/OrderCentavos'
         vatableSalesCentavos:
           $ref: '#/components/schemas/OrderCentavos'
@@ -7893,7 +7972,7 @@ components:
         number and the refund's ordinal over every refund of the order, so it never changes meaning when a later
         refund fails. A refund still `REQUESTED` or `PENDING` appears with its status and is excluded from the
         receipt's `refundedCentavos`. It carries no staff note and no provider claim link.
-      required: [creditNoteNumber, refundId, issuedAt, reasonCode, amountCentavos, grossCentavos, merchantDiscountCentavos, vatableSalesCentavos, vatAmountCentavos, vatExemptSalesCentavos, zeroRatedSalesCentavos, nonVatSalesCentavos, statutoryDiscountCentavos, status, lines]
+      required: [creditNoteNumber, refundId, issuedAt, reasonCode, amountCentavos, grossCentavos, merchantDiscountCentavos, serviceChargeCentavos, vatableSalesCentavos, vatAmountCentavos, vatExemptSalesCentavos, zeroRatedSalesCentavos, nonVatSalesCentavos, statutoryDiscountCentavos, status, lines]
       properties:
         creditNoteNumber:
           type: string
@@ -7914,6 +7993,9 @@ components:
           $ref: '#/components/schemas/OrderCentavos'
         merchantDiscountCentavos:
           $ref: '#/components/schemas/OrderCentavos'
+        serviceChargeCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+          description: The service charge inside `amountCentavos`, already reported in the sale classes below.
         vatableSalesCentavos:
           $ref: '#/components/schemas/OrderCentavos'
         vatAmountCentavos:
@@ -8019,12 +8101,14 @@ components:
         VAT amounts cover the receipted orders only (see SalesReport.pendingReceiptCount); everything else covers
         every confirmed payment in the window.
       required: [grossCentavos, merchantDiscountCentavos, statutoryDiscountCentavos, seniorDiscountCentavos,
-                 pwdDiscountCentavos, vatableSalesCentavos, vatAmountCentavos, vatExemptSalesCentavos,
+                 pwdDiscountCentavos, serviceChargeCentavos, vatableSalesCentavos, vatAmountCentavos,
+                 vatExemptSalesCentavos,
                  zeroRatedSalesCentavos, nonVatSalesCentavos, refundedCentavos, refundPendingCentavos,
                  netSalesCentavos, paidOrderCount, averageOrderValueCentavos]
       properties:
         grossCentavos: { type: integer, format: int64, minimum: 0, description: Menu value of everything sold, before any discount. }
         merchantDiscountCentavos: { type: integer, format: int64, minimum: 0, description: What the restaurant's own promotions took off, as the charged calculation kept it. }
+        serviceChargeCentavos: { type: integer, format: int64, minimum: 0, description: Service charge collected on these orders, as each order snapshotted it. It is part of net sales, not a deduction from it. }
         statutoryDiscountCentavos: { type: integer, format: int64, minimum: 0, description: The Senior and PWD benefit granted, the sum of the two fields below. }
         seniorDiscountCentavos: { type: integer, format: int64, minimum: 0 }
         pwdDiscountCentavos: { type: integer, format: int64, minimum: 0 }
@@ -8035,7 +8119,7 @@ components:
         nonVatSalesCentavos: { type: integer, format: int64, minimum: 0, description: Sales of a non-VAT-registered restaurant. Zero while the restaurant is VAT-registered. }
         refundedCentavos: { type: integer, format: int64, minimum: 0, description: Successfully refunded against these sales, whenever the refund settled. }
         refundPendingCentavos: { type: integer, format: int64, minimum: 0, description: Refunds requested or accepted by the provider and not yet settled. Not subtracted from net sales. }
-        netSalesCentavos: { type: integer, format: int64, description: What was charged less successful refunds. Negative only if a refund exceeded the charge, which the refund rules prevent. }
+        netSalesCentavos: { type: integer, format: int64, description: What was charged (the food and drink payable plus the service charge) less successful refunds. Negative only if a refund exceeded the charge, which the refund rules prevent. }
         paidOrderCount: { type: integer, format: int64, minimum: 0 }
         averageOrderValueCentavos: { type: integer, format: int64, minimum: 0, description: Net sales divided by paid orders, rounded half up. Zero when there were none. }
     SalesDay:
@@ -8071,10 +8155,10 @@ components:
             issues any that nobody opened, so this only counts the last few minutes of trading.
         serviceChargeSupported:
           type: boolean
-          const: false
+          const: true
           description: >-
-            Always false. QuickDish has no service charge, so this report has no service-charge column rather than a
-            zero one that would read as a feature.
+            Always true. Service charge is a feature of this product, so `totals.serviceChargeCentavos` is a real
+            column; it reads zero for a restaurant that charges none.
         currency: { type: string, const: PHP }
     SalesBreakdownRow:
       type: object
