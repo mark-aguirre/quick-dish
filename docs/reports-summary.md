@@ -108,3 +108,43 @@ Console, from `apps/staff-web`:
 5. Sign in as kitchen staff and confirm Reports is absent from the navigation and `/reports` answers 403.
 6. Keyboard-only pass over the page: every preset, the dimension selector, every download link and the pagination
    must be reachable and visibly focused.
+
+## 6. Review findings (single reviewer pass, `bf33af2...HEAD`)
+
+No HIGH findings. Tenant scoping, auth guards, reconciliation basis, CSV neutralisation and log hygiene were each
+checked against the code and the schema:
+
+- Every statement is scoped by `restaurant_id = :tenant` in its first predicate, including the refund, receipt,
+  statutory-claim, order-line, product and category joins; no parameter can select another restaurant.
+- `payments_restaurant_order_key`, `receipts_order_key` and `statutory_claims_order_key` are all unique on
+  `(restaurant_id, order_id)`, so none of the left joins can multiply a day's money or double-count an order.
+- `orders.table_label` is `not null`, so the table and chair dimensions cannot produce a null label that the Zod
+  schema would reject; the nullable ones (`chair_label`, `payment_method`, category) are coalesced.
+- Only ADMIN reaches anything: `@PreAuthorize("hasRole('ADMIN')")` on the controller and on both services, the
+  route id is ADMIN-only in `staff-access.ts`, the page calls `requireStaffRoute("reports")`, and every proxied
+  operation declares `roles: ADMIN`. Export paths sit under `/api/staff`, so the existing `staff` rate-limit
+  category already covers them.
+- The one log line carries restaurant id, report, window, row count and request id: no email, display name,
+  customer name or order token.
+- The breakdown's grouping expression is a literal from a closed enum; the window and tenant stay bound parameters.
+
+### MEDIUM
+
+1. A negative CSV amount is written as `'-2.50`, because the formula-prefix rule covers `-`. A spreadsheet reads
+   that cell as text, so a refund-heavy export cannot be summed in place. Fixing it needs a rule that admits a
+   numeric-looking leading `-`, which changes the file users receive; left as a product decision (also in §3).
+2. `eachBreakdownRow` streams row by row through the callback, but the JDBC driver still buffers the whole result
+   set, so the 50,000-row cap, not the callback, is what bounds memory.
+3. A failure after the export's headers are committed (a dropped connection mid-stream) produces a truncated
+   `200` CSV with no error marker. The row cap is checked before the first byte, so only an infrastructure fault
+   can cause it.
+4. The contract and the Zod schema declare `averageOrderValueCentavos` as `min(0)` while the Java type is signed.
+   A day's refunds cannot exceed its collections today, so the case is unreachable, but a future over-refund would
+   fail client validation for the whole section rather than display a negative figure.
+
+### NIT
+
+1. A breakdown request runs the window query three times: row count, dimension net, then the page itself.
+2. Hourly rows omit an hour with no sale, unlike the daily rows, which are filled in with zeros.
+3. `ReportCsv` writes the BOM from the constructor, so constructing one already commits the response headers
+   through the sink; the two steps are ordered correctly but only by convention.
