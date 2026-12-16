@@ -184,7 +184,7 @@ public class PaymentCheckoutService {
         if (share.amountDueCentavos() == 0 && share.merchantDiscountCentavos() > 0) {
             // A promotion covered this share completely. PayMongo is never called for it and no payment row is
             // created, because the amount check would refuse a zero one; the share settles on its own calculation.
-            tabRelease.release(tenant, shareId, share.paymentReference(), 0);
+            tabRelease.confirmFree(tenant, shareId, share.paymentReference());
             return new TabShareCheckout(CheckoutStart.State.ORDER_CONFIRMED, shareId, null, 0);
         }
         if (share.amountDueCentavos() <= 0) {

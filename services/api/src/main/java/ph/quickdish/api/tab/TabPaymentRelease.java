@@ -120,12 +120,26 @@ public class TabPaymentRelease {
     }
 
     /**
+     * A share a promotion covered completely, confirmed without a provider call. It mirrors the zero-pay order
+     * release: no payment row is created, because the amount check would refuse a zero one, and the share settles
+     * on its own calculation.
+     *
+     * <p>Unlike {@link #release} it opens its own transaction, because the payment start that calls it holds none:
+     * a provider call must never be made inside one, and this is the branch that makes no provider call at all.
+     */
+    @Transactional
+    public Result confirmFree(TenantId tenant, UUID shareId, String reference) {
+        return release(tenant, shareId, reference, 0);
+    }
+
+    /**
      * A hosted checkout session now exists for this share, so a diner is at the provider's page. Nothing about the
-     * tab's money changes: only a verified webhook marks a share paid.
+     * tab's money changes: only a verified webhook marks a share paid. It opens a short transaction of its own,
+     * for the same reason: the caller is between two provider calls and holds none.
      *
      * @return false when the share is no longer payable, which the payment start reports as a refusal
      */
-    @Transactional(propagation = Propagation.MANDATORY)
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean markPaying(TenantId tenant, UUID shareId) {
         Objects.requireNonNull(tenant, "tenant");
         Objects.requireNonNull(shareId, "shareId");

@@ -29,7 +29,7 @@ import ph.quickdish.api.kitchen.KitchenFixtures;
  * that every existing restaurant is still taking orders and still has its people, and that the new rules hold from
  * the first moment.
  *
- * <p>{@code V26} is the one with a destructive statement in it — {@code staff_users.enabled} is dropped — so its
+ * <p>{@code V26} is the one with a destructive statement in it â€” {@code staff_users.enabled} is dropped â€” so its
  * cases check the backfill both ways round against staff who were there before the step ran. {@code V28} is purely
  * additive, so its cases prove the other half of that: every restaurant that was already trading reads
  * {@code VAT_REGISTERED}, no snapshot is rewritten, and the receipt tables arrive empty and already enforcing their
@@ -37,8 +37,8 @@ import ph.quickdish.api.kitchen.KitchenFixtures;
  * existing category stays on the default station and every ticket reads back exactly as it did. {@code V33} adds a
  * second payment model, so its cases prove the first one is untouched: every restaurant still reads
  * {@code PAY_PER_ORDER}, no order belongs to a tab, no payment belongs to a share, the one-payment-per-order rule
- * survives as a partial index, the order audit trail is byte-for-byte unaltered, and the tab's own rules — one live
- * tab per table, no overpayment, shares that sum to their plan — hold from the first moment.
+ * survives as a partial index, the order audit trail is byte-for-byte unaltered, and the tab's own rules â€” one live
+ * tab per table, no overpayment, shares that sum to their plan â€” hold from the first moment.
  */
 @Testcontainers
 class MigrationOnPopulatedDataIT {
@@ -48,7 +48,7 @@ class MigrationOnPopulatedDataIT {
             "product_images", "dining_tables", "dining_chairs", "orders", "order_items", "order_status_events",
             "payments", "promotions");
 
-    /** The provider's own payment id shape, and the one the fake gateway generates (§8); both must index. */
+    /** The provider's own payment id shape, and the one the fake gateway generates (Â§8); both must index. */
     private static final String REAL_PAYMENT_ID = "pay_BeforeTheRefundStep01";
     private static final String FAKE_PAYMENT_ID = "pay_fake_0123456789abcdef";
 
@@ -1248,7 +1248,9 @@ class MigrationOnPopulatedDataIT {
         Arrays.fill(hash, (byte) number);
         byte[] nonce = new byte[12];
         Arrays.fill(nonce, (byte) 5);
-        byte[] ciphertext = new byte[40];
+        // The cipher seals the 32-character token text, so a sealed tab token is 32 bytes plus the 16-byte GCM
+        // tag, in the same way an order's 43 characters are stored as 59.
+        byte[] ciphertext = new byte[48];
         Arrays.fill(ciphertext, (byte) 6);
         jdbc.update("""
                 insert into tabs (id, restaurant_id, public_id, table_id, table_label, restaurant_name,

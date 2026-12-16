@@ -77,7 +77,7 @@ class PaymentStore {
         jdbc.sql("insert into payments (id, restaurant_id, order_id, calculation_snapshot_id, provider, environment, status, amount_centavos, "
                         + "created_at, updated_at) "
                         + "values (:id, :restaurantId, :orderId, :snapshotId, :provider, :environment, 'CREATING', :amount, "
-                        + ":now, :now) on conflict (restaurant_id, order_id) do nothing")
+                        + ":now, :now) on conflict (restaurant_id, order_id) where order_id is not null do nothing")
                 .param("id", UUID.randomUUID())
                 .param("restaurantId", tenant.value())
                 .param("orderId", orderId)
@@ -134,7 +134,7 @@ class PaymentStore {
                         environment, status, amount_centavos, created_at, updated_at)
                 values (:id, :restaurantId, :tabId, :shareId, :snapshotId, :provider, :environment, 'CREATING',
                         :amount, :now, :now)
-                on conflict (restaurant_id, tab_share_id) do nothing
+                on conflict (restaurant_id, tab_share_id) where tab_share_id is not null do nothing
                 """)
                 .param("id", UUID.randomUUID())
                 .param("restaurantId", tenant.value())

@@ -77,7 +77,10 @@ public class StaffDiscountClaimService {
 
     private ClaimSummary summary(TenantId tenant, UUID claimId) {
         StatutoryDiscountService.ClaimView claim = claimView(tenant, claimId);
-        OrderContext order = orderContext(tenant, claim.orderId());
+        // A claim made on a share of a tab names no order, so the review screen is given the bill it belongs
+        // to instead: the same three pieces of context, read from the share rather than from an order.
+        OrderContext order = claim.orderId() == null ? shareContext(tenant, claim.claimId())
+                : orderContext(tenant, claim.orderId());
         return new ClaimSummary(claim.claimId(), claim.orderId(), order.orderNumber(), order.tableNumber(),
                 order.chairNumber(), claim.type(), claim.status(), claim.version(), claim.customerName(),
                 claim.idType(), claim.idReferenceMasked(), claim.submittedAt(),
@@ -85,7 +88,10 @@ public class StaffDiscountClaimService {
     }
 
     private ClaimDetail detail(TenantId tenant, StatutoryDiscountService.ClaimView claim) {
-        OrderContext order = orderContext(tenant, claim.orderId());
+        // A claim made on a share of a tab names no order, so the review screen is given the bill it belongs
+        // to instead: the same three pieces of context, read from the share rather than from an order.
+        OrderContext order = claim.orderId() == null ? shareContext(tenant, claim.claimId())
+                : orderContext(tenant, claim.orderId());
         SnapshotContext snapshot = snapshotContext(tenant, claim.snapshotId());
         CalculationView calculation = new CalculationView(snapshot.calculationVersion(), snapshot.policyVersion(),
                 claim.provisional(), claim.calculation().grossCentavos(),
@@ -99,12 +105,55 @@ public class StaffDiscountClaimService {
                 order.chairNumber(), claim.type(), claim.status(), claim.version(), claim.customerName(),
                 claim.idType(), claim.idReferenceMasked(), claim.submittedAt(), claim.decidedAt(), claim.decidedBy(),
                 claim.rejectionReason(), claim.calculation().payableCentavos(), calculation,
-                items(tenant, claim.orderId()), CURRENCY);
+                claim.orderId() == null ? shareItems(tenant, claim.claimId())
+                        : items(tenant, claim.orderId()), CURRENCY);
     }
 
     private StatutoryDiscountService.ClaimView claimView(TenantId tenant, UUID claimId) {
         return discounts.findByClaimId(tenant, claimId)
                 .orElseThrow(() -> new ApiProblemException(HttpStatus.NOT_FOUND, "Discount claim not found."));
+    }
+
+    /**
+     * The bill one share-subject claim belongs to, in the three fields the screen shows for an order: the tab and
+     * which share of it, the table, and the chair when a seat split named one.
+     */
+    private OrderContext shareContext(TenantId tenant, UUID claimId) {
+        return jdbc.sql("""
+                select t.tab_number, t.table_label, s.label, s.chair_label
+                  from statutory_claims c
+                  join tab_shares s on s.restaurant_id = c.restaurant_id and s.id = c.tab_share_id
+                  join tabs t on t.restaurant_id = s.restaurant_id and t.id = s.tab_id
+                 where c.restaurant_id = :tenant and c.id = :claimId
+                """)
+                .param("tenant", tenant.value())
+                .param("claimId", claimId)
+                .query((row, number) -> new OrderContext(
+                        "Tab %d - %s".formatted(row.getInt("tab_number"), row.getString("label")),
+                        row.getString("table_label"), row.getString("chair_label")))
+                .optional()
+                .orElseThrow(() -> new ApiProblemException(HttpStatus.NOT_FOUND, "Discount claim not found."));
+    }
+
+    /** The food one claimed share paid for, which is what a member of staff compares the identification to. */
+    private List<ItemView> shareItems(TenantId tenant, UUID claimId) {
+        return jdbc.sql("""
+                select i.product_name, coalesce(si.quantity, i.quantity) as quantity, si.gross_centavos,
+                       si.tax_treatment, si.statutory_discount_eligible
+                  from statutory_claims c
+                  join tab_share_items si on si.restaurant_id = c.restaurant_id and si.share_id = c.tab_share_id
+                  join order_items i on i.restaurant_id = si.restaurant_id and i.order_id = si.order_id
+                       and i.id = si.order_item_id
+                  join orders o on o.restaurant_id = si.restaurant_id and o.id = si.order_id
+                 where c.restaurant_id = :tenant and c.id = :claimId
+                 order by o.tab_round_sequence, i.position
+                """)
+                .param("tenant", tenant.value())
+                .param("claimId", claimId)
+                .query((row, number) -> new ItemView(row.getString("product_name"), row.getInt("quantity"),
+                        row.getLong("gross_centavos"), TaxTreatment.valueOf(row.getString("tax_treatment")),
+                        row.getBoolean("statutory_discount_eligible")))
+                .list();
     }
 
     private OrderContext orderContext(TenantId tenant, UUID orderId) {

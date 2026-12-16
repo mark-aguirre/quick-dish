@@ -499,6 +499,39 @@ begin
 end;
 $$;
 
+-- The selection agreement compared order_id with =, which is NULL rather than true once a selection's subject can
+-- be a share: both sides are null, and null = null is null. It is restated with IS NOT DISTINCT FROM and extended
+-- to compare the share subject as well, so a share's selection has to agree with its own snapshot and its own
+-- claim exactly as an order's does. Nothing else about the function changes; it is the same restatement this step
+-- already makes to guard_order_refund_change, and for the same reason.
+create or replace function enforce_discount_selection_agreement() returns trigger
+    language plpgsql as
+$$
+declare
+    agrees boolean;
+begin
+    select case when new.selected_option = 'MERCHANT'
+                then new.merchant_payable_centavos
+                else new.statutory_payable_centavos end = s.payable_centavos
+           and s.claim_id = new.claim_id
+           and s.order_id is not distinct from new.order_id
+           and s.tab_share_id is not distinct from new.tab_share_id
+           and c.order_id is not distinct from new.order_id
+           and c.tab_share_id is not distinct from new.tab_share_id
+           and s.provisional = new.provisional
+      into agrees
+      from calculation_snapshots s
+      join statutory_claims c
+        on c.restaurant_id = new.restaurant_id and c.id = new.claim_id
+     where s.restaurant_id = new.restaurant_id and s.id = new.snapshot_id;
+    if agrees is distinct from true then
+        raise exception 'A discount selection must agree with its calculation snapshot and its claim'
+            using errcode = 'integrity_constraint_violation';
+    end if;
+    return null;
+end;
+$$;
+
 -- -------------------------------------------------------------- 7. The two sums the database keeps honest
 
 -- The shares of a live plan sum to its amount due. It has to hold at commit across several inserts, so it is a
