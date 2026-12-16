@@ -57,8 +57,8 @@ import ph.quickdish.api.tab.TabShareStatus;
  * because it inserts one, so it starts at the payment; transaction B takes the refund row and the payment and
  * never touches the order. That is what keeps a staff refund and a webhook settling a payment from deadlocking.
  *
- * <p>A cancel has two legs and only the fulfilment one is unconditional. The order's own gates — the restaurant,
- * the version, a cancellable status, the caps — refuse the whole operation. Every money gate instead drops the
+ * <p>A cancel has two legs and only the fulfilment one is unconditional. The order's own gates Ã¢â‚¬â€ the restaurant,
+ * the version, a cancellable status, the caps Ã¢â‚¬â€ refuse the whole operation. Every money gate instead drops the
  * money leg: the order is still cancelled, the kitchen still stops, the promotion capacity still comes back, and
  * the remaining refundable amount stays owed and visible rather than refused or waived. Tying the two together
  * would mean a restaurant that has run out of a dish cannot stop the cook for as long as the money leg is
@@ -128,8 +128,8 @@ public class RefundService {
      * Cancels one order, refunding the whole remaining refundable amount when it was paid. Must be called without
      * a transaction: both paths open their own around the provider call.
      *
-     * @return {@link Disposition#ACCEPTED} when the money leg is unfinished — its refund is still requested, or no
-     *         refund was created and an amount is still owed — and {@link Disposition#DECIDED} when the cancel is
+     * @return {@link Disposition#ACCEPTED} when the money leg is unfinished Ã¢â‚¬â€ its refund is still requested, or no
+     *         refund was created and an amount is still owed Ã¢â‚¬â€ and {@link Disposition#DECIDED} when the cancel is
      *         done
      * @throws ph.quickdish.api.common.web.ApiProblemException {@code 404} for an order this restaurant does not
      *         have, {@code 409} for the refusals a cancel can reach, {@code 429} when the per-restaurant cap is
@@ -282,7 +282,7 @@ public class RefundService {
                     command.reasonCode(), actor, command.clientRequestId(), now);
             if (store.counters(tenant, payment.getId()).refundableCentavos() == 0) {
                 // Nothing of this order's money is left here, so the campaign did not sell it after all and its
-                // redemptions go back (§6.5). A partial refund never reaches this line, and the reversal is
+                // redemptions go back (Ã‚Â§6.5). A partial refund never reaches this line, and the reversal is
                 // conditional on each row still being REDEEMED, so a later refund of the same order, or a cancel
                 // after this one, changes nothing.
                 reservations.reverse(tenant, orderId, now);
@@ -307,8 +307,8 @@ public class RefundService {
      * Refunds one paid share of a tab. Must be called without a transaction: it opens its own around the provider
      * call, exactly as the order path does.
      *
-     * <p>Every refund invariant that matters is a property of the payment — the refunded total, the deferred
-     * reconcile trigger, the per-method eligibility window, the mode conflict and the remainder chain — and a
+     * <p>Every refund invariant that matters is a property of the payment Ã¢â‚¬â€ the refunded total, the deferred
+     * reconcile trigger, the per-method eligibility window, the mode conflict and the remainder chain Ã¢â‚¬â€ and a
      * share has its own payment, so all of them hold unchanged. What this does <strong>not</strong> reuse is
      * {@link #createRefund}'s body, which is order-shaped at every line: it locks by order, reads the order's
      * status for its state gate, writes an action row whose order is mandatory, reverses that order's promotion
@@ -351,19 +351,19 @@ public class RefundService {
                 throw RefundRules.refundCalculationUnavailable();
             }
             long amount = shareRefundAmount(tenant, share, command);
-            MoneyLeg leg = shareMoneyLeg(tenant, payment, share, command.mode(), amount, now);
+            MoneyLeg leg = shareMoneyLeg(tenant, payment, share, command.mode(), amount, now, command);
             requireRestaurantCap(tenant);
             if (!(leg instanceof MoneyLeg.Requestable requestable)) {
                 throw new IllegalStateException("A refund's money gates never drop its only leg");
             }
-            Refund refund = writeShare(tenant, shareId, payment, command.mode(), requestable.refund(),
-                    command.reasonCode(), actor, command.clientRequestId(), now);
+            UUID roundId = command.mode() == RefundMode.LINES ? shareLineRound(tenant, shareId, command) : null;
+            Refund refund = writeShare(tenant, shareId, roundId, payment, command.mode(),
+                    requestable.refund(), command.reasonCode(), actor, command.clientRequestId(), now);
             tabActions.recordRefund(tenant, tabId, shareId, command.reasonCode().name(), command.note(), actor,
                     refund.getId(), command.clientRequestId(), now);
             if (command.mode() == RefundMode.LINES) {
                 // The units leave the round's ticket exactly as they do on the order path, which is what stops
                 // the cook making them and gives a tracked product's stock back.
-                UUID roundId = shareLineRound(tenant, shareId, command);
                 orders.voidLines(tenant, roundId, orders.lockedState(tenant, roundId).version(),
                         command.lines().stream()
                                 .map(line -> new OrderAmendment.VoidedUnits(line.orderItemId(), line.quantity()))
@@ -393,7 +393,7 @@ public class RefundService {
     /**
      * What a share refund takes back. The three modes differ only here: a full refund takes everything still
      * refundable, an amount refund takes what was asked for, and a line refund takes the gross of the named
-     * allocation rows — which is a whole number of units only because those units belong to exactly one share.
+     * allocation rows Ã¢â‚¬â€ which is a whole number of units only because those units belong to exactly one share.
      *
      * @throws ph.quickdish.api.common.web.ApiProblemException {@code 409 tab-line-shared} when the named units are
      *         spread over more than one share, or sit in a share that holds portions rather than whole units
@@ -447,7 +447,7 @@ public class RefundService {
      * cancel to drop a leg for.
      */
     private MoneyLeg shareMoneyLeg(TenantId tenant, Payment payment, TabShareFacts share, RefundMode mode,
-            long amountCentavos, Instant now) {
+            long amountCentavos, Instant now, RefundRequestCommand command) {
         Counters counters = store.counters(tenant, payment.getId());
         if (payment.getStatus() != PaymentStatus.PAID) {
             throw RefundRules.orderNotPaid();
@@ -481,7 +481,8 @@ public class RefundService {
             LOG.info("A share refund was refused below the provider minimum amountCentavos={}", amountCentavos);
             throw RefundRules.refundBelowProviderMinimum();
         }
-        return new MoneyLeg.Requestable(priceShare(tenant, share, payment, counters, mode, amountCentavos, now));
+        return new MoneyLeg.Requestable(priceShare(tenant, share, payment, counters, mode, amountCentavos, now,
+                command));
     }
 
     /**
@@ -493,7 +494,7 @@ public class RefundService {
      * is left of it rather than recomputed, exactly as the order path prorates it.
      */
     private PricedRefund priceShare(TenantId tenant, TabShareFacts share, Payment payment, Counters counters,
-            RefundMode mode, long amountCentavos, Instant now) {
+            RefundMode mode, long amountCentavos, Instant now, RefundRequestCommand command) {
         UUID chainHead = store.chainHeadSnapshotId(tenant, payment.getId())
                 .orElse(share.calculationSnapshotId());
         long serviceChargeRemaining = store.shareServiceCharge(tenant, share.shareId()).remainingCentavos();
@@ -514,26 +515,62 @@ public class RefundService {
                 share.shareId(), chainHead, food, now);
         return new PricedRefund(Math.addExact(remainder.amountCentavos(), serviceCharge),
                 remainder.grossCentavos(), remainder.merchantDiscountCentavos(), remainder.vatExemptCentavos(),
-                remainder.statutoryDiscountCentavos(), serviceCharge, remainder.snapshotId(), List.of());
+                remainder.statutoryDiscountCentavos(), serviceCharge, remainder.snapshotId(),
+                mode == RefundMode.LINES
+                        ? shareRefundLines(tenant, share, command, remainder.amountCentavos())
+                        : List.of());
+    }
+
+    /**
+     * The units a share line refund takes back, priced by the share's own allocation: each line's gross is what
+     * that share paid of it, and the refund's food amount is spread across them by one cumulative allocation, so
+     * the line amounts sum to it exactly. The service charge belongs to the refund rather than to any one line.
+     */
+    private List<RefundStore.RefundLine> shareRefundLines(TenantId tenant, TabShareFacts share,
+            RefundRequestCommand command, long foodAmountCentavos) {
+        List<TabShareLine> allocation = tabs.shareLines(tenant, share.shareId());
+        List<RefundRequestCommand.Line> named = command.lines();
+        List<Long> gross = new ArrayList<>(named.size());
+        for (RefundRequestCommand.Line line : named) {
+            gross.add(allocation.stream()
+                    .filter(candidate -> candidate.orderItemId().equals(line.orderItemId()))
+                    .mapToLong(TabShareLine::grossCentavos)
+                    .findFirst()
+                    .orElseThrow(TabRules::tabLineShared));
+        }
+        List<Long> amounts = RefundCalculator.lineAmountCentavos(foodAmountCentavos, gross);
+        List<RefundStore.RefundLine> priced = new ArrayList<>(named.size());
+        for (int index = 0; index < named.size(); index++) {
+            priced.add(new RefundStore.RefundLine(named.get(index).orderItemId(), named.get(index).quantity(),
+                    gross.get(index), amounts.get(index)));
+        }
+        return List.copyOf(priced);
     }
 
     /** Commits the share's refund row before anything is sent, exactly as the order path does. */
-    private Refund writeShare(TenantId tenant, UUID shareId, Payment payment, RefundMode mode,
+    private Refund writeShare(TenantId tenant, UUID shareId, UUID roundId, Payment payment, RefundMode mode,
             PricedRefund priced, OrderActionReason reasonCode, UUID actor, UUID clientRequestId, Instant now) {
         String providerReason = policy.providerReason(reasonCode);
         Refund refund = priced.amountCentavos() == 0
-                ? Refund.settledVoidForShare(tenant, shareId, payment.getId(), priced.resultingSnapshotId(), mode,
+                ? Refund.settledVoidForShare(tenant, shareId, roundId, payment.getId(),
+                        priced.resultingSnapshotId(), mode,
                         priced.grossCentavos(), priced.merchantDiscountCentavos(), priced.vatExemptCentavos(),
                         priced.statutoryDiscountCentavos(), priced.serviceChargeCentavos(), CURRENCY, reasonCode,
                         actor, clientRequestId, payment.getProvider(), payment.getEnvironment(), providerReason,
                         now)
-                : Refund.requestedForShare(tenant, shareId, payment.getId(), priced.resultingSnapshotId(), mode,
+                : Refund.requestedForShare(tenant, shareId, roundId, payment.getId(),
+                        priced.resultingSnapshotId(), mode,
                         priced.amountCentavos(), priced.grossCentavos(), priced.merchantDiscountCentavos(),
                         priced.vatExemptCentavos(), priced.statutoryDiscountCentavos(),
                         priced.serviceChargeCentavos(), CURRENCY, reasonCode, actor, clientRequestId,
                         payment.getProvider(), payment.getEnvironment(), providerReason, now,
                         now.plus(properties.lease()), now.plus(properties.initialBackoff()));
         Refund stored = refunds.saveAndFlush(refund);
+        if (roundId != null) {
+            // The units this refund took back, recorded against the round they leave, which is the one place a
+            // voided unit lives and what the kitchen board refetches on.
+            store.insertLines(tenant, roundId, stored.getId(), priced.lines(), now);
+        }
         if (priced.amountCentavos() == 0) {
             store.recordVoid(tenant, payment.getId(), now);
         } else {

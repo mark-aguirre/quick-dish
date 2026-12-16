@@ -180,15 +180,16 @@ class Refund implements TenantScoped {
     /**
      * A refund of one share of a tab, committed before the provider is called. The subject is the share, whose
      * payment is what is being returned; a share refund of named lines also records the round those units leave,
-     * which the caller sets afterwards.
+     * because order_refund_lines keys on that round and a line refund is only ever offered when the units belong
+     * to one payer. For a refund of money alone the round is null: the money was paid against the bill.
      */
-    static Refund requestedForShare(TenantId tenant, UUID shareId, UUID paymentId, UUID resultingSnapshotId,
-            RefundMode kind, long amountCentavos, long grossCentavos, long merchantDiscountCentavos,
+    static Refund requestedForShare(TenantId tenant, UUID shareId, UUID roundId, UUID paymentId,
+            UUID resultingSnapshotId, RefundMode kind, long amountCentavos, long grossCentavos, long merchantDiscountCentavos,
             long vatExemptCentavos, long statutoryDiscountCentavos, long serviceChargeCentavos, String currency,
             OrderActionReason reasonCode, UUID actorId, UUID clientRequestId, String provider,
             PaymentEnvironment environment, String providerReason, Instant now, Instant leaseUntil,
             Instant nextAttemptAt) {
-        Refund refund = requested(tenant, null, paymentId, resultingSnapshotId, kind, amountCentavos,
+        Refund refund = requested(tenant, roundId, paymentId, resultingSnapshotId, kind, amountCentavos,
                 grossCentavos, merchantDiscountCentavos, vatExemptCentavos, statutoryDiscountCentavos,
                 serviceChargeCentavos, currency, reasonCode, actorId, clientRequestId, provider, environment,
                 providerReason, now, leaseUntil, nextAttemptAt);
@@ -197,12 +198,12 @@ class Refund implements TenantScoped {
     }
 
     /** A share refund of nothing, which is a void: it is settled on the spot and never reaches the provider. */
-    static Refund settledVoidForShare(TenantId tenant, UUID shareId, UUID paymentId, UUID resultingSnapshotId,
-            RefundMode kind, long grossCentavos, long merchantDiscountCentavos, long vatExemptCentavos,
+    static Refund settledVoidForShare(TenantId tenant, UUID shareId, UUID roundId, UUID paymentId,
+            UUID resultingSnapshotId, RefundMode kind, long grossCentavos, long merchantDiscountCentavos, long vatExemptCentavos,
             long statutoryDiscountCentavos, long serviceChargeCentavos, String currency,
             OrderActionReason reasonCode, UUID actorId, UUID clientRequestId, String provider,
             PaymentEnvironment environment, String providerReason, Instant now) {
-        Refund refund = settledVoid(tenant, null, paymentId, resultingSnapshotId, kind, grossCentavos,
+        Refund refund = settledVoid(tenant, roundId, paymentId, resultingSnapshotId, kind, grossCentavos,
                 merchantDiscountCentavos, vatExemptCentavos, statutoryDiscountCentavos, serviceChargeCentavos,
                 currency, reasonCode, actorId, clientRequestId, provider, environment, providerReason, now);
         refund.tabShareId = Objects.requireNonNull(shareId, "shareId");
