@@ -111,6 +111,9 @@ test.describe("Sales and payment reports", () => {
   let today: string;
   let paidTotals: number[] = [];
   let unitPriceCentavos = 0;
+  // The formula-named dish this spec creates is removed again: it is sold from the shared seeded menu, and a
+  // leftover product would change the menu every other spec asserts on.
+  let formulaProductId: string | null = null;
 
   test.beforeAll(async ({ playwright }) => {
     tenant = fixture().tenantA;
@@ -129,6 +132,16 @@ test.describe("Sales and payment reports", () => {
 
   test.beforeEach(async ({ browserName }) => {
     test.skip(browserName !== "chromium", "The reports are arithmetic and a file, not a layout engine.");
+  });
+
+  test.afterAll(async ({ playwright }) => {
+    if (!formulaProductId) return;
+    const request = await playwright.request.newContext({ ignoreHTTPSErrors: true });
+    // A soft delete, so the paid order and its report rows stay intact while the menu returns to its seeded shape.
+    const removed = await request.delete(`${apiUrl}/api/staff/v1/products/${formulaProductId}`, { headers: authHeaders(tenant.token) });
+    expect(removed.status(), await removed.text()).toBe(204);
+    formulaProductId = null;
+    await request.dispose();
   });
 
   test("the sales total equals the sum of the orders underneath it", async ({ request }) => {
@@ -207,6 +220,7 @@ test.describe("Sales and payment reports", () => {
         name: "=SUM(A1:A9) Special",
         description: null,
         priceCentavos: 15000,
+        position: 99,
         taxTreatment: "VATABLE",
         statutoryDiscountEligible: false,
         available: true,
@@ -217,6 +231,7 @@ test.describe("Sales and payment reports", () => {
     });
     expect(created.status(), await created.text()).toBe(201);
     const formulaProduct = await created.json() as { id: string };
+    formulaProductId = formulaProduct.id;
     await paySale(request, tenant.scene, formulaProduct.id, 1);
 
     await signIn(page, tenant);
@@ -235,8 +250,9 @@ test.describe("Sales and payment reports", () => {
     const text = body.toString("utf8");
     expect(text).toContain("Item,Paid orders,Quantity,Gross sales,Discounts,Net sales,Share of net (%)");
     expect(text).toContain("\r\n");
-    // The formula-looking name is text, not a formula, and its comma still quotes the cell.
-    expect(text).toContain("\"'=SUM(A1:A9) Special\"");
+    // The formula-looking name is text, not a formula: the apostrophe leads the cell. The name holds no comma or
+    // quote, so RFC 4180 adds no quoting on top of it.
+    expect(text).toContain("\r\n'=SUM(A1:A9) Special,");
     expect(text).not.toMatch(/(^|,|")=SUM\(A1:A9\)/);
     // Amounts are decimal pesos with two places, and the row for the dish this spec sold is in there.
     expect(text).toMatch(/,\d+\.\d{2},/);
