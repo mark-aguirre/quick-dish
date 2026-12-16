@@ -120,6 +120,7 @@ class OpenApiContractTest {
                 Map.entry("put /api/staff/v1/products/{productId}", "updateProduct"),
                 Map.entry("delete /api/staff/v1/products/{productId}", "deleteProduct"),
                 Map.entry("patch /api/staff/v1/products/{productId}/availability", "setProductAvailability"),
+                Map.entry("post /api/staff/v1/products/{productId}/restock", "restockProduct"),
                 Map.entry("post /api/staff/v1/product-images", "uploadProductImage"),
                 Map.entry("get /api/staff/v1/product-images/{imageId}", "getProductImage"));
 
@@ -146,9 +147,14 @@ class OpenApiContractTest {
     void catalogRequestSchemasRejectUnknownPropertiesAndUseIntegerCentavos() {
         Map<String, Object> schemas = map(at(document, "components", "schemas"));
         for (String name : List.of("CategoryRequest", "ProductRequest", "ModifierGroupRequest",
-                "ModifierOptionRequest", "AvailabilityRequest")) {
+                "ModifierOptionRequest", "AvailabilityRequest", "RestockRequest")) {
             assertThat(at(schemas, name, "additionalProperties")).as(name).isEqualTo(false);
         }
+        // Stock is optional on the way in (null is untracked) and the two derived flags are always on the way out.
+        assertThat(at(schemas, "ProductRequest", "required")).asList()
+                .doesNotContain("stockQuantity", "lowStockThreshold");
+        assertThat(at(schemas, "Product", "required")).asList().contains("lowStock", "soldOut");
+        assertThat(at(schemas, "StockQuantity", "maximum")).isEqualTo(99999);
         assertThat(at(schemas, "ProductRequest", "required"))
                 .asList().contains("categoryId", "name", "priceCentavos", "taxTreatment",
                         "statutoryDiscountEligible", "position", "available", "chefRecommended", "modifierGroups");

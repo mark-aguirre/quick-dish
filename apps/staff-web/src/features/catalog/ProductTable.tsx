@@ -27,6 +27,10 @@ function availabilityCountLabel(count: number, available: boolean) {
   return `${count} ${available ? "available" : "unavailable"} ${count === 1 ? "product" : "products"}`;
 }
 
+function stockCountLabel(count: number, state: string) {
+  return `${count} ${count === 1 ? "product" : "products"} ${state}`;
+}
+
 function SearchIcon() {
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -149,6 +153,22 @@ export function ProductTable({ categories = [], initialCategoryId, onEdit, refre
     }
   }
 
+  async function restock(product: Product, addQuantity: number) {
+    setProductBusy(product.id, true);
+    setMessage("");
+    try {
+      const saved = await adminRequest(`/api/catalog/products/${product.id}/restock`, productSchema, {
+        method: "POST",
+        body: JSON.stringify({ addQuantity }),
+      });
+      setItems((all) => all.map((item) => (item.id === saved.id ? saved : item)));
+    } catch {
+      setMessage("We couldn't restock the product.");
+    } finally {
+      setProductBusy(product.id, false);
+    }
+  }
+
   async function remove(product: Product) {
     setProductBusy(product.id, true);
     setMessage("");
@@ -177,6 +197,9 @@ export function ProductTable({ categories = [], initialCategoryId, onEdit, refre
 
   const availableCount = items.filter((product) => product.available).length;
   const unavailableCount = items.length - availableCount;
+  // A product that has run out is counted there and not under low stock, which is what its own badge says too.
+  const soldOutCount = items.filter((product) => product.soldOut).length;
+  const lowStockCount = items.filter((product) => product.lowStock && !product.soldOut).length;
   const normalizedQuery = query.trim().toLocaleLowerCase();
   const categoryNames = new Map(categories.map((category) => [category.id, category.name]));
   // A product whose category is gone would otherwise be unreachable from any filter.
@@ -214,6 +237,20 @@ export function ProductTable({ categories = [], initialCategoryId, onEdit, refre
           <strong>{unavailableCount}</strong>
           <span>Unavailable</span>
         </div>
+        {lowStockCount > 0 && (
+          <div className="qm-stat qm-stat--low-stock" aria-label={stockCountLabel(lowStockCount, "low on stock")}>
+            <span className="qm-stat__icon"><StatIcon kind="unavailable" /></span>
+            <strong>{lowStockCount}</strong>
+            <span>Low stock</span>
+          </div>
+        )}
+        {soldOutCount > 0 && (
+          <div className="qm-stat qm-stat--sold-out" aria-label={stockCountLabel(soldOutCount, "sold out")}>
+            <span className="qm-stat__icon"><StatIcon kind="unavailable" /></span>
+            <strong>{soldOutCount}</strong>
+            <span>Sold out</span>
+          </div>
+        )}
       </section>
 
       {items.length > 0 && (
@@ -289,6 +326,7 @@ export function ProductTable({ categories = [], initialCategoryId, onEdit, refre
               onEdit={() => onEdit(product)}
               onToggle={() => void toggle(product)}
               onDelete={() => void remove(product)}
+              onRestock={(addQuantity) => void restock(product, addQuantity)}
             />
           ))}
         </div>

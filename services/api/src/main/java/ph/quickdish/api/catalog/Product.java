@@ -56,6 +56,14 @@ class Product implements TenantScoped {
     @Column(nullable = false)
     private boolean available;
 
+    /** Units left, or null when this restaurant does not count this product. */
+    @Column(name = "stock_quantity")
+    private Integer stockQuantity;
+
+    /** The count at or below which staff want a warning, or null for none. Only set when stock is tracked. */
+    @Column(name = "low_stock_threshold")
+    private Integer lowStockThreshold;
+
     @Column(name = "image_id")
     private UUID imageId;
 
@@ -81,16 +89,17 @@ class Product implements TenantScoped {
     /** Creates a product; every value must already be validated. */
     static Product create(TenantId tenantId, UUID categoryId, String name, String description, long priceCentavos,
             TaxTreatment taxTreatment, boolean statutoryDiscountEligible, int displayPosition, boolean available,
-            UUID imageId, LocalDate chefRecommendedOn) {
+            Integer stockQuantity, Integer lowStockThreshold, UUID imageId, LocalDate chefRecommendedOn) {
         Product product = new Product(Objects.requireNonNull(tenantId, "tenantId").value());
         product.update(categoryId, name, description, priceCentavos, taxTreatment, statutoryDiscountEligible,
-                displayPosition, available, imageId, chefRecommendedOn);
+                displayPosition, available, stockQuantity, lowStockThreshold, imageId, chefRecommendedOn);
         return product;
     }
 
     void update(UUID categoryId, String name, String description, long priceCentavos,
             TaxTreatment taxTreatment, boolean statutoryDiscountEligible, int displayPosition,
-            boolean available, UUID imageId, LocalDate chefRecommendedOn) {
+            boolean available, Integer stockQuantity, Integer lowStockThreshold, UUID imageId,
+            LocalDate chefRecommendedOn) {
         this.categoryId = Objects.requireNonNull(categoryId, "categoryId");
         this.name = name;
         this.description = description;
@@ -99,12 +108,22 @@ class Product implements TenantScoped {
         this.statutoryDiscountEligible = statutoryDiscountEligible;
         this.displayPosition = displayPosition;
         this.available = available;
+        this.stockQuantity = stockQuantity;
+        this.lowStockThreshold = lowStockThreshold;
         this.imageId = imageId;
         this.chefRecommendedOn = chefRecommendedOn;
     }
 
     void setAvailable(boolean available) {
         this.available = available;
+    }
+
+    /**
+     * Adds units to a tracked product. The caller has already established that stock is tracked and that the
+     * result stays within {@link CatalogRules#MAX_STOCK}.
+     */
+    void restock(int addQuantity) {
+        this.stockQuantity = Objects.requireNonNull(stockQuantity, "stockQuantity") + addQuantity;
     }
 
     /** Marks the product deleted and detaches its image. */
@@ -165,6 +184,27 @@ class Product implements TenantScoped {
 
     boolean isAvailable() {
         return available;
+    }
+
+    Integer getStockQuantity() {
+        return stockQuantity;
+    }
+
+    Integer getLowStockThreshold() {
+        return lowStockThreshold;
+    }
+
+    /**
+     * Whether this product has run out. Only a tracked product can be sold out: an untracked one answers false
+     * forever, which is what keeps every existing menu behaving exactly as it did before stock existed.
+     */
+    boolean isSoldOut() {
+        return stockQuantity != null && stockQuantity == 0;
+    }
+
+    /** Whether a tracked product has fallen to the warning level staff set, or below it. */
+    boolean isLowStock() {
+        return stockQuantity != null && lowStockThreshold != null && stockQuantity <= lowStockThreshold;
     }
 
     UUID getImageId() {

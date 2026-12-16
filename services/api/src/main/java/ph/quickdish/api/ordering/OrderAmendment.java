@@ -1,6 +1,7 @@
 package ph.quickdish.api.ordering;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -50,22 +51,33 @@ public class OrderAmendment {
     public record StaffActionRef(UUID id, UUID orderId, OrderAction action, UUID refundId) {
     }
 
+    /** Whole units of one order line that a refund has taken off the ticket. */
+    public record VoidedUnits(UUID orderItemId, int quantity) {
+
+        public VoidedUnits {
+            Objects.requireNonNull(orderItemId, "orderItemId");
+        }
+    }
+
     private final OrderRepository orders;
     private final OrderStatusEventRepository timeline;
     private final OrderStaffActionRepository actions;
+    private final OrderStockRestore stockRestore;
     private final ApplicationEventPublisher events;
 
     OrderAmendment(OrderRepository orders, OrderStatusEventRepository timeline, OrderStaffActionRepository actions,
-            ApplicationEventPublisher events) {
+            OrderStockRestore stockRestore, ApplicationEventPublisher events) {
         this.orders = orders;
         this.timeline = timeline;
         this.actions = actions;
+        this.stockRestore = stockRestore;
         this.events = events;
     }
 
     /**
      * Moves a cancellable order to {@code CANCELLED}, writes its next timeline entry, raises its version and
-     * publishes {@link OrderStatusChangedEvent} for delivery after commit.
+     * publishes {@link OrderStatusChangedEvent} for delivery after commit. Every unit still on its ticket goes back
+     * to the stock of the products that track it, because nobody will make this food now.
      *
      * @param expectedVersion the version the caller proved under this transaction's lock
      * @throws ph.quickdish.api.common.web.ApiProblemException {@code 404} when the restaurant has no such order,
@@ -79,6 +91,8 @@ public class OrderAmendment {
         if (!order.getStatus().isCancellable()) {
             throw OrderRules.orderNotCancellable();
         }
+        // Before the status moves, so the status gate above is what makes this run exactly once per order.
+        stockRestore.restoreRemaining(tenant, orderId);
         order.cancel(at);
         // Flushed so the event can carry the version the order has once this transaction commits.
         orders.saveAndFlush(order);
@@ -92,15 +106,19 @@ public class OrderAmendment {
     /**
      * Records that units left the order's ticket: the version moves, the timeline gets its next entry and
      * {@link OrderAmendedEvent} is published for delivery after commit. It writes no quantities of its own, which
-     * is deliberate: the voided units live on the refund's own lines, so they have exactly one source.
+     * is deliberate: the voided units live on the refund's own lines, so they have exactly one source. Those units
+     * do go back to the stock of the products that track it, because the kitchen will not make them.
      *
+     * @param voided the units this refund took off, used only to decide whose stock goes back
      * @throws ph.quickdish.api.common.web.ApiProblemException {@code 404} when the restaurant has no such order,
      *         {@code 409 order-changed} when the version moved
      */
     @Transactional(propagation = Propagation.MANDATORY)
-    public void voidLines(TenantId tenant, UUID orderId, long expectedVersion, Instant at) {
+    public void voidLines(TenantId tenant, UUID orderId, long expectedVersion, List<VoidedUnits> voided,
+            Instant at) {
         Order order = locked(tenant, orderId);
         requireVersion(order, expectedVersion);
+        stockRestore.restoreVoidedUnits(tenant, orderId, voided);
         order.amend(at);
         orders.saveAndFlush(order);
         timeline.save(new OrderStatusEvent(tenant, orderId, nextSequence(tenant, orderId), order.getStatus(), at));

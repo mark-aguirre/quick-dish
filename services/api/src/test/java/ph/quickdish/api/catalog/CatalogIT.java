@@ -1291,6 +1291,9 @@ class CatalogIT {
         body.remove("id");
         body.remove("currency");
         body.remove("imageUrl");
+        // Derived from stockQuantity and lowStockThreshold, so they are read-only like currency.
+        body.remove("lowStock");
+        body.remove("soldOut");
         for (Map<String, Object> group : (List<Map<String, Object>>) body.get("modifierGroups")) {
             group.remove("required");
         }

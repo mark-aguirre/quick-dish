@@ -791,6 +791,48 @@ paths:
         '404':
           $ref: '#/components/responses/CatalogNotFound'
         '429': { $ref: '#/components/responses/RateLimited' }
+  /api/staff/v1/products/{productId}/restock:
+    post:
+      tags: [Catalog]
+      operationId: restockProduct
+      summary: Add units to a product's stock
+      description: |
+        Requires the `ADMIN` role. Adds whole units to a product that already tracks stock; a product whose
+        `stockQuantity` is null is `409`, because untracked stock has nothing to add to. Restocking a sold-out
+        product puts it back on the customer menu. The `menuVersion` rises by one.
+      security:
+        - StaffBearer: []
+      parameters:
+        - name: productId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RestockRequest'
+      responses:
+        '200':
+          description: The product after the restock.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Product'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/StaffUnauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/CatalogNotFound'
+        '409':
+          $ref: '#/components/responses/CatalogConflict'
+        '429': { $ref: '#/components/responses/RateLimited' }
   /api/staff/v1/product-images:
     post:
       tags: [Catalog]
@@ -3830,6 +3872,9 @@ components:
         The `clientRequestId` was already used for a different request (different table, items or promotion code), an
         item or option is no longer available (refresh the menu), or the order is no longer waiting for payment (it is
         paid, failed or already with the kitchen; read its status instead). Nothing was created or changed.
+
+        A product the restaurant tracks stock for that cannot cover the order answers `type: product-sold-out`, and
+        the `detail` names the item and how many are left. Lower the quantity or remove the item and try again.
       content:
         application/problem+json:
           schema:
@@ -5006,6 +5051,10 @@ components:
         chefRecommended:
           type: boolean
           description: True to recommend the product for the current Asia/Manila calendar day.
+        stockQuantity:
+          $ref: '#/components/schemas/StockQuantity'
+        lowStockThreshold:
+          $ref: '#/components/schemas/LowStockThreshold'
         imageId:
           type:
             - string
@@ -5079,9 +5128,37 @@ components:
       properties:
         available:
           type: boolean
+    RestockRequest:
+      type: object
+      additionalProperties: false
+      required: [addQuantity]
+      properties:
+        addQuantity:
+          type: integer
+          minimum: 1
+          maximum: 99999
+          description: Whole units to add to the product's tracked stock. The result may not exceed 99999.
+    StockQuantity:
+      type:
+        - integer
+        - 'null'
+      minimum: 0
+      maximum: 99999
+      description: |
+        Units left of this product. Null means the restaurant does not track stock for it, which is how every
+        product behaved before stock existed: it stays on the menu until staff switch it off.
+    LowStockThreshold:
+      type:
+        - integer
+        - 'null'
+      minimum: 0
+      maximum: 99999
+      description: |
+        The count at or below which staff want a low-stock warning. Null means no warning. It may only be set on a
+        product whose `stockQuantity` is tracked.
     Product:
       type: object
-      required: [id, categoryId, name, priceCentavos, currency, taxTreatment, statutoryDiscountEligible, position, available, chefRecommended, modifierGroups]
+      required: [id, categoryId, name, priceCentavos, currency, taxTreatment, statutoryDiscountEligible, position, available, chefRecommended, lowStock, soldOut, modifierGroups]
       properties:
         id:
           type: string
@@ -5112,6 +5189,21 @@ components:
         chefRecommended:
           type: boolean
           description: True only when staff selected this product for the current Asia/Manila day.
+        stockQuantity:
+          $ref: '#/components/schemas/StockQuantity'
+        lowStockThreshold:
+          $ref: '#/components/schemas/LowStockThreshold'
+        lowStock:
+          type: boolean
+          description: |
+            True when stock is tracked, a threshold is set, and the stock has fallen to it or below. Derived; not
+            accepted in requests.
+        soldOut:
+          type: boolean
+          description: |
+            True when stock is tracked and has reached zero. Such a product is hidden from the customer menu even
+            though `available` is still true, and it returns the moment it is restocked. Derived; not accepted in
+            requests.
         imageId:
           type:
             - string

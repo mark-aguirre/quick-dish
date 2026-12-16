@@ -25,6 +25,9 @@ async function handle(request: Request, context: RouteContext, method: string): 
   } else if (path.length === 3 && path[0] === "products" && UUID.test(path[1]) && path[2] === "availability" && method === "PATCH") {
     operation = "setProductAvailability";
     pathParams = { productId: path[1] };
+  } else if (path.length === 3 && path[0] === "products" && UUID.test(path[1]) && path[2] === "restock" && method === "POST") {
+    operation = "restockProduct";
+    pathParams = { productId: path[1] };
   } else if (path.length === 1 && path[0] === "product-images" && method === "POST") operation = "uploadProductImage";
   else if (path.length === 2 && path[0] === "product-images" && UUID.test(path[1]) && method === "GET") {
     operation = "getProductImage";

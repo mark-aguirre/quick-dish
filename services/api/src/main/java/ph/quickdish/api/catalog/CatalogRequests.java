@@ -33,7 +33,8 @@ public final class CatalogRequests {
     /**
      * Create or replace a product, including its modifier groups. A group or option with an {@code id} updates the
      * existing one of this product; one without creates a new one; existing ones that are not listed are removed.
-     * {@code imageId} null means no image.
+     * {@code imageId} null means no image. {@code stockQuantity} null switches stock tracking off for the product,
+     * which is how every product behaved before stock existed.
      */
     public record ProductRequest(
             @NotNull UUID categoryId,
@@ -45,6 +46,8 @@ public final class CatalogRequests {
             @NotNull @Min(0) @Max(CatalogRules.POSITION_MAX) Integer position,
             @NotNull Boolean available,
             @NotNull Boolean chefRecommended,
+            @Min(0) @Max(CatalogRules.MAX_STOCK) Integer stockQuantity,
+            @Min(0) @Max(CatalogRules.MAX_STOCK) Integer lowStockThreshold,
             UUID imageId,
             @NotNull @Size(max = CatalogRules.MAX_GROUPS_PER_PRODUCT)
             List<@NotNull @Valid ModifierGroupRequest> modifierGroups) {
@@ -72,5 +75,10 @@ public final class CatalogRequests {
 
     /** Switch a product on or off the menu. */
     public record AvailabilityRequest(@NotNull Boolean available) {
+    }
+
+    /** Add units to a product that already tracks stock. */
+    public record RestockRequest(
+            @NotNull @Min(1) @Max(CatalogRules.MAX_STOCK) Integer addQuantity) {
     }
 }

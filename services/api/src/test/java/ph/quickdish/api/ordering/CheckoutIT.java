@@ -744,6 +744,36 @@ class CheckoutIT {
                 .isInstanceOf(IllegalStateException.class);
     }
 
+    // ------------------------------------------------------------------------- stock and sold out
+
+    /**
+     * The one assertion the stock feature rests on: when two diners order the last unit at the same instant,
+     * exactly one order exists afterwards and the count is zero, never minus one. Both requests are real checkouts
+     * against the same tracked product, started together, so the conditional UPDATE in {@code ProductStockService}
+     * is what has to hold -- nothing in the test serialises them.
+     */
+    @Test
+    void twoOrdersRacingForTheLastUnitCannotBothHaveIt() throws Exception {
+        seedMenuVersion();
+        jdbc.update("update products set stock_quantity = 1 where id = ?", adobo);
+
+        List<Object> outcomes = runConcurrentlyCapturing(2, index -> () ->
+                start(casaTable, "req-stock-" + index, new Line(adobo, 1, null, List.of())));
+
+        List<Object> created = outcomes.stream().filter(PendingCheckout.class::isInstance).toList();
+        List<Object> refused = outcomes.stream().filter(ApiProblemException.class::isInstance).toList();
+        assertThat(created).as("exactly one diner gets the last Adobo").hasSize(1);
+        assertThat(refused).hasSize(1);
+        ApiProblemException problem = (ApiProblemException) refused.getFirst();
+        assertThat(problem.status()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(problem.problemCode()).isEqualTo("product-sold-out");
+        assertThat(problem.getMessage()).contains("Adobo");
+        assertThat(jdbc.queryForObject("select stock_quantity from products where id = ?", Integer.class, adobo))
+                .as("the count can reach zero and never pass it").isZero();
+        assertThat(jdbc.queryForObject("select count(*) from order_items where product_id = ?", Integer.class,
+                adobo)).as("the refused checkout left no order behind").isEqualTo(1);
+    }
+
     // --------------------------------------------------------------- one catalog version per order
     @Test
     void aCatalogWriteInFlightHoldsBackCheckoutSoTheOrderIsPricedFromOneCommittedMenu() throws Exception {

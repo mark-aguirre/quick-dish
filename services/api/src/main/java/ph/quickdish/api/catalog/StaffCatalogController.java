@@ -20,6 +20,7 @@ import org.springframework.web.bind.annotation.RestController;
 import ph.quickdish.api.catalog.CatalogRequests.AvailabilityRequest;
 import ph.quickdish.api.catalog.CatalogRequests.CategoryRequest;
 import ph.quickdish.api.catalog.CatalogRequests.ProductRequest;
+import ph.quickdish.api.catalog.CatalogRequests.RestockRequest;
 import ph.quickdish.api.catalog.CatalogViews.CategoryView;
 import ph.quickdish.api.catalog.CatalogViews.PageView;
 import ph.quickdish.api.catalog.CatalogViews.ProductView;
@@ -112,5 +113,10 @@ class StaffCatalogController {
     ProductView setProductAvailability(
             @PathVariable UUID productId, @Valid @RequestBody AvailabilityRequest request) {
         return catalog.setAvailability(productId, request.available());
+    }
+
+    @PostMapping("/products/{productId}/restock")
+    ProductView restockProduct(@PathVariable UUID productId, @Valid @RequestBody RestockRequest request) {
+        return catalog.restock(productId, request.addQuantity());
     }
 }

@@ -28,7 +28,9 @@ final class CatalogMapper {
                 product.getDescription(), product.getPriceCentavos(), CatalogViews.CURRENCY,
                 product.getTaxTreatment(), product.isStatutoryDiscountEligible(),
                 product.getDisplayPosition(), product.isAvailable(),
-                product.isChefRecommended(CatalogTime.today()), imageId,
+                product.isChefRecommended(CatalogTime.today()),
+                product.getStockQuantity(), product.getLowStockThreshold(), product.isLowStock(),
+                product.isSoldOut(), imageId,
                 imageId == null ? null : ProductImageService.urlFor(imageId),
                 groups.stream().map(CatalogMapper::toView).toList());
     }

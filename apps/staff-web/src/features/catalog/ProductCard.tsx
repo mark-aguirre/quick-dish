@@ -16,6 +16,19 @@ interface ProductCardProps {
   onEdit: () => void;
   onToggle: () => void;
   onDelete: () => void;
+  onRestock: (addQuantity: number) => void;
+}
+
+/**
+ * What the product's stock says right now, or null when the restaurant does not count this product. Sold out wins
+ * over low stock, because a dish that has run out is not a warning any more.
+ */
+function stockState(product: Product): { tone: "sold-out" | "low" | "ok"; label: string } | null {
+  const left = product.stockQuantity;
+  if (left === null || left === undefined) return null;
+  if (product.soldOut) return { tone: "sold-out", label: "Sold out" };
+  if (product.lowStock) return { tone: "low", label: `Low stock, ${left} left` };
+  return { tone: "ok", label: `${left} left` };
 }
 
 function PencilIcon() {
@@ -37,9 +50,12 @@ function MoreIcon() {
   );
 }
 
-export function ProductCard({ product, categoryName, busy, onEdit, onToggle, onDelete }: ProductCardProps) {
+export function ProductCard({ product, categoryName, busy, onEdit, onToggle, onDelete, onRestock }: ProductCardProps) {
   const [failedImageUrls, setFailedImageUrls] = useState<ReadonlySet<string>>(() => new Set());
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [restocking, setRestocking] = useState(false);
+  const [addQuantity, setAddQuantity] = useState("10");
+  const stock = stockState(product);
   const titleId = `product-${product.id}-title`;
   const uploadedImageUrl = staffProductImageUrl(product.imageId);
   const imageUrl = uploadedImageUrl && !failedImageUrls.has(uploadedImageUrl) ? uploadedImageUrl : undefined;
@@ -75,6 +91,20 @@ export function ProductCard({ product, categoryName, busy, onEdit, onToggle, onD
             <MoreIcon />
           </summary>
           <div className="qm-card__menu-panel">
+            {stock && (
+              <button
+                type="button"
+                aria-label={`Restock ${product.name}`}
+                disabled={busy}
+                onClick={(event) => {
+                  event.currentTarget.closest("details")?.removeAttribute("open");
+                  setAddQuantity("10");
+                  setRestocking(true);
+                }}
+              >
+                Restock
+              </button>
+            )}
             <button
               type="button"
               aria-label={`Delete ${product.name}`}
@@ -98,6 +128,7 @@ export function ProductCard({ product, categoryName, busy, onEdit, onToggle, onD
           </div>
           <p className="qm-card__price">{formatPhp(product.priceCentavos)}</p>
         </div>
+        {stock && <p className={`qm-card__stock qm-card__stock--${stock.tone}`}>{stock.label}</p>}
         {product.description && <p className="qm-card__description">{product.description}</p>}
       </div>
 
@@ -108,6 +139,42 @@ export function ProductCard({ product, categoryName, busy, onEdit, onToggle, onD
           Edit
         </button>
       </div>
+
+      {restocking && (
+        <AccessibleDialog labelledBy={`restock-${product.id}-title`} onClose={() => setRestocking(false)}>
+          <h2 id={`restock-${product.id}-title`}>Restock {product.name}</h2>
+          <p>
+            {product.stockQuantity} left now. Adding units puts the product back on the customer menu when it has
+            sold out.
+          </p>
+          <label>
+            Units to add
+            <input
+              type="number"
+              step="1"
+              min="1"
+              max="99999"
+              value={addQuantity}
+              data-dialog-initial-focus
+              onChange={(event) => setAddQuantity(event.target.value)}
+            />
+          </label>
+          <div className="qa-actions">
+            <button
+              className="qa-primary"
+              type="button"
+              disabled={!Number.isInteger(Number(addQuantity)) || Number(addQuantity) < 1}
+              onClick={() => {
+                setRestocking(false);
+                onRestock(Number(addQuantity));
+              }}
+            >
+              Add units
+            </button>
+            <button type="button" onClick={() => setRestocking(false)}>Cancel</button>
+          </div>
+        </AccessibleDialog>
+      )}
 
       {confirmDelete && (
         <AccessibleDialog labelledBy={`delete-${product.id}-title`} onClose={() => setConfirmDelete(false)}>

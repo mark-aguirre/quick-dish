@@ -14,6 +14,8 @@ final class CatalogRules {
     static final int MODIFIER_NAME_MAX = 80;
     static final int DESCRIPTION_MAX = 1000;
     static final int POSITION_MAX = 10_000;
+    /** Largest tracked stock count or low-stock threshold, and the ceiling a restock may reach. */
+    static final int MAX_STOCK = 99_999;
     /** Largest price or price delta: PHP 1,000,000.00 in centavos. */
     static final long MAX_CENTAVOS = 100_000_000L;
     static final int MAX_GROUPS_PER_PRODUCT = 20;
@@ -57,5 +59,19 @@ final class CatalogRules {
 
     static ApiProblemException conflict(String message) {
         return new ApiProblemException(HttpStatus.CONFLICT, message);
+    }
+
+    /**
+     * A diner asked for more of a tracked product than the restaurant has left. The message names the dish and the
+     * number remaining, because both are already on the diner's own screen: nothing here is another tenant's data,
+     * and a count is what tells them whether to lower the quantity or drop the line.
+     *
+     * @param remaining units left, 0 when the product has run out
+     */
+    static ApiProblemException soldOut(String productName, int remaining) {
+        String message = remaining == 0
+                ? "%s just sold out. Remove it from your order, then try again.".formatted(productName)
+                : "Only %d left of %s. Lower the quantity, then try again.".formatted(remaining, productName);
+        return new ApiProblemException(HttpStatus.CONFLICT, message, "product-sold-out");
     }
 }

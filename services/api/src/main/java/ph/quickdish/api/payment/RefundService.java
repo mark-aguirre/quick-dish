@@ -277,8 +277,11 @@ public class RefundService {
             }
             if (command.mode() == RefundMode.LINES) {
                 // It writes no quantities of its own: the voided units live on this refund's own lines, so they
-                // have exactly one source, and the board refetches on the hint it publishes after commit.
-                orders.voidLines(tenant, orderId, command.expectedVersion(), now);
+                // have exactly one source, and the board refetches on the hint it publishes after commit. The
+                // units are passed along so the stock of a tracked product goes back with them.
+                orders.voidLines(tenant, orderId, command.expectedVersion(), command.lines().stream()
+                        .map(line -> new OrderAmendment.VoidedUnits(line.orderItemId(), line.quantity()))
+                        .toList(), now);
             }
             orders.recordAction(tenant, orderId, new StaffActionRecord(action(command.mode()), command.reasonCode(),
                     command.note(), actor, refund.getId(), command.clientRequestId(), now));

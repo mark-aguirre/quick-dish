@@ -168,7 +168,8 @@ public class CatalogService {
         }
         Product product = products.save(Product.create(tenant, draft.categoryId(), draft.name(),
                 draft.description(), draft.priceCentavos(), draft.taxTreatment(),
-                draft.statutoryDiscountEligible(), draft.position(), draft.available(), draft.imageId(),
+                draft.statutoryDiscountEligible(), draft.position(), draft.available(), draft.stockQuantity(),
+                draft.lowStockThreshold(), draft.imageId(),
                 draft.chefRecommended() ? CatalogTime.today() : null));
         List<GroupNode> nodes = syncModifiers(tenant, product, draft.groups());
         menuVersions.bump(tenant);
@@ -197,7 +198,8 @@ public class CatalogService {
 
         product.update(draft.categoryId(), draft.name(), draft.description(), draft.priceCentavos(),
                 draft.taxTreatment(), draft.statutoryDiscountEligible(), draft.position(), draft.available(),
-                draft.imageId(), draft.chefRecommended() ? CatalogTime.today() : null);
+                draft.stockQuantity(), draft.lowStockThreshold(), draft.imageId(),
+                draft.chefRecommended() ? CatalogTime.today() : null);
         List<GroupNode> nodes = syncModifiers(tenant, product, draft.groups());
         ProductView after = CatalogMapper.toView(product, nodes);
         if (after.equals(before)) {
@@ -225,6 +227,36 @@ public class CatalogService {
         return view(tenant, product);
     }
 
+    /**
+     * Adds units to a product that already tracks stock, which is the quick action a restaurant uses when a dish
+     * comes back. It runs under the same menu-version lock as every other catalog write, so it can never be lost
+     * against a checkout decrementing the same row.
+     *
+     * @throws ph.quickdish.api.common.web.ApiProblemException {@code 404} when the restaurant has no such product,
+     *         {@code 409} when the product does not track stock or the result would pass the ceiling
+     */
+    @Transactional
+    public ProductView restock(UUID id, int addQuantity) {
+        TenantId tenant = TenantContext.requireTenantId();
+        if (addQuantity < 1 || addQuantity > CatalogRules.MAX_STOCK) {
+            throw CatalogRules.invalid("addQuantity must be between 1 and %d.".formatted(CatalogRules.MAX_STOCK));
+        }
+        menuVersions.lock(tenant);
+        Product product = findProduct(tenant, id);
+        Integer current = product.getStockQuantity();
+        if (current == null) {
+            throw CatalogRules.conflict(
+                    "This product does not track stock. Set a stock count on the product first.");
+        }
+        if (current + addQuantity > CatalogRules.MAX_STOCK) {
+            throw CatalogRules.conflict("A product can hold at most %d units. Add fewer."
+                    .formatted(CatalogRules.MAX_STOCK));
+        }
+        product.restock(addQuantity);
+        menuVersions.bump(tenant);
+        return view(tenant, product);
+    }
+
     @Transactional
     public void deleteProduct(UUID id) {
         TenantId tenant = TenantContext.requireTenantId();
@@ -247,8 +279,9 @@ public class CatalogService {
 
     /**
      * The menu a customer may order from, with the version it was read at. Only available categories, products and
-     * options appear. A product is left out when a required group cannot be satisfied by its available options,
-     * and a category is left out when none of its products remain. Both reads see one consistent snapshot.
+     * options appear. A product is left out when a required group cannot be satisfied by its available options, or
+     * when the restaurant tracks its stock and that stock has reached zero, and a category is left out when none of
+     * its products remain. Both reads see one consistent snapshot.
      * This is not a staff use case, so it is open to callers that resolved the restaurant themselves (for example
      * from a table's scene token).
      */
@@ -295,6 +328,12 @@ public class CatalogService {
     }
 
     private static Optional<PublishedProduct> publishedProduct(Product product, List<GroupNode> nodes) {
+        if (product.isSoldOut()) {
+            // A tracked product that has run out leaves the menu exactly as a switched-off one does, and comes back
+            // the moment it is restocked. It is left out here rather than filtered earlier so it also drops its
+            // category when it was the last product in it, which is what the unavailable path already does.
+            return Optional.empty();
+        }
         List<PublishedModifierGroup> publishedGroups = new ArrayList<>();
         for (GroupNode node : nodes) {
             ModifierGroup group = node.group();

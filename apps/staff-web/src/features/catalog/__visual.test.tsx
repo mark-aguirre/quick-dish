@@ -42,6 +42,8 @@ const PRODUCTS = DISHES.map(([name, position, categoryId], index) => ({
   position,
   available: true,
   chefRecommended: false,
+  lowStock: false,
+  soldOut: false,
   taxTreatment: "VATABLE" as const,
   statutoryDiscountEligible: true,
   imageId: null,

@@ -370,6 +370,28 @@ export interface paths {
         patch: operations["setProductAvailability"];
         trace?: never;
     };
+    "/api/staff/v1/products/{productId}/restock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add units to a product's stock
+         * @description Requires the `ADMIN` role. Adds whole units to a product that already tracks stock; a product whose
+         *     `stockQuantity` is null is `409`, because untracked stock has nothing to add to. Restocking a sold-out
+         *     product puts it back on the customer menu. The `menuVersion` rises by one.
+         */
+        post: operations["restockProduct"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/staff/v1/product-images": {
         parameters: {
             query?: never;
@@ -2766,6 +2788,8 @@ export interface components {
             available: boolean;
             /** @description True to recommend the product for the current Asia/Manila calendar day. */
             chefRecommended: boolean;
+            stockQuantity?: components["schemas"]["StockQuantity"];
+            lowStockThreshold?: components["schemas"]["LowStockThreshold"];
             /**
              * Format: uuid
              * @description An image uploaded by this restaurant and not used by another product. Null or absent means no image.
@@ -2802,6 +2826,20 @@ export interface components {
         AvailabilityRequest: {
             available: boolean;
         };
+        RestockRequest: {
+            /** @description Whole units to add to the product's tracked stock. The result may not exceed 99999. */
+            addQuantity: number;
+        };
+        /**
+         * @description Units left of this product. Null means the restaurant does not track stock for it, which is how every
+         *     product behaved before stock existed: it stays on the menu until staff switch it off.
+         */
+        StockQuantity: number | null;
+        /**
+         * @description The count at or below which staff want a low-stock warning. Null means no warning. It may only be set on a
+         *     product whose `stockQuantity` is tracked.
+         */
+        LowStockThreshold: number | null;
         Product: {
             /** Format: uuid */
             id: string;
@@ -2819,6 +2857,19 @@ export interface components {
             available: boolean;
             /** @description True only when staff selected this product for the current Asia/Manila day. */
             chefRecommended: boolean;
+            stockQuantity?: components["schemas"]["StockQuantity"];
+            lowStockThreshold?: components["schemas"]["LowStockThreshold"];
+            /**
+             * @description True when stock is tracked, a threshold is set, and the stock has fallen to it or below. Derived; not
+             *     accepted in requests.
+             */
+            lowStock: boolean;
+            /**
+             * @description True when stock is tracked and has reached zero. Such a product is hidden from the customer menu even
+             *     though `available` is still true, and it returns the moment it is restocked. Derived; not accepted in
+             *     requests.
+             */
+            soldOut: boolean;
             /** Format: uuid */
             imageId?: string | null;
             /** @description Application URL of the image, for later public menu use. Never a storage key. */
@@ -5044,6 +5095,9 @@ export interface components {
          * @description The `clientRequestId` was already used for a different request (different table, items or promotion code), an
          *     item or option is no longer available (refresh the menu), or the order is no longer waiting for payment (it is
          *     paid, failed or already with the kitchen; read its status instead). Nothing was created or changed.
+         *
+         *     A product the restaurant tracks stock for that cannot cover the order answers `type: product-sold-out`, and
+         *     the `detail` names the item and how many are left. Lower the quantity or remove the item and try again.
          */
         CheckoutConflict: {
             headers: {
@@ -5899,6 +5953,38 @@ export interface operations {
             401: components["responses"]["StaffUnauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["CatalogNotFound"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    restockProduct: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                productId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RestockRequest"];
+            };
+        };
+        responses: {
+            /** @description The product after the restock. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Product"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["CatalogNotFound"];
+            409: components["responses"]["CatalogConflict"];
             429: components["responses"]["RateLimited"];
         };
     };

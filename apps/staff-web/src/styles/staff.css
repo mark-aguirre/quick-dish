@@ -1500,6 +1500,51 @@
   white-space: nowrap;
 }
 
+/* The stock badge stays visible in both the grid and the list view: a sold-out dish is the one thing a manager
+   scanning the menu must not have to open a card to see. */
+.qm-card__stock {
+  display: inline-flex;
+  align-items: center;
+  margin-top: var(--qd-space-2) !important;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.qm-card__stock--ok {
+  background: var(--color-success-soft);
+  color: var(--color-text-primary);
+}
+
+.qm-card__stock--low {
+  background: var(--color-warning-soft);
+  color: var(--color-text-primary);
+}
+
+.qm-card__stock--sold-out {
+  background: var(--color-danger-soft);
+  color: var(--color-danger-text);
+}
+
+.qm-stat--low-stock {
+  background: var(--color-warning-soft);
+  color: var(--color-text-primary);
+}
+
+.qm-stat--low-stock .qm-stat__icon {
+  color: var(--color-warning);
+}
+
+.qm-stat--sold-out {
+  background: var(--color-danger-soft);
+  color: var(--color-danger-text);
+}
+
+.qm-stat--sold-out .qm-stat__icon {
+  color: var(--color-danger);
+}
+
 .qm-card__description {
   display: -webkit-box;
   margin-top: var(--qd-space-2) !important;

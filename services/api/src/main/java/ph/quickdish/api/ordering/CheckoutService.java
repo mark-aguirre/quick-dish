@@ -27,6 +27,8 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import ph.quickdish.api.catalog.ProductStockService;
+import ph.quickdish.api.catalog.ProductStockService.StockDemand;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.common.web.ApiProblemException;
 import ph.quickdish.api.diningtable.OrderableTableService;
@@ -66,6 +68,10 @@ import ph.quickdish.api.promotion.PromotionContext.BundleInstance;
  *       calculation from the resulting net line amounts. A replay never evaluates again, so a campaign that was
  *       edited, paused or archived in between cannot change a stored order. A Buy X Get Y or free-item campaign
  *       may also add a reward line, which is stored at catalog gross with that campaign's adjustment on it.</li>
+ *   <li>Take the units of every final line off the products whose stock the restaurant tracks, each by one
+ *       conditional UPDATE, so two orders racing for the last unit can never both get it. A product that cannot
+ *       cover its demand refuses the whole request with {@code 409 product-sold-out}. Untracked products are
+ *       unaffected, which is why a restaurant that counts nothing sees no change at all.</li>
  * </ol>
  * Everything commits or rolls back together, so a refused or failed request leaves no order and consumes no number.
  *
@@ -95,6 +101,7 @@ public class CheckoutService {
     private final OrderNumbers numbers;
     private final OrderTokenSealer sealer;
     private final OrderableTableService tables;
+    private final ProductStockService stock;
     private final JdbcClient jdbc;
     private final Clock clock;
     private final RandomGenerator random;
@@ -103,16 +110,17 @@ public class CheckoutService {
     CheckoutService(OrderRepository orders, OrderItemRepository items, OrderItemModifierRepository modifiers,
             OrderStatusEventRepository events, OrderPricingService pricing, PromotionApplicationService promotions,
             StatutoryDiscountService discounts, OrderNumbers numbers, OrderTokenSealer sealer,
-            OrderableTableService tables, JdbcClient jdbc, Clock clock) {
-        this(orders, items, modifiers, events, pricing, promotions, discounts, numbers, sealer, tables, jdbc, clock,
-                new SecureRandom());
+            OrderableTableService tables, ProductStockService stock, JdbcClient jdbc, Clock clock) {
+        this(orders, items, modifiers, events, pricing, promotions, discounts, numbers, sealer, tables, stock, jdbc,
+                clock, new SecureRandom());
     }
 
     /** For tests that need a scripted source of randomness. */
     CheckoutService(OrderRepository orders, OrderItemRepository items, OrderItemModifierRepository modifiers,
             OrderStatusEventRepository events, OrderPricingService pricing, PromotionApplicationService promotions,
             StatutoryDiscountService discounts, OrderNumbers numbers, OrderTokenSealer sealer,
-            OrderableTableService tables, JdbcClient jdbc, Clock clock, RandomGenerator random) {
+            OrderableTableService tables, ProductStockService stock, JdbcClient jdbc, Clock clock,
+            RandomGenerator random) {
         this.orders = orders;
         this.items = items;
         this.modifiers = modifiers;
@@ -123,6 +131,7 @@ public class CheckoutService {
         this.numbers = numbers;
         this.sealer = sealer;
         this.tables = tables;
+        this.stock = stock;
         this.jdbc = jdbc;
         this.clock = clock;
         this.random = random;
@@ -168,6 +177,12 @@ public class CheckoutService {
         // A reward item is a real line of the order: stored at catalog gross, with the campaign's own adjustment
         // on it, so the kitchen prepares it and the statutory layer works from its net amount like any other line.
         PricedOrder priced = cart.plus(applied.rewardPricedLines());
+        // Every line of the final order, the diner's own and the ones a bundle or a Buy X Get Y campaign added,
+        // takes its units off the products that track stock. It runs here, after the last line is known and before
+        // anything of the order is written, so a sold-out refusal rolls back a transaction that holds nothing.
+        stock.reserve(tenant, priced.lines().stream()
+                .map(line -> new StockDemand(line.productId(), line.productName(), line.quantity()))
+                .toList());
         LocalDate day = LocalDate.ofInstant(now, OrderNumbers.BUSINESS_ZONE);
         String orderNumber = numbers.next(tenant, day);
         UUID orderId = UUID.randomUUID();

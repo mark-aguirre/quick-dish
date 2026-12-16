@@ -16,6 +16,9 @@ export function ProductForm({ categories, product, onSaved, onCancel }: { catego
   const [position, setPosition] = useState(String(product?.position ?? 0));
   const [available, setAvailable] = useState(product?.available ?? true);
   const [chefRecommended, setChefRecommended] = useState(product?.chefRecommended ?? false);
+  const [trackStock, setTrackStock] = useState(product?.stockQuantity !== null && product?.stockQuantity !== undefined);
+  const [stockQuantity, setStockQuantity] = useState(String(product?.stockQuantity ?? 0));
+  const [lowStockThreshold, setLowStockThreshold] = useState(product?.lowStockThreshold === null || product?.lowStockThreshold === undefined ? "" : String(product.lowStockThreshold));
   const [taxTreatment, setTaxTreatment] = useState<ProductRequest["taxTreatment"]>(product?.taxTreatment ?? "VATABLE");
   const [statutoryDiscountEligible, setStatutoryDiscountEligible] = useState(product?.statutoryDiscountEligible ?? true);
   const [groups, setGroups] = useState<GroupDraft[]>(product ? groupsFromProduct(product.modifierGroups) : []);
@@ -29,11 +32,17 @@ export function ProductForm({ categories, product, onSaved, onCancel }: { catego
     event.preventDefault(); setMessage("");
     const priceCentavos = pesosToCentavos(price); const numericPosition = Number(position); const modifierGroups = groupsToPayload(groups);
     if (!categoryId || !name.trim() || priceCentavos === undefined || !Number.isInteger(numericPosition) || modifierGroups.some((group) => !group.name || group.maxSelections < group.minSelections || group.options.length === 0 || group.options.some((option) => !option.name || option.priceDeltaCentavos === undefined))) { setMessage("Check the product and modifier details."); return; }
+    // Null is what switches tracking off, and a threshold only travels with a tracked count: the API refuses one
+    // without the other, so the form never sends that pair.
+    const stock = trackStock ? Number(stockQuantity) : null;
+    const threshold = trackStock && lowStockThreshold.trim() !== "" ? Number(lowStockThreshold) : null;
+    if (stock !== null && (!Number.isInteger(stock) || stock < 0 || stock > 99999)) { setMessage("Enter a stock count between 0 and 99999."); return; }
+    if (threshold !== null && (!Number.isInteger(threshold) || threshold < 0 || threshold > 99999)) { setMessage("Enter a low stock alert between 0 and 99999."); return; }
     setBusy(true);
     try {
       let imageId = product?.imageId ?? null;
       if (file) { const form = new FormData(); form.set("file", file); imageId = (await adminRequest("/api/catalog/product-images", productImageSchema, { method: "POST", body: form })).id; }
-      const payload: ProductRequest = { categoryId, name: name.trim(), description: description.trim() || null, priceCentavos, taxTreatment, statutoryDiscountEligible, position: numericPosition, available, chefRecommended, imageId, modifierGroups: modifierGroups as ProductRequest["modifierGroups"] };
+      const payload: ProductRequest = { categoryId, name: name.trim(), description: description.trim() || null, priceCentavos, taxTreatment, statutoryDiscountEligible, position: numericPosition, available, chefRecommended, stockQuantity: stock, lowStockThreshold: threshold, imageId, modifierGroups: modifierGroups as ProductRequest["modifierGroups"] };
       const saved = await adminRequest(product ? `/api/catalog/products/${product.id}` : "/api/catalog/products", productSchema, { method: product ? "PUT" : "POST", body: JSON.stringify(payload) });
       setMessage("Product saved."); onSaved?.(saved);
     } catch { setMessage("We couldn't save the product. Your entries are still here."); }
@@ -56,6 +65,15 @@ export function ProductForm({ categories, product, onSaved, onCancel }: { catego
         <label className="qa-check"><input type="checkbox" checked={chefRecommended} onChange={(event) => setChefRecommended(event.target.checked)} /> Chef recommends today</label>
         <p>This recommendation disappears tomorrow unless you select it again.</p>
       </div>
+      <div className="qa-span qa-recommendation">
+        <label className="qa-check"><input type="checkbox" checked={trackStock} onChange={(event) => setTrackStock(event.target.checked)} /> Track stock for this product</label>
+        <p>Without tracking, the product stays on the menu until you switch it off.</p>
+      </div>
+      {trackStock && <>
+        <label>Stock count<input type="number" step="1" min="0" max="99999" value={stockQuantity} onChange={(event) => setStockQuantity(event.target.value)} /></label>
+        <label>Low stock alert<input type="number" step="1" min="0" max="99999" placeholder="Leave empty for no alert" value={lowStockThreshold} onChange={(event) => setLowStockThreshold(event.target.value)} /></label>
+        <p className="qa-span qa-attachment">The product leaves the customer menu when the count reaches 0, and returns when you restock it.</p>
+      </>}
       <label className="qa-span">Product image<input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => selectFile(event.target.files?.[0])} /></label>
       {preview ? <>
         {/* eslint-disable-next-line @next/next/no-img-element */}

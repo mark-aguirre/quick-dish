@@ -43,13 +43,15 @@ public class OrderPaymentRelease {
 
     private final OrderRepository orders;
     private final OrderStatusEventRepository timeline;
+    private final OrderStockRestore stockRestore;
     private final ApplicationEventPublisher events;
     private final Clock clock;
 
     OrderPaymentRelease(OrderRepository orders, OrderStatusEventRepository timeline,
-            ApplicationEventPublisher events, Clock clock) {
+            OrderStockRestore stockRestore, ApplicationEventPublisher events, Clock clock) {
         this.orders = orders;
         this.timeline = timeline;
+        this.stockRestore = stockRestore;
         this.events = events;
         this.clock = clock;
     }
@@ -95,7 +97,9 @@ public class OrderPaymentRelease {
     /**
      * The other way out of {@code AWAITING_PAYMENT}: the order's checkout was closed unpaid, so it becomes
      * {@code PAYMENT_FAILED} and gets its next timeline entry. Nothing is published, because the order never
-     * reached the kitchen. An order in any other state is left exactly as it is, so this is safe to repeat.
+     * reached the kitchen. An order in any other state is left exactly as it is, so this is safe to repeat. The
+     * units it was holding go back to the stock of the products that track it, which is the release half of the
+     * hold a checkout takes.
      *
      * @return true when this call failed the order
      * @throws org.springframework.transaction.IllegalTransactionStateException when no transaction is active
@@ -108,6 +112,8 @@ public class OrderPaymentRelease {
         if (order == null || order.getStatus() != OrderStatus.AWAITING_PAYMENT) {
             return false;
         }
+        // Before the status moves, so the status gate above is what makes this run exactly once per order.
+        stockRestore.restoreRemaining(tenant, orderId);
         Instant now = clock.instant();
         int next = timeline.findFirstByRestaurantIdAndOrderIdOrderBySequenceDesc(tenant.value(), orderId)
                 .map(last -> last.getSequence() + 1).orElse(1);

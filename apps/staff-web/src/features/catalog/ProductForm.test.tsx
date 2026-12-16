@@ -26,7 +26,7 @@ describe("ProductForm", () => {
     fireEvent.change(screen.getByLabelText("Option name"), { target: { value: "Garlic rice" } });
     fireEvent.change(screen.getByLabelText("Option price in pesos"), { target: { value: "25.00" } });
     fetchMock.mockImplementationOnce(() => json({ id: "33333333-3333-4333-8333-333333333333", url: "opaque", contentType: "image/png", sizeBytes: 5, width: 1, height: 1 }, 201));
-    fetchMock.mockImplementationOnce((_input, init) => json({ id: "44444444-4444-4444-8444-444444444444", ...JSON.parse(String(init?.body)), currency: "PHP", imageUrl: "opaque", modifierGroups: [] }, 201));
+    fetchMock.mockImplementationOnce((_input, init) => json({ id: "44444444-4444-4444-8444-444444444444", ...JSON.parse(String(init?.body)), currency: "PHP", lowStock: false, soldOut: false, imageUrl: "opaque", modifierGroups: [] }, 201));
     fireEvent.click(screen.getByRole("button", { name: "Save product" }));
     await waitFor(() => expect(saved).toHaveBeenCalled());
     expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -37,7 +37,7 @@ describe("ProductForm", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Product saved");
   });
   it("shows existing attachment state without dereferencing it and keeps input after an API error", async () => {
-    render(<ProductForm categories={[category]} product={{ id: "44444444-4444-4444-8444-444444444444", categoryId: category.id, name: "Sinigang", description: null, priceCentavos: 28000, currency: "PHP", taxTreatment: "VATABLE", statutoryDiscountEligible: true, position: 1, available: true, chefRecommended: true, imageId: "33333333-3333-4333-8333-333333333333", imageUrl: "https://invalid.example/no-scene", modifierGroups: [] }} />);
+    render(<ProductForm categories={[category]} product={{ id: "44444444-4444-4444-8444-444444444444", categoryId: category.id, name: "Sinigang", description: null, priceCentavos: 28000, currency: "PHP", taxTreatment: "VATABLE", statutoryDiscountEligible: true, position: 1, available: true, chefRecommended: true, lowStock: false, soldOut: false, imageId: "33333333-3333-4333-8333-333333333333", imageUrl: "https://invalid.example/no-scene", modifierGroups: [] }} />);
     expect(screen.getByText("Image attached")).toBeInTheDocument();
     expect(screen.getByLabelText("Chef recommends today")).toBeChecked();
     expect(screen.queryByRole("img")).not.toBeInTheDocument();
@@ -58,6 +58,8 @@ describe("ProductForm", () => {
       position: 1,
       available: true,
       chefRecommended: false,
+      lowStock: false,
+      soldOut: false,
       taxTreatment: "VATABLE" as const,
       statutoryDiscountEligible: true,
       imageId: null,

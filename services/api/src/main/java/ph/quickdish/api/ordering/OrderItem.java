@@ -152,6 +152,11 @@ class OrderItem implements TenantScoped {
         return id;
     }
 
+    /** The catalog product this line was priced from, which is the product whose stock it moves. */
+    UUID getProductId() {
+        return productId;
+    }
+
     int getPosition() {
         return position;
     }

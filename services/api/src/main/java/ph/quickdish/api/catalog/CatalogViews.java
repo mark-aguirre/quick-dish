@@ -31,6 +31,10 @@ public final class CatalogViews {
             int position,
             boolean available,
             boolean chefRecommended,
+            Integer stockQuantity,
+            Integer lowStockThreshold,
+            boolean lowStock,
+            boolean soldOut,
             UUID imageId,
             String imageUrl,
             List<ModifierGroupView> modifierGroups) {

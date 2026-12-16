@@ -23,6 +23,8 @@ record ProductDraft(
         int position,
         boolean available,
         boolean chefRecommended,
+        Integer stockQuantity,
+        Integer lowStockThreshold,
         UUID imageId,
         List<GroupDraft> groups) {
 
@@ -44,6 +46,10 @@ record ProductDraft(
         List<GroupDraft> groups = request.modifierGroups().stream()
                 .map(group -> group(group, groupIds, optionIds))
                 .toList();
+        if (request.lowStockThreshold() != null && request.stockQuantity() == null) {
+            throw CatalogRules.invalid(
+                    "lowStockThreshold needs a stockQuantity. Start tracking stock for this product first.");
+        }
         return new ProductDraft(
                 request.categoryId(),
                 CatalogRules.name(request.name(), "name", CatalogRules.PRODUCT_NAME_MAX),
@@ -54,6 +60,8 @@ record ProductDraft(
                 request.position(),
                 request.available(),
                 request.chefRecommended(),
+                request.stockQuantity(),
+                request.lowStockThreshold(),
                 request.imageId(),
                 groups);
     }

@@ -838,6 +838,98 @@ class MigrationOnPopulatedDataIT {
         assertThat(flyway("29").migrate().migrationsExecuted).isEqualTo(1);
     }
 
+    // ------------------------------------------------------- V30 to V31: product stock and the sold-out state
+
+    @Test
+    void theStockStepAddsItsTwoColumnsWithoutTouchingAnyProductThatWasAlreadyOnAMenu() {
+        migrateToTheVersionBeforeTheStockStep();
+        Map<String, Integer> before = counts();
+        List<Map<String, Object>> productsBefore = jdbc.queryForList(
+                "select id, name, price_centavos, available, deleted_at from products order by id");
+
+        assertThat(flyway("31").migrate().migrationsExecuted).isEqualTo(1);
+
+        assertThat(counts()).isEqualTo(before);
+        assertThat(jdbc.queryForList("select id, name, price_centavos, available, deleted_at from products "
+                + "order by id"))
+                .as("every product a restaurant was already selling reads back exactly as it was")
+                .isEqualTo(productsBefore);
+        assertThat(jdbc.queryForObject("select version from flyway_schema_history order by installed_rank desc "
+                + "limit 1", String.class)).isEqualTo("31");
+        // Null, not zero: a zero default would have marked every dish on every existing menu sold out.
+        assertThat(jdbc.queryForObject("select count(*) from products where stock_quantity is not null",
+                Integer.class)).as("no existing product starts counting anything").isZero();
+        assertThat(jdbc.queryForObject("select count(*) from products where low_stock_threshold is not null",
+                Integer.class)).isZero();
+        // Both columns nullable with no default, which is what makes the step metadata only on a populated table.
+        assertThat(jdbc.queryForObject("""
+                select count(*) from information_schema.columns
+                where table_name = 'products' and column_name in ('stock_quantity', 'low_stock_threshold')
+                  and is_nullable = 'YES' and column_default is null and data_type = 'integer'
+                """, Integer.class)).isEqualTo(2);
+    }
+
+    @Test
+    void theNewStockRulesAreEnforcedByTheDatabaseItselfFromTheFirstMoment() {
+        migrateToTheVersionBeforeTheStockStep();
+        flyway("31").migrate();
+        UUID productId = jdbc.queryForObject("select id from products limit 1", UUID.class);
+
+        assertThat(jdbc.update("update products set stock_quantity = 0 where id = ?", productId))
+                .as("zero is a real value: it is what sold out means").isEqualTo(1);
+        assertThat(jdbc.update("update products set stock_quantity = 5, low_stock_threshold = 2 where id = ?",
+                productId)).isEqualTo(1);
+        assertThatThrownBy(() -> jdbc.update("update products set stock_quantity = -1 where id = ?", productId))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update("update products set stock_quantity = 100000 where id = ?", productId))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update("update products set stock_quantity = null, "
+                + "low_stock_threshold = 2 where id = ?", productId))
+                .as("a warning level for a count nobody keeps is a half-written state")
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThat(jdbc.update("update products set stock_quantity = null, low_stock_threshold = null where id = ?",
+                productId)).as("tracking can always be switched off again").isEqualTo(1);
+
+        // Validated by the step itself, so the three rules are enforced and not merely declared.
+        assertThat(jdbc.queryForList("select convalidated from pg_constraint where conname in "
+                + "('products_stock_quantity_valid', 'products_low_stock_threshold_valid', "
+                + "'products_low_stock_needs_tracking')", Boolean.class)).containsOnly(true);
+    }
+
+    @Test
+    void theStockIndexIsPartialSoAnUntrackedProductCostsNothingToKeep() {
+        migrateToTheVersionBeforeTheStockStep();
+        flyway("31").migrate();
+
+        String definition = jdbc.queryForObject("select indexdef from pg_indexes "
+                + "where indexname = 'products_restaurant_tracked_stock_idx'", String.class);
+        assertThat(definition).contains("restaurant_id", "stock_quantity")
+                .contains("WHERE").contains("stock_quantity IS NOT NULL").contains("deleted_at IS NULL");
+        assertThat(jdbc.queryForObject("select indisvalid from pg_index i join pg_class c on c.oid = i.indexrelid "
+                + "where c.relname = 'products_restaurant_tracked_stock_idx'", Boolean.class)).isTrue();
+    }
+
+    @Test
+    void theStockStepIsRepeatableOnAnAlreadyMigratedDatabase() {
+        migrateToTheVersionBeforeTheStockStep();
+        flyway("31").migrate();
+
+        assertThat(flyway("31").migrate().migrationsExecuted).isZero();
+        assertThat(flyway("31").info().current().getVersion().getVersion()).isEqualTo("31");
+        assertThat(counts().get("products")).isPositive();
+        assertThat(counts().get("orders")).isEqualTo(2);
+        // And from nothing at all, which is what a fresh deployment does.
+        flyway("31").clean();
+        assertThat(flyway("31").migrate().targetSchemaVersion).isEqualTo("31");
+        assertThat(jdbc.queryForObject("select count(*) from pg_indexes "
+                + "where indexname = 'products_restaurant_tracked_stock_idx'", Integer.class)).isEqualTo(1);
+    }
+
+    private void migrateToTheVersionBeforeTheStockStep() {
+        migrateToTheVersionBeforeTheReportingStep();
+        assertThat(flyway("30").migrate().migrationsExecuted).isEqualTo(1);
+    }
+
     /** One station of a restaurant, used to probe the new table's own rules. */
     private int insertStation(UUID id, UUID restaurant, String name, int position) {
         return jdbc.update("insert into kitchen_stations (id, restaurant_id, name, display_position) "
