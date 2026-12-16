@@ -303,7 +303,8 @@ class OpenApiContractTest {
         assertThat(at(schemas, "OrderStatus", "enum")).isEqualTo(List.of("AWAITING_PAYMENT", "PAYMENT_FAILED", "NEW",
                 "ACCEPTED", "PREPARING", "READY", "COMPLETED", "CANCELLED"));
         assertThat(map(at(schemas, "PublicOrder", "properties")).keySet()).containsExactlyInAnyOrder("id",
-                "orderNumber", "status", "totalCentavos", "currency", "restaurant", "table", "chair", "createdAt", "items",
+                "orderNumber", "status", "totalCentavos", "serviceChargeCentavos", "currency", "restaurant", "table",
+                "chair", "createdAt", "items",
                 "timeline", "promotions", "statutoryClaim", "calculation", "refund", "receiptAvailable");
         assertThat(map(at(schemas, "PublicStatutoryClaim", "properties")).keySet())
                 .containsExactlyInAnyOrder("type", "status", "maskedIdReference", "rejectionReason")
@@ -562,10 +563,11 @@ class OpenApiContractTest {
         // tax is required now that the server returns it: the GET always carries a populated block, so a client
         // round-trips it into the replace unchanged.
         assertThat(at(schemas, "RestaurantSettings", "required")).isEqualTo(List.of("name", "slug", "logoImageId",
-                "openingHours", "timeZone", "openNow", "paymentMethods", "ordering", "tax", "updatedAt"));
+                "openingHours", "timeZone", "openNow", "paymentMethods", "ordering",
+                "serviceChargeRateBasisPoints", "tax", "updatedAt"));
         assertThat(map(at(schemas, "RestaurantSettings", "properties")).keySet())
                 .containsExactlyInAnyOrder("name", "slug", "logoImageId", "openingHours", "timeZone", "openNow",
-                        "paymentMethods", "ordering", "updatedAt", "tax")
+                        "paymentMethods", "ordering", "serviceChargeRateBasisPoints", "updatedAt", "tax")
                 .noneMatch(property -> property.toLowerCase()
                         .matches(".*(key|bucket|secret|credential|hash|token|restaurantid|tenant).*"));
         assertThat(at(schemas, "RestaurantSettings", "properties", "timeZone", "const")).isEqualTo("Asia/Manila");
@@ -1198,7 +1200,7 @@ class OpenApiContractTest {
         assertThat(map(at(schemas, "StatutoryClaimRow", "properties")).keySet())
                 .containsExactlyInAnyOrder("claimType", "status", "claimCount", "discountCentavos",
                         "vatExemptCentavos");
-        assertThat(at(schemas, "SalesReport", "properties", "serviceChargeSupported", "const")).isEqualTo(false);
+        assertThat(at(schemas, "SalesReport", "properties", "serviceChargeSupported", "const")).isEqualTo(true);
         assertThat(at(schemas, "PaymentReport", "properties", "providerFeesAvailable", "const")).isEqualTo(false);
         assertThat(at(schemas, "PaymentReport", "properties", "payoutDataAvailable", "const")).isEqualTo(false);
         assertThat(at(schemas, "ReportRange", "properties", "timeZone", "const")).isEqualTo("Asia/Manila");

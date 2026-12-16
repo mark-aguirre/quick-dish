@@ -930,6 +930,119 @@ class MigrationOnPopulatedDataIT {
         assertThat(flyway("30").migrate().migrationsExecuted).isEqualTo(1);
     }
 
+    // ------------------------------------------------------------- V31 to V32: the dine-in service charge
+
+    @Test
+    void theServiceChargeStepLeavesEveryRestaurantOrderReceiptAndRefundChargingNothing() {
+        migrateToTheVersionBeforeTheServiceChargeStep();
+        Map<String, Integer> before = counts();
+        List<Map<String, Object>> ordersBefore = jdbc.queryForList(
+                "select id, order_number, total_centavos, status from orders order by id");
+        List<Map<String, Object>> receiptsBefore = jdbc.queryForList(
+                "select id, receipt_number, total_due_centavos, vatable_sales_centavos from receipts order by id");
+
+        assertThat(flyway("32").migrate().migrationsExecuted).isEqualTo(1);
+
+        assertThat(counts()).isEqualTo(before);
+        assertThat(jdbc.queryForList("select id, order_number, total_centavos, status from orders order by id"))
+                .as("every order a restaurant had already taken reads back exactly as it was")
+                .isEqualTo(ordersBefore);
+        assertThat(jdbc.queryForList("select id, receipt_number, total_due_centavos, vatable_sales_centavos "
+                + "from receipts order by id"))
+                .as("every receipt already issued still states the same amounts").isEqualTo(receiptsBefore);
+        // Zero, which is "this restaurant charges none": a populated database reads as it did yesterday.
+        assertThat(jdbc.queryForObject("select count(*) from restaurants where service_charge_rate_bp <> 0",
+                Integer.class)).as("no existing restaurant starts charging a service charge").isZero();
+        assertThat(jdbc.queryForObject("select count(*) from orders "
+                + "where service_charge_rate_bp <> 0 or service_charge_centavos <> 0", Integer.class))
+                .as("every existing order keeps a zero service charge").isZero();
+        assertThat(jdbc.queryForObject("select count(*) from receipts where service_charge_centavos <> 0",
+                Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from order_refunds where service_charge_centavos <> 0",
+                Integer.class)).isZero();
+        // NOT NULL with a constant default, which is a catalogue-only change: no row is rewritten.
+        assertThat(jdbc.queryForObject("""
+                select count(*) from information_schema.columns
+                where (table_name, column_name) in (
+                        ('restaurants', 'service_charge_rate_bp'),
+                        ('orders', 'service_charge_rate_bp'),
+                        ('orders', 'service_charge_centavos'),
+                        ('receipts', 'service_charge_centavos'),
+                        ('order_refunds', 'service_charge_centavos'))
+                  and is_nullable = 'NO' and column_default = '0'
+                """, Integer.class)).isEqualTo(5);
+    }
+
+    @Test
+    void theNewServiceChargeRulesAreEnforcedByTheDatabaseItselfFromTheFirstMoment() {
+        migrateToTheVersionBeforeTheServiceChargeStep();
+        flyway("32").migrate();
+        UUID orderId = jdbc.queryForObject("select id from orders order by id limit 1", UUID.class);
+
+        assertThat(jdbc.update("update restaurants set service_charge_rate_bp = 1000 where id = ?", restaurantId))
+                .as("ten percent is the rate Philippine restaurants charge").isEqualTo(1);
+        assertThatThrownBy(() -> jdbc.update("update restaurants set service_charge_rate_bp = 2001 where id = ?",
+                restaurantId)).isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update("update restaurants set service_charge_rate_bp = -1 where id = ?",
+                restaurantId)).isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update("update orders set service_charge_centavos = 100 where id = ?",
+                orderId)).as("a charge without a rate behind it is a half-written order")
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThat(jdbc.update("update orders set service_charge_rate_bp = 1000, service_charge_centavos = 100 "
+                + "where id = ?", orderId)).isEqualTo(1);
+        assertThat(jdbc.update("update orders set service_charge_centavos = 0 where id = ?", orderId))
+                .as("a fully discounted order is a legitimate zero under a live rate").isEqualTo(1);
+
+        assertThat(jdbc.queryForList("select convalidated from pg_constraint where conname in "
+                + "('restaurants_service_charge_rate_valid', 'orders_service_charge_rate_valid', "
+                + "'orders_service_charge_centavos_valid', 'orders_service_charge_needs_a_rate', "
+                + "'receipts_service_charge_centavos_valid', 'order_refunds_service_charge_centavos_valid', "
+                + "'order_refunds_components_reconcile')", Boolean.class)).hasSize(7).containsOnly(true);
+    }
+
+    @Test
+    void aRefundThatWasAlreadyPaidBackStillProvesOutAgainstTheReplacedReconciliation() {
+        migrateToTheVersionBeforeTheServiceChargeStep();
+        List<Map<String, Object>> refundsBefore = jdbc.queryForList("select id, amount_centavos, gross_centavos, "
+                + "merchant_discount_centavos, vat_exempt_centavos, statutory_discount_centavos "
+                + "from order_refunds order by id");
+
+        flyway("32").migrate();
+
+        assertThat(jdbc.queryForList("select id, amount_centavos, gross_centavos, merchant_discount_centavos, "
+                + "vat_exempt_centavos, statutory_discount_centavos from order_refunds order by id"))
+                .as("the identity gained a term that is zero on every row already there")
+                .isEqualTo(refundsBefore);
+        // The replacement accepts exactly the rows the old check did, and the new term has to balance.
+        UUID refundId = jdbc.queryForObject("select id from order_refunds order by id limit 1", UUID.class);
+        if (refundId != null) {
+            assertThatThrownBy(() -> jdbc.update("update order_refunds set service_charge_centavos = 100 "
+                    + "where id = ?", refundId))
+                    .as("a service charge going back has to be part of the amount going back")
+                    .isInstanceOf(DataIntegrityViolationException.class);
+        }
+    }
+
+    @Test
+    void theServiceChargeStepIsRepeatableOnAnAlreadyMigratedDatabase() {
+        migrateToTheVersionBeforeTheServiceChargeStep();
+        flyway("32").migrate();
+
+        assertThat(flyway("32").migrate().migrationsExecuted).isZero();
+        assertThat(flyway("32").info().current().getVersion().getVersion()).isEqualTo("32");
+        assertThat(counts().get("orders")).isEqualTo(2);
+        // And from nothing at all, which is what a fresh deployment does.
+        flyway("32").clean();
+        assertThat(flyway("32").migrate().targetSchemaVersion).isEqualTo("32");
+        assertThat(jdbc.queryForObject("select count(*) from information_schema.columns where table_name = "
+                + "'orders' and column_name = 'service_charge_centavos'", Integer.class)).isEqualTo(1);
+    }
+
+    private void migrateToTheVersionBeforeTheServiceChargeStep() {
+        migrateToTheVersionBeforeTheStockStep();
+        assertThat(flyway("31").migrate().migrationsExecuted).isEqualTo(1);
+    }
+
     /** One station of a restaurant, used to probe the new table's own rules. */
     private int insertStation(UUID id, UUID restaurant, String name, int position) {
         return jdbc.update("insert into kitchen_stations (id, restaurant_id, name, display_position) "

@@ -71,7 +71,7 @@ class OrderStatusTest {
             for (OrderStatus to : OrderStatus.values()) {
                 Order order = Order.pending(new TenantId(UUID.randomUUID()), UUID.randomUUID(), UUID.randomUUID(),
                         "Table 1", UUID.randomUUID(), "Chair 01", "Casa", "20260323-0001",
-                        now.atZone(java.time.ZoneOffset.UTC).toLocalDate(), 1000,
+                        now.atZone(java.time.ZoneOffset.UTC).toLocalDate(), 1000, 0,
                         UUID.randomUUID(), new byte[32], new byte[32],
                         new ph.quickdish.api.common.crypto.EncryptedValue(1, new byte[12], new byte[59]), now);
                 walkTo(order, from, now);

@@ -91,6 +91,7 @@ final class RefundServiceHarness implements AutoCloseable {
         harness.stubPayment(PaymentStatus.PAID, PROVIDER_PAYMENT_ID, null, PaymentEnvironment.TEST, "card");
         harness.stubOrder(OrderStatus.NEW, 3);
         harness.stubCounters(PAID_CENTAVOS, 0, 0);
+        harness.stubServiceCharge(0, 0);
         harness.stubActionCounts(0, 0);
         when(harness.store.hasWaitingRefund(TENANT, PAYMENT_ID)).thenReturn(false);
         when(harness.store.establishedMode(TENANT, PAYMENT_ID)).thenReturn(Optional.empty());
@@ -147,6 +148,15 @@ final class RefundServiceHarness implements AutoCloseable {
                 .thenReturn(new RefundStore.Counters(amountCentavos, refundedCentavos, pendingCentavos));
     }
 
+    /**
+     * The order's service charge, which every priced refund reads. These gate tests are about the gates, so the
+     * default is a restaurant that charges none; a test about the charge itself stubs its own state.
+     */
+    void stubServiceCharge(long chargedCentavos, long refundedCentavos) {
+        when(store.serviceCharge(TENANT, ORDER_ID))
+                .thenReturn(new RefundStore.ServiceChargeState(chargedCentavos, refundedCentavos));
+    }
+
     void stubActionCounts(long forThisOrder, long forThisRestaurantInWindow) {
         when(orders.actionCounts(eq(TENANT), eq(ORDER_ID), any()))
                 .thenReturn(new OrderAmendment.ActionCounts(forThisOrder, forThisRestaurantInWindow));
@@ -160,7 +170,7 @@ final class RefundServiceHarness implements AutoCloseable {
         when(refundQuery.refundsForOrder(TENANT, ORDER_ID)).thenReturn(List.of(
                 new OrderRefundViews.Refund(REFUND_ID, ORDER_ID, PAYMENT_ID, RefundMode.FULL,
                         RefundStatus.SUCCEEDED, ph.quickdish.api.ordering.OrderActionReason.WRONG_ORDER, null,
-                        PAID_CENTAVOS, PAID_CENTAVOS, 0, 0, 0, "PHP", List.of(), null, null, null, ACTOR,
+                        PAID_CENTAVOS, PAID_CENTAVOS, 0, 0, 0, 0, "PHP", List.of(), null, null, null, ACTOR,
                         "Ana Reyes", NOW, NOW, NOW, NOW)));
     }
 

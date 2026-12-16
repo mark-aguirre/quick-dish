@@ -45,7 +45,7 @@ class SalesTotalsTest {
     }
 
     private static SalesTotals day(long net, long orders) {
-        return new SalesTotals(net, 0, 0, 0, 0, net, 0, 0, 0, 0, 0, 0, net, orders,
+        return new SalesTotals(net, 0, 0, 0, 0, 0, net, 0, 0, 0, 0, 0, 0, net, orders,
                 SalesTotals.averageOrderValue(net, orders));
     }
 }

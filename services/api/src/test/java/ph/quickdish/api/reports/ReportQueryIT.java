@@ -109,7 +109,10 @@ class ReportQueryIT {
         assertThat(((Number) response.json("$.totals.averageOrderValueCentavos")).longValue())
                 .isEqualTo(Math.round(expectedNet / 3d));
         assertThat((String) response.json("$.range.timeZone")).isEqualTo("Asia/Manila");
-        assertThat((Boolean) response.json("$.serviceChargeSupported")).isFalse();
+        // The product supports a service charge, and this restaurant charges none, so the column reads zero
+        // rather than being absent: net sales are the payable amounts alone.
+        assertThat((Boolean) response.json("$.serviceChargeSupported")).isTrue();
+        assertThat(((Number) response.json("$.totals.serviceChargeCentavos")).longValue()).isZero();
         // The days add up to the window, which is the identity an owner reconciles a month by.
         List<Number> dayNet = response.json("$.days[*].totals.netSalesCentavos");
         assertThat(dayNet).hasSize(2);
