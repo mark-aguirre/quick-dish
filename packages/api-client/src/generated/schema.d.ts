@@ -1981,7 +1981,8 @@ export interface paths {
          * Read one cut of the sales for a date range
          * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. The same window as `getSalesReport`, grouped by one
          *     dimension: item, category, hour of day, table, chair or payment method. Rows are ordered by net sales,
-         *     highest first. Table and chair group on the labels frozen on the order, so a later rename does not restate
+         *     highest first, except the hour of day, which answers "when is the rush" and is ordered by the clock.
+         *     Table and chair group on the labels frozen on the order, so a later rename does not restate
          *     history; category uses the product's current category, so re-categorising the menu does restate history by
          *     category (never by item or by total). Responses are never cached.
          */
