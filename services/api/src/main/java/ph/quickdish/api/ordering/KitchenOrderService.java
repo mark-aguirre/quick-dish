@@ -57,7 +57,8 @@ public class KitchenOrderService {
             OrderStatus.READY.name(), OrderStatus.COMPLETED.name());
 
     private static final String ORDER_COLUMNS = """
-            select o.id, o.order_number, o.table_label, o.chair_label, o.status, o.version, o.total_centavos,
+            select o.id, o.order_number, o.table_label, o.chair_label, o.tab_round_sequence, o.status, o.version,
+                   o.total_centavos,
                    (select min(e.occurred_at) from order_status_events e
                      where e.restaurant_id = o.restaurant_id and e.order_id = o.id and e.status = 'NEW') as released_at,
                    (select max(e.occurred_at) from order_status_events e
@@ -236,15 +237,17 @@ public class KitchenOrderService {
                         .add(entry.getValue()));
         return rows.stream()
                 .map(row -> new KitchenOrderView(row.id(), row.orderNumber(), row.tableNumber(), row.chairNumber(),
-                        row.status(),
+                        row.roundLabel(), row.status(),
                         row.version(), row.totalCentavos(), CURRENCY, row.releasedAt(), row.changedAt(),
                         List.copyOf(lines.getOrDefault(row.id(), List.of()))))
                 .toList();
     }
 
     private static Row row(java.sql.ResultSet rs, int n) throws java.sql.SQLException {
+        int roundSequence = rs.getInt("tab_round_sequence");
         return new Row(rs.getObject("id", UUID.class), rs.getString("order_number"), rs.getString("table_label"),
-                rs.getString("chair_label"), OrderStatus.valueOf(rs.getString("status")), rs.getLong("version"), rs.getLong("total_centavos"),
+                rs.getString("chair_label"), rs.wasNull() ? null : "Round " + roundSequence,
+                OrderStatus.valueOf(rs.getString("status")), rs.getLong("version"), rs.getLong("total_centavos"),
                 instant(rs, "released_at"), instant(rs, "changed_at"));
     }
 
@@ -253,8 +256,8 @@ public class KitchenOrderService {
         return value == null ? null : value.toInstant();
     }
 
-    private record Row(UUID id, String orderNumber, String tableNumber, String chairNumber, OrderStatus status,
-            long version,
+    private record Row(UUID id, String orderNumber, String tableNumber, String chairNumber, String roundLabel,
+            OrderStatus status, long version,
             long totalCentavos, Instant releasedAt, Instant changedAt) {
     }
 }

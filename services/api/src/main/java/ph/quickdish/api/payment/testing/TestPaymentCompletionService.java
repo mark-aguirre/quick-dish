@@ -19,6 +19,9 @@ import org.springframework.transaction.annotation.Transactional;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.ordering.OrderReleasedEvent;
 import ph.quickdish.api.promotion.PromotionReservationService;
+import ph.quickdish.api.tab.TabPaymentRelease;
+import ph.quickdish.api.tab.TabQuery;
+import ph.quickdish.api.tab.TabShareFacts;
 
 /**
  * Completes a fake hosted payment only in deterministic local end-to-end runs.
@@ -27,6 +30,11 @@ import ph.quickdish.api.promotion.PromotionReservationService;
  * kitchen, and the capacity the order's merchant promotions were holding becomes redemptions, all in one
  * transaction. Without that last step a promoted order paid in an end-to-end run would keep a live hold, never
  * appear in its campaign's analytics, and later be closed for payment by the expiry pass.
+ *
+ * <p>A payment made against one share of a table's tab carries no order at all, so it settles the way a verified
+ * webhook settles one: the share is marked paid and the tab closes when its shares sum to the bill, through the
+ * tab feature's own release. Its round is already on the board and its promotion holds were already redeemed when
+ * the food was placed, so neither happens again here.
  */
 @Service
 @Profile("local-e2e & !prod & !production")
@@ -35,11 +43,14 @@ public class TestPaymentCompletionService {
     private final byte[] expectedSecret;
     private final ApplicationEventPublisher events;
     private final PromotionReservationService reservations;
+    private final TabQuery tabs;
+    private final TabPaymentRelease tabRelease;
 
     @Autowired
     public TestPaymentCompletionService(JdbcTemplate jdbc,
             @Value("${quickdish.e2e.server-secret:}") String serverSecret,
-            ApplicationEventPublisher events, PromotionReservationService reservations) {
+            ApplicationEventPublisher events, PromotionReservationService reservations,
+            TabQuery tabs, TabPaymentRelease tabRelease) {
         if (serverSecret == null || serverSecret.length() < 24) {
             throw new IllegalStateException("QUICKDISH_E2E_SERVER_SECRET must contain at least 24 characters");
         }
@@ -47,10 +58,12 @@ public class TestPaymentCompletionService {
         this.expectedSecret = serverSecret.getBytes(StandardCharsets.UTF_8);
         this.events = events;
         this.reservations = reservations;
+        this.tabs = tabs;
+        this.tabRelease = tabRelease;
     }
 
     public TestPaymentCompletionService(JdbcTemplate jdbc, String serverSecret) {
-        this(jdbc, serverSecret, null, null);
+        this(jdbc, serverSecret, null, null, null, null);
     }
 
     @Transactional
@@ -59,10 +72,13 @@ public class TestPaymentCompletionService {
         if (sessionId == null || !sessionId.matches("cs_fake_[A-Za-z0-9_]{8,100}")) {
             throw new IllegalArgumentException("Invalid fake payment session");
         }
+        // A share payment has no order, so the order side is joined as an outer one and only the payment row is
+        // locked: `for update` may not be applied to the nullable side of an outer join.
         Map<String, Object> row = jdbc.queryForMap("""
-                select p.id payment_id, p.restaurant_id, p.order_id, o.public_id, o.order_number, o.table_label
-                  from payments p join orders o on o.id = p.order_id and o.restaurant_id = p.restaurant_id
-                 where p.provider = 'FAKE' and p.provider_session_id = ? for update
+                select p.id payment_id, p.restaurant_id, p.order_id, p.tab_share_id, p.amount_centavos,
+                       o.public_id, o.order_number, o.table_label
+                  from payments p left join orders o on o.id = p.order_id and o.restaurant_id = p.restaurant_id
+                 where p.provider = 'FAKE' and p.provider_session_id = ? for update of p
                 """, sessionId);
         String status = jdbc.queryForObject("select status from payments where id = ?", String.class,
                 row.get("payment_id"));
@@ -79,6 +95,11 @@ public class TestPaymentCompletionService {
         jdbc.update("update payments set status='PAID', paid_at=?, provider_payment_id=?, updated_at=?, "
                         + "version=version+1 where id=?",
                 databaseNow, "pay_fake_" + fingerprint(sessionId), databaseNow, row.get("payment_id"));
+        if (row.get("order_id") == null) {
+            settleShare(new TenantId((UUID) row.get("restaurant_id")), (UUID) row.get("tab_share_id"),
+                    ((Number) row.get("amount_centavos")).longValue());
+            return new Completion(null, false);
+        }
         jdbc.update("update orders set status='NEW', updated_at=?, version=version+1 where id=? and status='AWAITING_PAYMENT'",
                 databaseNow, row.get("order_id"));
         Integer sequence = jdbc.queryForObject(
@@ -99,6 +120,23 @@ public class TestPaymentCompletionService {
         return new Completion((UUID) row.get("public_id"), false);
     }
 
+    /**
+     * Settles one share of a tab, through the tab feature's own release and in this transaction, so the payment,
+     * the share and the tab commit together exactly as they do for a verified webhook.
+     */
+    private void settleShare(TenantId tenant, UUID shareId, long paidCentavos) {
+        if (tabs == null || tabRelease == null) {
+            throw new IllegalStateException("A tab share cannot be settled without the tab feature");
+        }
+        TabShareFacts share = tabs.findShare(tenant, shareId)
+                .orElseThrow(() -> new IllegalStateException("The share a fake payment was made for is gone"));
+        TabPaymentRelease.Result result = tabRelease.release(tenant, shareId, share.paymentReference(),
+                paidCentavos);
+        if (result != TabPaymentRelease.Result.RELEASED && result != TabPaymentRelease.Result.ALREADY_PAID) {
+            throw new IllegalStateException("A fake share payment was refused: " + result);
+        }
+    }
+
     private void requireSecret(String suppliedSecret) {
         byte[] supplied = suppliedSecret == null ? new byte[0] : suppliedSecret.getBytes(StandardCharsets.UTF_8);
         if (!MessageDigest.isEqual(expectedSecret, supplied)) {
@@ -116,5 +154,6 @@ public class TestPaymentCompletionService {
         }
     }
 
+    /** {@code orderPublicId} is null for a payment made against a share of a tab, which has no order. */
     public record Completion(UUID orderPublicId, boolean alreadyCompleted) { }
 }

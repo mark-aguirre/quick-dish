@@ -669,7 +669,8 @@ class PaymentCheckoutIT {
         UUID orderId = orderId(response.json("$.orderPublicId"));
 
         assertThat(count("select count(*) from pg_constraint where conrelid = 'payments'::regclass "
-                + "and contype = 'f' and confdeltype = 'r'")).as("RESTRICT foreign keys").isEqualTo(2);
+                // The order and restaurant keys, plus the tab and share keys a tab payment is held by.
+                + "and contype = 'f' and confdeltype = 'r'")).as("RESTRICT foreign keys").isEqualTo(4);
         assertThatThrownBy(() -> jdbc.update("delete from orders where id = ?", orderId))
                 .isInstanceOf(DataAccessException.class);
         assertThatThrownBy(() -> jdbc.update("delete from restaurants where id = ?", casaId))

@@ -8,6 +8,11 @@ import { CheckoutSummary } from "./CheckoutSummary";
 import { orderRecordKey, parseOrderRecord } from "./checkout-storage";
 import { CHECKOUT_URL, LOCAL_TOTAL, MENU_VERSION, ORDER_ID, SCENE, SISIG_IMAGE_URL, bffProblem, bffQuote, bffStarted, cartItems, selectionFixture } from "./checkout.fixture";
 
+// The page moves the table to its tab through the app router once a round is placed. These tests render the
+// component outside a router, so one stable stub stands in for it.
+const router = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn(), refresh: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => router }));
+
 const POLICY = { fakeCheckoutBase: null };
 const QUOTE_PATH = `/api/quote/${SCENE}`;
 const loadOrderRecord = (storage: Storage, id: string) => parseOrderRecord(storage.getItem(orderRecordKey(id)));

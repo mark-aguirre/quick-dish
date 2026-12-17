@@ -1,5 +1,6 @@
 package ph.quickdish.api.payment.testing;
 
+import java.util.HashMap;
 import java.util.Map;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.ResponseEntity;
@@ -24,7 +25,10 @@ public final class TestPaymentController {
     ResponseEntity<Map<String, Object>> complete(@PathVariable String sessionId,
             @RequestHeader("X-E2E-Secret") String secret) {
         TestPaymentCompletionService.Completion completed = payments.complete(sessionId, secret);
-        return ResponseEntity.ok(Map.of("orderPublicId", completed.orderPublicId(),
-                "alreadyCompleted", completed.alreadyCompleted()));
+        // A share of a tab has no order, so the order id is reported as null rather than left out.
+        Map<String, Object> body = new HashMap<>();
+        body.put("orderPublicId", completed.orderPublicId());
+        body.put("alreadyCompleted", completed.alreadyCompleted());
+        return ResponseEntity.ok(body);
     }
 }

@@ -13,6 +13,8 @@ import java.util.UUID;
  * @param id the order's id
  * @param orderNumber readable number such as {@code 20260323-0007}
  * @param tableNumber the table's label as the customer saw it when ordering
+ * @param roundLabel which round of a table's tab this ticket is, such as {@code Round 2}, and null for an ordinary
+ *        order. A cook reads it beside the table and chair labels so a repeat visit is visible on the ticket
  * @param status where the order is in the kitchen workflow
  * @param version optimistic-lock version of the order
  * @param totalCentavos what was paid
@@ -26,6 +28,7 @@ public record KitchenOrderView(
         String orderNumber,
         String tableNumber,
         String chairNumber,
+        String roundLabel,
         OrderStatus status,
         long version,
         long totalCentavos,

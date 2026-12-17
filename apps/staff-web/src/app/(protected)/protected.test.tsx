@@ -44,7 +44,7 @@ describe("protected layout", () => {
     setRequestCookies(sessionCookies(ADMIN_PROFILE));
     render(await ProtectedLayout({ children: <p>Page body</p> }));
     expect(screen.getByRole("banner")).toHaveTextContent("QuickDish");
-    expect(within(screen.getByRole("navigation", { name: "Primary" })).getAllByRole("link")).toHaveLength(11);
+    expect(within(screen.getByRole("navigation", { name: "Primary" })).getAllByRole("link")).toHaveLength(12);
     expect(screen.getByRole("main")).toHaveTextContent("Page body");
   });
 
