@@ -173,11 +173,12 @@ class TabStore implements TabQuery {
     }
 
     /**
-     * One round's lines as the diner's page shows them, with the options they chose and the units the restaurant
-     * took back. It is the same shape the order status page uses, so a round reads exactly like the order it is.
+     * One round's lines as the diner's page shows them, with the options they chose, the units the restaurant
+     * took back and the stored line id a split assignment names. It is the order status page's shape plus that id,
+     * so a round reads exactly like the order it is and its units can still be assigned to a share.
      */
     @Transactional(readOnly = true)
-    List<ph.quickdish.api.ordering.PublicOrderView.Item> roundItems(TenantId tenant, UUID orderId) {
+    List<TabViews.RoundItem> roundItems(TenantId tenant, UUID orderId) {
         Map<UUID, List<ph.quickdish.api.ordering.PublicOrderView.Modifier>> chosen = new LinkedHashMap<>();
         jdbc.sql("""
                 select order_item_id, group_name, option_name, price_delta_centavos
@@ -210,12 +211,14 @@ class TabStore implements TabQuery {
                 .query((rs, row) -> {
                     long lineTotal = rs.getLong("line_total_centavos");
                     long discount = rs.getLong("merchant_discount_centavos");
-                    return new ph.quickdish.api.ordering.PublicOrderView.Item(rs.getString("product_name"),
-                            rs.getInt("quantity"), rs.getLong("unit_price_centavos"), rs.getString("note"),
-                            lineTotal, discount, Math.subtractExact(lineTotal, discount),
-                            rs.getString("reward_promotion_name"), rs.getString("bundle_promotion_name"),
-                            List.copyOf(chosen.getOrDefault(rs.getObject("id", UUID.class), List.of())),
-                            rs.getInt("cancelled_quantity"));
+                    UUID orderItemId = rs.getObject("id", UUID.class);
+                    return TabViews.RoundItem.of(orderItemId,
+                            new ph.quickdish.api.ordering.PublicOrderView.Item(rs.getString("product_name"),
+                                    rs.getInt("quantity"), rs.getLong("unit_price_centavos"), rs.getString("note"),
+                                    lineTotal, discount, Math.subtractExact(lineTotal, discount),
+                                    rs.getString("reward_promotion_name"), rs.getString("bundle_promotion_name"),
+                                    List.copyOf(chosen.getOrDefault(orderItemId, List.of())),
+                                    rs.getInt("cancelled_quantity")));
                 })
                 .list();
     }

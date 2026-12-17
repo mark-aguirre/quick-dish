@@ -2,7 +2,19 @@
 import { describe, expect, it } from "vitest";
 import { round, share, split, tab } from "./tab.fixture";
 import { tabSchema } from "./tab-schema";
-import { canAddRound, canCancelSplit, isSettled, liveRounds, outstandingCentavos, shareDiscountNote, unpaidShares } from "./tab-view";
+import {
+  assignmentComplete,
+  assignmentsFrom,
+  canAddRound,
+  canCancelSplit,
+  isSettled,
+  liveRounds,
+  liveUnits,
+  outstandingCentavos,
+  seatLabels,
+  shareDiscountNote,
+  unpaidShares,
+} from "./tab-view";
 
 describe("the tab the diners read", () => {
   it("owes the amount due less what the shares have already paid", () => {
@@ -35,6 +47,57 @@ describe("the tab the diners read", () => {
 
   it("lists the shares still waiting for a payer", () => {
     expect(unpaidShares(split({ shares: [share({ status: "PAID" }), share({ status: "PLANNED" }), share({ status: "VOID" })] }))).toHaveLength(1);
+  });
+
+  it("expands every sold unit of a live round, which is the quantity the server's check counts", () => {
+    const twoRounds = tab({
+      rounds: [
+        round(),
+        round({ publicId: "66666666-6666-4666-8666-666666666666", roundSequence: 2, status: "CANCELLED", netCentavos: 0 }),
+      ],
+    });
+
+    const units = liveUnits(twoRounds);
+    expect(units).toHaveLength(2);
+    expect(units.map((unit) => unit.unit)).toEqual([1, 2]);
+    expect(units[0]!.unitAmountCentavos).toBe(24000);
+  });
+
+  it("names the seats that actually ordered, in the order their rounds were placed", () => {
+    const twoSeats = tab({
+      rounds: [
+        round(),
+        round({ publicId: "66666666-6666-4666-8666-666666666666", roundSequence: 2, chairLabel: "Chair 02" }),
+        round({ publicId: "77777777-7777-4777-8777-777777777777", roundSequence: 3, chairLabel: "Chair 01" }),
+      ],
+    });
+
+    expect(seatLabels(twoSeats)).toEqual(["Chair 01", "Chair 02"]);
+    expect(seatLabels(tab())).toEqual(["Chair 01"]);
+  });
+
+  it("groups assigned units into one entry per line and share, and refuses an incomplete assignment", () => {
+    const units = liveUnits(tab());
+    const split = { [units[0]!.key]: 0, [units[1]!.key]: 1 };
+
+    expect(assignmentsFrom(units, split)).toEqual([
+      { roundPublicId: units[0]!.roundPublicId, orderItemId: units[0]!.orderItemId, quantity: 1, shareIndex: 0 },
+      { roundPublicId: units[1]!.roundPublicId, orderItemId: units[1]!.orderItemId, quantity: 1, shareIndex: 1 },
+    ]);
+    expect(assignmentComplete(units, split, 2)).toBe(true);
+    // Every unit has a share, but one share pays for nothing, which the server refuses.
+    expect(assignmentComplete(units, { [units[0]!.key]: 0, [units[1]!.key]: 0 }, 2)).toBe(false);
+    // One unit has no share, which would be food nobody pays for.
+    expect(assignmentComplete(units, { [units[0]!.key]: 0 }, 1)).toBe(false);
+  });
+
+  it("merges two units of one line that go to the same share", () => {
+    const units = liveUnits(tab());
+    const both = { [units[0]!.key]: 0, [units[1]!.key]: 0 };
+
+    expect(assignmentsFrom(units, both)).toEqual([
+      { roundPublicId: units[0]!.roundPublicId, orderItemId: units[0]!.orderItemId, quantity: 2, shareIndex: 0 },
+    ]);
   });
 
   it("names one discount on a share and never both, because they are alternatives", () => {

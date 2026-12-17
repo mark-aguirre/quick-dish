@@ -84,6 +84,43 @@ export function closeConsequence(detail: Pick<StaffTabDetail, "status" | "amount
   return `${shares} Closing records ${formatPhp(owed)} as unpaid.`;
 }
 
+/** True when a share has money to give back. */
+export function canRefundShare(share: Pick<StaffTabShare, "status">): boolean {
+  return share.status === "PAID";
+}
+
+/**
+ * What is left to refund on a paid share: what it was charged, less every refund of it that has not failed.
+ * Pending refunds count, because the money is already on its way and refunding it twice is the one mistake a
+ * refund screen must not make possible.
+ */
+export function refundableShareCentavos(share: Pick<StaffTabShare, "amountDueCentavos" | "refunds">): number {
+  const taken = share.refunds
+    .filter((refund) => refund.status !== "FAILED")
+    .reduce((total, refund) => total + refund.amountCentavos, 0);
+  return Math.max(0, share.amountDueCentavos - taken);
+}
+
+/** What staff read when a share refund is refused. Backend wording is never shown. */
+export function shareRefundRefusal(code: string | undefined): string {
+  switch (code) {
+    case "tab-line-shared":
+      return "Those items were split between diners. Refund an amount from one share instead.";
+    case "refund-exceeds-refundable":
+      return "That is more than this share has left to refund. Check the amount and try again.";
+    case "refund-mode-conflict":
+      return "This share already has a refund of another kind. Use the same kind again.";
+    case "refund-window-closed":
+      return "This payment method can no longer be refunded through QuickDish. Refund it in PayMongo.";
+    case "refund-calculation-unavailable":
+      return "QuickDish can't price this refund. Refund an amount instead.";
+    case "request-key-reused":
+      return "That refund was already recorded with different details. Refresh and try again.";
+    default:
+      return "We couldn't send this refund. Refresh and try again.";
+  }
+}
+
 /** True when a share can still be voided: money that arrived is unmade by a refund, not by a status. */
 export function canVoidShare(share: Pick<StaffTabShare, "status">): boolean {
   return share.status === "PLANNED" || share.status === "PAYING";

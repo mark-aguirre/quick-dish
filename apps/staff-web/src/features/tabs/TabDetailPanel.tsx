@@ -5,6 +5,7 @@ import { AccessibleDialog } from "../shared/AccessibleDialog";
 import { formatManilaDateTime, formatPhp } from "../shared/format";
 import {
   balanceCentavos,
+  canRefundShare,
   canVoidShare,
   closeReasonLabel,
   shareStatusLabel,
@@ -20,10 +21,12 @@ interface TabDetailPanelProps {
   onCloseTab(): void;
   onMoveTab(): void;
   onVoidShare(share: StaffTabShare): void;
+  onRefundShare(share: StaffTabShare): void;
+  onViewReceipt(share: StaffTabShare): void;
 }
 
 /** One tab in full: what it owes, the rounds the kitchen has, and the shares the money hangs off. */
-export function TabDetailPanel({ detail, busy, onClose, onCloseTab, onMoveTab, onVoidShare }: Readonly<TabDetailPanelProps>) {
+export function TabDetailPanel({ detail, busy, onClose, onCloseTab, onMoveTab, onVoidShare, onRefundShare, onViewReceipt }: Readonly<TabDetailPanelProps>) {
   const balance = balanceCentavos(detail);
   const closed = detail.status === "CLOSED";
 
@@ -91,6 +94,14 @@ export function TabDetailPanel({ detail, busy, onClose, onCloseTab, onMoveTab, o
                     <span className="qtb-shares__actions">
                       {canVoidShare(share) ? (
                         <button className="qst-button" type="button" disabled={busy} onClick={() => onVoidShare(share)}>Void share</button>
+                      ) : null}
+                      {canRefundShare(share) ? (
+                        <>
+                          <button className="qst-button" type="button" disabled={busy} onClick={() => onRefundShare(share)}>Refund share</button>
+                          {share.receiptAvailable ? (
+                            <button className="qst-button" type="button" disabled={busy} onClick={() => onViewReceipt(share)}>View receipt</button>
+                          ) : null}
+                        </>
                       ) : null}
                     </span>
                   </li>

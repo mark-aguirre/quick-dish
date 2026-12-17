@@ -155,3 +155,35 @@
   margin: 0;
   text-align: center;
 }
+
+/* Splitting by item: one share per unit, so every unit is paid for exactly once. */
+.cm-tab__assign {
+  display: grid;
+  gap: var(--cm-snug);
+}
+.cm-tab__units {
+  display: grid;
+  gap: var(--cm-snug);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.cm-tab__unit {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px var(--cm-snug);
+  align-items: center;
+  padding: 10px 12px;
+  border: 1px solid var(--qd-line);
+  border-radius: var(--qd-radius-card);
+}
+.cm-tab__unit > label {
+  display: grid;
+  gap: 2px;
+}
+.cm-tab__unit > select {
+  grid-column: 1 / -1;
+}
+.cm-tab__unit-name {
+  font-weight: 600;
+}

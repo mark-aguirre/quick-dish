@@ -55,7 +55,14 @@ interface TabBody {
   tabNumber: number;
   tableLabel: string;
   status: "OPEN" | "SETTLING" | "CLOSED";
-  rounds: Array<{ publicId: string; roundSequence: number; status: string; chairLabel: string | null; netCentavos: number }>;
+  rounds: Array<{
+    publicId: string;
+    roundSequence: number;
+    status: string;
+    chairLabel: string | null;
+    netCentavos: number;
+    lines: Array<{ orderItemId: string; name: string; quantity: number }>;
+  }>;
   amountDueCentavos: number;
   paidCentavos: number;
   serviceChargeCentavos: number;
@@ -146,6 +153,26 @@ async function splitEvenly(request: APIRequestContext, tabId: string, tabToken: 
       shareCount,
       ...(claim ? { statutoryClaim: { ...SENIOR_CLAIM, shareIndex: claim.shareIndex } } : {}),
     },
+  });
+  expect(response.status(), await response.text()).toBe(201);
+  return (await response.json()) as TabSplit;
+}
+
+async function splitByItems(request: APIRequestContext, tabId: string, tabToken: string,
+  assignments: Array<{ roundPublicId: string; orderItemId: string; quantity: number; shareIndex: number }>): Promise<TabSplit> {
+  const response = await request.post(`${apiUrl}/api/public/v1/tabs/${tabId}/splits`, {
+    headers: tabHeaders(tabToken),
+    data: { clientRequestId: crypto.randomUUID(), mode: "ITEMS", assignments },
+  });
+  expect(response.status(), await response.text()).toBe(201);
+  return (await response.json()) as TabSplit;
+}
+
+/** A seat split carries no assignment: every unit goes to the chair that ordered it. */
+async function splitBySeats(request: APIRequestContext, tabId: string, tabToken: string): Promise<TabSplit> {
+  const response = await request.post(`${apiUrl}/api/public/v1/tabs/${tabId}/splits`, {
+    headers: tabHeaders(tabToken),
+    data: { clientRequestId: crypto.randomUUID(), mode: "SEATS" },
   });
   expect(response.status(), await response.text()).toBe(201);
   return (await response.json()) as TabSplit;
@@ -304,6 +331,66 @@ test.describe("the running table tab", () => {
       data: { clientRequestId: crypto.randomUUID(), mode: "FULL" },
     });
     expect(extraSplit.status(), "a closed tab takes no new plan").toBe(409);
+  });
+
+  test("a split by item gives each dish to the diner who ordered it, and the share pays for exactly that", async ({ request }) => {
+    const { chairs } = tenant();
+    const first = chairs[0]!;
+    const second = chairs[1]!;
+    const productId = await plainProductId(request, first.scene);
+
+    const { tabToken, tab } = await openTab(request, first.scene);
+    const roundOne = await addRound(request, first.scene, tabToken, productId, 1);
+    const joined = await openTab(request, second.scene);
+    const roundTwo = await addRound(request, second.scene, joined.tabToken, productId, 2);
+
+    // The diner's own copy of a round carries the line id a split assignment names, which is what makes a
+    // split by item possible from a phone at all.
+    const running = await readTab(request, tab.publicId, tabToken);
+    const lines = running.rounds.flatMap((round) => round.lines.map((line) => ({ round, line })));
+    expect(lines).toHaveLength(2);
+    for (const { line } of lines) expect(line.orderItemId).toMatch(/^[0-9a-f-]{36}$/);
+
+    const split = await splitByItems(request, tab.publicId, tabToken, [
+      { roundPublicId: roundOne.publicId, orderItemId: lines.find(({ round }) => round.publicId === roundOne.publicId)!.line.orderItemId, quantity: 1, shareIndex: 0 },
+      { roundPublicId: roundTwo.publicId, orderItemId: lines.find(({ round }) => round.publicId === roundTwo.publicId)!.line.orderItemId, quantity: 2, shareIndex: 1 },
+    ]);
+
+    expect(split.mode).toBe("ITEMS");
+    expect(split.shares).toHaveLength(2);
+    expect(split.shares.reduce((total, share) => total + share.amountDueCentavos, 0)).toBe(split.amountDueCentavos);
+    // The second diner ordered twice as much, so their share is twice the first one's, not half the bill.
+    expect(split.shares[1]!.amountDueCentavos).toBeGreaterThan(split.shares[0]!.amountDueCentavos);
+
+    // An assignment that leaves a unit unpaid is refused, which is what keeps every unit paid for exactly once.
+    await request.post(`${apiUrl}/api/public/v1/tabs/${tab.publicId}/splits/${split.id}/cancel`, { headers: tabHeaders(tabToken) });
+    const incomplete = await request.post(`${apiUrl}/api/public/v1/tabs/${tab.publicId}/splits`, {
+      headers: tabHeaders(tabToken),
+      data: {
+        clientRequestId: crypto.randomUUID(),
+        mode: "ITEMS",
+        assignments: [{ roundPublicId: roundOne.publicId, orderItemId: lines[0]!.line.orderItemId, quantity: 1, shareIndex: 0 }],
+      },
+    });
+    expect(incomplete.status(), "every live unit must be assigned exactly once").toBe(422);
+
+    // A line that is not a live line of this tab is refused as well, so the id grants nothing on its own.
+    const foreign = await request.post(`${apiUrl}/api/public/v1/tabs/${tab.publicId}/splits`, {
+      headers: tabHeaders(tabToken),
+      data: {
+        clientRequestId: crypto.randomUUID(),
+        mode: "ITEMS",
+        assignments: [{ roundPublicId: roundOne.publicId, orderItemId: crypto.randomUUID(), quantity: 1, shareIndex: 0 }],
+      },
+    });
+    expect(foreign.status()).toBe(422);
+
+    // A seat split names nothing: the chairs that ordered answer the assignment themselves.
+    const seats = await splitBySeats(request, tab.publicId, tabToken);
+    expect(seats.mode).toBe("SEATS");
+    expect(seats.shareCount).toBe(2);
+    expect(seats.shares.reduce((total, share) => total + share.amountDueCentavos, 0)).toBe(seats.amountDueCentavos);
+    await request.post(`${apiUrl}/api/public/v1/tabs/${tab.publicId}/splits/${seats.id}/cancel`, { headers: tabHeaders(tabToken) });
   });
 
   test("a Senior share is discounted on its own consumption and the shares still sum to the bill", async ({ request }) => {

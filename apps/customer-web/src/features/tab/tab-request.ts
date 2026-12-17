@@ -32,8 +32,9 @@ const claimSchema = z.strictObject({
 
 /**
  * The browser-to-BFF split body. It is strict: an amount, a total or any other field is rejected rather than
- * ignored, because every figure on this path is the server's. `shareCount` belongs to an even split only and
- * `assignments` to the two that name units, which is the same rule the contract states.
+ * ignored, because every figure on this path is the server's. `shareCount` belongs to an even split only;
+ * `assignments` is required by a split by item, optional for a split by seat and refused for the other two,
+ * which is the same rule the contract states.
  */
 export const createSplitRequestSchema: z.ZodType<CreateSplitRequest> = z
   .strictObject({
@@ -44,7 +45,10 @@ export const createSplitRequestSchema: z.ZodType<CreateSplitRequest> = z
     statutoryClaim: claimSchema.optional(),
   })
   .refine((body) => (body.mode === "EVEN") === (body.shareCount !== undefined))
-  .refine((body) => (body.mode === "ITEMS" || body.mode === "SEATS") === (body.assignments !== undefined));
+  // Assignments belong to the two modes that name units, and a seat split that names none is derived from each
+  // round's own chair, which is the common case and what the diner's sheet sends.
+  .refine((body) => (body.assignments === undefined) || body.mode === "ITEMS" || body.mode === "SEATS")
+  .refine((body) => body.mode !== "ITEMS" || body.assignments !== undefined);
 
 /** The body of a round: the tab it joins, and the ordinary order the kitchen will cook. */
 export const roundRequestSchema = z.strictObject({

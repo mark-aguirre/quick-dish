@@ -1945,7 +1945,9 @@ paths:
         `mode` chooses the split: `FULL` is one share for the whole bill, `EVEN` is `shareCount` equal shares,
         `ITEMS` assigns whole units of named lines to shares, and `SEATS` is the same assignment derived from each
         round's chair. `shareCount` is required for `EVEN` and forbidden otherwise; `assignments` is required for
-        `ITEMS` and `SEATS` and forbidden otherwise, and its quantities must cover every live unit exactly once.
+        `ITEMS`, optional for `SEATS` and forbidden otherwise, and its quantities must cover every live unit
+        exactly once. Each assignment names a line by the `orderItemId` the tab's own rounds carry, and a line
+        that is not a live line of this tab is refused.
 
         At most one `statutoryClaim` may be made, and it names the share that claims it. A claimed share is priced
         through the same best-eligible selection a claimed order is: the restaurant's promotion and the Senior or
@@ -8950,11 +8952,25 @@ components:
           type: array
           maxItems: 200
           items:
-            $ref: '#/components/schemas/PublicOrderItem'
+            $ref: '#/components/schemas/TabRoundItem'
         netCentavos:
           $ref: '#/components/schemas/OrderCentavos'
           description: >-
             What this round contributes to the tab: its line totals less the promotions applied to it.
+    TabRoundItem:
+      allOf:
+        - $ref: '#/components/schemas/PublicOrderItem'
+        - type: object
+          required: [orderItemId]
+          properties:
+            orderItemId:
+              type: string
+              format: uuid
+              description: >-
+                The stored line a split assignment names, so the diners can say which units belong to which share.
+                It is the restaurant's own identifier for one line of one round and is not a credential: it is
+                readable only with this tab's token, it names nothing outside this tab, and `createSplit` still
+                refuses any assignment whose line is not a live line of this tab.
     TabSplit:
       type: object
       additionalProperties: false
@@ -9068,8 +9084,8 @@ components:
       additionalProperties: false
       description: >-
         How to split the bill. `shareCount` is required for `EVEN` and forbidden otherwise; `assignments` is
-        required for `ITEMS` and `SEATS` and forbidden otherwise. The body carries no price, amount or share total:
-        every figure is decided by the server from the rounds it already stored.
+        required for `ITEMS`, optional for `SEATS` and forbidden otherwise. The body carries no price, amount or
+        share total: every figure is decided by the server from the rounds it already stored.
       required: [clientRequestId, mode]
       properties:
         clientRequestId:
@@ -9092,9 +9108,11 @@ components:
           minItems: 1
           maxItems: 200
           description: >-
-            Which units belong to which share. Required for `ITEMS` and `SEATS` and forbidden otherwise. The
-            quantities named for one line must sum to that line's live quantity, so every unit is paid for exactly
-            once.
+            Which units belong to which share, each naming a line by the `orderItemId` the tab's rounds carry.
+            Required for `ITEMS`, optional for `SEATS` and forbidden otherwise: a seat split that names none is
+            derived from each round's own chair, which is the common case. The quantities named for one line must
+            sum to that line's live quantity, so every unit is paid for exactly once, and a line that is not a live
+            line of this tab is refused.
           items:
             $ref: '#/components/schemas/TabSplitAssignment'
         statutoryClaim:

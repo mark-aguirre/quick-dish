@@ -4,6 +4,7 @@ import type { components } from "@quickdish/api-client";
 export type Tab = components["schemas"]["Tab"];
 export type TabSession = components["schemas"]["TabSession"];
 export type TabRound = components["schemas"]["TabRound"];
+export type TabRoundItem = components["schemas"]["TabRoundItem"];
 export type TabSplit = components["schemas"]["TabSplit"];
 export type TabShare = components["schemas"]["TabShare"];
 export type TabShareCheckoutStart = components["schemas"]["TabShareCheckoutStart"];
@@ -28,8 +29,13 @@ const orderStatus = z.enum([
   "CANCELLED",
 ]);
 
-/** One line of a round, the same shape the order status page already renders. */
+/**
+ * One line of a round: the shape the order status page already renders, plus the stored line id a split
+ * assignment names. The id is listed like every other field because Zod drops what it does not know, and a
+ * dropped id would leave the split sheet unable to say which units belong to which share.
+ */
 const roundLineSchema = z.object({
+  orderItemId: z.string().regex(UUID),
   name: z.string().max(500),
   quantity: z.number().int().min(1).max(99),
   unitPriceCentavos: centavos,

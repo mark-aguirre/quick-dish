@@ -64,8 +64,43 @@ public final class TabViews {
             Instant placedAt,
             OrderStatus status,
             String chairLabel,
-            List<PublicOrderView.Item> lines,
+            List<RoundItem> lines,
             long netCentavos) {
+    }
+
+    /**
+     * One line of a round, as the order status page shows it plus the stored line id a split assignment names.
+     *
+     * <p>The id is the one identifier a diner's view of a tab carries, and it is carried on purpose: splitting by
+     * item or by seat means saying which units belong to which share, and a unit has to be nameable to be
+     * assigned. It is not a credential. It is readable only with this tab's token, it names nothing outside this
+     * tab, and {@code createSplit} still resolves every assignment against the tab's own live lines and refuses
+     * one that is not there, so holding the id grants nothing that holding the token did not already grant.
+     *
+     * <p>The fields are flat rather than a nested item because the contract states this payload as
+     * {@code PublicOrderItem} extended, exactly as {@code StaffOrderItem} is, and a nested object would be a
+     * different document.
+     */
+    public record RoundItem(
+            UUID orderItemId,
+            String name,
+            int quantity,
+            long unitPriceCentavos,
+            String note,
+            long lineTotalCentavos,
+            long merchantDiscountCentavos,
+            long netLineTotalCentavos,
+            String promotionLabel,
+            String bundleLabel,
+            List<PublicOrderView.Modifier> modifiers,
+            int cancelledQuantity) {
+
+        /** The diner's line, built from the shared one so the two can never state different amounts. */
+        static RoundItem of(UUID orderItemId, PublicOrderView.Item item) {
+            return new RoundItem(orderItemId, item.name(), item.quantity(), item.unitPriceCentavos(), item.note(),
+                    item.lineTotalCentavos(), item.merchantDiscountCentavos(), item.netLineTotalCentavos(),
+                    item.promotionLabel(), item.bundleLabel(), item.modifiers(), item.cancelledQuantity());
+        }
     }
 
     /** The live plan that turns the tab's amount due into shares, which sum to it exactly. */

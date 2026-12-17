@@ -29,8 +29,21 @@ type LoadState =
 const REASON_LABELS: Readonly<Record<string, string>> = Object.fromEntries(REASON_OPTIONS);
 
 interface ReceiptDialogProps {
-  orderId: string;
+  /** The order this receipt belongs to, which is also where its paths are read from by default. */
+  orderId?: string;
   orderNumber: string;
+  /**
+   * Where to read the document, for a receipt that is not an order's. A paid share of a tab has one of its own,
+   * because the payer of each share is the purchaser the invoice must name.
+   */
+  receiptPath?: string;
+  /**
+   * Where to record a print before printing, or null when this kind of receipt has no print trail. A share
+   * receipt has none yet, and the dialog says so rather than printing as though one had been kept.
+   */
+  printsPath?: string | null;
+  /** What the header calls this document. Defaults to the order it belongs to. */
+  eyebrow?: string;
   onClose(): void;
   /** Prints the document. Tests replace it; the browser's own dialog is what offers "Save as PDF". */
   print?: () => void;
@@ -41,20 +54,23 @@ interface ReceiptDialogProps {
  * that was never recorded was never made, and the document is marked a reprint whenever one was recorded
  * before.
  */
-export function ReceiptDialog({ orderId, orderNumber, onClose, print }: Readonly<ReceiptDialogProps>) {
+export function ReceiptDialog({ orderId, orderNumber, receiptPath, printsPath, eyebrow, onClose, print }: Readonly<ReceiptDialogProps>) {
   const [state, setState] = useState<LoadState>({ kind: "loading" });
   const [printing, setPrinting] = useState(false);
   const [printFailed, setPrintFailed] = useState(false);
+  const documentPath = receiptPath ?? `/api/orders/${orderId}/receipt`;
+  // Undefined means the order's own print trail; null means this kind of receipt has none to write to.
+  const printPath = printsPath === undefined ? `/api/orders/${orderId}/receipt/prints` : printsPath;
 
   const load = useCallback(async (signal: AbortSignal) => {
     try {
-      const loaded = await adminRequest(`/api/orders/${orderId}/receipt`, staffReceiptSchema, { signal });
+      const loaded = await adminRequest(documentPath, staffReceiptSchema, { signal });
       if (!signal.aborted) setState({ kind: "ready", staffReceipt: loaded });
     } catch (error) {
       if (signal.aborted) return;
       setState({ kind: error instanceof AdminApiError && error.status === 409 ? "not-available" : "error" });
     }
-  }, [orderId]);
+  }, [documentPath]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -66,10 +82,16 @@ export function ReceiptDialog({ orderId, orderNumber, onClose, print }: Readonly
 
   async function recordThenPrint() {
     if (printing || state.kind !== "ready") return;
+    // A receipt with no print trail is printed by the browser alone; the header says so, so nobody reads a
+    // missing record as a print that was kept.
+    if (printPath === null) {
+      (print ?? (() => window.print()))();
+      return;
+    }
     setPrinting(true);
     setPrintFailed(false);
     try {
-      const recorded = await adminRequest(`/api/orders/${orderId}/receipt/prints`, receiptPrintSchema, { method: "POST", body: "{}" });
+      const recorded = await adminRequest(printPath, receiptPrintSchema, { method: "POST", body: "{}" });
       setState({
         kind: "ready",
         staffReceipt: { ...state.staffReceipt, prints: [recorded, ...state.staffReceipt.prints], reprint: true },
@@ -91,7 +113,8 @@ export function ReceiptDialog({ orderId, orderNumber, onClose, print }: Readonly
       <header className="qo-detail__header qo-receipt__bar">
         <div>
           <h2 id="receipt-dialog-title">{receipt ? receiptHeading(receipt.official) : "Receipt"}</h2>
-          <p className="qo-detail__eyebrow">Order {orderNumber}</p>
+          <p className="qo-detail__eyebrow">{eyebrow ?? `Order ${orderNumber}`}</p>
+          {printPath === null ? <p className="qo-detail__eyebrow">QuickDish does not record prints of share receipts yet.</p> : null}
         </div>
         <div className="qo-receipt__actions">
           {receipt ? (

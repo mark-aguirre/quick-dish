@@ -89,6 +89,8 @@ export const STAFF_OPERATIONS = {
   closeTab: operation({ method: "post", path: "/api/staff/v1/tabs/{tabId}/close", roles: ADMIN, body: "json", response: "json" }),
   moveTab: operation({ method: "post", path: "/api/staff/v1/tabs/{tabId}/move", roles: ADMIN, body: "json", response: "json" }),
   voidTabShare: operation({ method: "post", path: "/api/staff/v1/tabs/{tabId}/shares/{shareId}/void", roles: ADMIN, body: "json", response: "json" }),
+  refundTabShare: operation({ method: "post", path: "/api/staff/v1/tabs/{tabId}/shares/{shareId}/refunds", roles: ADMIN, body: "json", response: "json" }),
+  getStaffShareReceipt: operation({ method: "get", path: "/api/staff/v1/tabs/{tabId}/shares/{shareId}/receipt", roles: ADMIN, body: "none", response: "json" }),
   listPromotions: operation({ method: "get", path: "/api/staff/v1/promotions", roles: ADMIN, body: "none", response: "json" }),
   createPromotion: operation({ method: "post", path: "/api/staff/v1/promotions", roles: ADMIN, body: "json", response: "json" }),
   getPromotion: operation({ method: "get", path: "/api/staff/v1/promotions/{promotionId}", roles: ADMIN, body: "none", response: "json" }),

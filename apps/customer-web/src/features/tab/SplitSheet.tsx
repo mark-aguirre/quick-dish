@@ -8,7 +8,7 @@ import { newClientRequestId } from "../checkout/checkout-request";
 import type { CreateSplitRequest } from "./tab-request";
 import { MAX_EVEN_SHARES, MIN_EVEN_SHARES } from "./tab-request";
 import type { Tab } from "./tab-schema";
-import { SPLIT_MODES, splitModeHint, splitModeLabel } from "./tab-view";
+import { SPLIT_MODES, assignmentComplete, assignmentsFrom, liveUnits, roundLabel, seatLabels, splitModeHint, splitModeLabel } from "./tab-view";
 import type { SplitMode } from "./tab-view";
 
 interface SplitSheetProps {
@@ -21,27 +21,49 @@ interface SplitSheetProps {
 }
 
 /**
- * How the table divides the bill. Only the server prices a split, so this sheet sends what was chosen and
- * shows nothing but the tab's own running total until the priced shares come back.
+ * How the table divides the bill: the whole bill, evenly by the number of people, by item, or by seat. Only the
+ * server prices a split, so this sheet sends what was chosen and shows nothing but the tab's own running total
+ * until the priced shares come back.
  *
- * Splitting by item or by seat is offered but not yet taken here: the contract's assignments name each unit
- * by its order item id, and the diner's copy of a round carries no line ids, so this app cannot say which
- * units belong to which share. Staff split those bills from the console.
+ * A split by item names whole units, one share per unit, which is exactly what the server's assignment check
+ * counts. A split by seat names nothing: the seats answer the assignment themselves, from the chair each round
+ * was ordered from.
  */
 export function SplitSheet({ tab, busy, error, onClose, onCreate }: Readonly<SplitSheetProps>) {
   const [mode, setMode] = useState<SplitMode>("EVEN");
   const [shareCount, setShareCount] = useState(2);
+  const [shareOf, setShareOf] = useState<Readonly<Record<string, number>>>({});
   const [claiming, setClaiming] = useState(false);
   const [claimType, setClaimType] = useState<"SENIOR_CITIZEN" | "PWD">("SENIOR_CITIZEN");
   const [claimShareIndex, setClaimShareIndex] = useState(0);
   const [customerName, setCustomerName] = useState("");
   const [idReference, setIdReference] = useState("");
 
-  const assignable = mode === "ITEMS" || mode === "SEATS";
-  const shares = mode === "EVEN" ? shareCount : 1;
+  const units = liveUnits(tab);
+  const seats = seatLabels(tab);
+  // How many shares the diners are choosing between, and what each one is called while it has no price yet.
+  const shareLabels = mode === "FULL"
+    ? ["The whole bill"]
+    : mode === "SEATS"
+      ? seats
+      : Array.from({ length: shareCount }, (_, index) => `Share ${index + 1} of ${shareCount}`);
+  const shares = shareLabels.length;
+
+  const itemsReady = mode !== "ITEMS" || assignmentComplete(units, shareOf, shareCount);
   const claimComplete = !claiming || (customerName.trim() !== "" && idReference.trim() !== "");
-  const claimIndexValid = !claiming || claimShareIndex < shares;
-  const ready = !assignable && claimComplete && claimIndexValid && tab.amountDueCentavos > 0;
+  const ready = itemsReady && claimComplete && claimShareIndex < shares && tab.amountDueCentavos > 0;
+  const unassigned = units.filter((unit) => shareOf[unit.key] === undefined).length;
+
+  function assign(key: string, shareIndex: number) {
+    setShareOf((current) => ({ ...current, [key]: shareIndex }));
+  }
+
+  function setShares(next: number) {
+    setShareCount(next);
+    // A share that no longer exists cannot keep its units, and the claim cannot name it either.
+    setShareOf((current) => Object.fromEntries(Object.entries(current).filter(([, index]) => index < next)));
+    setClaimShareIndex((current) => Math.min(current, next - 1));
+  }
 
   function confirm() {
     if (!ready || busy) return;
@@ -49,6 +71,7 @@ export function SplitSheet({ tab, busy, error, onClose, onCreate }: Readonly<Spl
       clientRequestId: newClientRequestId(),
       mode,
       ...(mode === "EVEN" ? { shareCount } : {}),
+      ...(mode === "ITEMS" ? { assignments: assignmentsFrom(units, shareOf) } : {}),
       ...(claiming
         ? {
           statutoryClaim: {
@@ -80,35 +103,36 @@ export function SplitSheet({ tab, busy, error, onClose, onCreate }: Readonly<Spl
 
       <fieldset className="cm-tab__modes">
         <legend>How to split</legend>
-        {SPLIT_MODES.map((option) => {
-          const unavailable = option === "ITEMS" || option === "SEATS";
-          return (
-            <label key={option} className="cm-tab__mode" data-selected={mode === option || undefined}>
-              <input
-                type="radio"
-                name="tab-split-mode"
-                value={option}
-                checked={mode === option}
-                disabled={busy || unavailable}
-                onChange={() => setMode(option)}
-              />
-              <span className="cm-tab__mode-label">{splitModeLabel(option)}</span>
-              <small>{unavailable ? "Ask a staff member to split the bill this way." : splitModeHint(option)}</small>
-            </label>
-          );
-        })}
+        {SPLIT_MODES.map((option) => (
+          <label key={option} className="cm-tab__mode" data-selected={mode === option || undefined}>
+            <input
+              type="radio"
+              name="tab-split-mode"
+              value={option}
+              checked={mode === option}
+              disabled={busy || (option === "SEATS" && seats.length < 2)}
+              onChange={() => setMode(option)}
+            />
+            <span className="cm-tab__mode-label">{splitModeLabel(option)}</span>
+            <small>
+              {option === "SEATS" && seats.length < 2
+                ? "Everything on this tab was ordered from one seat."
+                : splitModeHint(option)}
+            </small>
+          </label>
+        ))}
       </fieldset>
 
-      {mode === "EVEN" ? (
+      {mode === "EVEN" || mode === "ITEMS" ? (
         <div className="cm-tab__people">
-          <p id="cm-tab-people-label">How many people are splitting?</p>
+          <p id="cm-tab-people-label">{mode === "EVEN" ? "How many people are splitting?" : "How many shares?"}</p>
           <div className="cm-stepper cm-tab__people-stepper" role="group" aria-labelledby="cm-tab-people-label">
             <button
               type="button"
               className="cm-stepper__button qd-focusable"
               aria-label="Remove a person"
               disabled={busy || shareCount <= MIN_EVEN_SHARES}
-              onClick={() => setShareCount((count) => Math.max(MIN_EVEN_SHARES, count - 1))}
+              onClick={() => setShares(Math.max(MIN_EVEN_SHARES, shareCount - 1))}
             >
               <MinusIcon />
             </button>
@@ -118,13 +142,57 @@ export function SplitSheet({ tab, busy, error, onClose, onCreate }: Readonly<Spl
               className="cm-stepper__button qd-focusable"
               aria-label="Add a person"
               disabled={busy || shareCount >= MAX_EVEN_SHARES}
-              onClick={() => setShareCount((count) => Math.min(MAX_EVEN_SHARES, count + 1))}
+              onClick={() => setShares(Math.min(MAX_EVEN_SHARES, shareCount + 1))}
             >
               <PlusIcon />
             </button>
           </div>
-          <p className="cm-tab__hint">Each person pays their own share. The restaurant splits the total to the centavo.</p>
+          <p className="cm-tab__hint">
+            {mode === "EVEN"
+              ? "Each person pays their own share. The restaurant splits the total to the centavo."
+              : "Give every dish to the person who ordered it. Every share must pay for something."}
+          </p>
         </div>
+      ) : null}
+
+      {mode === "ITEMS" ? (
+        <section className="cm-tab__assign" aria-labelledby="cm-tab-assign-title">
+          <h3 id="cm-tab-assign-title">Who pays for what</h3>
+          {unassigned > 0 ? (
+            <p className="cm-tab__hint" role="status">{unassigned === 1 ? "1 item still needs a share." : `${unassigned} items still need a share.`}</p>
+          ) : null}
+          <ul className="cm-tab__units">
+            {units.map((unit) => {
+              const id = `tab-unit-${unit.key.replace(/[^a-z0-9]/gi, "-")}`;
+              return (
+                <li key={unit.key} className="cm-tab__unit">
+                  <label htmlFor={id}>
+                    <span className="cm-tab__unit-name">{unit.name}</span>
+                    <span className="cm-tab__line-detail">
+                      {roundLabel(unit)}{unit.chairLabel ? ` · ${unit.chairLabel}` : ""}{unit.unitCount > 1 ? ` · unit ${unit.unit} of ${unit.unitCount}` : ""}
+                    </span>
+                  </label>
+                  <Money centavos={unit.unitAmountCentavos} className="cm-tab__line-amount" />
+                  <select
+                    id={id}
+                    value={shareOf[unit.key] ?? ""}
+                    disabled={busy}
+                    onChange={(event) => assign(unit.key, Number(event.target.value))}
+                  >
+                    <option value="" disabled>Choose a share</option>
+                    {shareLabels.map((label, index) => <option key={label} value={index}>{label}</option>)}
+                  </select>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      ) : null}
+
+      {mode === "SEATS" ? (
+        <p className="cm-tab__hint">
+          Each seat pays for what was ordered from it: {seats.join(", ")}. Quantities exclude evenly split items.
+        </p>
       ) : null}
 
       <section className="cm-tab__claim" aria-labelledby="cm-tab-claim-title">
@@ -149,9 +217,7 @@ export function SplitSheet({ tab, busy, error, onClose, onCreate }: Readonly<Spl
             <div className="cm-field">
               <label htmlFor="tab-claim-share">Which share claims it</label>
               <select id="tab-claim-share" value={claimShareIndex} disabled={busy} onChange={(event) => setClaimShareIndex(Number(event.target.value))}>
-                {Array.from({ length: shares }, (_, index) => (
-                  <option key={index} value={index}>{shares === 1 ? "The whole bill" : `Share ${index + 1} of ${shares}`}</option>
-                ))}
+                {shareLabels.map((label, index) => <option key={label} value={index}>{label}</option>)}
               </select>
             </div>
             <div className="cm-field">

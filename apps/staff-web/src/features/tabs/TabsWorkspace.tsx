@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { adminRequest } from "../shared/admin-api";
 import { staffTabDetailSchema, staffTabPageSchema } from "../shared/admin-schemas";
 import { formatManilaDateTime, formatPhp } from "../shared/format";
+import { ReceiptDialog } from "../orders/ReceiptDialog";
+import { ShareRefundDialog } from "./ShareRefundDialog";
 import { TabActionDialog } from "./TabActionDialog";
 import type { TabAction } from "./TabActionDialog";
 import { TabDetailPanel } from "./TabDetailPanel";
@@ -24,6 +26,8 @@ export function TabsWorkspace() {
   const [state, setState] = useState<ViewState>("loading");
   const [detail, setDetail] = useState<StaffTabDetail>();
   const [action, setAction] = useState<{ action: TabAction; share?: StaffTabShare }>();
+  const [refunding, setRefunding] = useState<StaffTabShare>();
+  const [receiptShare, setReceiptShare] = useState<StaffTabShare>();
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string>();
   const openId = useRef<string>(undefined);
@@ -146,6 +150,8 @@ export function TabsWorkspace() {
           onCloseTab={() => setAction({ action: "close" })}
           onMoveTab={() => setAction({ action: "move" })}
           onVoidShare={(share) => setAction({ action: "void", share })}
+          onRefundShare={setRefunding}
+          onViewReceipt={setReceiptShare}
         />
       ) : null}
 
@@ -156,6 +162,25 @@ export function TabsWorkspace() {
           {...(action.share ? { share: action.share } : {})}
           onClose={() => setAction(undefined)}
           onDone={applyUpdate}
+        />
+      ) : null}
+
+      {detail && refunding ? (
+        <ShareRefundDialog
+          detail={detail}
+          share={refunding}
+          onClose={() => setRefunding(undefined)}
+          onSettled={() => { if (openId.current) void open(openId.current); }}
+        />
+      ) : null}
+
+      {detail && receiptShare ? (
+        <ReceiptDialog
+          orderNumber={receiptShare.paymentReference}
+          receiptPath={`/api/tabs/${detail.id}/shares/${receiptShare.id}/receipt`}
+          printsPath={null}
+          eyebrow={`Tab ${detail.tabNumber} · ${receiptShare.label}`}
+          onClose={() => setReceiptShare(undefined)}
         />
       ) : null}
     </section>

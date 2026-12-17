@@ -1,6 +1,17 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { balanceCentavos, canVoidShare, closeConsequence, closeReasonLabel, isLive, tabRefusalSentence } from "./tabs-view";
+import { refund as orderRefund } from "../orders/refund-fixtures";
+import {
+  balanceCentavos,
+  canRefundShare,
+  canVoidShare,
+  closeConsequence,
+  closeReasonLabel,
+  isLive,
+  refundableShareCentavos,
+  shareRefundRefusal,
+  tabRefusalSentence,
+} from "./tabs-view";
 import type { StaffTabDetail, StaffTabShare, StaffTabSummary } from "./tabs-view";
 
 function summary(overrides: Partial<StaffTabSummary> = {}): StaffTabSummary {
@@ -45,6 +56,11 @@ function share(overrides: Partial<StaffTabShare> = {}): StaffTabShare {
   };
 }
 
+/** One refund of a share, in the two fields the refundable remainder reads. */
+function refund(amountCentavos: number, status: "PENDING" | "SUCCEEDED" | "FAILED"): StaffTabShare["refunds"][number] {
+  return orderRefund({ amountCentavos, status });
+}
+
 describe("the tabs a restaurant is running", () => {
   it("shows a live tab's balance and a closed tab's unpaid remainder", () => {
     expect(balanceCentavos(summary())).toBe(120000);
@@ -74,6 +90,24 @@ describe("the tabs a restaurant is running", () => {
     expect(canVoidShare(share({ status: "PLANNED" }))).toBe(true);
     expect(canVoidShare(share({ status: "PAYING" }))).toBe(true);
     expect(canVoidShare(share({ status: "PAID" }))).toBe(false);
+  });
+
+  it("refunds only a paid share, and only what it has left", () => {
+    expect(canRefundShare(share({ status: "PAID" }))).toBe(true);
+    expect(canRefundShare(share({ status: "PLANNED" }))).toBe(false);
+
+    const paid = share({ status: "PAID", amountDueCentavos: 40000 });
+    expect(refundableShareCentavos(paid)).toBe(40000);
+    // A pending refund counts: the money is already on its way, and refunding it twice is the one mistake
+    // this screen must not make possible.
+    expect(refundableShareCentavos({ ...paid, refunds: [refund(15000, "PENDING"), refund(5000, "SUCCEEDED")] })).toBe(20000);
+    // A failed refund moved no money, so what it named is refundable again.
+    expect(refundableShareCentavos({ ...paid, refunds: [refund(40000, "FAILED")] })).toBe(40000);
+  });
+
+  it("explains a refused share refund in its own words, never the backend's", () => {
+    expect(shareRefundRefusal("tab-line-shared")).toBe("Those items were split between diners. Refund an amount from one share instead.");
+    expect(shareRefundRefusal(undefined)).toBe("We couldn't send this refund. Refresh and try again.");
   });
 
   it("explains a refused act in its own words, never the backend's", () => {

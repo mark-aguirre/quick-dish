@@ -1,6 +1,7 @@
-import type { Tab, TabRound, TabShare, TabSplit } from "./tab-schema";
+import type { Tab, TabRound, TabRoundItem, TabShare, TabSplit } from "./tab-schema";
 
 const LINE = {
+  orderItemId: "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa",
   name: "Chicken Adobo",
   quantity: 2,
   unitPriceCentavos: 24000,
@@ -14,6 +15,10 @@ const LINE = {
   modifiers: [],
 };
 
+export function line(overrides: Partial<TabRoundItem> = {}): TabRoundItem {
+  return { ...LINE, ...overrides };
+}
+
 export function round(overrides: Partial<TabRound> = {}): TabRound {
   return {
     publicId: "11111111-1111-4111-8111-111111111111",
@@ -21,7 +26,7 @@ export function round(overrides: Partial<TabRound> = {}): TabRound {
     placedAt: "2026-03-23T12:00:00Z",
     status: "NEW",
     chairLabel: "Chair 01",
-    lines: [LINE],
+    lines: [line()],
     netCentavos: 48000,
     ...overrides,
   };
