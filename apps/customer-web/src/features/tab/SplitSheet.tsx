@@ -99,10 +99,11 @@ export function SplitSheet({ tab, busy, error, onClose, onCreate }: Readonly<Spl
         </>
       }
     >
+      <div className="cm-tab__sheet-content">
       {error ? <p className="cm-notice-card cm-notice-card--danger" role="alert">{error}</p> : null}
 
       <fieldset className="cm-tab__modes">
-        <legend>How to split</legend>
+        <legend className="cm-tab__section-title">How to split</legend>
         {SPLIT_MODES.map((option) => (
           <label key={option} className="cm-tab__mode" data-selected={mode === option || undefined}>
             <input
@@ -125,7 +126,7 @@ export function SplitSheet({ tab, busy, error, onClose, onCreate }: Readonly<Spl
 
       {mode === "EVEN" || mode === "ITEMS" ? (
         <div className="cm-tab__people">
-          <p id="cm-tab-people-label">{mode === "EVEN" ? "How many people are splitting?" : "How many shares?"}</p>
+          <p id="cm-tab-people-label" className="cm-tab__section-title">{mode === "EVEN" ? "How many people are splitting?" : "How many shares?"}</p>
           <div className="cm-stepper cm-tab__people-stepper" role="group" aria-labelledby="cm-tab-people-label">
             <button
               type="button"
@@ -157,7 +158,7 @@ export function SplitSheet({ tab, busy, error, onClose, onCreate }: Readonly<Spl
 
       {mode === "ITEMS" ? (
         <section className="cm-tab__assign" aria-labelledby="cm-tab-assign-title">
-          <h3 id="cm-tab-assign-title">Who pays for what</h3>
+          <h3 id="cm-tab-assign-title" className="cm-tab__section-title">Who pays for what</h3>
           {unassigned > 0 ? (
             <p className="cm-tab__hint" role="status">{unassigned === 1 ? "1 item still needs a share." : `${unassigned} items still need a share.`}</p>
           ) : null}
@@ -196,8 +197,8 @@ export function SplitSheet({ tab, busy, error, onClose, onCreate }: Readonly<Spl
       ) : null}
 
       <section className="cm-tab__claim" aria-labelledby="cm-tab-claim-title">
-        <h3 id="cm-tab-claim-title">Senior or PWD discount</h3>
-        <label className="cm-tab__claim-toggle">
+        <h3 id="cm-tab-claim-title" className="cm-tab__section-title">Senior or PWD discount</h3>
+        <label className="cm-tab__claim-toggle" data-selected={claiming || undefined}>
           <input type="checkbox" checked={claiming} disabled={busy} onChange={(event) => setClaiming(event.target.checked)} />
           <span>One of us claims a Senior Citizen or PWD discount</span>
         </label>
@@ -205,33 +206,34 @@ export function SplitSheet({ tab, busy, error, onClose, onCreate }: Readonly<Spl
           <div className="cm-tab__claim-fields">
             <fieldset className="cm-tab__claim-type">
               <legend>Discount type</legend>
-              <label>
+              <label className="cm-tab__choice" data-selected={claimType === "SENIOR_CITIZEN" || undefined}>
                 <input type="radio" name="tab-claim-type" checked={claimType === "SENIOR_CITIZEN"} disabled={busy} onChange={() => setClaimType("SENIOR_CITIZEN")} />
                 <span>Senior Citizen</span>
               </label>
-              <label>
+              <label className="cm-tab__choice" data-selected={claimType === "PWD" || undefined}>
                 <input type="radio" name="tab-claim-type" checked={claimType === "PWD"} disabled={busy} onChange={() => setClaimType("PWD")} />
                 <span>PWD</span>
               </label>
             </fieldset>
-            <div className="cm-field">
+            <div className="cm-tab__field">
               <label htmlFor="tab-claim-share">Which share claims it</label>
               <select id="tab-claim-share" value={claimShareIndex} disabled={busy} onChange={(event) => setClaimShareIndex(Number(event.target.value))}>
                 {shareLabels.map((label, index) => <option key={label} value={index}>{label}</option>)}
               </select>
             </div>
-            <div className="cm-field">
+            <div className="cm-tab__field">
               <label htmlFor="tab-claim-name">Full name on ID</label>
-              <input id="tab-claim-name" value={customerName} maxLength={120} disabled={busy} onChange={(event) => setCustomerName(event.target.value)} />
+              <input id="tab-claim-name" autoComplete="name" value={customerName} maxLength={120} disabled={busy} onChange={(event) => setCustomerName(event.target.value)} />
             </div>
-            <div className="cm-field">
+            <div className="cm-tab__field">
               <label htmlFor="tab-claim-id">{claimType === "SENIOR_CITIZEN" ? "Senior Citizen ID number" : "PWD ID number"}</label>
-              <input id="tab-claim-id" value={idReference} maxLength={40} disabled={busy} onChange={(event) => setIdReference(event.target.value)} />
+              <input id="tab-claim-id" autoComplete="off" autoCapitalize="characters" value={idReference} maxLength={40} disabled={busy} onChange={(event) => setIdReference(event.target.value)} />
             </div>
             <p className="cm-tab__hint">The restaurant checks the ID before this share can be paid. The discount applies to that share only.</p>
           </div>
         ) : null}
       </section>
+      </div>
     </Sheet>
   );
 }

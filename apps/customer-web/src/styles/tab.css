@@ -187,3 +187,114 @@
 .cm-tab__unit-name {
   font-weight: 600;
 }
+
+/* Split sheet: one vertical rhythm, tappable cards for every choice, and styled form controls. */
+.cm-tab__sheet-content {
+  display: grid;
+  gap: var(--cm-section);
+  padding-bottom: var(--cm-block);
+}
+.cm-tab__section-title {
+  margin: 0 0 var(--cm-row);
+  padding: 0;
+  font-size: 1rem;
+  font-weight: 700;
+}
+.cm-tab__mode,
+.cm-tab__claim-toggle,
+.cm-tab__choice {
+  min-height: var(--qd-target-min);
+  box-sizing: border-box;
+  background: var(--qd-surface);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.cm-tab__mode input,
+.cm-tab__claim-toggle input,
+.cm-tab__choice input {
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  accent-color: var(--qd-green);
+}
+.cm-tab__mode[data-selected],
+.cm-tab__claim-toggle[data-selected],
+.cm-tab__choice[data-selected] {
+  border-color: var(--qd-green);
+  background: var(--qd-success-bg);
+}
+.cm-tab__people-stepper {
+  justify-self: stretch;
+}
+.cm-tab__claim {
+  gap: var(--cm-block);
+  padding-top: var(--cm-section);
+  border-top: 1px solid var(--qd-line);
+}
+.cm-tab__claim-toggle {
+  display: flex;
+  gap: var(--cm-block);
+  align-items: center;
+  padding: var(--cm-row) var(--cm-block);
+  border: 1px solid var(--qd-border-control);
+  border-radius: var(--qd-radius-control);
+  font-weight: 600;
+}
+.cm-tab__claim-fields {
+  gap: var(--cm-section);
+}
+.cm-tab__claim-type {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--cm-block);
+  min-width: 0;
+}
+.cm-tab__claim-type > legend {
+  grid-column: 1 / -1;
+  margin-bottom: var(--cm-row);
+  padding: 0;
+  font-weight: 700;
+}
+.cm-tab__choice {
+  display: flex;
+  gap: var(--cm-block);
+  align-items: center;
+  padding: var(--cm-row) var(--cm-block);
+  border: 1px solid var(--qd-border-control);
+  border-radius: var(--qd-radius-control);
+  font-weight: 700;
+}
+.cm-tab__field {
+  display: grid;
+  gap: var(--cm-snug);
+}
+.cm-tab__field > label {
+  font-weight: 700;
+}
+.cm-tab__field input,
+.cm-tab__field select,
+.cm-tab__unit > select {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--qd-target-min);
+  padding: var(--cm-row) var(--cm-block);
+  border: 1px solid var(--qd-border-control);
+  border-radius: var(--qd-radius-control);
+  background: var(--qd-surface);
+  color: var(--qd-ink);
+  font: inherit;
+  font-size: 16px;
+}
+.cm-tab__field input:focus-visible,
+.cm-tab__field select:focus-visible,
+.cm-tab__unit > select:focus-visible {
+  outline: 3px solid var(--qd-focus);
+  outline-offset: 1px;
+}
+.cm-tab__sheet-total {
+  margin-bottom: var(--cm-row);
+  font-weight: 700;
+}
+.cm-tab__sheet-confirm {
+  width: 100%;
+}
