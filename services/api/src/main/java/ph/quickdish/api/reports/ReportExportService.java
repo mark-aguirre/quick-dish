@@ -28,8 +28,10 @@ import ph.quickdish.api.reports.ReportViews.StatutoryTotals;
  * Generates each report's CSV and writes it to the response as it is read.
  *
  * <p>The row count is checked before a single byte is written: over {@link #MAX_ROWS} the export is refused with a
- * {@code 409}, because a financial file that was truncated silently looks complete and is not. Under the cap the
- * rows are streamed, so a year of item rows never sits on the heap.
+ * {@code 409}, because a financial file that was truncated silently looks complete and is not. That cap is also
+ * what bounds the memory one export costs: rows are handed to the writer one at a time, but the JDBC driver
+ * buffers the whole result set first, so the callback shapes when a row is written and not how many are held.
+ * Making the driver stream as well would need a fetch size set on the statement.
  *
  * <p>Each export leaves one log line: which report, which window, how many rows, for which restaurant and under
  * which request id. There is no staff email, no display name, no customer name and no order token in it. It is a
@@ -69,7 +71,7 @@ public class ReportExportService {
     public void writeSales(LocalDate from, LocalDate to, CsvSink sink) {
         SalesReport report = reports.sales(from, to);
         refuseOverCap(report.days().size() + 1L);
-        ReportCsv csv = new ReportCsv(sink.open());
+        ReportCsv csv = new ReportCsv(sink);
         csv.row("Date", "Paid orders", "Gross sales", "Promotion discounts", "Senior discount", "PWD discount",
                 "Statutory discounts", "Service charge", "VATable sales", "VAT", "VAT-exempt sales",
                 "Zero-rated sales",
@@ -89,7 +91,7 @@ public class ReportExportService {
         long rows = queries.breakdownRowCount(tenant, range, dimension);
         refuseOverCap(rows);
         long net = queries.breakdownNet(tenant, range, dimension);
-        ReportCsv csv = new ReportCsv(sink.open());
+        ReportCsv csv = new ReportCsv(sink);
         csv.row(dimension.label(), "Paid orders", "Quantity", "Gross sales", "Discounts", "Net sales",
                 "Share of net (%)");
         queries.eachBreakdownRow(tenant, range, dimension, net, row -> csv.row(row.label(), row.paidOrderCount(),
@@ -107,7 +109,7 @@ public class ReportExportService {
         refuseOverCap(rows);
         // One rectangle rather than three stacked blocks: a spreadsheet can filter a Section column, and a file
         // with three different header rows cannot be read by anything as a table.
-        ReportCsv csv = new ReportCsv(sink.open());
+        ReportCsv csv = new ReportCsv(sink);
         csv.row("Section", "Key", "Count", "Amount", "Refunded", "Net");
         for (PaymentStatusRow status : report.statuses()) {
             csv.row("Payment status", status.status().name(), status.count(),
@@ -133,7 +135,7 @@ public class ReportExportService {
         StatutoryReport report = reports.statutoryDiscounts(from, to);
         long rows = report.days().size() + report.claims().size() + 1L;
         refuseOverCap(rows);
-        ReportCsv csv = new ReportCsv(sink.open());
+        ReportCsv csv = new ReportCsv(sink);
         csv.row("Section", "Claim type", "Status", "Claims", "Verified", "Pending", "Rejected", "Discount",
                 "VAT-exempt sales");
         for (StatutoryClaimRow claim : report.claims()) {

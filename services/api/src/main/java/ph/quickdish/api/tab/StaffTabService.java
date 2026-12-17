@@ -103,6 +103,22 @@ public class StaffTabService {
     }
 
     /**
+     * Refuses a share that is not this tab's, so a console route addressed by a pair means the pair. A share id
+     * matched with another of the restaurant's tab ids answers exactly what an unknown one answers, which is the
+     * rule the diner's side already applies through {@code TabService.shareOf}.
+     *
+     * @throws ph.quickdish.api.common.web.ApiProblemException {@code 404} when this restaurant has no such share,
+     *         or it belongs to another tab
+     */
+    public void requireShareOfTab(UUID tabId, UUID shareId) {
+        TenantId tenant = TenantContext.requireTenantId();
+        shares.findByRestaurantIdAndId(tenant.value(), shareId)
+                .map(TabShare::getTabId)
+                .filter(owner -> owner.equals(tabId))
+                .orElseThrow(TabRules::notFound);
+    }
+
+    /**
      * Closes a tab and records why.
      *
      * <p>Closing a settling tab voids every planned share, expires the hosted session of every paying one and then

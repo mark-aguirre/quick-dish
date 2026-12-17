@@ -30,11 +30,31 @@ final class ReportCsv {
     private static final String LINE_END = "\r\n";
     private static final char BOM = '\uFEFF';
 
-    private final Writer writer;
+    private final CsvSink sink;
+
+    private Writer writer;
+
+    /**
+     * Wraps a sink without touching it. The stream is opened, and with it the response headers committed, on the
+     * first row written — so constructing one of these commits nothing, and the row-count check cannot be
+     * ordered after the headers by accident rather than by convention.
+     */
+    ReportCsv(CsvSink sink) {
+        this.sink = sink;
+    }
 
     ReportCsv(OutputStream out) {
-        this.writer = new OutputStreamWriter(out, StandardCharsets.UTF_8);
-        write(String.valueOf(BOM));
+        this(() -> out);
+    }
+
+    /** The writer, opening the sink and leading the file with its byte-order mark on first use. */
+    private Writer writer() {
+        if (writer == null) {
+            Writer opened = new OutputStreamWriter(sink.open(), StandardCharsets.UTF_8);
+            writer = opened;
+            writeTo(opened, String.valueOf(BOM));
+        }
+        return writer;
     }
 
     /** One row, each value escaped. A null value is written as an empty cell, never as the text "null". */
@@ -50,6 +70,9 @@ final class ReportCsv {
     }
 
     void finish() {
+        if (writer == null) {
+            return;
+        }
         try {
             writer.flush();
         } catch (IOException e) {
@@ -58,8 +81,12 @@ final class ReportCsv {
     }
 
     private void write(String text) {
+        writeTo(writer(), text);
+    }
+
+    private static void writeTo(Writer target, String text) {
         try {
-            writer.write(text);
+            target.write(text);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }

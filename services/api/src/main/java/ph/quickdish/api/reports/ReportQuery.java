@@ -247,7 +247,11 @@ class ReportQuery {
                 .query(Long.class).single();
     }
 
-    /** Every row of a dimension, written straight to the export as it is read. */
+    /**
+     * Every row of a dimension, handed to the sink one at a time so none of them is collected into a list here.
+     * The driver still materialises the result set, so what bounds an export's memory is
+     * {@code ReportExportService.MAX_ROWS} rather than this callback.
+     */
     @Transactional(readOnly = true)
     public void eachBreakdownRow(TenantId tenant, ReportRange range, SalesDimension dimension,
             long dimensionNetCentavos, java.util.function.Consumer<SalesBreakdownRow> sink) {

@@ -109,9 +109,14 @@ class StaffTabController {
         return ResponseEntity.status(status).cacheControl(CacheControl.noStore()).body(outcome.refund());
     }
 
-    /** The staff copy of a paid share's receipt, issued by the first read from either side. */
+    /**
+     * The staff copy of a paid share's receipt, issued by the first read from either side. The {@code tabId} is
+     * enforced rather than decorative: a share paired with another of the restaurant's tabs answers the same
+     * {@code 404} an unknown share answers, as the diner's route already does.
+     */
     @GetMapping("/{tabId}/shares/{shareId}/receipt")
     ResponseEntity<StaffReceiptView> shareReceipt(@PathVariable UUID tabId, @PathVariable UUID shareId) {
+        tabs.requireShareOfTab(tabId, shareId);
         return noStore(receipts.forStaffShare(shareId));
     }
 
