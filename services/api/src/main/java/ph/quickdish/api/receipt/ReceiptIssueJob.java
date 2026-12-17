@@ -86,6 +86,11 @@ class ReceiptIssueJob {
     /**
      * Paid orders with no receipt, oldest payment first. The paid predicate is the payment feature's own, bound
      * here rather than restated, so every path that asks whether a sale happened asks the same question.
+     *
+     * <p>An order with no frozen charge snapshot is excluded, because {@code ReceiptIssuer.issue} refuses one
+     * ({@code predatesReceipts}) without marking it: left in the predicate, every pre-{@code V16} paid order
+     * would be re-selected on every pass, and as many of them as the batch size would occupy the whole batch and
+     * starve newer orders for ever. The on-demand path still answers such a read with the same 409.
      */
     private List<PaidOrder> due(Instant paidBefore) {
         return jdbc.sql("""
@@ -93,6 +98,9 @@ class ReceiptIssueJob {
                   from payments p
                  where %s
                    and p.paid_at <= :paidBefore
+                   and exists (select 1 from orders o
+                                where o.restaurant_id = p.restaurant_id and o.id = p.order_id
+                                  and o.frozen_calculation_snapshot_id is not null)
                    and not exists (select 1 from receipts r
                                     where r.restaurant_id = p.restaurant_id and r.order_id = p.order_id)
                  order by p.paid_at, p.order_id
