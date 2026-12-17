@@ -135,14 +135,17 @@ the other two are its non-blocking findings, neither of which was changed.
   `amountDue − paid` and allocating only the unpaid remainder, is the better end state and is not built: it needs
   a rule for which units a remainder covers when the paid share bought part of every dish, which is the same
   question `tab-line-shared` refuses for refunds.
-- **Three files carry mojibake in their comments.** `payment/RefundService.java` has 8 occurrences of
-  `Ã¢â‚¬â€` and `Ã‚Â§` where `—` and `§` used to be, some on pre-existing Javadoc the branch rewrote for no other
-  reason, and `TabRefundIT` and `TabStatutoryIT` carry 2 and 1. Compilation is unaffected; the fix is to re-save
-  the three files as UTF-8 with the original characters.
-- **`StaffTabController.shareReceipt` ignores its `{tabId}`.** It passes only `shareId` to
-  `ReceiptService.forStaffShare`, so a share id paired with any other tab id of the same restaurant answers the
-  same document. Tenant scoping holds and the route is now `ADMIN` only, so this is consistency rather than
-  exposure; the sibling public route checks the pair with `requireShareOfTab`.
+- **Three files carried mojibake in their comments.** **Fixed** in the `chore/cleanup` pass.
+  `payment/RefundService.java` held 8 double-encoded em dashes and section signs where `—` and `§` used to be,
+  some on pre-existing Javadoc the branch rewrote for no other reason, and `TabRefundIT` and `TabStatutoryIT`
+  held 2 and 1. Compilation was never affected. The sweep that found them covered the whole repository and also
+  repaired 4 occurrences in `MigrationOnPopulatedDataIT`; every affected file is re-saved as UTF-8 with the
+  original characters and its existing CRLF endings.
+- **`StaffTabController.shareReceipt` ignored its `{tabId}`.** **Fixed** in the `chore/cleanup` pass. It passed
+  only `shareId` to `ReceiptService.forStaffShare`, so a share id paired with any other tab id of the same
+  restaurant answered the same document. Tenant scoping held and the route is `ADMIN` only, so this was
+  consistency rather than exposure. The handler now calls `StaffTabService.requireShareOfTab(tabId, shareId)`,
+  which answers the same `404` an unknown share answers, the rule the sibling public route already applied.
 
 ## Manual PayMongo sandbox checks
 

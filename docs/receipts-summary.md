@@ -227,10 +227,13 @@ No receipt, credit-note, settings or payment spec failed, and no fix was needed 
 ## Review findings
 
 The review of `feat/receipts` (diff `319cff7...HEAD`) returned **APPROVED** with no HIGH findings. The three
-MEDIUM findings below are not fixed on this branch and are left as follow-up items; none of them blocks the
-merge and each would change behaviour the design already approved.
+MEDIUM findings below were left as follow-up items on that branch and are **all three fixed** in the
+`chore/cleanup` pass; each entry keeps the original finding and names what the fix was.
 
-- **MEDIUM — the issue sweep can be permanently occupied by orders it can never issue.** `ReceiptIssueJob.due`
+- **MEDIUM — the issue sweep can be permanently occupied by orders it can never issue.** **Fixed:** `due(...)`
+  now also requires `exists (select 1 from orders o ... and o.frozen_calculation_snapshot_id is not null)`, so a
+  pre-`V16` order is never selected and cannot occupy the batch. The on-demand read still answers the same
+  `409`. `ReceiptIssueJob.due`
   (`ReceiptIssueJob.java:98-118`) selects paid orders with no receipt by `paid_at` ascending, limited to
   `sweep-batch-size`, while `ReceiptIssuer.issue` refuses an order with no frozen `CHARGE` snapshot
   (`predatesReceipts()`, `ReceiptIssuer.java:72-77`) without marking it, so such an order is re-selected on every
@@ -238,12 +241,17 @@ merge and each would change behaviour the design already approved.
   orders and logs a `WARN` per order per pass; the on-demand path still issues on first read, so no receipt is
   unreachable. Adding `and o.frozen_calculation_snapshot_id is not null` to the `due(...)` predicate would remove
   both effects.
-- **MEDIUM — the browser accepts a TIN the server refuses.** `taxError` in
+- **MEDIUM — the browser accepts a TIN the server refuses.** **Fixed:** the inline rule is now 9 or 12 digits
+  exactly, and the contract pattern's branch suffix narrowed from `[0-9]{3,5}` to `[0-9]{3}`, so what the card
+  accepts is what `normalizedTin` accepts. `taxError` in
   `apps/staff-web/src/features/settings/settings-view.ts` allows 9 digits or 12–14, and the contract pattern
   allows a 3–5 digit branch suffix, while `TaxSettings.normalizedTin` accepts only 9 or 12 digits and `tin` is
   `varchar(12)`. A 13- or 14-digit TIN passes the inline check and returns a 400 instead of an inline message.
   Narrowing the browser rule and the contract pattern to 9 or 12 digits fixes it.
-- **MEDIUM — the tax block does not round-trip for a restaurant that entered no registered name.**
+- **MEDIUM — the tax block does not round-trip for a restaurant that entered no registered name.** **Fixed:**
+  the settings `GET` now returns the display-name fallback the receipt already prints, and
+  `TaxSettings.registeredName` is stated non-null in the contract, so the document the `GET` returns is one the
+  replace accepts unchanged and no unrelated save writes the display name in by surprise.
   `RestaurantSettings.tax.registeredName` is nullable in the response (`quickdish.yaml:6988`) while
   `TaxSettingsRequest.registeredName` is required with `minLength: 1` and `TaxSettings.of` rejects a blank one, so
   a tenant that never opened the Tax and BIR card cannot send back what the `GET` returned. Only the console's own

@@ -135,18 +135,30 @@ checked against the code and the schema:
 1. A negative CSV amount is written as `'-2.50`, because the formula-prefix rule covers `-`. A spreadsheet reads
    that cell as text, so a refund-heavy export cannot be summed in place. Fixing it needs a rule that admits a
    numeric-looking leading `-`, which changes the file users receive; left as a product decision (also in §3).
+   **Still open** after the `chore/cleanup` pass, for that reason: it trades CSV-injection hardening against
+   spreadsheet arithmetic, and which way that goes is the user's call.
 2. `eachBreakdownRow` streams row by row through the callback, but the JDBC driver still buffers the whole result
-   set, so the 50,000-row cap, not the callback, is what bounds memory.
+   set, so the 50,000-row cap, not the callback, is what bounds memory. **Fixed as a documentation defect** in the
+   `chore/cleanup` pass: `ReportExportService` claimed "a year of item rows never sits on the heap", which was
+   false, and now names the cap as the bound. Making the driver stream too needs a fetch size on the statement,
+   which `JdbcClient` does not expose per query; that is left open.
 3. A failure after the export's headers are committed (a dropped connection mid-stream) produces a truncated
    `200` CSV with no error marker. The row cap is checked before the first byte, so only an infrastructure fault
-   can cause it.
+   can cause it. **Still open** — HTTP cannot retract a committed `200`, so closing it means a trailer, a
+   checksum footer or a staged file, each a product decision about what users receive.
 4. The contract and the Zod schema declare `averageOrderValueCentavos` as `min(0)` while the Java type is signed.
    A day's refunds cannot exceed its collections today, so the case is unreachable, but a future over-refund would
-   fail client validation for the whole section rather than display a negative figure.
+   fail client validation for the whole section rather than display a negative figure. **Fixed** in the
+   `chore/cleanup` pass: the `minimum: 0` and the Zod `.min(0)` are gone, matching `netSalesCentavos`, which the
+   figure is derived from and which was already signed.
 
 ### NIT
 
 1. A breakdown request runs the window query three times: row count, dimension net, then the page itself.
-2. Hourly rows omit an hour with no sale, unlike the daily rows, which are filled in with zeros.
+   **Still open:** collapsing them into one pass is a query rewrite with its own correctness risk, not a cheap fix.
+2. Hourly rows omit an hour with no sale, unlike the daily rows, which are filled in with zeros. **Still open:**
+   zero-filling changes the rows a user downloads, which is a product decision.
 3. `ReportCsv` writes the BOM from the constructor, so constructing one already commits the response headers
-   through the sink; the two steps are ordered correctly but only by convention.
+   through the sink; the two steps are ordered correctly but only by convention. **Fixed** in the `chore/cleanup`
+   pass: `ReportCsv` now takes the `CsvSink` itself and opens it, BOM first, on the first row written, so
+   constructing one commits nothing and the row-count check cannot end up after the headers by accident.
