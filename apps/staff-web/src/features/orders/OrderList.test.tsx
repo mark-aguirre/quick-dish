@@ -93,6 +93,7 @@ describe("OrderList", () => {
     expect(within(currentResults).getByText("1 awaiting payment")).toBeInTheDocument();
     expect(within(currentResults).getByText("1 completed")).toBeInTheDocument();
     expect(screen.getByRole("status", { name: "Live order updates" })).toHaveTextContent("Updates paused");
+    expect(within(screen.getByLabelText("Status")).getByRole("option", { name: "Cancelled" })).toBeInTheDocument();
 
     const table = screen.getByRole("table", { name: "Order history" });
     const rows = within(table).getAllByRole("row").slice(1);
@@ -180,6 +181,50 @@ describe("OrderList", () => {
     expect(screen.getByRole("dialog")).toHaveTextContent("Order 20261127-0012");
   });
 
+  it("keeps the current orders and shows a stale banner when a background refresh fails, clearing on retry", async () => {
+    // A live event triggers a background refresh. If it fails, the table must stay and only a banner appears -
+    // the first successful load never blanked, so a later refresh error must not blank it either.
+    fetchMock.mockImplementationOnce(() => json(page()));
+    render(<OrderList />);
+    await screen.findByText("20261127-0012");
+
+    fetchMock.mockImplementationOnce(() => json({}, 503));
+    act(() => Events.instance.emit("order-status-changed", JSON.stringify({ orderId: id, status: "NEW", version: 2 })));
+
+    expect(await screen.findByText("Orders could not be refreshed.")).toBeInTheDocument();
+    expect(screen.getByText("20261127-0012")).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: "Order history" })).toBeInTheDocument();
+
+    fetchMock.mockImplementation(() => json(page()));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.queryByText("Orders could not be refreshed.")).not.toBeInTheDocument());
+    expect(screen.getByText("20261127-0012")).toBeInTheDocument();
+  });
+
+  it("shows the error state, not the old results, when loading a new filter fails", async () => {
+    fetchMock.mockImplementationOnce(() => json(page()));
+    render(<OrderList />);
+    await screen.findByText("20261127-0012");
+    fetchMock.mockImplementation(() => json({}, 503));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search orders" }), { target: { value: "other" } });
+    expect(await screen.findByRole("alert", {}, { timeout: 1500 })).toHaveTextContent("Orders could not be loaded");
+    expect(screen.queryByText("20261127-0012")).not.toBeInTheDocument();
+    expect(screen.queryByText("Orders could not be refreshed.")).not.toBeInTheDocument();
+  });
+  it("does not reuse a stale query as the kept result after an earlier query failed", async () => {
+    fetchMock.mockImplementationOnce(() => json(page()));
+    render(<OrderList />);
+    await screen.findByText("20261127-0012");
+    fetchMock.mockImplementation(() => json({}, 503));
+    const search = screen.getByRole("searchbox", { name: "Search orders" });
+    fireEvent.change(search, { target: { value: "other" } });
+    await screen.findByRole("alert", {}, { timeout: 1500 });
+    // Back to the original query, which now fails too: it must show the error, not the stale-rows banner.
+    fireEvent.change(search, { target: { value: "" } });
+    await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(2), { timeout: 1500 });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Orders could not be loaded");
+    expect(screen.queryByText("Orders could not be refreshed.")).not.toBeInTheDocument();
+  });
   it("keeps the history page usable when order details fail and allows retry", async () => {
     fetchMock.mockImplementationOnce(() => json(page())).mockImplementationOnce(() => json({}, 503));
     render(<OrderList />);

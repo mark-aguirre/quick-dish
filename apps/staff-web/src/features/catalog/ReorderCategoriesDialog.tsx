@@ -3,7 +3,7 @@
 import { Check, ChevronDown, ChevronUp, GripVertical, X } from "lucide-react";
 import { type DragEvent, useEffect, useRef, useState } from "react";
 import { AccessibleDialog } from "../shared/AccessibleDialog";
-import { moveAnnouncement, moveInOrder, type CategoryView } from "./category-view";
+import { moveAnnouncement, moveInOrder, ReorderPartialError, type CategoryView } from "./category-view";
 
 interface ReorderCategoriesDialogProps {
   /** The live order. It stays untouched until the drafted order is saved. */
@@ -21,6 +21,8 @@ export function ReorderCategoriesDialog({ categories, onSave, onClose }: Reorder
   const [announcement, setAnnouncement] = useState("");
   const [dragging, setDragging] = useState<string>();
   const [state, setState] = useState<"idle" | "saving" | "error">("idle");
+  // True when some categories were already saved before the failure, so the menu order did change.
+  const [partial, setPartial] = useState(false);
   const list = useRef<HTMLOListElement>(null);
   const refocus = useRef<{ id: string; direction: "up" | "down" }>(undefined);
   const titleId = "qc-reorder-title";
@@ -56,7 +58,8 @@ export function ReorderCategoriesDialog({ categories, onSave, onClose }: Reorder
     setState("saving");
     try {
       await onSave(draft);
-    } catch {
+    } catch (error) {
+      setPartial(error instanceof ReorderPartialError);
       setState("error");
     }
   }
@@ -125,7 +128,9 @@ export function ReorderCategoriesDialog({ categories, onSave, onClose }: Reorder
 
       {state === "error" && (
         <p className="qc-notice qc-notice--alert" role="alert">
-          We couldn&apos;t save the new order. The menu still shows the old one, so try again.
+          {partial
+            ? "We saved only part of the new order before this failed, so your menu now shows a mix of the old and new order. Close this, check the order, and reorder again if you need to."
+            : "We couldn't save the new order. The menu still shows the old one, so try again."}
         </p>
       )}
 

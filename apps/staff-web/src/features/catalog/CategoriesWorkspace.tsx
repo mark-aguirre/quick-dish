@@ -30,6 +30,7 @@ import {
   nextPosition,
   orderChanges,
   productCountLabel,
+  ReorderPartialError,
   summarizeCategories,
   toCategoryViews,
   type CategoryView,
@@ -185,7 +186,13 @@ export function CategoriesWorkspace() {
     }
   }
 
-  /** Writes the drafted order as positions 1, 2, 3…, one category at a time. */
+  /**
+   * Writes the drafted order as positions 1, 2, 3…, one category at a time. This is intentionally
+   * non-atomic: there is no bulk reorder endpoint, so each category is a separate PUT and each bumps
+   * the menu version. A failure part-way leaves a mix of the old and new order. That is recoverable —
+   * the catch reloads the true order from the server — but the caller must be told whether anything was
+   * written (ReorderPartialError) so it does not claim the menu is untouched.
+   */
   async function saveOrder(ordered: readonly CategoryView[]) {
     const changes = orderChanges(ordered);
     if (changes.length === 0) {
@@ -202,7 +209,11 @@ export function CategoriesWorkspace() {
         }));
       }
     } catch (problem) {
-      if (saved.length > 0) void load();
+      // A partial write already changed the menu, so reload the true order and tell the caller.
+      if (saved.length > 0) {
+        void load();
+        throw new ReorderPartialError(problem);
+      }
       throw problem;
     }
     setCategories((all) => all.map((item) => saved.find(({ id }) => id === item.id) ?? item));
@@ -220,7 +231,7 @@ export function CategoriesWorkspace() {
         <div className="qc-header__actions">
           <p className="qc-open" data-open={menuLive ? "true" : "false"}>
             <span className="qc-open__dot" aria-hidden="true" />
-            {menuLive ? "Restaurant open" : "Menu not ready"}
+            {menuLive ? "Menu ready" : "Menu not ready"}
           </p>
           <Link
             className="qc-bell qd-focusable"

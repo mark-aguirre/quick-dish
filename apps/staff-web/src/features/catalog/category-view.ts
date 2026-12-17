@@ -137,6 +137,21 @@ export interface CategoryOrderChange {
 }
 
 /**
+ * A category reorder that failed after at least one category's new position was already written, so the
+ * menu now holds a mix of the old and new order. Lets the dialog tell the truth instead of claiming the
+ * menu is untouched. `cause` is the error that stopped the loop.
+ */
+export class ReorderPartialError extends Error {
+  readonly cause: unknown;
+
+  constructor(cause: unknown) {
+    super("Category reorder was only partly applied.");
+    this.name = "ReorderPartialError";
+    this.cause = cause;
+  }
+}
+
+/**
  * The requests that make the drafted order real: position 1, 2, 3… top to bottom, and only for the
  * categories whose position actually moved.
  */

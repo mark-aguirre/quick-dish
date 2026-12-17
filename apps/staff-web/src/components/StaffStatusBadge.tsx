@@ -9,6 +9,7 @@ const PRESENTATIONS: Record<string, { text: string; tone: StatusTone }> = {
   PREPARING: { text: "Preparing", tone: "warning" },
   READY: { text: "Ready", tone: "success" },
   COMPLETED: { text: "Completed", tone: "success" },
+  CANCELLED: { text: "Cancelled", tone: "danger" },
   CREATING: { text: "Creating", tone: "neutral" },
   PENDING: { text: "Pending", tone: "warning" },
   PAID: { text: "Paid", tone: "success" },

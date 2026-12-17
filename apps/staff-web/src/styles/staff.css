@@ -1275,6 +1275,12 @@
   font-weight: 600;
 }
 
+.qm-notice--muted {
+  margin: var(--qd-space-3) 0 0;
+  color: var(--qd-muted);
+  font-weight: 600;
+}
+
 .qm-grid {
   display: grid;
   align-items: stretch;

@@ -56,11 +56,11 @@ describe("table views", () => {
     const views = toTableViews([apiTable("Table 07", false)], { occupied: new Set(["table 07"]) });
 
     expect(views[0].status).toBe("offline");
-    expect(filtersFor(views)).toEqual(["all", "available", "occupied", "reserved", "offline"]);
+    expect(filtersFor(views)).toEqual(["all", "available", "occupied", "offline"]);
   });
 
-  it("offers the four core filters while every table can take orders", () => {
-    expect(filtersFor(toTableViews(floor, facts))).toEqual(["all", "available", "occupied", "reserved"]);
+  it("offers the three core filters while every table can take orders", () => {
+    expect(filtersFor(toTableViews(floor, facts))).toEqual(["all", "available", "occupied"]);
   });
 
   it("reads occupancy from open kitchen orders only", () => {

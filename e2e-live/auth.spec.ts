@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+﻿import { expect, test } from "@playwright/test";
 import { creds, login } from "./helpers";
 
 test.describe("authentication", () => {
@@ -52,11 +52,12 @@ test.describe("session", () => {
 
   test("signing out ends the session", async ({ page }) => {
     // Use an isolated session so the shared saved state stays valid.
-    const fresh = await page.context().browser()!.newContext();
-    const p = await fresh.newPage({ baseURL: test.info().project.use.baseURL });
+    const fresh = await page.context().browser()!.newContext({ baseURL: test.info().project.use.baseURL, storageState: { cookies: [], origins: [] } });
+    const p = await fresh.newPage();
     await login(p);
     await p.waitForURL((u) => !u.pathname.startsWith("/login"));
-    const out = p.getByRole("button", { name: /sign out|log out/i }).first();
+    await p.getByRole("button", { name: /Open settings for/ }).click();
+    const out = p.getByRole("button", { name: /sign out/i });
     await out.click();
     await p.waitForURL(/\/login/);
     await p.goto("/menu");
@@ -64,3 +65,4 @@ test.describe("session", () => {
     await fresh.close();
   });
 });
+

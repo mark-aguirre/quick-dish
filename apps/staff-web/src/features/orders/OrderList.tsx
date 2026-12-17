@@ -45,6 +45,8 @@ export function OrderList({ initialOrderId, initialFilters = {} }: Readonly<{
   const [detailTarget, setDetailTarget] = useState<string>();
   const [detailError, setDetailError] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<Date>();
+  const [refreshError, setRefreshError] = useState(false);
+  const loadedQuery = useRef<string | undefined>(undefined);
   const listRequestVersion = useRef(0);
   const detailRequestVersion = useRef(0);
   const detailId = useRef<string | undefined>(undefined);
@@ -68,12 +70,23 @@ export function OrderList({ initialOrderId, initialFilters = {} }: Readonly<{
     try {
       const next = await adminRequest(`/api/orders/list?${query}`, staffOrderPageSchema, { signal });
       if (requestVersion !== listRequestVersion.current) return;
+      loadedQuery.current = query.toString();
       setResult(next);
       setLastUpdated(new Date());
+      setRefreshError(false);
       setState("ready");
     } catch (error) {
       if (requestVersion !== listRequestVersion.current) return;
-      if (!(error instanceof Error && error.name === "AbortError")) setState("error");
+      if (error instanceof Error && error.name === "AbortError") return;
+      // A background refresh (the 30s poll or an SSE-triggered reload) that fails keeps the orders already
+      // shown and surfaces a stale banner; only the first-ever load blanks the table with the error state.
+      // A failure for a different filter or page than the one shown must not leave the old results on screen.
+      if (loadedQuery.current === query.toString()) setRefreshError(true);
+      else {
+        loadedQuery.current = undefined;
+        setRefreshError(false);
+        setState("error");
+      }
     }
   }, [from, page, search, status, to]);
 
@@ -182,6 +195,7 @@ export function OrderList({ initialOrderId, initialFilters = {} }: Readonly<{
   }
 
   function retryList() {
+    setRefreshError(false);
     setState("loading");
     void load();
   }
@@ -206,6 +220,12 @@ export function OrderList({ initialOrderId, initialFilters = {} }: Readonly<{
         <div className="qo-live-warning" role="status">
           <strong>Live updates interrupted</strong>
           <span>The order list may not show the latest changes. {connection === "reconnecting" ? "Reconnecting..." : "Check the connection and try again."}</span>
+        </div>
+      ) : null}
+      {refreshError ? (
+        <div className="qo-detail-error qo-refresh-error" role="alert">
+          <span><strong>Orders could not be refreshed.</strong> The current orders remain visible.</span>
+          <button type="button" onClick={() => void load()}>Retry</button>
         </div>
       ) : null}
       {detailError ? (

@@ -10,12 +10,14 @@ const KNOWN_STATUSES = new Set([
   "PREPARING",
   "READY",
   "COMPLETED",
+  "CANCELLED",
 ]);
 const reportedUnknownStatuses = new Set<string>();
 const STATUS_ICONS: Record<string, LucideIcon> = {
   AWAITING_PAYMENT: Clock3,
   COMPLETED: CircleCheck,
   PAYMENT_FAILED: XCircle,
+  CANCELLED: XCircle,
   PREPARING: CookingPot,
   NEW: ReceiptText,
   ACCEPTED: ReceiptText,
@@ -25,7 +27,7 @@ const STATUS_ICONS: Record<string, LucideIcon> = {
 function statusTone(status: string): string {
   if (status === "AWAITING_PAYMENT" || status === "PREPARING") return "warning";
   if (status === "COMPLETED" || status === "READY") return "success";
-  if (status === "PAYMENT_FAILED") return "danger";
+  if (status === "PAYMENT_FAILED" || status === "CANCELLED") return "danger";
   if (status === "NEW" || status === "ACCEPTED") return "info";
   return "neutral";
 }

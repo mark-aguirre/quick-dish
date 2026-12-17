@@ -23,7 +23,9 @@ export const TABLE_STATUSES: Readonly<Record<TableStatusId, TableStatusDesign>> 
   offline: { id: "offline", label: "Out of service", filterLabel: "Out of service", note: "Its chair QR codes do not open the menu.", emptyTitle: "No table is out of service", emptyNote: "Every table can take orders." },
 };
 
-export const BASE_TABLE_FILTERS: readonly TableFilterId[] = ["all", "available", "occupied", "reserved"];
+// Reservations are not connected in V1, so the console offers no "reserved" filter. The reserved status,
+// summary field and facts branch stay as latent scaffolding for when reservations arrive.
+export const BASE_TABLE_FILTERS: readonly TableFilterId[] = ["all", "available", "occupied"];
 
 export interface TableView {
   id: string;

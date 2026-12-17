@@ -1,7 +1,7 @@
 "use client";
 
 import type { components } from "@quickdish/api-client";
-import { Armchair, Bell, CalendarDays, CircleCheck, CircleSlash, Lightbulb, Plus, Printer, RotateCcw, Search, Users } from "lucide-react";
+import { Armchair, Bell, CircleCheck, CircleSlash, Lightbulb, Plus, Printer, RotateCcw, Search, Users } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { z } from "zod";
@@ -39,6 +39,7 @@ interface TablesWorkspaceProps { restaurant: string }
 
 export function TablesWorkspace({ restaurant }: TablesWorkspaceProps) {
   const [tables, setTables] = useState<Table[]>([]);
+  const [tableTotal, setTableTotal] = useState(0);
   const [listState, setListState] = useState<"loading" | "ready" | "error">("loading");
   const [occupied, setOccupied] = useState<ReadonlySet<string>>(() => new Set());
   const [openOrders, setOpenOrders] = useState(0);
@@ -64,7 +65,7 @@ export function TablesWorkspace({ restaurant }: TablesWorkspaceProps) {
     ]);
     if (signal?.aborted) return;
     if (board.status === "fulfilled") { setOccupied(occupiedLabelsOf(board.value.orders)); setOpenOrders(board.value.orders.length); }
-    if (list.status === "fulfilled") { setTables(list.value.items); setListState("ready"); }
+    if (list.status === "fulfilled") { setTables(list.value.items); setTableTotal(list.value.totalElements); setListState("ready"); }
     else setListState("error");
   }, []);
 
@@ -161,13 +162,14 @@ export function TablesWorkspace({ restaurant }: TablesWorkspaceProps) {
 
   return (
     <section className="qt-workspace" aria-labelledby="tables-heading">
-      <header className="qt-header"><div className="qt-header__titles"><h1 id="tables-heading" className="qd-title-accent">Your tables &amp; QR</h1><p>A seat for every guest. A scan to get started.</p></div><div className="qt-header__actions"><p className="qt-open" data-open={views.some((view) => view.active) ? "true" : "false"}><span className="qt-open__dot" />{views.some((view) => view.active) ? "Restaurant open" : "No table in service"}</p><Link className="qt-bell qd-focusable" href="/orders" aria-label={`Orders: ${openOrders} in progress`}><Bell aria-hidden="true" /></Link><button className="qt-button qt-button--outline" type="button" disabled={printLoading || !views.length} onClick={() => void preparePrint(views)}><Printer aria-hidden="true" />{printLoading ? "Preparing…" : "Print QR codes"}</button><button className="qt-button qt-button--primary" type="button" onClick={() => setEditingTable({})}><Plus aria-hidden="true" /> Add table</button></div></header>
+      <header className="qt-header"><div className="qt-header__titles"><h1 id="tables-heading" className="qd-title-accent">Your tables &amp; QR</h1><p>A seat for every guest. A scan to get started.</p></div><div className="qt-header__actions"><p className="qt-open" data-open={views.some((view) => view.active) ? "true" : "false"}><span className="qt-open__dot" />{views.some((view) => view.active) ? "Tables in service" : "No table in service"}</p><Link className="qt-bell qd-focusable" href="/orders" aria-label={`Orders: ${openOrders} in progress`}><Bell aria-hidden="true" /></Link><button className="qt-button qt-button--outline" type="button" disabled={printLoading || !views.length} onClick={() => void preparePrint(views)}><Printer aria-hidden="true" />{printLoading ? "Preparing…" : "Print QR codes"}</button><button className="qt-button qt-button--primary" type="button" onClick={() => setEditingTable({})}><Plus aria-hidden="true" /> Add table</button></div></header>
       <p className="qa-sr-only" role="status">{announcement}</p>
       {listState === "loading" && <div className="qt-state" role="status">Loading tables…</div>}
       {listState === "error" && <div className="qt-state" role="alert"><h2>Tables could not load</h2><p>Check your connection and try again.</p><button className="qt-button qt-button--primary" type="button" onClick={() => { setListState("loading"); void load(); }}><RotateCcw aria-hidden="true" /> Try again</button></div>}
       {listState === "ready" && !views.length && <div className="qt-state qt-state--empty"><Armchair aria-hidden="true" /><h2>No tables yet</h2><p>Add a table and prepare one QR code for every chair.</p><button className="qt-button qt-button--primary" type="button" onClick={() => setEditingTable({})}><Plus aria-hidden="true" /> Add table</button></div>}
       {listState === "ready" && views.length > 0 && <>
-        <div className="qt-summary" aria-label="Table summary"><p className="qt-stat qt-stat--total"><Armchair aria-hidden="true" /><strong>{summary.total}</strong><span>{summary.total === 1 ? "table" : "tables"}</span></p><p className="qt-stat qt-stat--available"><CircleCheck aria-hidden="true" /><strong>{summary.available}</strong><span>available</span></p><p className="qt-stat qt-stat--occupied"><Users aria-hidden="true" /><strong>{summary.occupied}</strong><span>occupied</span></p><p className="qt-stat qt-stat--reserved"><CalendarDays aria-hidden="true" /><strong>{summary.reserved}</strong><span>reserved</span></p>{summary.offline > 0 && <p className="qt-stat qt-stat--offline"><CircleSlash aria-hidden="true" /><strong>{summary.offline}</strong><span>out of service</span></p>}</div>
+        <div className="qt-summary" aria-label="Table summary"><p className="qt-stat qt-stat--total"><Armchair aria-hidden="true" /><strong>{summary.total}</strong><span>{summary.total === 1 ? "table" : "tables"}</span></p><p className="qt-stat qt-stat--available"><CircleCheck aria-hidden="true" /><strong>{summary.available}</strong><span>available</span></p><p className="qt-stat qt-stat--occupied"><Users aria-hidden="true" /><strong>{summary.occupied}</strong><span>occupied</span></p>{summary.offline > 0 && <p className="qt-stat qt-stat--offline"><CircleSlash aria-hidden="true" /><strong>{summary.offline}</strong><span>out of service</span></p>}</div>
+        {tableTotal > views.length && <p className="qt-notice qt-notice--muted" role="status">Showing the first {views.length} of {tableTotal} tables, so some tables are not listed here.</p>}
         <div className="qt-controls"><label className="qt-search"><span className="qa-sr-only">Search tables</span><Search aria-hidden="true" /><input type="search" value={query} placeholder="Search tables..." onChange={(event) => setQuery(event.target.value)} /></label><div className="qt-filters" role="group" aria-label="Filter tables by status">{filters.map((id) => <button key={id} className="qt-filter" type="button" aria-pressed={filter === id} onClick={() => setFilter(id)}>{filterChipLabel(id)}</button>)}</div></div>
         {notice && <p className={`qt-notice qt-notice--${notice.tone}`} role={notice.tone}>{notice.text}</p>}
         <div className="qt-layout qt-layout--chairs"><div className="qt-list"><h2 className="qa-sr-only">Tables ({tableCountLabel(visible.length)})</h2><div className="qt-grid">{visible.map((view) => <TableCard key={view.id} table={view} selected={view.id === selected?.id} busy={busy} onSelect={() => selectTable(view)} onEdit={() => setEditingTable({ table: tables.find((item) => item.id === view.id) })} onToggleService={() => { const item = tables.find((table) => table.id === view.id); if (item) setConfirmation({ kind: "table-service", table: item }); }} />)}</div></div>{selected && <TableDetailPanel table={selected} selectedChairId={selectedChair?.id} layoutDirty={Boolean(layoutOriginal)} onSelectChair={selectChair} onAddChair={() => setEditingChair({})} onEditTable={() => selectedTable && setEditingTable({ table: selectedTable })} onEditChair={(chair) => setEditingChair({ chair })} onPrint={() => void preparePrint([selected])} onMove={moveChair} onSaveLayout={() => void saveLayout()} onCancelLayout={cancelLayout} />}{selected && selectedChair && <ChairQrPanel table={selected} chair={selectedChair} restaurant={restaurant} busy={busy} onEdit={() => setEditingChair({ chair: selectedChair })} onToggle={() => setConfirmation({ kind: "chair-toggle", table: selected, chair: selectedChair })} onRegenerate={() => setConfirmation({ kind: "chair-regenerate", table: selected, chair: selectedChair })} onArchive={() => setConfirmation({ kind: "chair-archive", table: selected, chair: selectedChair })} />}</div>

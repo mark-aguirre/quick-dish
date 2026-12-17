@@ -19,6 +19,7 @@
     "test:mobile-e2e": "node --test scripts/start-mobile-e2e.test.mjs scripts/start-tailscale-e2e.test.mjs",
     "scan:secrets": "node scripts/scan-secrets.mjs",
     "e2e": "playwright test",
+    "e2e:live": "playwright test -c playwright.live.config.ts",
     "e2e:install": "playwright install --with-deps chromium webkit"
   },
   "devDependencies": {

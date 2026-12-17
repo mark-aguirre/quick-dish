@@ -41,3 +41,5 @@ Thumbs.db
 docs/runbooks/paymongo-chrome-testing.md
 
 e2e-live/.state/
+playwright-report-live/
+test-results-live/

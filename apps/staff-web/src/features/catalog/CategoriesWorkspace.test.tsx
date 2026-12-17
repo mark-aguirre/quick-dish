@@ -55,6 +55,11 @@ const db = {
   products: [] as ReturnType<typeof product>[],
   faults: new Set<"categories" | "products" | "write">(),
   writes: [] as { method: string; url: string; body: unknown }[],
+  /** 1-based PUT index from which writes start failing, so a reorder can fail part-way. */
+  failPutFrom: 0,
+  putCount: 0,
+  /** How many times the category list has been read, so a reload after a partial write is observable. */
+  categoryReads: 0,
 };
 let sequence = 0;
 
@@ -80,8 +85,12 @@ function catalogApi(input: RequestInfo | URL, init?: RequestInit): Promise<Respo
     return db.faults.has("products") ? json({}, 503) : json(page(db.products));
   }
   if (!url.startsWith("/api/catalog/categories")) return json({}, 404);
-  if (method === "GET") return db.faults.has("categories") ? json({}, 503) : json(page(db.categories));
+  if (method === "GET") {
+    db.categoryReads++;
+    return db.faults.has("categories") ? json({}, 503) : json(page(db.categories));
+  }
   if (db.faults.has("write")) return json({}, 500);
+  if (method === "PUT" && db.failPutFrom > 0 && ++db.putCount >= db.failPutFrom) return json({}, 500);
   if (method === "POST") {
     const created = { id: newId(), stationName: stationNameOf(body), ...body } as unknown as Category;
     db.categories.push(created);
@@ -116,6 +125,9 @@ beforeEach(() => {
   db.faults.clear();
   db.stations = [];
   db.writes = [];
+  db.failPutFrom = 0;
+  db.putCount = 0;
+  db.categoryReads = 0;
   fetchMock.mockReset();
   vi.stubGlobal("fetch", fetchMock);
 });
@@ -131,7 +143,7 @@ describe("CategoriesWorkspace", () => {
 
     expect(await screen.findByRole("heading", { level: 1, name: "Your categories" })).toBeInTheDocument();
     expect(screen.getByText("A little order for your delicious menu.")).toBeInTheDocument();
-    expect(await screen.findByText("Restaurant open")).toBeInTheDocument();
+    expect(await screen.findByText("Menu ready")).toBeInTheDocument();
     expect(screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent))
       .toEqual(["Mains", "Sides", "Drinks"]);
 
@@ -318,6 +330,28 @@ describe("CategoriesWorkspace", () => {
     expect(screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent))
       .toEqual(["Mains", "Sides", "Drinks"]);
     expect(db.writes).toEqual([]);
+  });
+
+  it("tells the truth and reloads when a reorder is only partly saved", async () => {
+    given([mains, sides, drinks]);
+    render(<CategoriesWorkspace />);
+
+    expect(await screen.findByRole("heading", { level: 3, name: "Mains" })).toBeInTheDocument();
+    const readsBefore = db.categoryReads;
+    fireEvent.click(screen.getByRole("button", { name: "Reorder" }));
+    const dialog = screen.getByRole("dialog", { name: "Change menu order" });
+    // Moving Drinks up makes two position changes (Drinks, then Sides); fail on the second write.
+    fireEvent.click(within(dialog).getByRole("button", { name: "Move Drinks up" }));
+    db.failPutFrom = 2;
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save order" }));
+
+    expect(await within(dialog).findByText(/saved only part of the new order/i)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/still shows the old one/i)).not.toBeInTheDocument();
+    // The first write landed, so exactly one category position was saved before the failure.
+    expect(db.writes.filter(({ method }) => method === "PUT")).toHaveLength(2);
+    expect(db.categories.find(({ name }) => name === "Drinks")?.position).toBe(2);
+    // The partial-write path reloaded the true order from the server.
+    await waitFor(() => expect(db.categoryReads).toBeGreaterThan(readsBefore));
   });
 
   it("says the order guests see, and reorders from that panel too", async () => {

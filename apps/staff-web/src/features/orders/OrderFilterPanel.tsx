@@ -9,6 +9,7 @@ export const ORDER_STATUSES = [
   "PREPARING",
   "READY",
   "COMPLETED",
+  "CANCELLED",
 ] as const;
 
 interface Props {

@@ -88,6 +88,15 @@ it("summarizes loaded products and their availability", async () => {
   expect(within(summary).getByLabelText("2 products")).toBeInTheDocument();
   expect(within(summary).getByLabelText("1 available product")).toBeInTheDocument();
   expect(within(summary).getByLabelText("1 unavailable product")).toBeInTheDocument();
+  expect(screen.queryByText(/Showing the first/)).not.toBeInTheDocument();
+});
+
+it("warns when more products exist than the first page shows", async () => {
+  fetchMock.mockImplementationOnce(() => json({ items: [adobo, sinigang], page: 0, size: 100, totalElements: 142, totalPages: 2 }));
+
+  renderTable();
+
+  expect(await screen.findByText(/Showing the first 2 of 142 products/)).toBeInTheDocument();
 });
 
 it("filters products by a case-insensitive name search", async () => {

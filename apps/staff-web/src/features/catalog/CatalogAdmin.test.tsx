@@ -122,3 +122,24 @@ it("retries category loading in place after a bootstrap failure", async () => {
   expect(await screen.findByRole("button", { name: "Add product" })).toBeInTheDocument();
   expect(categoryRequests).toBe(2);
 });
+
+it("warns when more categories exist than the first page shows", async () => {
+  fetchMock.mockImplementation((input) => {
+    const url = String(input);
+    if (url.includes("/api/catalog/categories")) return json({ items: [category], page: 0, size: 100, totalElements: 118, totalPages: 2 });
+    if (url.includes("/api/catalog/products?")) return json({ items: [productA], page: 0, size: 100, totalElements: 1, totalPages: 1 });
+    throw new Error(`Unexpected request: GET ${url}`);
+  });
+
+  render(<CatalogAdmin />);
+
+  expect(await screen.findByText(/Showing the first 1 of 118 categories/)).toBeInTheDocument();
+});
+
+it("does not warn when every category fits on the first page", async () => {
+  fetchMock.mockImplementation(successfulCatalog);
+  render(<CatalogAdmin />);
+
+  await screen.findByRole("button", { name: "Add product" });
+  expect(screen.queryByText(/Showing the first/)).not.toBeInTheDocument();
+});

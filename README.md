@@ -18,7 +18,7 @@ Each restaurant is paid directly into its own PayMongo account. QuickDish never 
 ### Staff console (`apps/staff-web`)
 
 - **Menu management.** Categories, products, prices, modifiers, photo upload to object storage, and one-tap availability toggles.
-- **Tables and QR codes.** Table and chair hierarchy, downloadable SVG QR codes per table or per chair, copyable ordering links, and token regeneration when a code leaks or a printed card is lost.
+- **Tables and QR codes.** Table and chair hierarchy, downloadable SVG QR codes per chair, copyable ordering links, and token regeneration when a code leaks or a printed card is lost.
 - **Live kitchen board.** Paid orders stream in over server-sent events and move through accept, prepare and ready without a page refresh.
 - **Order history.** Every order with its items, totals and payment state, scoped to the signed-in restaurant.
 - **Payments view.** Checkout sessions and their settlement state, with provider identifiers masked.

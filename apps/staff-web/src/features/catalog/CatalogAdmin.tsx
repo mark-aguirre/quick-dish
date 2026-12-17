@@ -34,6 +34,7 @@ interface CatalogAdminProps {
 
 export function CatalogAdmin({ initialCategoryId }: CatalogAdminProps = {}) {
   const [categories, setCategories] = useState<Category[]>([]);
+  const [categoryTotal, setCategoryTotal] = useState(0);
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
   const [editing, setEditing] = useState<Product>();
   const [showForm, setShowForm] = useState(false);
@@ -44,6 +45,7 @@ export function CatalogAdmin({ initialCategoryId }: CatalogAdminProps = {}) {
     try {
       const page = await adminRequest("/api/catalog/categories?size=100", categoryPageSchema, { signal });
       setCategories(page.items);
+      setCategoryTotal(page.totalElements);
       setState("ready");
     } catch (error) {
       if (!(error instanceof Error && error.name === "AbortError")) setState("error");
@@ -134,6 +136,12 @@ export function CatalogAdmin({ initialCategoryId }: CatalogAdminProps = {}) {
             onCancel={closeEditor}
           />
         </AccessibleDialog>
+      )}
+
+      {categoryTotal > categories.length && (
+        <p className="qm-notice qm-notice--muted" role="status">
+          Showing the first {categories.length} of {categoryTotal} categories, so some categories are not listed here.
+        </p>
       )}
 
       <ProductTable

@@ -102,6 +102,7 @@ function LoadingProducts() {
 
 export function ProductTable({ categories = [], initialCategoryId, onEdit, refreshKey }: ProductTableProps) {
   const [items, setItems] = useState<Product[]>([]);
+  const [total, setTotal] = useState(0);
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
   const [busyIds, setBusyIds] = useState<Set<string>>(() => new Set());
   const [message, setMessage] = useState("");
@@ -113,6 +114,7 @@ export function ProductTable({ categories = [], initialCategoryId, onEdit, refre
     try {
       const page = await adminRequest("/api/catalog/products?size=100", productPageSchema, { signal });
       setItems(page.items);
+      setTotal(page.totalElements);
       setState("ready");
     } catch (error) {
       if (!(error instanceof Error && error.name === "AbortError")) setState("error");
@@ -252,6 +254,12 @@ export function ProductTable({ categories = [], initialCategoryId, onEdit, refre
           </div>
         )}
       </section>
+
+      {total > items.length && (
+        <p className="qm-notice qm-notice--muted" role="status">
+          Showing the first {items.length} of {total} products, so some products are not listed here.
+        </p>
+      )}
 
       {items.length > 0 && (
         <div className="qm-controls">

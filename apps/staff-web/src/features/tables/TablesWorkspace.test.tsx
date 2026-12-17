@@ -97,6 +97,20 @@ describe("TablesWorkspace chair management", () => {
     const map = screen.getByRole("group", { name: "Chair map for Table 01" });
     expect(within(map).getAllByRole("button", { name: /Chair 0[1-4]/ })).toHaveLength(4);
     expect(screen.getByRole("list", { name: "Chairs at Table 01" })).toBeInTheDocument();
+    expect(screen.queryByText(/Showing the first/)).not.toBeInTheDocument();
+  });
+
+  it("warns when more tables exist than the first page shows", async () => {
+    fetchMock.mockImplementation((input) => {
+      const url = String(input);
+      if (url.startsWith("/api/tables/list")) return json({ items: TABLES, page: 0, size: 100, totalElements: 130, totalPages: 2 });
+      if (url === "/api/kitchen/orders") return json({ orders: [], truncated: false });
+      return json({ title: "unexpected" }, 500);
+    });
+    render(<TablesWorkspace restaurant="Casa Verde" />);
+
+    await screen.findByRole("article", { name: "Table 01" });
+    expect(screen.getByText(/Showing the first 2 of 130 tables/)).toBeInTheDocument();
   });
 
   it("selects an individual chair and opens only that chair QR", async () => {
