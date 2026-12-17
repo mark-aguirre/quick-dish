@@ -1,6 +1,6 @@
 /** @vitest-environment node */
 import { describe, expect, it } from "vitest";
-import { round, share, split, tab } from "./tab.fixture";
+import { line, round, share, split, tab } from "./tab.fixture";
 import { tabSchema } from "./tab-schema";
 import {
   assignmentComplete,
@@ -11,8 +11,11 @@ import {
   liveRounds,
   liveUnits,
   outstandingCentavos,
+  roundGrossCentavos,
+  roundStatusLabel,
   seatLabels,
   shareDiscountNote,
+  statutoryDiscountCentavos,
   unpaidShares,
 } from "./tab-view";
 
@@ -31,6 +34,27 @@ describe("the tab the diners read", () => {
 
     expect(cancelled.rounds).toHaveLength(2);
     expect(liveRounds(cancelled)).toHaveLength(1);
+  });
+
+  it("prices a round at its menu value, so the rounds sum to the tab's food and drink", () => {
+    const discounted = round({
+      lines: [line({ lineTotalCentavos: 29500, merchantDiscountCentavos: 2950, netLineTotalCentavos: 26550, quantity: 1, unitPriceCentavos: 29500 })],
+      netCentavos: 26550,
+    });
+
+    expect(roundGrossCentavos(discounted)).toBe(29500);
+  });
+
+  it("names every round state the contract can send, so none is read from a total alone", () => {
+    expect(roundStatusLabel("CANCELLED")).toBe("Cancelled");
+    expect(roundStatusLabel("PAYMENT_FAILED")).toBe("Payment failed");
+    expect(roundStatusLabel("NEW")).toBe("With the kitchen");
+    expect(roundStatusLabel("COMPLETED")).toBe("Served");
+  });
+
+  it("sums the statutory benefit from the shares that were given it", () => {
+    expect(statutoryDiscountCentavos(tab())).toBe(0);
+    expect(statutoryDiscountCentavos(tab({ split: split({ shares: [share({ statutoryDiscountCentavos: 4000 }), share()] }) }))).toBe(4000);
   });
 
   it("takes another round only while the tab is open", () => {

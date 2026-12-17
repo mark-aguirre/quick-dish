@@ -67,6 +67,14 @@ export function balanceCentavos(tab: Pick<StaffTabSummary, "status" | "amountDue
   return tab.status === "CLOSED" ? tab.unpaidCentavos : Math.max(0, tab.amountDueCentavos - tab.paidCentavos);
 }
 
+/**
+ * The statutory benefit the live plan gave away, summed from its shares. A Senior or PWD claim belongs to one
+ * share rather than to the tab, so the figures only read down from the menu value with it named.
+ */
+export function statutoryDiscountCentavos(detail: Pick<StaffTabDetail, "shares">): number {
+  return detail.shares.reduce((total, share) => total + share.statutoryDiscountCentavos, 0);
+}
+
 /** The tabs still in front of the staff: open and settling ones first, newest first inside each band. */
 export function isLive(tab: Pick<StaffTabSummary, "status">): boolean {
   return tab.status === "OPEN" || tab.status === "SETTLING";

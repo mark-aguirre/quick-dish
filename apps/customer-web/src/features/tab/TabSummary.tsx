@@ -2,7 +2,16 @@
 
 import Link from "next/link";
 import { Button, Money } from "@quickdish/ui";
-import { isCancelled, outstandingCentavos, roundLabel, tabLabel, tabStatusLabel } from "./tab-view";
+import {
+  isCancelled,
+  outstandingCentavos,
+  roundGrossCentavos,
+  roundLabel,
+  roundStatusLabel,
+  statutoryDiscountCentavos,
+  tabLabel,
+  tabStatusLabel,
+} from "./tab-view";
 import type { Tab } from "./tab-schema";
 
 interface TabSummaryProps {
@@ -15,9 +24,15 @@ interface TabSummaryProps {
 /**
  * The table's running bill: what it owes so far, and every round on it as its own group. The rounds are
  * already with the kitchen, so this screen never offers to pay one of them; the bill is settled as shares.
+ *
+ * Two rules keep the screen honest. The totals read down to the running total, so "Food and drink" is the menu
+ * value of every live round and each discount is taken off on its own line. And every round lists its items,
+ * always: a tab is read to check what was ordered, and a bill whose older rounds are folded away cannot be
+ * checked. Rounds are capped at 50 and a round is a few lines, so the list stays short enough for a phone.
  */
 export function TabSummary({ scene, tab, onAskForBill }: Readonly<TabSummaryProps>) {
   const outstanding = outstandingCentavos(tab);
+  const statutory = statutoryDiscountCentavos(tab);
   return (
     <section className="cm-tab__summary" aria-labelledby="cm-tab-title">
       <header className="cm-tab__head">
@@ -26,9 +41,12 @@ export function TabSummary({ scene, tab, onAskForBill }: Readonly<TabSummaryProp
       </header>
 
       <dl className="cm-tab__totals" data-testid="tab-totals">
-        <div><dt>Food and drink</dt><dd><Money centavos={tab.payableCentavos} /></dd></div>
+        <div><dt>Food and drink</dt><dd data-testid="tab-gross"><Money centavos={tab.grossCentavos} /></dd></div>
         {tab.merchantDiscountCentavos > 0 ? (
-          <div><dt>Restaurant discount</dt><dd>-<Money centavos={tab.merchantDiscountCentavos} /></dd></div>
+          <div><dt>Restaurant discount</dt><dd data-testid="tab-merchant-discount">-<Money centavos={tab.merchantDiscountCentavos} /></dd></div>
+        ) : null}
+        {statutory > 0 ? (
+          <div><dt>Senior or PWD discount</dt><dd data-testid="tab-statutory-discount">-<Money centavos={statutory} /></dd></div>
         ) : null}
         {tab.serviceChargeCentavos > 0 ? (
           <div><dt>Service charge</dt><dd><Money centavos={tab.serviceChargeCentavos} /></dd></div>
@@ -49,28 +67,32 @@ export function TabSummary({ scene, tab, onAskForBill }: Readonly<TabSummaryProp
         ) : (
           <ul className="cm-tab__round-list">
             {tab.rounds.map((round) => (
-              <li key={round.publicId}>
-                <details className="cm-tab__round" open={round.roundSequence === tab.rounds.length}>
-                  <summary>
-                    <span className="cm-tab__round-name">{roundLabel(round)}</span>
-                    {round.chairLabel ? <span className="cm-tab__round-chair">{round.chairLabel}</span> : null}
-                    <Money centavos={round.netCentavos} className="cm-tab__round-total" />
-                  </summary>
-                  {isCancelled(round) ? <p className="cm-tab__round-note">This round was cancelled and is not on the bill.</p> : null}
-                  <ul className="cm-tab__lines">
-                    {round.lines.map((line, index) => (
-                      <li key={`${index}:${line.name}`} className="cm-tab__line">
-                        <span className="cm-tab__qty">{line.quantity} ×</span>
-                        <div>
-                          <p className="cm-tab__line-name">{line.name}</p>
-                          {line.modifiers.length > 0 ? <p className="cm-tab__line-detail">{line.modifiers.map((modifier) => modifier.name).join(", ")}</p> : null}
-                          {line.note ? <p className="cm-tab__line-detail">Note: {line.note}</p> : null}
-                        </div>
-                        <Money centavos={line.netLineTotalCentavos} className="cm-tab__line-amount" />
-                      </li>
-                    ))}
-                  </ul>
-                </details>
+              <li key={round.publicId} className="cm-tab__round" data-status={round.status} data-testid="tab-round">
+                <p className="cm-tab__round-head">
+                  <span className="cm-tab__round-name">{roundLabel(round)}</span>
+                  {round.chairLabel ? <span className="cm-tab__round-chair">{round.chairLabel}</span> : null}
+                  <span className="cm-tab__round-status">{roundStatusLabel(round.status)}</span>
+                  {isCancelled(round) ? (
+                    <span className="cm-tab__round-total">Not on the bill</span>
+                  ) : (
+                    <Money centavos={roundGrossCentavos(round)} className="cm-tab__round-total" />
+                  )}
+                </p>
+                {isCancelled(round) ? <p className="cm-tab__round-note">This round was cancelled and is not on the bill.</p> : null}
+                <ul className="cm-tab__lines">
+                  {round.lines.map((line, index) => (
+                    <li key={`${index}:${line.name}`} className="cm-tab__line">
+                      <span className="cm-tab__qty">{line.quantity} ×</span>
+                      <div>
+                        <p className="cm-tab__line-name">{line.name}</p>
+                        {line.modifiers.length > 0 ? <p className="cm-tab__line-detail">{line.modifiers.map((modifier) => modifier.name).join(", ")}</p> : null}
+                        {line.promotionLabel ? <p className="cm-tab__line-detail">{line.promotionLabel}</p> : null}
+                        {line.note ? <p className="cm-tab__line-detail">Note: {line.note}</p> : null}
+                      </div>
+                      <Money centavos={line.lineTotalCentavos} className="cm-tab__line-amount" />
+                    </li>
+                  ))}
+                </ul>
               </li>
             ))}
           </ul>

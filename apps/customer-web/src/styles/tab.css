@@ -65,16 +65,42 @@
   padding: 0;
   list-style: none;
 }
-.cm-tab__round > summary {
+.cm-tab__round {
+  display: grid;
+  gap: 4px;
+  padding-bottom: var(--cm-snug);
+  border-bottom: 1px solid var(--qd-line);
+}
+.cm-tab__round-head {
   display: flex;
-  gap: var(--cm-snug);
+  flex-wrap: wrap;
+  gap: 2px var(--cm-snug);
   align-items: baseline;
-  justify-content: space-between;
-  padding: 10px 0;
-  cursor: pointer;
+  margin: 0;
+  padding-top: 10px;
 }
 .cm-tab__round-name {
   font-weight: 600;
+}
+.cm-tab__round-chair,
+.cm-tab__round-status {
+  font-size: 0.88rem;
+  color: var(--qd-muted);
+}
+/* The amount, or the words that replace it, always sit at the end of the row. */
+.cm-tab__round-total {
+  margin-left: auto;
+  font-weight: 600;
+}
+/* A cancelled round stays on the bill's history and is read as cancelled, not as a total of zero. */
+.cm-tab__round[data-status="CANCELLED"] .cm-tab__round-status {
+  font-weight: 600;
+}
+.cm-tab__round[data-status="CANCELLED"] .cm-tab__round-total,
+.cm-tab__round[data-status="CANCELLED"] .cm-tab__line-name,
+.cm-tab__round[data-status="CANCELLED"] .cm-tab__line-amount {
+  color: var(--qd-muted);
+  text-decoration: line-through;
 }
 .cm-tab__line {
   display: grid;

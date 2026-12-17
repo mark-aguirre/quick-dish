@@ -10,6 +10,7 @@ import {
   isLive,
   refundableShareCentavos,
   shareRefundRefusal,
+  statutoryDiscountCentavos,
   tabRefusalSentence,
 } from "./tabs-view";
 import type { StaffTabDetail, StaffTabShare, StaffTabSummary } from "./tabs-view";
@@ -66,6 +67,11 @@ describe("the tabs a restaurant is running", () => {
     expect(balanceCentavos(summary())).toBe(120000);
     expect(balanceCentavos(summary({ status: "CLOSED", closedReason: "WALKOUT", paidCentavos: 40000, unpaidCentavos: 120000 }))).toBe(120000);
     expect(balanceCentavos(summary({ status: "CLOSED", closedReason: "PAID", paidCentavos: 160000, unpaidCentavos: 0 }))).toBe(0);
+  });
+
+  it("sums the statutory benefit from the shares that were given it", () => {
+    expect(statutoryDiscountCentavos({ shares: [share(), share()] })).toBe(0);
+    expect(statutoryDiscountCentavos({ shares: [share({ statutoryDiscountCentavos: 8000 }), share()] })).toBe(8000);
   });
 
   it("counts open and settling tabs as the ones still in front of staff", () => {

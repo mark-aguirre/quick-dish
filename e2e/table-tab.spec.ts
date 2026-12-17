@@ -1,3 +1,4 @@
+import AxeBuilder from "@axe-core/playwright";
 import { expect, request as playwrightRequest, test } from "@playwright/test";
 import type { APIRequestContext, Page } from "@playwright/test";
 import { apiUrl, customerUrl, e2eSecret, fixture, staffUrl } from "./fixtures";
@@ -247,9 +248,33 @@ async function reviewARoundOfPorkSisig(page: Page, scene: string) {
 }
 
 interface StaffTabDetail {
+  id: string;
   status: string;
   roundCount: number;
-  rounds: Array<{ orderNumber: string; roundSequence: number; status: string; netCentavos: number }>;
+  grossCentavos: number;
+  merchantDiscountCentavos: number;
+  serviceChargeCentavos: number;
+  amountDueCentavos: number;
+  rounds: Array<{ orderId: string; orderNumber: string; roundSequence: number; status: string; netCentavos: number }>;
+}
+
+/** Whole centavos as the screens print them, for example `88500` as `₱885.00`. */
+function php(centavos: number): string {
+  const cents = centavos % 100;
+  const pesos = (centavos - cents) / 100;
+  return `₱${pesos.toLocaleString("en-PH")}.${String(cents).padStart(2, "0")}`;
+}
+
+/** Cancels one round of a tab, which is a staff cancel of the order the round is. */
+async function cancelRound(request: APIRequestContext, orderId: string) {
+  const read = await request.get(`${apiUrl}/api/staff/v1/orders/${orderId}`, { headers: staffHeaders() });
+  expect(read.status(), await read.text()).toBe(200);
+  const { version } = (await read.json()) as { version: number };
+  const response = await request.post(`${apiUrl}/api/staff/v1/orders/${orderId}/cancel`, {
+    headers: staffHeaders(),
+    data: { clientRequestId: crypto.randomUUID(), expectedVersion: version, reasonCode: "KITCHEN_ERROR" },
+  });
+  expect([200, 202]).toContain(response.status());
 }
 
 /**
@@ -532,6 +557,25 @@ test.describe("the running table tab", () => {
     await page.reload();
     await expect(page.getByText("Round 1")).toBeVisible();
     expect((await theOneLiveStaffTab(request)).roundCount).toBe(1);
+
+    // The screen's figures read down to its running total: food and drink at menu value, then the discounts.
+    const bill = await theOneLiveStaffTab(request);
+    expect(bill.amountDueCentavos, "food and drink less the discounts, plus the service charge")
+      .toBe(bill.grossCentavos - bill.merchantDiscountCentavos + bill.serviceChargeCentavos);
+    await expect(page.getByTestId("tab-gross")).toHaveText(php(bill.grossCentavos));
+    await expect(page.getByTestId("tab-amount-due")).toHaveText(php(bill.amountDueCentavos));
+
+    // A cancelled round is read as cancelled, in words, and carries no amount onto the bill.
+    await cancelRound(request, bill.rounds[0]!.orderId);
+    await page.reload();
+    const firstRound = page.getByTestId("tab-round").first();
+    await expect(firstRound).toContainText("Cancelled");
+    await expect(firstRound).toContainText("Not on the bill");
+    await expect(firstRound, "a cancelled round still lists what was ordered").toContainText("Pork Sisig");
+    await expect(page.getByTestId("tab-amount-due")).toHaveText(php(0));
+
+    const accessibility = await new AxeBuilder({ page }).analyze();
+    expect(accessibility.violations.filter((item) => item.impact === "critical" || item.impact === "serious")).toEqual([]);
   });
 });
 

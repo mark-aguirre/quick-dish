@@ -1,6 +1,7 @@
 "use client";
 
 import { X } from "lucide-react";
+import { StaffStatusBadge } from "../../components/StaffStatusBadge";
 import { AccessibleDialog } from "../shared/AccessibleDialog";
 import { formatManilaDateTime, formatPhp } from "../shared/format";
 import {
@@ -10,6 +11,7 @@ import {
   closeReasonLabel,
   shareStatusLabel,
   splitModeLabel,
+  statutoryDiscountCentavos,
   tabStatusLabel,
 } from "./tabs-view";
 import type { StaffTabDetail, StaffTabShare } from "./tabs-view";
@@ -28,6 +30,7 @@ interface TabDetailPanelProps {
 /** One tab in full: what it owes, the rounds the kitchen has, and the shares the money hangs off. */
 export function TabDetailPanel({ detail, busy, onClose, onCloseTab, onMoveTab, onVoidShare, onRefundShare, onViewReceipt }: Readonly<TabDetailPanelProps>) {
   const balance = balanceCentavos(detail);
+  const statutory = statutoryDiscountCentavos(detail);
   const closed = detail.status === "CLOSED";
 
   return (
@@ -51,11 +54,17 @@ export function TabDetailPanel({ detail, busy, onClose, onCloseTab, onMoveTab, o
         <dl className="qtb-figures">
           <div><dt>Opened</dt><dd>{formatManilaDateTime(detail.openedAt)}</dd></div>
           <div><dt>Rounds</dt><dd>{detail.roundCount}</dd></div>
-          <div><dt>Food and drink</dt><dd className="qo-money">{formatPhp(detail.payableCentavos)}</dd></div>
+          <div><dt>Food and drink</dt><dd className="qo-money" data-testid="tab-gross">{formatPhp(detail.grossCentavos)}</dd></div>
+          {detail.merchantDiscountCentavos > 0 ? (
+            <div><dt>Restaurant discount</dt><dd className="qo-money" data-testid="tab-merchant-discount">-{formatPhp(detail.merchantDiscountCentavos)}</dd></div>
+          ) : null}
+          {statutory > 0 ? (
+            <div><dt>Senior or PWD discount</dt><dd className="qo-money" data-testid="tab-statutory-discount">-{formatPhp(statutory)}</dd></div>
+          ) : null}
           {detail.serviceChargeCentavos > 0 ? (
             <div><dt>Service charge</dt><dd className="qo-money">{formatPhp(detail.serviceChargeCentavos)}</dd></div>
           ) : null}
-          <div><dt>Amount due</dt><dd className="qo-money">{formatPhp(detail.amountDueCentavos)}</dd></div>
+          <div><dt>Amount due</dt><dd className="qo-money" data-testid="tab-amount-due">{formatPhp(detail.amountDueCentavos)}</dd></div>
           <div><dt>Paid</dt><dd className="qo-money">{formatPhp(detail.paidCentavos)}</dd></div>
           <div><dt>{closed ? "Unpaid" : "Balance"}</dt><dd className="qo-money" data-testid="tab-balance">{formatPhp(balance)}</dd></div>
         </dl>
@@ -64,12 +73,13 @@ export function TabDetailPanel({ detail, busy, onClose, onCloseTab, onMoveTab, o
           <h3 id="tab-rounds-title">Rounds</h3>
           <ul className="qtb-rounds">
             {detail.rounds.map((round) => (
-              <li key={round.orderId}>
+              <li key={round.orderId} data-status={round.status} data-testid="tab-round">
                 <span className="qtb-rounds__name">Round {round.roundSequence}</span>
                 <span>{round.orderNumber}</span>
                 <span>{round.chairLabel ?? "—"}</span>
                 <span>{formatManilaDateTime(round.placedAt)}</span>
-                <span className="qo-money">{formatPhp(round.netCentavos)}</span>
+                <StaffStatusBadge status={round.status} label="Round status" />
+                <span className="qo-money">{round.status === "CANCELLED" ? "Not on the bill" : formatPhp(round.netCentavos)}</span>
               </li>
             ))}
           </ul>

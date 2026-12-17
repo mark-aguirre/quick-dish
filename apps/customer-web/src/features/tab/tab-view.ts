@@ -49,6 +49,25 @@ export function tabStatusLabel(status: Tab["status"]): string {
   return TAB_STATUS_LABELS[status];
 }
 
+/**
+ * What a round's own state is called on the bill. Every round says where it stands, so a cancelled or failed
+ * round is read as words rather than inferred from a total of zero.
+ */
+const ROUND_STATUS_LABELS: Readonly<Record<TabRound["status"], string>> = {
+  AWAITING_PAYMENT: "Awaiting payment",
+  PAYMENT_FAILED: "Payment failed",
+  NEW: "With the kitchen",
+  ACCEPTED: "Accepted",
+  PREPARING: "Preparing",
+  READY: "Ready",
+  COMPLETED: "Served",
+  CANCELLED: "Cancelled",
+};
+
+export function roundStatusLabel(status: TabRound["status"]): string {
+  return ROUND_STATUS_LABELS[status];
+}
+
 /** "Tab 7", as the diners and the staff both call this bill. */
 export function tabLabel(tab: Pick<Tab, "tabNumber">): string {
   return `Tab ${tab.tabNumber}`;
@@ -67,6 +86,22 @@ export function outstandingCentavos(tab: Pick<Tab, "amountDueCentavos" | "paidCe
 /** A cancelled round is still on the bill's history and contributes nothing to it. */
 export function isCancelled(round: Pick<TabRound, "status">): boolean {
   return round.status === "CANCELLED";
+}
+
+/**
+ * The menu value of one round, before any promotion. The rounds are listed at menu value so they sum to the
+ * tab's own "Food and drink" line, and the discounts are taken off once, in the totals.
+ */
+export function roundGrossCentavos(round: Pick<TabRound, "lines">): number {
+  return round.lines.reduce((total, line) => total + line.lineTotalCentavos, 0);
+}
+
+/**
+ * The statutory benefit the live plan gave away, summed from its shares. The tab itself carries no such total
+ * because a Senior or PWD claim belongs to one share, but the totals on the bill only add up with it named.
+ */
+export function statutoryDiscountCentavos(tab: Pick<Tab, "split">): number {
+  return tab.split?.shares.reduce((total, share) => total + share.statutoryDiscountCentavos, 0) ?? 0;
 }
 
 /** The rounds that are still being cooked, served or eaten: everything the table actually owes for. */
