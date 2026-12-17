@@ -398,6 +398,11 @@ class OpenApiContractTest {
                 .isEqualTo("^[A-Za-z0-9_-]{43}$");
         assertThat(at(schemas, "CheckoutState", "enum"))
                 .isEqualTo(List.of("READY_FOR_PAYMENT", "AWAITING_VERIFICATION", "ORDER_CONFIRMED"));
+        // Design D6: the diner sees the service charge line before paying, so the checkout calculation states the
+        // rate, the charge and the amount due. Every hop between the API and the browser has to carry all three.
+        assertThat(at(schemas, "CheckoutCalculation", "required")).asList()
+                .contains("payableCentavos", "serviceChargeRateBasisPoints", "serviceChargeCentavos",
+                        "amountDueCentavos");
         assertThat(map(at(schemas, "CheckoutStart", "properties")).keySet())
                 .noneMatch(property -> property.toLowerCase().matches(".*(secret|credential|webhook|session|provider).*"));
     }

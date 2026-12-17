@@ -190,6 +190,12 @@ const discountSelectionSchema = z.object({
   provisional: z.boolean(),
   customerPreference: z.enum(["BEST", "STATUTORY", "MERCHANT"]).nullable(),
 });
+/**
+ * The contract's `CheckoutCalculation`, in full. The same stripping rule as the selection above applies, so
+ * the service charge trio has to be listed too: `checkout-client.ts` requires all three to show the diner the
+ * service charge line before payment (design D6), and a field missing here is dropped by this hop and read in
+ * the browser as a checkout that cannot start.
+ */
 const checkoutCalculationSchema = z.object({
   grossCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   merchantDiscountCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
@@ -200,6 +206,9 @@ const checkoutCalculationSchema = z.object({
   discountCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   nonEligibleCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   payableCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  serviceChargeRateBasisPoints: z.number().int().min(0).max(2000),
+  serviceChargeCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  amountDueCentavos: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   selection: discountSelectionSchema.nullable(),
 });
 const checkoutStartSchema = z.object({

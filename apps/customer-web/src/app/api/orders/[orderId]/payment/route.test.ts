@@ -15,12 +15,15 @@ afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 describe("POST /api/orders/[orderId]/payment", () => {
   it("uses only the HttpOnly cookie token and returns a safe approved checkout URL", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(Response.json(checkoutStart(), { status: 200 }));
+    const started = checkoutStart({ calculation: { serviceChargeRateBasisPoints: 1000, serviceChargeCentavos: 4000, amountDueCentavos: 44000 } });
+    const fetchMock = vi.fn().mockResolvedValue(Response.json(started, { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
     const response = await call();
     expect(response.status).toBe(200);
     const body = await response.json();
     expect(body).toMatchObject({ state: "READY_FOR_PAYMENT", orderId: ORDER_ID, checkoutUrl: CHECKOUT_URL });
+    // Resuming a payment shares the calculation schema with the checkout route, so it must arrive whole too.
+    expect((body as { calculation: unknown }).calculation).toEqual(started.calculation);
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe(`http://api.test/api/public/v1/orders/${ORDER_ID}/payment`);
     expect(new Headers(init.headers).get("X-Order-Token")).toBe(ORDER_TOKEN);

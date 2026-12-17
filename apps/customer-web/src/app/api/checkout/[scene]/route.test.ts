@@ -113,6 +113,19 @@ describe("POST /api/checkout/[scene]", () => {
     }
   });
 
+  // This hop parses the API's calculation with a schema of its own and Zod drops what that schema omits, so a
+  // field missing there never reaches checkout-client.ts, which requires the service charge trio and refuses
+  // the whole checkout without it. The calculation has to arrive whole.
+  it("passes the API's calculation to the browser whole, service charge included", async () => {
+    const started = checkoutStart({ calculation: { serviceChargeRateBasisPoints: 1000, serviceChargeCentavos: 4000, amountDueCentavos: 44000 } });
+    backendReplies(Response.json(started, { status: 201 }));
+
+    const response = await call(SCENE);
+
+    expect(response.status).toBe(200);
+    expect(((await response.json()) as { calculation: unknown }).calculation).toEqual(started.calculation);
+  });
+
   it("stores the token and returns a safe pending-verification response without requiring a URL", async () => {
     backendReplies(Response.json(checkoutStart({ state: "AWAITING_VERIFICATION", checkoutUrl: null }), { status: 201 }));
     const response = await call(SCENE);
