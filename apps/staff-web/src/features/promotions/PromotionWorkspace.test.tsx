@@ -60,6 +60,8 @@ const productPage = page([{
   position: 0,
   available: true,
   chefRecommended: false,
+  lowStock: false,
+  soldOut: false,
   imageId: null,
   imageUrl: null,
   modifierGroups: [],
