@@ -207,7 +207,7 @@ public class RestaurantSettingsService {
                 OpeningHours.TIME_ZONE, OpeningHours.openAt(clock.instant(), windows),
                 new PaymentMethodsView(supported, selected, PaymentMethod.effective(supported, selected)),
                 OrderingStateView.of(restaurant.orderingState()), restaurant.getServiceChargeRateBp(),
-                TaxSettingsView.of(restaurant.taxSettings()), restaurant.getUpdatedAt());
+                TaxSettingsView.of(restaurant.taxSettings(), restaurant.getName()), restaurant.getUpdatedAt());
     }
 
     /**

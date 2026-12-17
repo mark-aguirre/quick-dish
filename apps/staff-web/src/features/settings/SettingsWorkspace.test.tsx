@@ -339,8 +339,10 @@ describe("the settings workspace", () => {
       expect(callsTo("/api/settings/current", "PUT")).toHaveLength(0);
     });
 
-    it("starts a restaurant that entered no registered name from the name diners know", async () => {
-      routeFetch({ ...OPEN, tax: { ...OPEN.tax!, registeredName: null } });
+    it("shows the registered name the settings document carries", async () => {
+      // A restaurant that entered none reads back its display name: the fallback is the API's, so the card
+      // renders whatever the document states rather than substituting one of its own.
+      routeFetch({ ...OPEN, tax: { ...OPEN.tax!, registeredName: "Casa Verde" } });
       render(<SettingsWorkspace />);
 
       expect(await screen.findByLabelText("Registered business name")).toHaveValue("Casa Verde");

@@ -8395,7 +8395,7 @@ components:
           description: The business name as the BIR Certificate of Registration (Form 2303) states it.
         tin:
           type: [string, 'null']
-          pattern: '^[0-9]{3}[- ]?[0-9]{3}[- ]?[0-9]{3}([- ]?[0-9]{3,5})?$'
+          pattern: '^[0-9]{3}[- ]?[0-9]{3}[- ]?[0-9]{3}([- ]?[0-9]{3})?$'
           description: Nine digits, or twelve with the branch suffix. Null clears it.
         businessAddress:
           type: [string, 'null']
@@ -8421,8 +8421,10 @@ components:
         vatRegistration:
           $ref: '#/components/schemas/VatRegistration'
         registeredName:
-          type: [string, 'null']
-          description: Null until an administrator enters it. A receipt then falls back to the display name.
+          type: string
+          description: >-
+            The registered business name, or the restaurant's display name when it has entered none. Always
+            populated, so this document round-trips into the replace unchanged.
         tin:
           type: [string, 'null']
         businessAddress:
@@ -9456,7 +9458,7 @@ components:
         refundPendingCentavos: { type: integer, format: int64, minimum: 0, description: Refunds requested or accepted by the provider and not yet settled. Not subtracted from net sales. }
         netSalesCentavos: { type: integer, format: int64, description: What was charged (the food and drink payable plus the service charge) less successful refunds. Negative only if a refund exceeded the charge, which the refund rules prevent. }
         paidOrderCount: { type: integer, format: int64, minimum: 0 }
-        averageOrderValueCentavos: { type: integer, format: int64, minimum: 0, description: Net sales divided by paid orders, rounded half up. Zero when there were none. }
+        averageOrderValueCentavos: { type: integer, format: int64, description: Net sales divided by paid orders, rounded half up. Zero when there were none. Signed, because it is derived from the signed net sales rather than bounded on its own. }
         tabsSettledCentavos: { type: integer, format: int64, minimum: 0, description: Collected on table tabs in this window, as the paid shares were charged. It is part of net sales, not a figure beside it; zero for a restaurant that runs pay-per-order. }
         tabsUnsettledCentavos: { type: integer, format: int64, minimum: 0, description: Food served on tabs that closed without being paid for, which is walkouts plus tabs settled outside the product. No money arrived, so none of it is in net sales; it is stated so an owner can explain the difference between money collected and food served. }
         openTabCount: { type: integer, format: int64, minimum: 0, description: Tabs of this window that are still open or settling, so their food is served and their money has not arrived yet. }

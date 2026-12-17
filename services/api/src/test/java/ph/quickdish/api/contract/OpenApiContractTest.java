@@ -1211,8 +1211,10 @@ class OpenApiContractTest {
         String tin = String.valueOf(at(schemas, "TaxSettingsRequest", "properties", "tin", "pattern"));
         assertThat(List.of("123456789", "123-456-789", "123 456 789", "123-456-789-000", "123456789000"))
                 .allMatch(text -> text.matches(tin));
-        assertThat(List.of("12345678", "123-456-78", "abc-456-789", "123456789000000"))
-                .noneMatch(text -> text.matches(tin));
+        // 13 and 14 digits are refused too: the pattern states exactly what TaxSettings.normalizedTin accepts,
+        // so a TIN the browser lets through is never one the server then answers 400 for.
+        assertThat(List.of("12345678", "123-456-78", "abc-456-789", "1234567890000", "12345678900000",
+                "123456789000000")).noneMatch(text -> text.matches(tin));
         assertThat(at(schemas, "TaxSettingsRequest", "required"))
                 .isEqualTo(List.of("vatRegistration", "registeredName"));
         assertThat(at(schemas, "TaxSettingsRequest", "properties", "registeredName", "maxLength")).isEqualTo(200);

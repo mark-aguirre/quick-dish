@@ -4958,8 +4958,8 @@ export interface components {
          */
         TaxSettings: {
             vatRegistration: components["schemas"]["VatRegistration"];
-            /** @description Null until an administrator enters it. A receipt then falls back to the display name. */
-            registeredName: string | null;
+            /** @description The registered business name, or the restaurant's display name when it has entered none. Always populated, so this document round-trips into the replace unchanged. */
+            registeredName: string;
             tin: string | null;
             businessAddress: string | null;
             branchCode: string | null;

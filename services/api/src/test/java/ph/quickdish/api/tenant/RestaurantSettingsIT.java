@@ -503,8 +503,21 @@ class RestaurantSettingsIT {
 
         assertThat(settings.status()).isEqualTo(200);
         assertThat(settings.<String>json("$.tax.vatRegistration")).isEqualTo("VAT_REGISTERED");
-        assertThat(settings.<String>json("$.tax.registeredName")).isNull();
+        // The registered name falls back to the display name, the same fallback a receipt prints, so the
+        // document this GET returns is one the replace accepts unchanged.
+        assertThat(settings.<String>json("$.tax.registeredName")).isEqualTo("Casa Azul");
         assertThat(settings.<Boolean>json("$.tax.official")).isFalse();
+    }
+
+    @Test
+    void theTaxBlockOfARestaurantThatEnteredNoRegisteredNameRoundTripsIntoTheReplace() {
+        Response read = get(SETTINGS, azulAdmin);
+
+        Response replaced = put(SETTINGS, azulAdmin, settingsBody("Casa Azul", null, "", "null",
+                taxBody(read.<String>json("$.tax.registeredName"), null, null)));
+
+        assertThat(replaced.status()).isEqualTo(200);
+        assertThat(replaced.<String>json("$.tax.registeredName")).isEqualTo("Casa Azul");
     }
 
     @Test
@@ -516,7 +529,8 @@ class RestaurantSettingsIT {
         assertThat(refused.<String>json("$.type")).isEqualTo("urn:quickdish:problem:tax-settings-invalid");
         // The message names the rule; the TIN the administrator typed is never echoed back.
         assertThat(refused.body()).doesNotContain("987-654-32");
-        assertThat(get(SETTINGS, casaAdmin).<String>json("$.tax.registeredName")).isNull();
+        // Nothing was stored, so the block still reads back the display-name fallback.
+        assertThat(get(SETTINGS, casaAdmin).<String>json("$.tax.registeredName")).isEqualTo("Casa Verde");
     }
 
     // ------------------------------------------------------------------------------------------------ helpers

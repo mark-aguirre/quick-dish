@@ -179,7 +179,7 @@ export function taxError(draft: TaxDraft): string | undefined {
   if (tin !== "") {
     if (!/^[0-9 -]+$/.test(tin)) return "Enter the TIN as digits, with or without dashes.";
     const digits = tinDigits(tin);
-    if (digits.length !== 9 && (digits.length < 12 || digits.length > 14)) return "Enter a 9-digit TIN, or 12 with the branch suffix.";
+    if (digits.length !== 9 && digits.length !== 12) return "Enter a 9-digit TIN, or 12 with the branch suffix.";
   }
   const branchCode = draft.branchCode.trim();
   if (branchCode !== "" && !/^[0-9]{3,5}$/.test(branchCode)) return "Enter the branch code as 3 to 5 digits.";

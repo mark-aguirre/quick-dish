@@ -191,7 +191,9 @@ describe("payment methods", () => {
 });
 
 describe("the tax identity", () => {
-  it("reads the stored identity, falling back to the name diners know", () => {
+  it("reads the stored identity as the document states it", () => {
+    // `registeredName` is non-null in the response: a restaurant that entered none reads back its display
+    // name from the API, so there is no null for this function to substitute for.
     expect(taxDraftFromSettings(SETTINGS)).toEqual({
       vatRegistration: "VAT_REGISTERED",
       registeredName: "Casa Verde Food Corporation",
@@ -201,7 +203,6 @@ describe("the tax identity", () => {
       birPermit: "",
       invoiceSeries: "",
     });
-    expect(taxDraftFromSettings({ ...SETTINGS, tax: { ...SETTINGS.tax!, registeredName: null } }).registeredName).toBe("Casa Verde");
   });
 
   it.each([
@@ -241,6 +242,10 @@ describe("the tax identity", () => {
     [{ tin: "12A456789" }, "Enter the TIN as digits, with or without dashes."],
     [{ tin: "12345678" }, "Enter a 9-digit TIN, or 12 with the branch suffix."],
     [{ tin: "1234567890" }, "Enter a 9-digit TIN, or 12 with the branch suffix."],
+    // 13 and 14 digits are what TaxSettings.normalizedTin refuses, so the card refuses them inline rather
+    // than letting the save return a 400 the administrator cannot act on.
+    [{ tin: "1234567890000" }, "Enter a 9-digit TIN, or 12 with the branch suffix."],
+    [{ tin: "123-456-789-00000" }, "Enter a 9-digit TIN, or 12 with the branch suffix."],
     [{ branchCode: "12" }, "Enter the branch code as 3 to 5 digits."],
     [{ branchCode: "12a" }, "Enter the branch code as 3 to 5 digits."],
     [{ businessAddress: "x".repeat(301) }, "Keep the business address to 300 characters."],
@@ -251,7 +256,7 @@ describe("the tax identity", () => {
     expect(taxError({ ...taxDraftFromSettings(SETTINGS), ...change })).toBe(message);
   });
 
-  it.each([["123456789"], ["123-456-789"], ["123456789000"], ["123-456-789-00000"], [""]])("accepts the TIN %s", (tin) => {
+  it.each([["123456789"], ["123-456-789"], ["123456789000"], ["123-456-789-000"], [""]])("accepts the TIN %s", (tin) => {
     expect(taxError({ ...taxDraftFromSettings(SETTINGS), tin })).toBeUndefined();
   });
 });
