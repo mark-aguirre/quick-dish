@@ -67,6 +67,7 @@ export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel
   const [statutoryClaim, setStatutoryClaim] = useState<StatutoryClaimInput | null>(null);
   const [promoCode, setPromoCode] = useState<string | null>(null);
   const claimRequest = useRef<{ fingerprint: string; clientRequestId: string } | undefined>(undefined);
+  const roundRequest = useRef<{ fingerprint: string; clientRequestId: string } | undefined>(undefined);
   const { phase, start, confirm } = useCheckoutStart({ scene, menuVersion, policy });
   // The quote is told the claim TYPE only, so it can price both lawful options before checkout. No name and
   // no ID number is sent to it, and it creates no claim.
@@ -122,7 +123,17 @@ export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel
     if (empty || tooMany) return;
     const storage = getSessionStorage();
     const fingerprint = checkoutFingerprint(cart.items, null, promoCode, cart.bundles);
-    const clientRequestId = storage ? getClientRequestId(storage, scene, fingerprint) : newClientRequestId();
+    // One round gets one request id, so a double tap and a retry after an answer the phone never received are
+    // the same request to the server, which replays the round it already placed instead of placing a second.
+    // sessionStorage keeps the id across a reload of this screen; the ref keeps it across taps on a browser
+    // that refuses storage, which would otherwise mint a fresh id — and a fresh round — on every tap.
+    let clientRequestId: string;
+    if (storage) {
+      clientRequestId = getClientRequestId(storage, scene, fingerprint);
+    } else {
+      if (roundRequest.current?.fingerprint !== fingerprint) roundRequest.current = { fingerprint, clientRequestId: newClientRequestId() };
+      clientRequestId = roundRequest.current.clientRequestId;
+    }
     void round.send(buildCheckoutRequest(cart.items, clientRequestId, null, promoCode, cart.bundles));
   }
 

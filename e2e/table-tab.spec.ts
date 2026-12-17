@@ -232,6 +232,42 @@ test.afterAll(async () => {
   }
 });
 
+/**
+ * Adds one Pork Sisig from the chair's menu and walks to the round review screen, exactly as a diner does:
+ * the dish sheet, the cart, then Review round. Nothing here talks to the API.
+ */
+async function reviewARoundOfPorkSisig(page: Page, scene: string) {
+  await page.goto(`${customerUrl}/t/${scene}`);
+  await page.getByRole("button", { name: /^Mains/ }).click();
+  await page.getByRole("button", { name: "Choose options for Pork Sisig" }).click();
+  await page.getByRole("button", { name: /^Add to order/ }).click();
+  await page.getByRole("button", { name: "View order" }).click();
+  await page.getByRole("link", { name: "Review round" }).click();
+  await expect(page.getByRole("heading", { name: "Review your round" })).toBeVisible();
+}
+
+interface StaffTabDetail {
+  status: string;
+  roundCount: number;
+  rounds: Array<{ orderNumber: string; roundSequence: number; status: string; netCentavos: number }>;
+}
+
+/**
+ * The one bill this table currently has, as the console sees it. The console addresses a tab by its internal
+ * id, which is deliberately not the public id in the diner's URL, so the tab is found by listing rather than by
+ * reusing that URL segment.
+ */
+async function theOneLiveStaffTab(request: APIRequestContext): Promise<StaffTabDetail> {
+  const list = await request.get(`${apiUrl}/api/staff/v1/tabs?size=50`, { headers: staffHeaders() });
+  expect(list.status(), await list.text()).toBe(200);
+  const live = ((await list.json()) as { items: Array<{ id: string; status: string }> }).items
+    .filter((tab) => tab.status !== "CLOSED");
+  expect(live, "the table has exactly one bill that is not closed").toHaveLength(1);
+  const response = await request.get(`${apiUrl}/api/staff/v1/tabs/${live[0]!.id}`, { headers: staffHeaders() });
+  expect(response.status(), await response.text()).toBe(200);
+  return (await response.json()) as StaffTabDetail;
+}
+
 test.describe("the running table tab", () => {
   test.skip(({ browserName }) => browserName === "webkit", "Money moves through the fake gateway once; the tab's arithmetic is engine-independent.");
 
@@ -429,6 +465,73 @@ test.describe("the running table tab", () => {
     expect(noToken.status()).toBe(404);
     const otherTenant = await request.get(`${apiUrl}/api/public/v1/tabs/${crypto.randomUUID()}`, { headers: tabHeaders(tabToken) });
     expect(otherTenant.status()).toBe(404);
+  });
+
+  /**
+   * The diner's own path, driven through the UI rather than the API: the screens are what broke in production,
+   * because the round reached the kitchen and the phone was still told the tab was unavailable. The round goes
+   * out through the Next BFF route and its answer is validated against the contract on the way back, which an
+   * API-only scenario never exercises.
+   *
+   * It also pins the retry down. The first answer is thrown away after the server has already acted on it, which
+   * is what a dropped response looks like to a phone; the diner taps again, and the second tap must land on the
+   * round that already exists instead of cooking the food twice.
+   *
+   * It runs last because the round it sends is really cooked: closing the bill afterwards does not take that
+   * ticket off the kitchen board, and the scenarios above count the tickets on it.
+   */
+  test("a diner sends a round from the menu, lands on the tab screen, and a retry cooks nothing twice", async ({ page, request, browser }) => {
+    // The four chairs share one table, so they share one bill. Starting from a closed one makes this scenario
+    // independent of what the rest of the suite left behind.
+    await closeEveryLiveTab(request);
+    const scene = tenant().chairs[0]!.scene;
+
+    let swallowFirstAnswer = true;
+    await page.route("**/api/tab/*/rounds", async (route) => {
+      if (!swallowFirstAnswer) return route.continue();
+      swallowFirstAnswer = false;
+      // The real request is made and the server really places the round; only the answer is lost.
+      await route.fetch();
+      await route.fulfill({
+        status: 502,
+        contentType: "application/problem+json",
+        body: JSON.stringify({ type: "urn:quickdish:problem:tab-unavailable", title: "Your tab is unavailable right now.", status: 502 }),
+      });
+    });
+
+    await reviewARoundOfPorkSisig(page, scene);
+    await page.getByRole("button", { name: /Send to kitchen/ }).click();
+    await expect(page.getByText("Your tab is unavailable right now.")).toBeVisible();
+    await expect(page, "a lost answer leaves the diner on the review screen").toHaveURL(new RegExp(`/t/${scene}/checkout$`));
+
+    await page.getByRole("button", { name: /Send to kitchen/ }).click();
+
+    // The diner lands on their tab, and the round they just sent is on it.
+    await page.waitForURL(new RegExp(`/t/${scene}/tab/[0-9a-f-]{36}$`));
+    await expect(page.getByText("Round 1")).toBeVisible();
+    await expect(page.getByText("Pork Sisig")).toBeVisible();
+
+    // One tap, one lost answer and one retry leave exactly one round on the bill and one ticket in the kitchen.
+    const detail = await theOneLiveStaffTab(request);
+    expect(detail.status).toBe("OPEN");
+    expect(detail.roundCount, "the retry replayed the round it had already placed").toBe(1);
+    expect(detail.rounds).toHaveLength(1);
+    expect(detail.rounds[0]!.status).toBe("NEW");
+    const orderNumber = detail.rounds[0]!.orderNumber;
+
+    const staff = await browser.newPage({ baseURL: staffUrl, ignoreHTTPSErrors: true });
+    try {
+      await signIn(staff);
+      await staff.goto(`${staffUrl}/kitchen`);
+      await expect(staff.getByRole("article").filter({ hasText: orderNumber })).toHaveCount(1);
+    } finally {
+      await staff.close();
+    }
+
+    // Reloading the tab screen reads the bill again and shows the same single round.
+    await page.reload();
+    await expect(page.getByText("Round 1")).toBeVisible();
+    expect((await theOneLiveStaffTab(request)).roundCount).toBe(1);
   });
 });
 

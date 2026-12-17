@@ -77,8 +77,16 @@ class TabRoundIT {
         assertThat((String) placed.json("$.status"))
                 .as("a round is cooked before it is paid for, which is the whole feature")
                 .isEqualTo("NEW");
-        assertThat((String) placed.json("$.tabToken")).hasSize(32);
         assertThat(((Number) placed.json("$.netCentavos")).longValue()).isEqualTo(40_000);
+        // The contract's TabRound, which is what the diner's app validates the answer against: a round with no
+        // lines fails that check, and the diner is told the tab is unavailable while the food is already cooking.
+        assertThat((List<?>) placed.json("$.lines[*].name")).isEqualTo(List.of("Adobo"));
+        assertThat(((Number) placed.json("$.lines[0].quantity")).intValue()).isEqualTo(2);
+        assertThat((String) placed.json("$.lines[0].orderItemId")).isNotBlank();
+        assertThat((String) placed.json("$.chairLabel")).isEqualTo("Chair 01");
+        assertThat(placed.body())
+                .as("a round never carries the capability that reads its tab")
+                .doesNotContain("tabToken");
 
         Map<String, Object> order = jdbc.queryForMap("select * from orders");
         assertThat(order.get("status")).isEqualTo("NEW");
@@ -98,9 +106,10 @@ class TabRoundIT {
 
     @Test
     void aSecondRoundJoinsTheSameTabAndTheRunningTotalFollows() {
-        Response first = round(scene.firstScene(), null, UUID.randomUUID(), adobo, 1);
-        String token = first.json("$.tabToken");
-        UUID tabPublicId = UUID.fromString(first.json("$.tabPublicId"));
+        Response opened = openTab(scene.firstScene());
+        String token = opened.json("$.tabToken");
+        UUID tabPublicId = UUID.fromString(opened.json("$.tab.publicId"));
+        round(scene.firstScene(), token, UUID.randomUUID(), adobo, 1);
 
         Response second = round(scene.secondScene(), token, UUID.randomUUID(), sisig, 1);
 
@@ -137,13 +146,58 @@ class TabRoundIT {
     @Test
     void aRepeatOfTheSameRoundCreatesNothing() {
         UUID key = UUID.randomUUID();
-        Response first = round(scene.firstScene(), null, key, adobo, 1);
-        String token = first.json("$.tabToken");
+        String token = openTab(scene.firstScene()).json("$.tabToken");
+        Response first = round(scene.firstScene(), token, key, adobo, 1);
 
         Response again = round(scene.firstScene(), token, key, adobo, 1);
 
         assertThat(again.status()).isEqualTo(200);
         assertThat((String) again.json("$.publicId")).isEqualTo(first.json("$.publicId"));
+        assertThat(jdbc.queryForObject("select count(*) from orders", Integer.class)).isEqualTo(1);
+    }
+
+    /**
+     * The retry that the diner's app makes when it never saw the first answer. The round is already placed, so the
+     * repeat must hand back that same round rather than cook the food twice, and the tab must still owe for one
+     * round only. This is the case the production duplicate came down to.
+     */
+    @Test
+    void aRetryOfALostRoundAnswersTheRoundItAlreadyPlacedAndTheTabOwesForOne() {
+        UUID key = UUID.randomUUID();
+        Response opened = openTab(scene.firstScene());
+        String token = opened.json("$.tabToken");
+        UUID tabPublicId = UUID.fromString(opened.json("$.tab.publicId"));
+        Response placed = round(scene.firstScene(), token, key, adobo, 2);
+        assertThat(placed.status()).isEqualTo(201);
+
+        Response retried = round(scene.firstScene(), token, key, adobo, 2);
+
+        assertThat(retried.status()).as("a repeat creates nothing, so it is not a 201").isEqualTo(200);
+        assertThat((String) retried.json("$.publicId")).isEqualTo(placed.json("$.publicId"));
+        assertThat(((Number) retried.json("$.roundSequence")).intValue()).isEqualTo(1);
+        assertThat((List<?>) retried.json("$.lines[*].name")).isEqualTo(List.of("Adobo"));
+        assertThat(jdbc.queryForObject("select count(*) from orders", Integer.class)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("select count(*) from tabs", Integer.class)).isEqualTo(1);
+
+        Response tab = http.send("GET", "/api/public/v1/tabs/" + tabPublicId, null, null,
+                Map.of("X-Tab-Token", token));
+        assertThat((List<?>) tab.json("$.rounds[*].roundSequence")).hasSize(1);
+        assertThat(((Number) tab.json("$.amountDueCentavos")).longValue()).isEqualTo(40_000);
+    }
+
+    /**
+     * The same key with different food is a reused key, not a retry: answering the earlier round would show the
+     * diner food they did not order, and placing this one would spend a key that already names an order.
+     */
+    @Test
+    void theSameKeyWithDifferentFoodIsRefusedAndPlacesNothing() {
+        UUID key = UUID.randomUUID();
+        String token = openTab(scene.firstScene()).json("$.tabToken");
+        assertThat(round(scene.firstScene(), token, key, adobo, 1).status()).isEqualTo(201);
+
+        Response refused = round(scene.firstScene(), token, key, sisig, 1);
+
+        assertThat(refused.status()).isEqualTo(409);
         assertThat(jdbc.queryForObject("select count(*) from orders", Integer.class)).isEqualTo(1);
     }
 
@@ -161,9 +215,10 @@ class TabRoundIT {
 
     @Test
     void aRoundIsRefusedWhileTheBillIsBeingSettledAndTheTabIsLeftAsItWas() {
-        Response first = round(scene.firstScene(), null, UUID.randomUUID(), adobo, 1);
-        String token = first.json("$.tabToken");
-        UUID tabPublicId = UUID.fromString(first.json("$.tabPublicId"));
+        Response opened = openTab(scene.firstScene());
+        String token = opened.json("$.tabToken");
+        UUID tabPublicId = UUID.fromString(opened.json("$.tab.publicId"));
+        round(scene.firstScene(), token, UUID.randomUUID(), adobo, 1);
         Response split = http.send("POST", "/api/public/v1/tabs/" + tabPublicId + "/splits", null,
                 "{\"clientRequestId\":\"%s\",\"mode\":\"FULL\"}".formatted(UUID.randomUUID()),
                 Map.of("X-Tab-Token", token));
@@ -176,6 +231,47 @@ class TabRoundIT {
         assertThat(jdbc.queryForObject("select count(*) from orders", Integer.class))
                 .as("a refused round leaves no half-placed food behind")
                 .isEqualTo(1);
+    }
+
+    /**
+     * A round a member of staff cancels stops being owed for. The tab stays open and takes more rounds, and its
+     * stored running total — the figure the diners read and the split is built from — comes down by exactly that
+     * round. Leaving it behind kept charging for food nobody will be served and, because the view derives the
+     * service charge from the difference between the total and the live lines, invented a service charge too.
+     */
+    @Test
+    void aCancelledRoundStopsCountingTowardsTheTabsRunningTotal() {
+        Response opened = openTab(scene.firstScene());
+        String token = opened.json("$.tabToken");
+        UUID tabPublicId = UUID.fromString(opened.json("$.tab.publicId"));
+        round(scene.firstScene(), token, UUID.randomUUID(), adobo, 1);
+        round(scene.secondScene(), token, UUID.randomUUID(), sisig, 1);
+        assertThat(jdbc.queryForObject("select amount_due_centavos from tabs", Long.class)).isEqualTo(50_000L);
+        UUID firstRound = jdbc.queryForObject("select id from orders where tab_round_sequence = 1", UUID.class);
+        long version = jdbc.queryForObject("select version from orders where id = ?", Long.class, firstRound);
+
+        Response cancelled = http.post("/api/staff/v1/orders/" + firstRound + "/cancel", admin,
+                "{\"clientRequestId\":\"%s\",\"expectedVersion\":%d,\"reasonCode\":\"CUSTOMER_CANCELLED\"}"
+                        .formatted(UUID.randomUUID(), version));
+
+        assertThat(cancelled.status()).as(cancelled.body()).isEqualTo(200);
+        assertThat(jdbc.queryForObject("select status from orders where id = ?", String.class, firstRound))
+                .isEqualTo("CANCELLED");
+        assertThat(jdbc.queryForObject("select amount_due_centavos from tabs", Long.class))
+                .as("the bill is smaller by exactly the cancelled round")
+                .isEqualTo(30_000L);
+
+        Response tab = http.send("GET", "/api/public/v1/tabs/" + tabPublicId, null, null,
+                Map.of("X-Tab-Token", token));
+        assertThat((String) tab.json("$.status")).as("the table is still eating").isEqualTo("OPEN");
+        assertThat(((Number) tab.json("$.grossCentavos")).longValue()).isEqualTo(30_000);
+        assertThat(((Number) tab.json("$.amountDueCentavos")).longValue()).isEqualTo(30_000);
+        assertThat(((Number) tab.json("$.serviceChargeCentavos")).longValue())
+                .as("a stale running total shows up as a service charge the table never agreed to")
+                .isZero();
+        assertThat(((Number) tab.json("$.rounds[0].netCentavos")).longValue())
+                .as("a cancelled round stays on the bill and contributes nothing")
+                .isZero();
     }
 
     @Test
@@ -222,8 +318,8 @@ class TabRoundIT {
 
     @Test
     void aRoundCarryingAnotherTablesTabTokenIsRefused() {
-        Response first = round(scene.firstScene(), null, UUID.randomUUID(), adobo, 1);
-        String token = first.json("$.tabToken");
+        String token = openTab(scene.firstScene()).json("$.tabToken");
+        round(scene.firstScene(), token, UUID.randomUUID(), adobo, 1);
         UUID otherTable = TabItFixtures.table(jdbc, scene.restaurantId(), "Table 9", scenes);
         ph.quickdish.api.diningtable.SceneToken otherToken = scenes.issue();
         TabItFixtures.chair(jdbc, scene.restaurantId(), otherTable, "Chair 01", 0, otherToken);
@@ -239,6 +335,13 @@ class TabRoundIT {
         Map<String, String> headers = tabToken == null ? Map.of() : Map.of("X-Tab-Token", tabToken);
         return http.send("POST", roundPath(scene), null, TabItFixtures.roundBody(key, productId, quantity),
                 headers);
+    }
+
+    /** Opens or joins this chair's tab, which is the one route that returns the token the rounds then carry. */
+    private Response openTab(String scene) {
+        Response opened = http.send("POST", "/api/public/v1/tables/" + scene + "/tab", null, null, Map.of());
+        assertThat(opened.status()).as(opened.body()).isEqualTo(200);
+        return opened;
     }
 
     private static String roundPath(String scene) {

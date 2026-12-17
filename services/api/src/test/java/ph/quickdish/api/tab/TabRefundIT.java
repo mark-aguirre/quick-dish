@@ -247,14 +247,17 @@ class TabRefundIT {
 
     /** One tab of PHP 600 in one round, so an even split of two gives each payer PHP 300. */
     private Bill bill() {
+        Response opened = http.send("POST", "/api/public/v1/tables/" + scene.firstScene() + "/tab", null, null,
+                Map.of());
+        assertThat(opened.status()).as(opened.body()).isEqualTo(200);
+        String token = opened.json("$.tabToken");
         Response first = http.send("POST", "/api/public/v1/tables/" + scene.firstScene() + "/rounds", null,
-                TabItFixtures.roundBody(UUID.randomUUID(), adobo, 1), Map.of());
+                TabItFixtures.roundBody(UUID.randomUUID(), adobo, 1), Map.of("X-Tab-Token", token));
         assertThat(first.status()).isEqualTo(201);
-        String token = first.json("$.tabToken");
         Response second = http.send("POST", "/api/public/v1/tables/" + scene.firstScene() + "/rounds", null,
                 TabItFixtures.roundBody(UUID.randomUUID(), sisig, 1), Map.of("X-Tab-Token", token));
         assertThat(second.status()).isEqualTo(201);
-        return new Bill(UUID.fromString(first.json("$.tabPublicId")), token);
+        return new Bill(UUID.fromString(opened.json("$.tab.publicId")), token);
     }
 
     /** An even split of two, with the first share paid, which is the subject of most of these cases. */

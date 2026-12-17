@@ -39,6 +39,7 @@ import ph.quickdish.api.payment.RefundStore.Counters;
 import ph.quickdish.api.payment.RefundStore.SoldLine;
 import ph.quickdish.api.promotion.PromotionReservationService;
 import ph.quickdish.api.tab.TabActions;
+import ph.quickdish.api.tab.TabPaymentRelease;
 import ph.quickdish.api.tab.TabQuery;
 import ph.quickdish.api.tab.TabRules;
 import ph.quickdish.api.tab.TabShareFacts;
@@ -92,6 +93,7 @@ public class RefundService {
     private final PromotionReservationService reservations;
     private final TabQuery tabs;
     private final TabActions tabActions;
+    private final TabPaymentRelease tabRelease;
     private final QuickDishMetrics metrics;
     private final TransactionTemplate transaction;
     private final Clock clock;
@@ -100,10 +102,11 @@ public class RefundService {
             PaymentRepository payments, PaymentGateway gateway, PaymentProperties paymentProperties,
             RefundProperties properties, RefundPolicy policy, PaymentExpiryService expiry, OrderAmendment orders,
             StatutoryDiscountService calculations, PromotionReservationService reservations, TabQuery tabs,
-            TabActions tabActions, QuickDishMetrics metrics, PlatformTransactionManager transactionManager,
-            Clock clock) {
+            TabActions tabActions, TabPaymentRelease tabRelease, QuickDishMetrics metrics,
+            PlatformTransactionManager transactionManager, Clock clock) {
         this.tabs = tabs;
         this.tabActions = tabActions;
+        this.tabRelease = tabRelease;
         this.refunds = refunds;
         this.store = store;
         this.lines = lines;
@@ -209,6 +212,12 @@ public class RefundService {
                             actor, command.clientRequestId(), now)
                     : null;
             orders.cancel(tenant, orderId, command.expectedVersion(), now);
+            // A cancelled round is food the table will not be charged for, so the tab it hangs off owes that much
+            // less. The running total is recomputed in this same transaction, because the tab's stored amount due
+            // is what the diners and the split are shown: leaving it behind would keep charging for the cancelled
+            // round and, since the view derives the service charge from it, inflate that too. An order that is no
+            // round of a tab finds no tab and nothing happens.
+            tabRelease.roundCancelled(tenant, orderId);
             // A cancelled order did not consume a limited campaign, so its redemptions go back to it whether or
             // not the money leg could run.
             reservations.reverse(tenant, orderId, now);

@@ -176,10 +176,14 @@ class TabReceiptIT {
     // ------------------------------------------------------------------------------------------ helpers
 
     private Bill bill(int quantity) {
+        Response opened = http.send("POST", "/api/public/v1/tables/" + scene.firstScene() + "/tab", null, null,
+                Map.of());
+        assertThat(opened.status()).as(opened.body()).isEqualTo(200);
+        String token = opened.json("$.tabToken");
         Response placed = http.send("POST", "/api/public/v1/tables/" + scene.firstScene() + "/rounds", null,
-                TabItFixtures.roundBody(UUID.randomUUID(), adobo, quantity), Map.of());
+                TabItFixtures.roundBody(UUID.randomUUID(), adobo, quantity), Map.of("X-Tab-Token", token));
         assertThat(placed.status()).isEqualTo(201);
-        return new Bill(UUID.fromString(placed.json("$.tabPublicId")), placed.json("$.tabToken"));
+        return new Bill(UUID.fromString(opened.json("$.tab.publicId")), token);
     }
 
     private Response split(Bill bill, int shareCount) {
