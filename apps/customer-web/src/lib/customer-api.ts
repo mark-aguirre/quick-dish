@@ -56,8 +56,12 @@ function decodePublicLabel(value: string | null): string | undefined {
   }
 }
 
-/** The runtime API origin. Production never falls back to a local default. */
-function apiBaseUrl(): string {
+/**
+ * The runtime API origin. Production never falls back to a local default. The tab operations live in their
+ * own module and read the origin the same way, so this is exported rather than copied: one place decides
+ * where the API is.
+ */
+export function apiBaseUrl(): string {
   const configured = process.env.QUICKDISH_API_BASE_URL;
   if (configured) return configured;
   if (process.env.NODE_ENV === "production") throw new Error("QUICKDISH_API_BASE_URL must be set.");
@@ -105,7 +109,8 @@ export async function fetchPublicMenu(scene: string, request: MenuRequest = {}):
   }
 }
 
-const noStoreFetch: typeof fetch = (input, init) => fetch(input, { ...init, cache: "no-store" });
+/** Every backend read on this path is live: a diner's bill must never be served from a cache. */
+export const noStoreFetch: typeof fetch = (input, init) => fetch(input, { ...init, cache: "no-store" });
 
 /** The contract's image id: a lowercase UUID. */
 export const imageIdSchema = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
@@ -297,7 +302,7 @@ export async function startExistingOrderPayment(orderId: string, token: string,
  * own meaning (this chair's ordering switch is off), so the problem type is checked and never the status
  * alone.
  */
-function isOrderingPaused(error: ApiHttpError): boolean {
+export function isOrderingPaused(error: ApiHttpError): boolean {
   return error.status === 423 && error.problem?.type === ORDERING_PAUSED_TYPE;
 }
 
@@ -448,7 +453,8 @@ export async function fetchPublicOrderReceipt(orderId: string, token: string, re
   }
 }
 
-function parseRetryAfter(value: string | null): number | undefined {
+/** `Retry-After` as bounded whole seconds, or undefined when the header is not one. */
+export function parseRetryAfter(value: string | null): number | undefined {
   if (value === null || !/^\d{1,5}$/.test(value)) return undefined;
   const seconds = Number(value);
   return seconds >= 1 ? Math.min(seconds, MAX_RETRY_AFTER_SECONDS) : undefined;

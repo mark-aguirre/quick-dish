@@ -56,6 +56,7 @@ export function OrderTicket({
           <p className="qk-ticket__fulfillment">
             <FulfillmentIcon aria-hidden="true" />
             <strong>{order.tableNumber}</strong>
+            {order.roundLabel ? <span className="qk-ticket__round">{order.roundLabel}</span> : null}
           </p>
         </div>
         <span className="qk-paid"><CircleCheck aria-hidden="true" /> Paid</span>

@@ -13,6 +13,7 @@ function order(id: string, orderNumber: string): KitchenOrder {
     orderNumber,
     tableNumber: "Table 7",
     chairNumber: "Chair 01",
+    roundLabel: null,
     status: "PREPARING",
     version: 2,
     totalCentavos: 31_000,

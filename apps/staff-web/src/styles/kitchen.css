@@ -1091,3 +1091,10 @@
     animation: none;
   }
 }
+
+/* The round of a table's tab this ticket belongs to. Ordinary orders carry none. */
+.qk-ticket__round {
+  margin-left: 6px;
+  font-size: 0.82rem;
+  font-weight: 600;
+}

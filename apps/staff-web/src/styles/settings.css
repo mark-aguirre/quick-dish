@@ -374,3 +374,30 @@
   border-color: var(--color-danger, #b3261e);
   color: var(--color-danger, #b3261e);
 }
+
+/* Ordering mode: which payment model the restaurant runs. */
+.qst-modes {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.qst-mode {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 10px;
+  align-items: center;
+  padding: 10px 12px;
+  border: 1px solid var(--qd-line);
+  border-radius: 10px;
+}
+.qst-mode small {
+  grid-column: 2;
+}
+.qst-mode[data-selected] {
+  border-color: currentcolor;
+}
+.qst-mode__label {
+  font-weight: 600;
+}

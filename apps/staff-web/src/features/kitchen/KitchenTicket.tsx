@@ -142,7 +142,7 @@ export function KitchenTicket({ orderId, station, paper, autoPrint, restaurantLa
             </div>
             <div>
               <dt>Table</dt>
-              <dd>{order.tableNumber}{order.chairNumber ? ` · ${order.chairNumber}` : ""}</dd>
+              <dd>{order.tableNumber}{order.chairNumber ? ` · ${order.chairNumber}` : ""}{order.roundLabel ? ` · ${order.roundLabel}` : ""}</dd>
             </div>
             <div>
               <dt>Received</dt>

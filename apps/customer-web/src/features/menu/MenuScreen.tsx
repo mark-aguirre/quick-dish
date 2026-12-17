@@ -114,7 +114,7 @@ export function MenuScreen({ scene, menu, etag }: MenuScreenProps) {
       {bundleDeal ? (
         <BundleBuilder key={bundleDeal.bundle?.promotionId ?? bundleDeal.name} deal={bundleDeal} menu={menu} scene={scene} onClose={() => setBundleDeal(null)} />
       ) : null}
-      {cartOpen ? <CartSheet scene={scene} onClose={() => setCartOpen(false)} /> : null}
+      {cartOpen ? <CartSheet scene={scene} orderingMode={menu.orderingMode} onClose={() => setCartOpen(false)} /> : null}
     </div>
   );
 }

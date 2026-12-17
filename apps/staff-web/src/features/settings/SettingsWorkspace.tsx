@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AdminApiError, adminRequest } from "../shared/admin-api";
 import { orderingStateSchema, restaurantSettingsSchema } from "../shared/admin-schemas";
 import { OpeningHoursEditor } from "./OpeningHoursEditor";
+import { OrderingModeCard } from "./OrderingModeCard";
 import { OrderingSwitchCard } from "./OrderingSwitchCard";
 import { PaymentMethodsCard } from "./PaymentMethodsCard";
 import { RestaurantProfileCard } from "./RestaurantProfileCard";
@@ -33,6 +34,9 @@ function saveFailureMessage(error: unknown): string {
   if (error instanceof AdminApiError) {
     if (error.status === 400) return "Check the highlighted details and try again.";
     if (error.status === 403) return "Your account can't change these settings.";
+    // The one 409 that is not a stale form: a table is mid-dinner, and switching the payment model under it
+    // would strand a bill no screen can settle.
+    if (error.code === "tab-mode-change-blocked") return "A table still has an open tab. Close every tab, then change the ordering mode.";
     if (error.status === 409) return "The settings changed while you were saving. Reload and try again.";
   }
   return "We couldn't save your settings. Try again.";
@@ -162,6 +166,7 @@ export function SettingsWorkspace() {
             onNameChange={(name) => updateDraft({ name })}
             onLogoChange={(logoImageId) => updateDraft({ logoImageId })}
           />
+          <OrderingModeCard mode={draft.orderingMode} busy={busy} onChange={(orderingMode) => updateDraft({ orderingMode })} />
           <OpeningHoursEditor hours={draft.hours} openNow={settings.openNow} busy={busy} onChange={(hours) => updateDraft({ hours })} />
           <PaymentMethodsCard
             supported={settings.paymentMethods.supported}

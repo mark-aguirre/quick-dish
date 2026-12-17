@@ -10,11 +10,13 @@ import { bundleItems, bundleTotal, lineKey } from "./cart-reducer";
 
 interface CartSheetProps {
   scene: string;
+  /** In `TABLE_TAB` the next screen sends a round to the kitchen rather than opening a payment. */
+  orderingMode?: "PAY_PER_ORDER" | "TABLE_TAB";
   onClose(): void;
 }
 
 /** Every line of the order with its options and note, quantity controls, the total and the way to pay. */
-export function CartSheet({ scene, onClose }: CartSheetProps) {
+export function CartSheet({ scene, orderingMode = "PAY_PER_ORDER", onClose }: CartSheetProps) {
   const cart = useCart();
   return (
     <Sheet
@@ -32,7 +34,7 @@ export function CartSheet({ scene, onClose }: CartSheetProps) {
               <Money centavos={cart.totalCentavos} />
             </p>
             <Link className="qd-button qd-button--primary qd-focusable cm-cart__checkout" href={`/t/${scene}/checkout`} prefetch={false}>
-              Checkout
+              {orderingMode === "TABLE_TAB" ? "Review round" : "Checkout"}
               <ChevronRightIcon width={16} height={16} />
             </Link>
           </>

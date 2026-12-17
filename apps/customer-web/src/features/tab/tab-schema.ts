@@ -6,6 +6,7 @@ export type TabSession = components["schemas"]["TabSession"];
 export type TabRound = components["schemas"]["TabRound"];
 export type TabSplit = components["schemas"]["TabSplit"];
 export type TabShare = components["schemas"]["TabShare"];
+export type TabShareCheckoutStart = components["schemas"]["TabShareCheckoutStart"];
 export type TabStatusName = Tab["status"];
 export type TabShareStatusName = TabShare["status"];
 
@@ -116,7 +117,7 @@ export const tabSessionSchema: z.ZodType<TabSession> = z.object({
 });
 
 /** What starting a share payment answers. There is no access token here: the caller already holds the tab's. */
-export const tabShareCheckoutStartSchema: z.ZodType<components["schemas"]["TabShareCheckoutStart"]> = z.object({
+export const tabShareCheckoutStartSchema: z.ZodType<TabShareCheckoutStart> = z.object({
   state: z.enum(["READY_FOR_PAYMENT", "AWAITING_VERIFICATION", "ORDER_CONFIRMED"]),
   shareId: z.string().regex(UUID),
   checkoutUrl: z.string().min(1).max(2048).nullable(),

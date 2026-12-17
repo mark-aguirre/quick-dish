@@ -26,6 +26,10 @@ export const kitchenOrderSchema = z.object({
   orderNumber: z.string(),
   tableNumber: z.string(),
   chairNumber: z.string().nullable(),
+  // Which round of a table's tab this ticket is, such as "Round 2", and null for an ordinary order. It
+  // defaults to null, like the station fields, so a server that has not shipped it yet still reads as a
+  // board rather than failing it.
+  roundLabel: z.string().nullable().default(null),
   status: kitchenStatusSchema,
   version: z.number().int().nonnegative(),
   totalCentavos: z.number().int().nonnegative(),

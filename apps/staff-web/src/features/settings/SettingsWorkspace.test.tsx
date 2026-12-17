@@ -181,6 +181,7 @@ describe("the settings workspace", () => {
     expect(body).toEqual({
       name: "Casa Verde Kitchen",
       logoImageId: null,
+      orderingMode: "PAY_PER_ORDER",
       openingHours: [{ dayOfWeek: 1, opensAt: "11:00", closesAt: "23:00" }],
       paymentMethods: ["card", "gcash"],
       serviceChargeRateBasisPoints: 0,

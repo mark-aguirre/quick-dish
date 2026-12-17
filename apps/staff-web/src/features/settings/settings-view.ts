@@ -4,6 +4,7 @@ export type RestaurantSettings = components["schemas"]["RestaurantSettings"];
 export type RestaurantSettingsRequest = components["schemas"]["RestaurantSettingsRequest"];
 export type OpeningHour = components["schemas"]["OpeningHour"];
 export type OrderingState = components["schemas"]["OrderingState"];
+export type OrderingMode = components["schemas"]["OrderingMode"];
 export type PaymentMethod = components["schemas"]["PaymentMethodName"];
 export type TaxSettings = components["schemas"]["TaxSettings"];
 export type TaxSettingsRequest = components["schemas"]["TaxSettingsRequest"];
@@ -194,6 +195,8 @@ export function taxError(draft: TaxDraft): string | undefined {
 export interface SettingsDraft {
   name: string;
   logoImageId: string | null;
+  /** Which payment model the restaurant runs: an order at a time, or one running tab a table settles. */
+  orderingMode: OrderingMode;
   hours: DayDraft[];
   /** The methods the restaurant offers, or null to follow whatever its PayMongo setup enables. */
   paymentMethods: PaymentMethod[] | null;
@@ -275,6 +278,7 @@ export function draftFromSettings(settings: RestaurantSettings): SettingsDraft {
   return {
     name: settings.name,
     logoImageId: settings.logoImageId,
+    orderingMode: settings.orderingMode ?? "PAY_PER_ORDER",
     hours: hoursToDraft(settings.openingHours),
     paymentMethods: settings.paymentMethods.selected === null ? null : [...settings.paymentMethods.selected],
     serviceChargePercent: serviceChargePercentText(settings.serviceChargeRateBasisPoints ?? 0),
@@ -287,6 +291,9 @@ export function requestFromDraft(draft: SettingsDraft): RestaurantSettingsReques
   return {
     name: draft.name.trim(),
     logoImageId: draft.logoImageId,
+    // The mode is named on every save rather than omitted: the API reads a missing mode as "leave it as it
+    // is", and this console knows the field, so saying it is what makes the form and the restaurant agree.
+    orderingMode: draft.orderingMode,
     openingHours: draftToOpeningHours(draft.hours),
     paymentMethods: draft.paymentMethods === null ? null : [...draft.paymentMethods],
     serviceChargeRateBasisPoints: serviceChargeBasisPoints(draft.serviceChargePercent) ?? 0,

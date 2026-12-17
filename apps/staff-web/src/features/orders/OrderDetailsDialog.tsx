@@ -85,6 +85,9 @@ export function OrderDetailsDialog({ detail, onClose, onRefreshed }: Readonly<{ 
 
         <dl className="qo-detail__summary">
           <div><dt>Table</dt><dd><Armchair aria-hidden="true" />{detail.tableNumber}</dd></div>
+          {detail.tabNumber !== null && detail.roundSequence !== null ? (
+            <div><dt>Tab</dt><dd>Tab {detail.tabNumber} · Round {detail.roundSequence}</dd></div>
+          ) : null}
           <div><dt>Status</dt><dd><OrderStatusBadge status={detail.status} /></dd></div>
           <div><dt>Created · Manila</dt><dd><Clock3 aria-hidden="true" />{formatManilaDateTime(detail.createdAt)}</dd></div>
           {detail.serviceChargeCentavos > 0 ? (

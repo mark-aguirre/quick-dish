@@ -30,7 +30,7 @@ export default async function CheckoutPage({ params }: CheckoutPageProps) {
   const { menu } = result;
   return (
     <CartProvider scene={scene} menuVersion={menu.menuVersion}>
-      <CheckoutSummary scene={scene} menuVersion={menu.menuVersion} restaurantName={menu.restaurant.name} tableLabel={menu.table.label} chairLabel={menu.chair.label} ordering={orderingNotice(menu)} policy={readCheckoutPolicy(process.env)} />
+      <CheckoutSummary scene={scene} menuVersion={menu.menuVersion} restaurantName={menu.restaurant.name} tableLabel={menu.table.label} chairLabel={menu.chair.label} orderingMode={menu.orderingMode} ordering={orderingNotice(menu)} policy={readCheckoutPolicy(process.env)} />
     </CartProvider>
   );
 }

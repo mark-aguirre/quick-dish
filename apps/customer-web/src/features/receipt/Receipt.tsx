@@ -111,16 +111,20 @@ function ReceiptMessage({ title, orderId, testId, children }: Readonly<{ title: 
 }
 
 /** The printed document itself. Everything on it comes from the frozen receipt; nothing is recomputed here. */
-export function ReceiptDocument({ receipt, orderId, print }: Readonly<{ receipt: ReceiptDocumentData; orderId: string; print?: () => void }>) {
+export function ReceiptDocument({ receipt, orderId, print, backHref, backLabel }: Readonly<{ receipt: ReceiptDocumentData; orderId: string; print?: () => void; backHref?: string; backLabel?: string }>) {
   const { restaurant, order, payment, statutoryDiscount } = receipt;
   const tin = formatTin(restaurant.tin);
   const rows = amountRows(receipt);
+  // A share receipt is read from the tab, not from one order, so its way back is the tab. Everything else on
+  // the document is identical, which is why this is a link and not a second component.
+  const back = backHref ?? `/order/${orderId}`;
+  const backText = backLabel ?? "Back to your order";
 
   return (
     <main className="cm-receipt" data-testid="receipt-document">
       <div className="cm-receipt__bar">
-        <Link className="qd-button qd-button--secondary qd-focusable" href={`/order/${orderId}`} prefetch={false}>
-          Back to your order
+        <Link className="qd-button qd-button--secondary qd-focusable" href={back} prefetch={false}>
+          {backText}
         </Link>
         <Button className="cm-receipt__print" data-testid="receipt-print" onClick={() => (print ?? (() => window.print()))()}>
           Print

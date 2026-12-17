@@ -10,7 +10,7 @@ export interface StaffProfile {
   roles: StaffRole[];
 }
 
-export type StaffRouteId = "menu" | "categories" | "tables" | "orders" | "discounts" | "promotions" | "payments" | "reports" | "kitchen" | "staff" | "settings";
+export type StaffRouteId = "menu" | "categories" | "tables" | "orders" | "tabs" | "discounts" | "promotions" | "payments" | "reports" | "kitchen" | "staff" | "settings";
 
 /** The bands the navigation groups its areas into, in the order they appear. */
 export type StaffRouteGroupId = "setup" | "operations" | "sales" | "administration";
@@ -46,6 +46,7 @@ export const STAFF_ROUTES: readonly StaffRoute[] = [
   { id: "categories", href: "/categories", label: "Categories", group: "setup", roles: ["ADMIN"] },
   { id: "tables", href: "/tables", label: "Tables & QR", group: "setup", roles: ["ADMIN"] },
   { id: "orders", href: "/orders", label: "Orders", group: "operations", roles: ["ADMIN"] },
+  { id: "tabs", href: "/tabs", label: "Tabs", group: "operations", roles: ["ADMIN"] },
   { id: "kitchen", href: "/kitchen", label: "Kitchen", group: "operations", roles: ["ADMIN", "KITCHEN"] },
   { id: "discounts", href: "/discounts", label: "Discount claims", group: "sales", roles: ["ADMIN"] },
   { id: "promotions", href: "/promotions", label: "Promotions", group: "sales", roles: ["ADMIN"] },

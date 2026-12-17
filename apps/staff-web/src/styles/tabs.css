@@ -1,0 +1,107 @@
+/* Tabs: the table bills a restaurant is running, and the acts staff take on one. */
+.qtb-workspace {
+  display: grid;
+  gap: 16px;
+  align-content: start;
+}
+.qtb-count {
+  margin: 0;
+  font-weight: 600;
+}
+.qtb-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+.qtb-table th,
+.qtb-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--qd-line);
+  vertical-align: top;
+}
+.qtb-table thead th {
+  font-size: 0.82rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.qtb-badge {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 8px;
+  border: 1px solid var(--qd-line);
+  border-radius: 999px;
+  font-size: 0.75rem;
+}
+.qtb-detail,
+.qtb-dialog {
+  width: min(680px, 94vw);
+}
+.qtb-figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  margin: 0 0 16px;
+}
+.qtb-figures dt {
+  font-size: 0.82rem;
+}
+.qtb-figures dd {
+  margin: 0;
+  font-weight: 600;
+}
+.qtb-rounds,
+.qtb-shares {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0 16px;
+  padding: 0;
+  list-style: none;
+}
+.qtb-rounds > li {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 6px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--qd-line);
+}
+.qtb-rounds__name,
+.qtb-shares__label {
+  font-weight: 600;
+}
+.qtb-shares > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 10px;
+  align-items: center;
+  padding: 10px;
+  border: 1px solid var(--qd-line);
+  border-radius: 10px;
+}
+.qtb-shares > li[data-status="VOID"] .qtb-shares__label {
+  text-decoration: line-through;
+}
+.qtb-detail__actions,
+.qtb-dialog__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: flex-end;
+}
+.qtb-field {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.qtb-consequence {
+  margin: 0 0 12px;
+  font-weight: 600;
+}
+.qtb-hint,
+.qtb-flag {
+  margin: 0 0 8px;
+  font-size: 0.88rem;
+}
+.qtb-error {
+  margin: 0 0 12px;
+  font-weight: 600;
+}

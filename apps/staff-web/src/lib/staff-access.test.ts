@@ -3,14 +3,14 @@ import { describe, expect, it } from "vitest";
 import { canAccessRoute, groupedRoutesFor, homePathFor, routesFor, STAFF_ROUTE_GROUPS, STAFF_ROUTES } from "./staff-access";
 
 describe("staff route access policy", () => {
-  it("shows an administrator Menu, Categories, Tables & QR, Orders, Kitchen, Discount claims, Promotions, Payments, Reports, Staff and Settings, in that order", () => {
-    expect(routesFor(["ADMIN"]).map((route) => route.label)).toEqual(["Menu", "Categories", "Tables & QR", "Orders", "Kitchen", "Discount claims", "Promotions", "Payments", "Reports", "Staff", "Settings"]);
+  it("shows an administrator Menu, Categories, Tables & QR, Orders, Tabs, Kitchen, Discount claims, Promotions, Payments, Reports, Staff and Settings, in that order", () => {
+    expect(routesFor(["ADMIN"]).map((route) => route.label)).toEqual(["Menu", "Categories", "Tables & QR", "Orders", "Tabs", "Kitchen", "Discount claims", "Promotions", "Payments", "Reports", "Staff", "Settings"]);
   });
 
   it("bands an administrator's areas into Setup, Operations, Sales and Administration", () => {
     expect(groupedRoutesFor(["ADMIN"]).map((group) => [group.label, group.routes.map((route) => route.label)])).toEqual([
       ["Setup", ["Menu", "Categories", "Tables & QR"]],
-      ["Operations", ["Orders", "Kitchen"]],
+      ["Operations", ["Orders", "Tabs", "Kitchen"]],
       ["Sales", ["Discount claims", "Promotions", "Payments", "Reports"]],
       ["Administration", ["Staff", "Settings"]],
     ]);
@@ -42,7 +42,7 @@ describe("staff route access policy", () => {
 
   it("refuses every route except the kitchen to kitchen staff", () => {
     expect(canAccessRoute(["KITCHEN"], "kitchen")).toBe(true);
-    for (const id of ["menu", "categories", "tables", "orders", "discounts", "promotions", "payments", "reports", "staff", "settings"] as const) {
+    for (const id of ["menu", "categories", "tables", "orders", "tabs", "discounts", "promotions", "payments", "reports", "staff", "settings"] as const) {
       expect(canAccessRoute(["KITCHEN"], id)).toBe(false);
       expect(canAccessRoute(["ADMIN"], id)).toBe(true);
     }

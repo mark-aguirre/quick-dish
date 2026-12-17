@@ -1,0 +1,114 @@
+import type { components } from "@quickdish/api-client";
+import { formatPhp } from "../shared/format";
+
+export type StaffTabSummary = components["schemas"]["StaffTabSummary"];
+export type StaffTabDetail = components["schemas"]["StaffTabDetail"];
+export type StaffTabRound = components["schemas"]["StaffTabRound"];
+export type StaffTabShare = components["schemas"]["StaffTabShare"];
+export type TabStatus = components["schemas"]["TabStatus"];
+export type TabCloseReason = components["schemas"]["TabCloseReason"];
+export type TabShareStatus = components["schemas"]["TabShareStatus"];
+export type TabSplitMode = components["schemas"]["TabSplitMode"];
+
+/** The reasons staff may give for closing a tab, in the order the dialog lists them. `PAID` is not one. */
+export const CLOSE_REASONS: readonly (readonly [Exclude<TabCloseReason, "PAID">, string])[] = [
+  ["STAFF_CLOSED", "Closing it by hand"],
+  ["WALKOUT", "The table left without paying"],
+  ["SETTLED_OFFLINE", "Paid outside QuickDish"],
+  ["VOIDED", "Opened by mistake"],
+];
+
+const STATUS_LABELS: Readonly<Record<TabStatus, string>> = {
+  OPEN: "Open",
+  SETTLING: "Settling",
+  CLOSED: "Closed",
+};
+
+const CLOSE_REASON_LABELS: Readonly<Record<TabCloseReason, string>> = {
+  PAID: "Paid in full",
+  STAFF_CLOSED: "Closed by staff",
+  WALKOUT: "Walkout",
+  SETTLED_OFFLINE: "Settled offline",
+  VOIDED: "Voided",
+};
+
+const SHARE_STATUS_LABELS: Readonly<Record<TabShareStatus, string>> = {
+  PLANNED: "Not paid",
+  PAYING: "Paying",
+  PAID: "Paid",
+  VOID: "Void",
+};
+
+const SPLIT_MODE_LABELS: Readonly<Record<TabSplitMode, string>> = {
+  FULL: "Whole bill",
+  EVEN: "Split evenly",
+  ITEMS: "Split by item",
+  SEATS: "Split by seat",
+};
+
+export function tabStatusLabel(status: TabStatus): string {
+  return STATUS_LABELS[status];
+}
+
+export function closeReasonLabel(reason: TabCloseReason): string {
+  return CLOSE_REASON_LABELS[reason];
+}
+
+export function shareStatusLabel(status: TabShareStatus): string {
+  return SHARE_STATUS_LABELS[status];
+}
+
+export function splitModeLabel(mode: TabSplitMode): string {
+  return SPLIT_MODE_LABELS[mode];
+}
+
+/** What a tab still owes right now: a closed tab states its unpaid remainder, a live one its balance. */
+export function balanceCentavos(tab: Pick<StaffTabSummary, "status" | "amountDueCentavos" | "paidCentavos" | "unpaidCentavos">): number {
+  return tab.status === "CLOSED" ? tab.unpaidCentavos : Math.max(0, tab.amountDueCentavos - tab.paidCentavos);
+}
+
+/** The tabs still in front of the staff: open and settling ones first, newest first inside each band. */
+export function isLive(tab: Pick<StaffTabSummary, "status">): boolean {
+  return tab.status === "OPEN" || tab.status === "SETTLING";
+}
+
+/**
+ * The sentence the close dialog shows before anything is written. It names the money, because closing a
+ * settling tab records what was never paid and a staff member must read that number before agreeing to it.
+ */
+export function closeConsequence(detail: Pick<StaffTabDetail, "status" | "amountDueCentavos" | "paidCentavos" | "shares">): string {
+  const unpaid = detail.shares.filter((share) => share.status === "PLANNED" || share.status === "PAYING").length;
+  const owed = Math.max(0, detail.amountDueCentavos - detail.paidCentavos);
+  if (unpaid === 0) return owed === 0 ? "Everything on this tab is paid." : `Closing records ${formatPhp(owed)} as unpaid.`;
+  const shares = unpaid === 1 ? "One share has not been paid." : `${unpaid} shares have not been paid.`;
+  return `${shares} Closing records ${formatPhp(owed)} as unpaid.`;
+}
+
+/** True when a share can still be voided: money that arrived is unmade by a refund, not by a status. */
+export function canVoidShare(share: Pick<StaffTabShare, "status">): boolean {
+  return share.status === "PLANNED" || share.status === "PAYING";
+}
+
+/** What staff read when an act on a tab is refused. Backend wording is never shown. */
+export function tabRefusalSentence(code: string | undefined): string {
+  switch (code) {
+    case "tab-closed":
+      return "This tab is already closed. Refresh to see where it stands.";
+    case "tab-not-open":
+      return "This tab is no longer open.";
+    case "tab-round-settled":
+      return "A share covering this round is paid, so refund the share instead of cancelling the round.";
+    case "tab-share-not-payable":
+      return "This share can no longer be changed.";
+    case "tab-line-shared":
+      return "Those items were split between diners. Refund an amount from one share instead.";
+    case "request-key-reused":
+      return "That act was already recorded with different details. Refresh and try again.";
+    case "forbidden":
+      return "Your account can't do this.";
+    case "not-found":
+      return "This tab was not found. Refresh the list.";
+    default:
+      return "Something went wrong. Refresh and try again.";
+  }
+}

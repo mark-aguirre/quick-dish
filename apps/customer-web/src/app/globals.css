@@ -2,6 +2,7 @@
 @import "@quickdish/ui/tokens.css";
 @import "../styles/customer.css";
 @import "../styles/receipt.css";
+@import "../styles/tab.css";
 
 :root {
   color-scheme: light;

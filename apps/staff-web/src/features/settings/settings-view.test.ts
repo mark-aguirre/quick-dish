@@ -257,11 +257,11 @@ describe("the tax identity", () => {
 });
 
 describe("the document a save sends", () => {
-  it("carries the trimmed name, the logo, the week, the choice and the service charge, and nothing else", () => {
+  it("carries the trimmed name, the logo, the week, the ordering mode, the choice and the service charge, and nothing else", () => {
     const request = requestFromDraft({ ...draftFromSettings(SETTINGS), name: "  Casa Verde Kitchen  " });
 
     expect(Object.keys(request).sort()).toEqual([
-      "logoImageId", "name", "openingHours", "paymentMethods", "serviceChargeRateBasisPoints", "tax",
+      "logoImageId", "name", "openingHours", "orderingMode", "paymentMethods", "serviceChargeRateBasisPoints", "tax",
     ]);
     expect(request.name).toBe("Casa Verde Kitchen");
     expect(request.logoImageId).toBe(SETTINGS.logoImageId);
@@ -306,6 +306,7 @@ describe("the document a save sends", () => {
     expect(draftChanged({ ...draft, name: "Casa Azul" }, SETTINGS)).toBe(true);
     expect(draftChanged({ ...draft, logoImageId: null }, SETTINGS)).toBe(true);
     expect(draftChanged({ ...draft, paymentMethods: ["card"] }, SETTINGS)).toBe(true);
+    expect(draftChanged({ ...draft, orderingMode: "TABLE_TAB" }, SETTINGS)).toBe(true);
     expect(draftChanged({ ...draft, hours: hoursToDraft([]) }, SETTINGS)).toBe(true);
     expect(draftChanged({ ...draft, tax: { ...draft.tax, vatRegistration: "NON_VAT" } }, SETTINGS)).toBe(true);
     // The same TIN typed without its dashes is the same TIN, because a save stores the digits.

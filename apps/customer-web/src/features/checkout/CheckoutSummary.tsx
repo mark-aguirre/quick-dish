@@ -1,7 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useRef, useState, useSyncExternalStore } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { components } from "@quickdish/api-client";
 import { Button, Money } from "@quickdish/ui";
 import { BackArrowIcon, ForwardArrowIcon, InformationIcon, LockIcon } from "../../components/icons";
 import type { CheckoutPolicy } from "../../lib/checkout-policy";
@@ -22,6 +24,9 @@ import { PaymentRedirect } from "./PaymentRedirect";
 import { PaymentSummary } from "./PaymentSummary";
 import { StatutoryClaimForm } from "./StatutoryClaimForm";
 import { useCheckoutStart } from "./use-checkout-start";
+import { useRoundSend } from "../tab/use-round-send";
+
+type OrderingMode = components["schemas"]["OrderingMode"];
 
 interface CheckoutSummaryProps {
   scene: string;
@@ -29,6 +34,11 @@ interface CheckoutSummaryProps {
   restaurantName: string;
   tableLabel: string;
   chairLabel: string;
+  /**
+   * Which payment model the restaurant runs. `PAY_PER_ORDER` is this page as it has always been. `TABLE_TAB`
+   * sends the order to the kitchen as a round of the table's tab and settles it later, so nothing is paid here.
+   */
+  orderingMode?: OrderingMode;
   /** Whether the restaurant takes new orders, and what to show the diner when it does not. */
   ordering?: OrderingNotice;
   policy: CheckoutPolicy;
@@ -46,9 +56,14 @@ function bundleLineCount(bundles: readonly CartBundle[]): number {
 }
 
 /** The diner’s final review before QuickDish creates an order or opens PayMongo. */
-export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel, chairLabel, ordering = ACCEPTING_ORDERS, policy, navigate }: CheckoutSummaryProps) {
+export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel, chairLabel, orderingMode = "PAY_PER_ORDER", ordering = ACCEPTING_ORDERS, policy, navigate }: CheckoutSummaryProps) {
   const cart = useCart();
+  const router = useRouter();
   const paused = !ordering.acceptingOrders;
+  // In tab mode this page sends a round to the kitchen instead of opening a payment. A claim belongs to the
+  // share its claimant pays, so the claim form is not offered here.
+  const tabMode = orderingMode === "TABLE_TAB";
+  const round = useRoundSend(scene);
   const [statutoryClaim, setStatutoryClaim] = useState<StatutoryClaimInput | null>(null);
   const [promoCode, setPromoCode] = useState<string | null>(null);
   const claimRequest = useRef<{ fingerprint: string; clientRequestId: string } | undefined>(undefined);
@@ -66,6 +81,7 @@ export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel
   const claimValid = statutoryClaim === null || [statutoryClaim.customerName, statutoryClaim.idType, statutoryClaim.idReference]
     .every((value) => value.trim().length > 0 && !/[\u0000-\u001f\u007f]/.test(value));
   const busy = phase.kind === "starting";
+  const sendingRound = round.phase.kind === "sending";
   const restoredPending = phase.kind === "idle" ? restoredPendingOrderId : undefined;
   const leaving = phase.kind === "redirecting" || phase.kind === "confirm-total" || phase.kind === "awaiting-verification"
     || phase.kind === "order-confirmed" || restoredPending !== undefined;
@@ -93,6 +109,23 @@ export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel
     : undefined;
   const amountDueCentavos = authoritativeCalculation?.payableCentavos ?? quotedDueCentavos;
 
+  // The kitchen has the round, so the cart has done its job and the table watches the bill on its tab.
+  useEffect(() => {
+    if (round.phase.kind !== "sent") return;
+    cart.clear();
+    router.replace(`/t/${scene}/tab/${round.phase.tabId}`);
+  // Clearing runs once per placed round; `cart` changes on every cart edit and must not re-run it.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [round.phase, router, scene]);
+
+  function sendToKitchen() {
+    if (empty || tooMany) return;
+    const storage = getSessionStorage();
+    const fingerprint = checkoutFingerprint(cart.items, null, promoCode, cart.bundles);
+    const clientRequestId = storage ? getClientRequestId(storage, scene, fingerprint) : newClientRequestId();
+    void round.send(buildCheckoutRequest(cart.items, clientRequestId, null, promoCode, cart.bundles));
+  }
+
   function pay() {
     if (empty || tooMany || !claimValid) return;
     const storage = getSessionStorage();
@@ -116,7 +149,7 @@ export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel
           </Link>
           <span className="cm-co__brand">QuickDish</span>
         </div>
-        <h1 className="cm-co__title">Review and pay</h1>
+        <h1 className="cm-co__title">{tabMode ? "Review your round" : "Review and pay"}</h1>
         <p className="cm-co__where">{restaurantName} · {tableLabel} · {chairLabel}</p>
       </header>
       <main className="cm-co__body">
@@ -142,7 +175,11 @@ export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel
                   onApply={setPromoCode}
                   onRemove={() => setPromoCode(null)}
                 />
-                <StatutoryClaimForm chairLabel={chairLabel} value={statutoryClaim} comparison={statutoryComparison} merchantDealApplies={dealApplies} onChange={setStatutoryClaim} />
+                {tabMode ? (
+                  <p className="cm-co__recheck">Add a Senior or PWD discount when your table splits the bill.</p>
+                ) : (
+                  <StatutoryClaimForm chairLabel={chairLabel} value={statutoryClaim} comparison={statutoryComparison} merchantDealApplies={dealApplies} onChange={setStatutoryClaim} />
+                )}
               </>
             )}
             {!claimValid ? <p className="cm-notice-card cm-notice-card--danger" role="alert">Enter the customer name and identification details to request this discount.</p> : null}
@@ -157,7 +194,7 @@ export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel
               provisional={phase.kind === "awaiting-verification" || restoredPending !== undefined}
               onRetry={quote.retry}
             />
-            <p className="cm-co__recheck"><InformationIcon aria-hidden="true" /> <span>Prices and offers are rechecked before payment.</span></p>
+            <p className="cm-co__recheck"><InformationIcon aria-hidden="true" /> <span>{tabMode ? "Prices and offers are rechecked before the kitchen starts." : "Prices and offers are rechecked before payment."}</span></p>
           </>
         )}
         {restoredPending ? (
@@ -166,6 +203,8 @@ export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel
             <Link className="qd-button qd-button--primary qd-focusable cm-order__action" href={`/order/${restoredPending}`}>View verification status</Link>
           </div>
         ) : null}
+        {round.phase.kind === "sending" ? <p className="cm-notice-card" role="status">Sending to the kitchen…</p> : null}
+        {round.phase.kind === "failed" ? <p className="cm-notice-card cm-notice-card--danger" role="alert">{round.phase.message}</p> : null}
         {busy ? <p className="cm-notice-card" role="status">Starting payment…</p> : null}
         {phase.kind === "failed" ? (
           <p className="cm-notice-card cm-notice-card--danger" role="alert">{checkoutFailureMessage(phase.failure, { retryAfterSeconds: phase.retryAfterSeconds, claimType: statutoryClaim?.type ?? null, pausedMessage: phase.pausedMessage })}</p>
@@ -192,8 +231,17 @@ export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel
       </main>
       {empty ? null : (
         <footer className="cm-co__bar">
-          <p className="cm-co__bar-total"><span>Total</span><Money centavos={amountDueCentavos} /></p>
-          {phase.kind === "confirm-total" ? (
+          <p className="cm-co__bar-total"><span>{tabMode ? "This round" : "Total"}</span><Money centavos={amountDueCentavos} /></p>
+          {tabMode ? (
+            <div className="cm-co__bar-action">
+              <Button className="cm-co__pay" loading={sendingRound} disabled={tooMany || sendingRound || paused || round.phase.kind === "sent"} onClick={sendToKitchen}>
+                {paused ? "Ordering paused" : sendingRound ? "Sending…" : <>Send to kitchen <ForwardArrowIcon /></>}
+              </Button>
+              <p className="cm-co__secure">
+                {paused ? "Ask a staff member when the restaurant will take orders again." : "You pay when your table asks for the bill."}
+              </p>
+            </div>
+          ) : phase.kind === "confirm-total" ? (
             <div className="cm-co__bar-action">
               <Button className="cm-co__pay" onClick={confirm}>Continue to payment <ForwardArrowIcon /></Button>
               <p className="cm-co__secure"><LockIcon /> Secure checkout via PayMongo</p>
