@@ -30,7 +30,7 @@ import ph.quickdish.api.testing.StaffTestTokens;
  * A Senior or PWD claim made on one share of a bill, against a real Postgres.
  *
  * <p>Two things have to hold at once and they pull in opposite directions. The claim must discount the claimant's
- * own consumption and nobody else's, which on an even split is their 1/N portion of the whole bill ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â the rule for
+ * own consumption and nobody else's, which on an even split is their 1/N portion of the whole bill — the rule for
  * group dining where individual consumption cannot be determined. And the shares must still sum to the plan's
  * frozen total, which a deferred constraint trigger proves at commit.
  *

@@ -31,8 +31,8 @@ import ph.quickdish.api.testing.StaffTestTokens;
 /**
  * Refunding a paid share against a real Postgres.
  *
- * <p>Every refund invariant that matters is a property of the payment Ã¢â‚¬â€ its refunded total, the deferred reconcile
- * trigger behind it, the per-method window, the mode conflict and the remainder chain Ã¢â‚¬â€ and a share has its own
+ * <p>Every refund invariant that matters is a property of the payment — its refunded total, the deferred reconcile
+ * trigger behind it, the per-method window, the mode conflict and the remainder chain — and a share has its own
  * payment, so all of them hold unchanged. What differs is the subject: the act goes in the tab's own trail, no
  * promotion is reversed, and a line refund is offered only when the named units belong to one payer.
  */

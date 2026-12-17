@@ -57,8 +57,8 @@ import ph.quickdish.api.tab.TabShareStatus;
  * because it inserts one, so it starts at the payment; transaction B takes the refund row and the payment and
  * never touches the order. That is what keeps a staff refund and a webhook settling a payment from deadlocking.
  *
- * <p>A cancel has two legs and only the fulfilment one is unconditional. The order's own gates Ã¢â‚¬â€ the restaurant,
- * the version, a cancellable status, the caps Ã¢â‚¬â€ refuse the whole operation. Every money gate instead drops the
+ * <p>A cancel has two legs and only the fulfilment one is unconditional. The order's own gates — the restaurant,
+ * the version, a cancellable status, the caps — refuse the whole operation. Every money gate instead drops the
  * money leg: the order is still cancelled, the kitchen still stops, the promotion capacity still comes back, and
  * the remaining refundable amount stays owed and visible rather than refused or waived. Tying the two together
  * would mean a restaurant that has run out of a dish cannot stop the cook for as long as the money leg is
@@ -128,8 +128,8 @@ public class RefundService {
      * Cancels one order, refunding the whole remaining refundable amount when it was paid. Must be called without
      * a transaction: both paths open their own around the provider call.
      *
-     * @return {@link Disposition#ACCEPTED} when the money leg is unfinished Ã¢â‚¬â€ its refund is still requested, or no
-     *         refund was created and an amount is still owed Ã¢â‚¬â€ and {@link Disposition#DECIDED} when the cancel is
+     * @return {@link Disposition#ACCEPTED} when the money leg is unfinished — its refund is still requested, or no
+     *         refund was created and an amount is still owed — and {@link Disposition#DECIDED} when the cancel is
      *         done
      * @throws ph.quickdish.api.common.web.ApiProblemException {@code 404} for an order this restaurant does not
      *         have, {@code 409} for the refusals a cancel can reach, {@code 429} when the per-restaurant cap is
@@ -282,7 +282,7 @@ public class RefundService {
                     command.reasonCode(), actor, command.clientRequestId(), now);
             if (store.counters(tenant, payment.getId()).refundableCentavos() == 0) {
                 // Nothing of this order's money is left here, so the campaign did not sell it after all and its
-                // redemptions go back (Ã‚Â§6.5). A partial refund never reaches this line, and the reversal is
+                // redemptions go back (§6.5). A partial refund never reaches this line, and the reversal is
                 // conditional on each row still being REDEEMED, so a later refund of the same order, or a cancel
                 // after this one, changes nothing.
                 reservations.reverse(tenant, orderId, now);
@@ -307,8 +307,8 @@ public class RefundService {
      * Refunds one paid share of a tab. Must be called without a transaction: it opens its own around the provider
      * call, exactly as the order path does.
      *
-     * <p>Every refund invariant that matters is a property of the payment Ã¢â‚¬â€ the refunded total, the deferred
-     * reconcile trigger, the per-method eligibility window, the mode conflict and the remainder chain Ã¢â‚¬â€ and a
+     * <p>Every refund invariant that matters is a property of the payment — the refunded total, the deferred
+     * reconcile trigger, the per-method eligibility window, the mode conflict and the remainder chain — and a
      * share has its own payment, so all of them hold unchanged. What this does <strong>not</strong> reuse is
      * {@link #createRefund}'s body, which is order-shaped at every line: it locks by order, reads the order's
      * status for its state gate, writes an action row whose order is mandatory, reverses that order's promotion
@@ -393,7 +393,7 @@ public class RefundService {
     /**
      * What a share refund takes back. The three modes differ only here: a full refund takes everything still
      * refundable, an amount refund takes what was asked for, and a line refund takes the gross of the named
-     * allocation rows Ã¢â‚¬â€ which is a whole number of units only because those units belong to exactly one share.
+     * allocation rows — which is a whole number of units only because those units belong to exactly one share.
      *
      * @throws ph.quickdish.api.common.web.ApiProblemException {@code 409 tab-line-shared} when the named units are
      *         spread over more than one share, or sit in a share that holds portions rather than whole units
