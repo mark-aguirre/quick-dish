@@ -206,6 +206,21 @@ class TabRoundIT {
     }
 
     @Test
+    void aChairCheckoutIsRefusedWhileTheRestaurantRunsTableTabs() {
+        Response refused = http.send("POST", "/api/public/v1/tables/" + scene.firstScene() + "/checkout", null,
+                TabItFixtures.roundBody(UUID.randomUUID(), adobo, 1), Map.of());
+
+        assertThat(refused.status())
+                .as("a chair checkout and a tab are two kinds of money on one table, so this route is not there")
+                .isEqualTo(404);
+        assertThat(jdbc.queryForObject("select count(*) from orders", Integer.class))
+                .as("nothing was priced, reserved or stored")
+                .isZero();
+        assertThat(jdbc.queryForObject("select count(*) from payments", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from tabs", Integer.class)).isZero();
+    }
+
+    @Test
     void aRoundCarryingAnotherTablesTabTokenIsRefused() {
         Response first = round(scene.firstScene(), null, UUID.randomUUID(), adobo, 1);
         String token = first.json("$.tabToken");

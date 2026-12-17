@@ -123,6 +123,27 @@ starting with the two this build discovered.
 - **`backend-proxy.test.ts` asserted 73 operations while the table held 74** before this change, so that one case
   was already failing on this branch when the web work started. It now asserts 79, which is the table as it stands.
 
+These three are what the code review of this branch left behind. The first is a decision the blocking fix made and
+the other two are its non-blocking findings, neither of which was changed.
+
+- **A tab that was partly paid takes no second split plan.** A plan prices the whole live bill and nothing deducts
+  what an earlier plan's paid share already covered, so `createSplit` now answers `409 tab-partly-paid` whenever
+  `paid_centavos` is above zero. The one way to reach that state is a rejected Senior or PWD claim on a tab where
+  someone had already paid their share: the unpaid shares are voided and the tab reopens, as before, but the
+  diners cannot split it again and staff settle the remainder from the console — a refund of the paid share and a
+  fresh bill, or a close that records the rest as unpaid. The alternative, pricing a plan against
+  `amountDue − paid` and allocating only the unpaid remainder, is the better end state and is not built: it needs
+  a rule for which units a remainder covers when the paid share bought part of every dish, which is the same
+  question `tab-line-shared` refuses for refunds.
+- **Three files carry mojibake in their comments.** `payment/RefundService.java` has 8 occurrences of
+  `Ã¢â‚¬â€` and `Ã‚Â§` where `—` and `§` used to be, some on pre-existing Javadoc the branch rewrote for no other
+  reason, and `TabRefundIT` and `TabStatutoryIT` carry 2 and 1. Compilation is unaffected; the fix is to re-save
+  the three files as UTF-8 with the original characters.
+- **`StaffTabController.shareReceipt` ignores its `{tabId}`.** It passes only `shareId` to
+  `ReceiptService.forStaffShare`, so a share id paired with any other tab id of the same restaurant answers the
+  same document. Tenant scoping holds and the route is now `ADMIN` only, so this is consistency rather than
+  exposure; the sibling public route checks the pair with `requireShareOfTab`.
+
 ## Manual PayMongo sandbox checks
 
 The fake gateway proves the arithmetic and the lifecycle; it cannot prove that several live hosted sessions on one

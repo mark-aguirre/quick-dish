@@ -144,6 +144,11 @@ class SecurityConfiguration {
                         // kitchen staff and administrators; the controllers and services repeat the check.
                         .requestMatchers("/api/staff/v1/kitchen/**", "/api/staff/v1/orders/**")
                         .hasAnyRole("ADMIN", "KITCHEN")
+                        // A tab is the table's bill: closing it, moving it, voiding or refunding a share, and the
+                        // staff copy of a share's receipt, which carries the restaurant's tax identity and the
+                        // claim holder's name. Administrators only; the controller repeats the check, which is
+                        // what guards the share receipt, the one route with no service-level check behind it.
+                        .requestMatchers("/api/staff/v1/tabs/**").hasRole("ADMIN")
                         // Statutory claim evidence and decisions are financial administration for restaurant admins.
                         .requestMatchers("/api/staff/v1/discount-claims/**").hasRole("ADMIN")
                         // The staff payment list is for restaurant administrators; the controller and service repeat the check.

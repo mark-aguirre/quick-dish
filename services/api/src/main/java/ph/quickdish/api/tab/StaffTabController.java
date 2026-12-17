@@ -6,6 +6,7 @@ import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -26,8 +27,10 @@ import ph.quickdish.api.tab.TabRequests.MoveTabRequest;
 import ph.quickdish.api.tab.TabRequests.VoidShareRequest;
 
 /**
- * The restaurant console's tab routes. Every one of them requires the {@code ADMIN} role, which the services
- * enforce; kitchen staff have no access at all, not even read.
+ * The restaurant console's tab routes. Every one of them requires the {@code ADMIN} role, stated three times: the
+ * chain's {@code /api/staff/v1/tabs/**} matcher, this class, and the services behind it. Kitchen staff have no
+ * access at all, not even read. The class annotation is what covers the share receipt, which is served from
+ * {@code ReceiptService} directly and so has no service-level check of its own.
  *
  * <p>The restaurant is taken only from the access token, so another restaurant's tab id gets the same {@code 404}
  * an unknown one gets. No response carries the tab token, a scene token, a provider session id, a checkout URL or
@@ -35,6 +38,7 @@ import ph.quickdish.api.tab.TabRequests.VoidShareRequest;
  */
 @RestController
 @RequestMapping("/api/staff/v1/tabs")
+@PreAuthorize("hasRole('ADMIN')")
 class StaffTabController {
 
     private static final int MAX_PAGE_SIZE = 100;

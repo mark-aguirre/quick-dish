@@ -73,6 +73,18 @@ public final class TabRules {
                 "This tab is already split. Cancel the split before making another one.", "tab-split-exists");
     }
 
+    /**
+     * Part of this bill has already been paid, so a fresh plan cannot be priced. A plan prices the whole live
+     * bill, and the already-paid shares are not deducted from it, so creating a second one would ask the table to
+     * pay the paid portion again. It arises only after a rejected statutory claim reopened a tab someone had
+     * already paid a share of; staff settle the remainder from the console.
+     */
+    public static ApiProblemException tabPartlyPaid() {
+        return new ApiProblemException(HttpStatus.CONFLICT,
+                "Part of this bill has already been paid. Ask a member of staff to settle the rest.",
+                "tab-partly-paid");
+    }
+
     /** Once any share is paying or paid, the plan is a settlement in progress. */
     public static ApiProblemException tabSplitPaid() {
         return new ApiProblemException(HttpStatus.CONFLICT,

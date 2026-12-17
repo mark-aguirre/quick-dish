@@ -259,13 +259,36 @@ class TabSettlementIT {
 
     @Test
     void kitchenStaffReachNoTabRouteAtAll() {
-        bill(1);
+        Bill bill = bill(1);
+        Response split = split(bill, "{\"clientRequestId\":\"%s\",\"mode\":\"FULL\"}"
+                .formatted(UUID.randomUUID()));
+        UUID shareId = UUID.fromString(split.json("$.shares[0].id"));
         UUID tabId = jdbc.queryForObject("select id from tabs", UUID.class);
         String kitchen = StaffTestTokens.issueFor(jwtService, jdbc, scene.restaurantId(), List.of("KITCHEN"));
+        String sharePath = "/api/staff/v1/tabs/" + tabId + "/shares/" + shareId;
 
         assertThat(http.get("/api/staff/v1/tabs", kitchen).status()).isEqualTo(403);
         assertThat(http.get("/api/staff/v1/tabs/" + tabId, kitchen).status()).isEqualTo(403);
+        // The share receipt names the claimant and the restaurant's tax identity, and it is served from the
+        // receipt service directly, so nothing behind the controller would have stopped a kitchen token.
+        assertThat(http.get(sharePath + "/receipt", kitchen).status()).isEqualTo(403);
+        assertThat(http.post("/api/staff/v1/tabs/" + tabId + "/close", kitchen,
+                "{\"clientRequestId\":\"%s\",\"reason\":\"WALKOUT\"}".formatted(UUID.randomUUID())).status())
+                .isEqualTo(403);
+        assertThat(http.post("/api/staff/v1/tabs/" + tabId + "/move", kitchen,
+                "{\"clientRequestId\":\"%s\",\"tableId\":\"%s\"}"
+                        .formatted(UUID.randomUUID(), UUID.randomUUID())).status()).isEqualTo(403);
+        assertThat(http.post(sharePath + "/void", kitchen,
+                "{\"clientRequestId\":\"%s\",\"reasonCode\":\"OTHER\",\"note\":\"Left\"}"
+                        .formatted(UUID.randomUUID())).status()).isEqualTo(403);
+        assertThat(http.post(sharePath + "/refunds", kitchen,
+                "{\"clientRequestId\":\"%s\",\"expectedVersion\":1,\"reasonCode\":\"OTHER\",\"note\":\"Left\","
+                        + "\"mode\":\"FULL\"}".formatted(UUID.randomUUID())).status()).isEqualTo(403);
         assertThat(http.get("/api/staff/v1/tabs", null).status()).isEqualTo(401);
+        assertThat(http.get(sharePath + "/receipt", null).status()).isEqualTo(401);
+        assertThat(jdbc.queryForObject("select status from tabs", String.class))
+                .as("and nothing a kitchen token sent changed the bill")
+                .isEqualTo("SETTLING");
     }
 
     // ------------------------------------------------------------------------------------------ helpers

@@ -249,12 +249,40 @@ class TabStatutoryIT {
         assertThat(jdbc.queryForObject("select count(*) from tab_splits where cancelled_at is null",
                 Integer.class)).isZero();
 
-        // And the table can split again, at the undiscounted price, without anyone being charged more than the
-        // figure they were shown.
+        // And the reopened tab takes no second plan while that money sits against it: a plan prices the whole
+        // live bill, so a fresh one would ask the table to pay the paid share a second time.
         Response again = split(bill, "{\"clientRequestId\":\"%s\",\"mode\":\"FULL\"}"
                 .formatted(UUID.randomUUID()));
+        assertThat(again.status()).isEqualTo(409);
+        assertThat(again.body()).contains("urn:quickdish:problem:tab-partly-paid");
+        assertThat(jdbc.queryForObject("select count(*) from tab_splits", Integer.class))
+                .as("a refused plan writes nothing")
+                .isEqualTo(1);
+        assertThat(jdbc.queryForObject("select paid_centavos from tabs", Long.class))
+                .isEqualTo(amounts.get(1).longValue());
+    }
+
+    @Test
+    void aRejectedClaimOnAnUnpaidBillLetsTheTableSplitAgainAtTheUndiscountedPrice() {
+        Bill bill = bill(4);
+        Response split = split(bill, evenWithClaim(0, "SENIOR_CITIZEN"));
+        long claimed = ((Number) split.json("$.amountDueCentavos")).longValue();
+        UUID claimId = jdbc.queryForObject("select id from statutory_claims", UUID.class);
+        long version = jdbc.queryForObject("select version from statutory_claims", Long.class);
+
+        http.post("/api/staff/v1/discount-claims/" + claimId + "/reject", admin,
+                "{\"expectedVersion\":%d,\"reason\":\"The identification could not be read\"}"
+                        .formatted(version));
+
+        Response again = split(bill, "{\"clientRequestId\":\"%s\",\"mode\":\"FULL\"}"
+                .formatted(UUID.randomUUID()));
+
         assertThat(again.status()).isEqualTo(201);
         assertThat(((Number) again.json("$.shares[0].statutoryDiscountCentavos")).longValue()).isZero();
+        assertThat(((Number) again.json("$.amountDueCentavos")).longValue())
+                .as("the whole bill, undiscounted, because nothing of it had been paid")
+                .isEqualTo(112_000)
+                .isGreaterThan(claimed);
     }
 
     @Test

@@ -94,10 +94,11 @@ public class TabPaymentRelease {
         Tab tab = tabs.lockByRestaurantIdAndId(tenant.value(), share.getTabId())
                 .orElseThrow(() -> new IllegalStateException("The tab a share belongs to disappeared"));
         Instant now = clock.instant();
-        share.markPaid(now);
-        shares.saveAndFlush(share);
-
-        long paid = store.paidShareTotal(tenant, tab.getId());
+        // The paid total this share would make, computed before it is marked: the sum of the tab's already paid
+        // shares plus this one. Deciding first is what makes the refusal below change nothing at all — marking the
+        // share and then refusing would leave a PAID share the tab's paid_centavos does not account for, which the
+        // deferred reconcile trigger raises on at COMMIT, so the inbox row could never record the refusal.
+        long paid = store.paidShareTotal(tenant, tab.getId()) + share.getAmountDueCentavos();
         if (paid > tab.getAmountDueCentavos()) {
             // The database would refuse this anyway; refusing here keeps the inbox row's code honest and leaves
             // every row exactly as it was for an operator to look at.
@@ -105,6 +106,8 @@ public class TabPaymentRelease {
                     tab.getTabNumber(), paid, tab.getAmountDueCentavos());
             return Result.OVERPAYMENT;
         }
+        share.markPaid(now);
+        shares.saveAndFlush(share);
         tab.recordPaid(paid, now);
         long planned = splits.findLiveByRestaurantIdAndTabId(tenant.value(), tab.getId())
                 .map(TabSplit::getAmountDueCentavos)

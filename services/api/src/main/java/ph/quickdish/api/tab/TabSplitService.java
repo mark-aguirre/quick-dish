@@ -88,7 +88,8 @@ public class TabSplitService {
      * Creates the plan and prices its shares.
      *
      * @throws ph.quickdish.api.common.web.ApiProblemException {@code 400} for a body that breaks its own shape
-     *         rules, {@code 409} when a plan is already live or the tab is not open, {@code 422} when the
+     *         rules, {@code 409} when a plan is already live, the tab is not open, or a share of this tab is
+     *         already paid ({@code tab-partly-paid}), {@code 422} when the
      *         assignment does not cover every live unit exactly once, a share prices to nothing, or the payer
      *         asked for the unlawful one of the two discounts
      */
@@ -115,6 +116,13 @@ public class TabSplitService {
             case OPEN -> {
                 // Continue below.
             }
+        }
+        if (store.paidShareTotal(tenant, tabId) > 0) {
+            // A plan prices the whole live bill and nothing deducts what an earlier plan's share already paid, so
+            // a second plan would charge the table for that portion twice. The one way to get here is a rejected
+            // claim reopening a tab a diner had already paid a share of, and the remainder is settled by staff.
+            LOG.warn("A split was refused: part of this bill is already paid tabNumber={}", tab.getTabNumber());
+            throw TabRules.tabPartlyPaid();
         }
 
         List<TabStore.RoundLine> roundLines = store.liveRoundLines(tenant, tabId);
@@ -243,6 +251,11 @@ public class TabSplitService {
      * amount, and a plan's total is frozen, so the plan cannot be repriced: its unpaid shares are voided, the plan
      * is cancelled and the tab reopens, and the diners split again at the undiscounted price. Shares that were
      * already paid keep their money, their receipts and their refund history.
+     *
+     * <p>When one of those shares was already paid, the reopened tab takes no second plan: {@link #create} answers
+     * {@code 409 tab-partly-paid}, because a plan prices the whole live bill and would ask the table to pay the
+     * paid portion again. Staff settle that remainder from the console. {@link #cancel} cannot reach the same
+     * state, because it refuses a plan with a paying or paid share.
      *
      * <p>It runs synchronously inside the deciding transaction, so the rejection and what it does to the tab
      * commit together or not at all.

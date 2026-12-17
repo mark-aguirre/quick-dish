@@ -52,6 +52,7 @@ import ph.quickdish.api.promotion.PromotionApplicationService.OrderBundles;
 import ph.quickdish.api.promotion.PromotionApplicationService.OrderPromotions;
 import ph.quickdish.api.promotion.PromotionContext.BundleInstance;
 import ph.quickdish.api.promotion.PromotionReservationService;
+import ph.quickdish.api.tenant.OrderingMode;
 
 /**
  * Starts a customer's checkout: prices the order on the server, stores it payment-pending with immutable item
@@ -149,7 +150,9 @@ public class CheckoutService {
 
     /**
      * @throws ph.quickdish.api.common.web.ApiProblemException {@code 400} for a missing key or an order that
-     *         breaks a group's limits, {@code 404} when the table or its restaurant was switched off, {@code 409}
+     *         breaks a group's limits, {@code 404} when the table or its restaurant was switched off or the
+     *         restaurant runs {@link OrderingMode#TABLE_TAB}, in which case a chair orders a round instead,
+     *         {@code 409}
      *         when the key was used for a different request or the menu no longer matches the order
      */
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -169,6 +172,15 @@ public class CheckoutService {
 
         OrderableTable current = tables.lockForOrder(table)
                 .orElseThrow(OrderRules::tableUnavailable);
+        if (current.orderingMode() == OrderingMode.TABLE_TAB) {
+            // A chair checkout and a tab do not coexist on one table: this order would carry its own payment and
+            // its own receipt beside a bill whose amount due knows nothing about either, which is exactly the
+            // money the no-overpayment rule could then not state. The mode is read from the restaurant row
+            // lockForOrder already share-locked, so a mode that changed first is seen here. The answer is the
+            // non-disclosing 404 the reverse case gives a tab request at a pay-per-order restaurant.
+            LOG.info("Checkout refused: this restaurant runs table tabs");
+            throw OrderRules.tableUnavailable();
+        }
         if (!current.acceptingOrders()) {
             // The authoritative pause check: the restaurant row is share-locked by lockForOrder, so a pause that
             // committed first is seen here, and one attempted now waits for this transaction and applies to the
