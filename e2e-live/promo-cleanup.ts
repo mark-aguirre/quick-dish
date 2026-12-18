@@ -34,3 +34,17 @@ export async function archiveE2EPromotions(browser: Browser, baseURL: string | u
     await ctx.close();
   }
 }
+
+/**
+ * Returns the row for `name` once it is on screen, clicking "Load more promotions" as needed.
+ * Archived E2E drafts stay listed under Draft, so the paginated list may hold the row on a later page.
+ */
+export async function revealPromotion(page: Page, name: string) {
+  const row = page.getByText(name, { exact: true }).first();
+  const more = page.getByRole("button", { name: "Load more promotions" });
+  await expect(async () => {
+    if (!(await row.isVisible()) && (await more.isVisible())) await more.click();
+    await expect(row).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 60_000 });
+  return row;
+}

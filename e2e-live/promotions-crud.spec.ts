@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { openPage, requireWrites, uniqueName } from "./helpers";
-import { archiveE2EPromotions } from "./promo-cleanup";
+import { archiveE2EPromotions, revealPromotion } from "./promo-cleanup";
 
 test.use({ storageState: "e2e-live/.state/staff.json" });
 test.describe.configure({ mode: "serial" });
@@ -63,13 +63,13 @@ test.describe("promotions CRUD", () => {
     await page.getByRole("button", { name: "Save draft" }).click();
     await expect(page.getByRole("heading", { name: "Create promotion" })).toHaveCount(0);
     await page.getByRole("group", { name: "Filter promotions" }).getByRole("button", { name: "Draft" }).click();
-    await expect(page.getByText(name, { exact: true }).first()).toBeVisible();
+    await revealPromotion(page, name);
   });
 
   test("read: the draft persists after reload and appears only under Draft", async ({ page }) => {
     await openPromotions(page);
     await page.getByRole("group", { name: "Filter promotions" }).getByRole("button", { name: "Draft" }).click();
-    await expect(page.getByText(name, { exact: true }).first()).toBeVisible();
+    await revealPromotion(page, name);
     await page.getByRole("group", { name: "Filter promotions" }).getByRole("button", { name: "Active" }).click();
     await expect(page.getByText(name, { exact: true })).toHaveCount(0);
   });
@@ -77,12 +77,12 @@ test.describe("promotions CRUD", () => {
   test("update: editing the draft name is saved", async ({ page }) => {
     await openPromotions(page);
     await page.getByRole("group", { name: "Filter promotions" }).getByRole("button", { name: "Draft" }).click();
-    await page.getByText(name, { exact: true }).first().click();
+    await (await revealPromotion(page, name)).click();
     const edit = page.getByRole("button", { name: /^edit/i }).first();
     if (await edit.isVisible().catch(() => false)) await edit.click();
     await page.getByLabel("Promotion name").fill(renamed);
     await page.getByRole("button", { name: /save draft|save changes|save/i }).first().click();
-    await expect(page.getByText(renamed, { exact: true }).first()).toBeVisible();
+    await revealPromotion(page, renamed);
   });
 });
 

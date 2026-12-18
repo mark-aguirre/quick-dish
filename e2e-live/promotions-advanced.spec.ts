@@ -1,9 +1,9 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { openPage, requireWrites, uniqueName } from "./helpers";
-import { archiveE2EPromotions, filterButton } from "./promo-cleanup";
+import { archiveE2EPromotions, filterButton, revealPromotion } from "./promo-cleanup";
 
 // Saves one draft per reward type, then walks a promotion through publish, pause, resume and archive.
-// Every promotion is named by uniqueName() and archived in afterAll (archived ones stay only under Ended).
+// Every promotion is named by uniqueName() and archived in afterAll (an archived draft stays listed under Draft, labelled "Archived"; there is no hard delete).
 test.use({ storageState: "e2e-live/.state/staff.json" });
 test.describe.configure({ mode: "serial" });
 
@@ -78,7 +78,8 @@ async function saveDraftAndShow(page: Page, name: string) {
   await page.getByRole("button", { name: "Save draft" }).click();
   await expect(page.getByRole("heading", { name: "Create promotion" })).toHaveCount(0, { timeout: 20_000 });
   await filterButton(page, "Draft").click();
-  await expect(page.getByText(name, { exact: true }).first()).toBeVisible();
+
+  await revealPromotion(page, name);
 }
 
 test.describe("promotions: reward types, activation, limits and lifecycle", () => {
