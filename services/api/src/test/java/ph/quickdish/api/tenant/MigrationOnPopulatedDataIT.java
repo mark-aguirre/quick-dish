@@ -1426,6 +1426,464 @@ class MigrationOnPopulatedDataIT {
         return id;
     }
 
+    // ------------------------------------------------- V33 to V34: the four roles, the grant and the trail
+
+    @Test
+    void theRolesStepKeepsEveryExistingMemberAndTheirAccessExactlyAsItWas() {
+        migrateToTheVersionBeforeTheRolesStep();
+        Map<String, Integer> before = counts();
+        List<String> rolesBefore = jdbc.queryForList("select array_to_string(roles, ',') from staff_users "
+                + "order by email", String.class);
+
+        assertThat(flyway("34").migrate().migrationsExecuted).isEqualTo(1);
+
+        assertThat(counts()).as("nobody is lost and nothing else is touched").isEqualTo(before);
+        assertThat(jdbc.queryForList("select array_to_string(roles, ',') from staff_users order by email",
+                String.class)).as("no role is added, removed or renamed for anyone").isEqualTo(rolesBefore);
+        assertThat(jdbc.queryForObject("select status from orders order by created_at limit 1", String.class))
+                .isEqualTo("NEW");
+    }
+
+    @Test
+    void theWidenedRoleCheckAcceptsTheTwoNewNamesAndStillRefusesAnythingElse() {
+        migrateToTheVersionBeforeTheRolesStep();
+        flyway("34").migrate();
+        UUID owner = jdbc.queryForObject("select id from staff_users where email = 'owner@casa.test'", UUID.class);
+
+        for (String roles : List.of("{ADMIN}", "{MANAGER}", "{CASHIER}", "{KITCHEN}", "{MANAGER,KITCHEN}")) {
+            assertThat(jdbc.update("update staff_users set roles = ?::text[] where id = ?", roles, owner))
+                    .as(roles).isEqualTo(1);
+        }
+        assertThatThrownBy(() -> jdbc.update("update staff_users set roles = '{WAITER}'::text[] where id = ?",
+                owner)).as("a role the matrix does not know").isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update("update staff_users set roles = '{}'::text[] where id = ?", owner))
+                .as("a member with no role at all").isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void theGrantAndTheTrailArriveEmptyEnforcingTheirOwnRulesFromTheFirstMoment() {
+        migrateToTheVersionBeforeTheRolesStep();
+        flyway("34").migrate();
+        UUID owner = jdbc.queryForObject("select id from staff_users where email = 'owner@casa.test'", UUID.class);
+
+        assertThat(jdbc.queryForObject("select count(*) from staff_override_grants", Integer.class))
+                .as("no grant is invented for a restaurant that never asked for one").isZero();
+        assertThat(jdbc.queryForObject("select count(*) from audit_events", Integer.class))
+                .as("the trail starts at the first act after the step; nothing is backfilled").isZero();
+
+        byte[] digest = new byte[32];
+        Arrays.fill(digest, (byte) 9);
+        UUID manager = UUID.randomUUID();
+        jdbc.update("insert into staff_users (id, restaurant_id, email, display_name, password_hash, roles, "
+                + "status) values (?, ?, 'manager@casa.test', 'Casa Manager', 'h', array['MANAGER']::text[], "
+                + "'ACTIVE')", manager, restaurantId);
+        assertThat(jdbc.update("""
+                insert into staff_override_grants (id, restaurant_id, permission, token_hash, granted_by,
+                    requested_by, expires_at)
+                values (?, ?, 'ORDER_REFUND', ?, ?, ?, now() + interval '5 minutes')
+                """, UUID.randomUUID(), restaurantId, digest, manager, owner)).isEqualTo(1);
+        assertThatThrownBy(() -> jdbc.update("""
+                insert into staff_override_grants (id, restaurant_id, permission, token_hash, granted_by,
+                    requested_by, expires_at)
+                values (?, ?, 'SETTINGS_TAX_WRITE', ?, ?, ?, now() + interval '5 minutes')
+                """, UUID.randomUUID(), restaurantId, new byte[32], manager, owner))
+                .as("a permission no grant can ever satisfy").isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update("""
+                insert into staff_override_grants (id, restaurant_id, permission, token_hash, granted_by,
+                    requested_by, expires_at)
+                values (?, ?, 'ORDER_REFUND', ?, ?, ?, now() + interval '5 minutes')
+                """, UUID.randomUUID(), restaurantId, new byte[32], owner, owner))
+                .as("a member cannot authorise their own act")
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void aRecordedActCannotBeRewrittenOrDeletedFromTheFirstMoment() {
+        migrateToTheVersionBeforeTheRolesStep();
+        flyway("34").migrate();
+        UUID owner = jdbc.queryForObject("select id from staff_users where email = 'owner@casa.test'", UUID.class);
+        jdbc.update("""
+                insert into audit_events (id, restaurant_id, event, category, source, actor_user_id, actor_roles,
+                    subject_type, subject_id, details)
+                values (?, ?, 'ORDERING_PAUSED', 'SETTINGS', 'STAFF_CONSOLE', ?, array['ADMIN']::text[],
+                    'RESTAURANT', ?, '{}'::jsonb)
+                """, UUID.randomUUID(), restaurantId, owner, restaurantId);
+
+        assertThatThrownBy(() -> jdbc.update("update audit_events set event = 'ORDERING_RESUMED'"))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update("delete from audit_events"))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThat(jdbc.queryForObject("select count(*) from audit_events", Integer.class)).isEqualTo(1);
+    }
+
+    private void migrateToTheVersionBeforeTheRolesStep() {
+        migrateToTheVersionBeforeTheTabStep();
+        assertThat(flyway("33").migrate().migrationsExecuted).isEqualTo(1);
+    }
+
+    // ------------------------------------------------- V34 to V35: cash at the counter and the staff order
+
+    @Test
+    void theCashStepLeavesEveryProviderPaymentAndEveryDinerOrderExactlyAsItWas() {
+        migrateToTheVersionBeforeTheCashStep();
+        Map<String, Integer> before = counts();
+
+        assertThat(flyway("35").migrate().migrationsExecuted).isEqualTo(1);
+
+        assertThat(counts()).isEqualTo(before);
+        assertThat(jdbc.queryForList("select channel from orders", String.class))
+                .as("every order so far came from a QR code, which is what the default says").containsOnly(
+                        "DINE_IN_QR");
+        assertThat(jdbc.queryForObject("select count(*) from orders where created_by_staff_id is not null",
+                Integer.class)).as("and none of them was entered by a member of staff").isZero();
+        assertThat(jdbc.queryForList("select kind from dining_tables", String.class))
+                .as("every table so far is a table").containsOnly("TABLE");
+        // A payment written before this step was settled by a provider, not at a counter, which is the truth
+        // the three null columns state.
+        Map<String, Object> payment = jdbc.queryForMap("select provider, environment, tendered_centavos, "
+                + "change_centavos, collected_by, client_request_id from payments limit 1");
+        assertThat(payment.get("provider")).isEqualTo("FAKE");
+        assertThat(payment.get("environment")).isEqualTo("TEST");
+        assertThat(payment.get("tendered_centavos")).isNull();
+        assertThat(payment.get("change_centavos")).isNull();
+        assertThat(payment.get("collected_by")).isNull();
+        assertThat(payment.get("client_request_id")).isNull();
+    }
+
+    @Test
+    void theCashRulesAreEnforcedByTheDatabaseItselfFromTheFirstMoment() {
+        migrateToTheVersionBeforeTheCashStep();
+        flyway("35").migrate();
+        UUID owner = jdbc.queryForObject("select id from staff_users where email = 'owner@casa.test'", UUID.class);
+
+        // The change always follows from the tender: the database owns the equation, because the application is
+        // one bug away from writing a drawer figure nothing can reconcile.
+        assertThatThrownBy(() -> jdbc.update("update payments set provider = 'CASH', environment = 'NONE', "
+                + "payment_method = 'cash', tendered_centavos = amount_centavos + 9000, "
+                + "change_centavos = 8999, collected_by = ?, client_request_id = gen_random_uuid()", owner))
+                .as("a tender 9,000 above the sale is 9,000 of change and nothing else")
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update("update payments set provider = 'CASH', environment = 'NONE', "
+                + "payment_method = 'cash', tendered_centavos = amount_centavos + 1000001, "
+                + "change_centavos = 1000001, collected_by = ?, client_request_id = gen_random_uuid()", owner))
+                .as("PHP 10,000 of change catches an extra zero; one centavo more is refused")
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update("update payments set provider = 'CASH', environment = 'NONE', "
+                + "payment_method = 'cash', tendered_centavos = amount_centavos + 9000, "
+                + "change_centavos = 9000, collected_by = ?, client_request_id = gen_random_uuid()", owner))
+                .as("a cash row keeps no hosted session, because there was never a provider")
+                .isInstanceOf(DataIntegrityViolationException.class);
+        // The one the cashier really took, on one named payment: by now the restaurant has a second order and a
+        // share payment too, and only this row is the subject of the case.
+        UUID paymentId = jdbc.queryForObject("select id from payments where order_id is not null "
+                + "order by created_at limit 1", UUID.class);
+        assertThat(jdbc.update("update payments set provider = 'CASH', environment = 'NONE', "
+                + "payment_method = 'cash', provider_session_id = null, checkout_url = null, "
+                + "provider_payment_id = null, lease_expires_at = null, "
+                + "tendered_centavos = amount_centavos + 9000, change_centavos = 9000, collected_by = ?, "
+                + "client_request_id = gen_random_uuid() where id = ?", owner, paymentId))
+                .as("and the sale the cashier really took is representable").isEqualTo(1);
+        assertThatThrownBy(() -> jdbc.update("update payments set provider = 'CASH', environment = 'TEST' "
+                + "where order_id is not null"))
+                .as("CASH and NONE are one fact stated twice")
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update("update payments set tendered_centavos = 40000, "
+                + "change_centavos = 9000, collected_by = ? where id = ?", owner, otherPayment()))
+                .as("the three counter columns belong to a counter payment and to nothing else")
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update("update payments set payment_method = 'bitcoin' where id = ?",
+                otherPayment()))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThat(jdbc.update("update payments set payment_method = 'qrph' where id = ?", otherPayment()))
+                .as("the five tender names the receipt prints").isEqualTo(1);
+    }
+
+    @Test
+    void theSettleableIndexNarrowsSoASpentAttemptNoLongerBlocksTheCounter() {
+        migrateToTheVersionBeforeTheCashStep();
+
+        flyway("35").migrate();
+
+        String definition = jdbc.queryForObject("select indexdef from pg_indexes "
+                + "where indexname = 'payments_restaurant_order_key'", String.class);
+        assertThat(definition).contains("CREATING").contains("PENDING").contains("PAID");
+        assertThat(jdbc.queryForObject("select indexdef from pg_indexes "
+                + "where indexname = 'payments_restaurant_share_key'", String.class))
+                .contains("CREATING").contains("PENDING").contains("PAID");
+        // The invariant every reader depends on is preserved exactly: at most one settleable payment per order.
+        UUID orderId = jdbc.queryForObject("select id from orders order by created_at limit 1", UUID.class);
+        jdbc.update("update payments set status = 'EXPIRED', paid_at = null, provider_session_id = null, "
+                + "checkout_url = null where order_id = ?", orderId);
+        assertThat(jdbc.update("""
+                insert into payments (id, restaurant_id, order_id, provider, environment, status,
+                    amount_centavos, provider_session_id, checkout_url)
+                values (?, ?, ?, 'FAKE', 'TEST', 'PENDING', 31000, 'cs_second_attempt_0001',
+                    'https://checkout.test/cs_second_attempt_0001')
+                """, UUID.randomUUID(), restaurantId, orderId))
+                .as("a second attempt after a spent one is now representable").isEqualTo(1);
+        assertThatThrownBy(() -> jdbc.update("""
+                insert into payments (id, restaurant_id, order_id, provider, environment, status,
+                    amount_centavos, provider_session_id, checkout_url)
+                values (?, ?, ?, 'FAKE', 'TEST', 'PENDING', 31000, 'cs_third_attempt_00001',
+                    'https://checkout.test/cs_third_attempt_00001')
+                """, UUID.randomUUID(), restaurantId, orderId))
+                .as("but two live ones never are").isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void theCounterServicePointIsOneTablePerRestaurantAndNoQrCodeResolvesToIt() {
+        migrateToTheVersionBeforeTheCashStep();
+        flyway("35").migrate();
+
+        assertThat(jdbc.queryForObject("select count(*) from dining_tables where kind = 'COUNTER'",
+                Integer.class)).as("nothing is created until the first takeout sale").isZero();
+        UUID counter = UUID.randomUUID();
+        assertThat(jdbc.update("insert into dining_tables (id, restaurant_id, label, kind, scene_token_hash, "
+                + "scene_token_key_version, scene_token_nonce, scene_token_ciphertext) values (?, ?, 'Counter', "
+                + "'COUNTER', sha256(gen_random_uuid()::text::bytea), 1, "
+                + "decode('000000000000000000000000', 'hex'), '\\x01'::bytea)", counter, restaurantId))
+                .isEqualTo(1);
+        assertThatThrownBy(() -> jdbc.update("insert into dining_tables (id, restaurant_id, label, kind, "
+                + "scene_token_hash, scene_token_key_version, scene_token_nonce, scene_token_ciphertext) "
+                + "values (?, ?, 'Counter 2', 'COUNTER', sha256(gen_random_uuid()::text::bytea), 1, "
+                + "decode('000000000000000000000000', 'hex'), '\\x01'::bytea)", UUID.randomUUID(), restaurantId))
+                .as("one counter per restaurant").isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update("update dining_tables set kind = 'KIOSK' where id = ?", counter))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    private void migrateToTheVersionBeforeTheCashStep() {
+        migrateToTheVersionBeforeTheRolesStep();
+        assertThat(flyway("34").migrate().migrationsExecuted).isEqualTo(1);
+    }
+
+    // ------------------------------------------------ V35 to V36: the drawer, the two reads and the permit
+
+    @Test
+    void theShiftStepAddsItsTablesEmptyAndAttributesNoExistingMoneyToADrawer() {
+        migrateToTheVersionBeforeTheShiftStep();
+        Map<String, Integer> before = counts();
+
+        assertThat(flyway("36").migrate().migrationsExecuted).isEqualTo(1);
+
+        assertThat(counts()).isEqualTo(before);
+        for (String table : List.of("shifts", "cash_movements", "z_reads", "restaurant_shift_counters")) {
+            assertThat(jdbc.queryForObject("select count(*) from " + table, Integer.class)).as(table).isZero();
+        }
+        // Money taken before there was a drawer belongs to no drawer and to no closed day, which is the truth.
+        Map<String, Object> payment = jdbc.queryForMap("select shift_id, z_read_id from payments limit 1");
+        assertThat(payment.get("shift_id")).isNull();
+        assertThat(payment.get("z_read_id")).isNull();
+    }
+
+    @Test
+    void aRestaurantThatWasAlreadyTradingCarriesNoPermitAndTheDefaultSeries() {
+        migrateToTheVersionBeforeTheShiftStep();
+
+        flyway("36").migrate();
+
+        Map<String, Object> restaurant = jdbc.queryForMap("select bir_permit_number, bir_permit_issued_on, "
+                + "bir_permit_valid_until, bir_min, bir_serial_number, bir_accreditation_number, "
+                + "invoice_series_prefix, invoice_series_start, invoice_series_end from restaurants");
+        assertThat(restaurant.get("bir_permit_number")).as("QuickDish invents no registration data").isNull();
+        assertThat(restaurant.get("bir_min")).isNull();
+        assertThat(restaurant.get("bir_serial_number")).isNull();
+        assertThat(restaurant.get("bir_accreditation_number")).isNull();
+        assertThat(restaurant.get("invoice_series_prefix")).isNull();
+        assertThat(restaurant.get("invoice_series_end")).isNull();
+        assertThat(((Number) restaurant.get("invoice_series_start")).longValue())
+                .as("a series that starts at one is the series every existing receipt was numbered in")
+                .isEqualTo(1L);
+    }
+
+    @Test
+    void onlyOneDrawerOfOneRestaurantIsOpenAtATime() {
+        migrateToTheVersionBeforeTheShiftStep();
+        flyway("36").migrate();
+        UUID owner = jdbc.queryForObject("select id from staff_users where email = 'owner@casa.test'", UUID.class);
+
+        assertThat(insertShift(owner, "OPEN")).isEqualTo(1);
+        assertThatThrownBy(() -> insertShift(owner, "OPEN"))
+                .as("a second open drawer is unrepresentable")
+                .isInstanceOf(DataIntegrityViolationException.class);
+        jdbc.update("update shifts set status = 'CLOSED', closed_by = ?, closed_at = now(), "
+                + "counted_centavos = 200000, expected_centavos = 200000, variance_centavos = 0, "
+                + "close_request_id = gen_random_uuid() where status = 'OPEN'", owner);
+        assertThat(insertShift(owner, "OPEN")).as("and the next one opens once the first is closed").isEqualTo(1);
+    }
+
+    /** A payment of this restaurant that is not the one the cash case converted, for the rules that need one. */
+    private UUID otherPayment() {
+        return jdbc.queryForObject("select id from payments where provider <> 'CASH' order by created_at limit 1",
+                UUID.class);
+    }
+
+    private int insertShift(UUID actor, String status) {
+        return jdbc.update("""
+                insert into shifts (id, restaurant_id, business_date, status, opened_by, opened_at,
+                    opening_float_centavos, open_request_id)
+                values (?, ?, current_date, ?, ?, now(), 200000, gen_random_uuid())
+                """, UUID.randomUUID(), restaurantId, status, actor);
+    }
+
+    private void migrateToTheVersionBeforeTheShiftStep() {
+        migrateToTheVersionBeforeTheCashStep();
+        assertThat(flyway("35").migrate().migrationsExecuted).isEqualTo(1);
+    }
+
+    // ------------------------------------------------------- V36 to V37: retention, consent and the register
+
+    @Test
+    void thePrivacyStepGivesEveryExistingRestaurantThePublishedDefaultPeriods() {
+        migrateToTheVersionBeforeThePrivacyStep();
+        Map<String, Integer> before = counts();
+
+        assertThat(flyway("37").migrate().migrationsExecuted).isEqualTo(1);
+
+        assertThat(counts()).isEqualTo(before);
+        Map<String, Object> restaurant = jdbc.queryForMap("select claim_evidence_retention_days, "
+                + "staff_change_retention_days, dsr_record_retention_days, consent_required_from, "
+                + "privacy_notice_version from restaurants");
+        assertThat(((Number) restaurant.get("claim_evidence_retention_days")).intValue()).isEqualTo(1825);
+        assertThat(((Number) restaurant.get("staff_change_retention_days")).intValue()).isEqualTo(1095);
+        assertThat(((Number) restaurant.get("dsr_record_retention_days")).intValue()).isEqualTo(1095);
+        assertThat(restaurant.get("consent_required_from"))
+                .as("a gate that is already closed would refuse every claim the morning after the deploy")
+                .isNotNull();
+        assertThat(restaurant.get("privacy_notice_version"))
+                .as("nothing is published on a restaurant's behalf").isNull();
+    }
+
+    @Test
+    void theRetentionPeriodsAreBoundedByTheDatabaseAsWellAsByTheSettingsScreen() {
+        migrateToTheVersionBeforeThePrivacyStep();
+        flyway("37").migrate();
+
+        assertThatThrownBy(() -> jdbc.update("update restaurants set claim_evidence_retention_days = 1095"))
+                .as("1095 days destroys evidence the examiner can still ask for")
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update("update restaurants set claim_evidence_retention_days = 3651"))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update("update restaurants set staff_change_retention_days = 364"))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThat(jdbc.update("update restaurants set claim_evidence_retention_days = 1216")).isEqualTo(1);
+        assertThat(jdbc.update("update restaurants set claim_evidence_retention_days = 3650")).isEqualTo(1);
+    }
+
+    @Test
+    void theProgramsOwnTablesArriveEmptyAndTheTrailAcceptsASystemRow() {
+        migrateToTheVersionBeforeThePrivacyStep();
+        flyway("37").migrate();
+
+        for (String table : List.of("claim_consents", "data_subject_requests", "dsr_claim_links",
+                "claim_evidence_corrections")) {
+            assertThat(jdbc.queryForObject("select count(*) from " + table, Integer.class)).as(table).isZero();
+        }
+        // The widened check: a scheduled purge is nobody's act, so it carries no actor and no roles.
+        assertThat(jdbc.update("""
+                insert into audit_events (id, restaurant_id, event, category, source, actor_roles, subject_type,
+                    subject_id, details)
+                values (?, ?, 'CLAIM_EVIDENCE_PURGED', 'PRIVACY', 'SYSTEM', array[]::text[], 'STATUTORY_CLAIM',
+                    ?, '{}'::jsonb)
+                """, UUID.randomUUID(), restaurantId, UUID.randomUUID())).isEqualTo(1);
+        assertThatThrownBy(() -> jdbc.update("""
+                insert into audit_events (id, restaurant_id, event, category, source, actor_user_id, actor_roles,
+                    subject_type, subject_id, details)
+                values (?, ?, 'ORDERING_PAUSED', 'SETTINGS', 'STAFF_CONSOLE', null, array[]::text[],
+                    'RESTAURANT', ?, '{}'::jsonb)
+                """, UUID.randomUUID(), restaurantId, restaurantId))
+                .as("a member's act still always names the member and their roles")
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void aClaimsEvidenceBecomesDestroyableAndOnlyAllSixColumnsTogether() {
+        migrateToTheVersionBeforeThePrivacyStep();
+        UUID claimId = seedOneVerifiedClaim();
+
+        flyway("37").migrate();
+
+        assertThat(jdbc.queryForObject("select evidence_purged_at is null from statutory_claims where id = ?",
+                Boolean.class, claimId)).as("nothing is purged by the step itself").isTrue();
+        assertThatThrownBy(() -> jdbc.update("update statutory_claims set customer_name_ciphertext = null, "
+                + "customer_name_nonce = null, customer_name_key_version = null where id = ?", claimId))
+                .as("a decryptable number with no name beside it is the worst of both states")
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThat(jdbc.update("""
+                update statutory_claims
+                   set customer_name_key_version = null, customer_name_nonce = null,
+                       customer_name_ciphertext = null, id_reference_key_version = null,
+                       id_reference_nonce = null, id_reference_ciphertext = null,
+                       evidence_purged_at = now(), evidence_purge_reason = 'RETENTION'
+                 where id = ?
+                """, claimId)).as("all six go together, and the purge says why").isEqualTo(1);
+        Map<String, Object> claim = jdbc.queryForMap("select claim_type, status, id_reference_masked, "
+                + "submitted_at from statutory_claims where id = ?", claimId);
+        assertThat(claim.get("claim_type")).as("the register the examiner reads is untouched")
+                .isEqualTo("SENIOR_CITIZEN");
+        assertThat(claim.get("status")).isEqualTo("VERIFIED");
+        assertThat(claim.get("id_reference_masked")).isEqualTo("****-1234");
+    }
+
+    private void migrateToTheVersionBeforeThePrivacyStep() {
+        migrateToTheVersionBeforeTheShiftStep();
+        assertThat(flyway("36").migrate().migrationsExecuted).isEqualTo(1);
+    }
+
+    /**
+     * One verified Senior claim on the restaurant's existing order, as the counter would have left it. The
+     * receipt-era seed already wrote one on that order, and one claim per order is the rule, so this reads the
+     * claim that is there rather than inventing a second.
+     */
+    private UUID seedOneVerifiedClaim() {
+        List<UUID> existing = jdbc.queryForList("select id from statutory_claims where status = 'VERIFIED'",
+                UUID.class);
+        if (!existing.isEmpty()) {
+            return existing.get(0);
+        }
+        UUID orderId = jdbc.queryForObject("select id from orders order by created_at limit 1", UUID.class);
+        UUID actorId = jdbc.queryForObject("select id from staff_users where email = 'owner@casa.test'",
+                UUID.class);
+        UUID claimId = UUID.randomUUID();
+        jdbc.update("""
+                insert into statutory_claims
+                  (id, restaurant_id, order_id, claim_type, status, id_type, id_reference_masked,
+                   customer_name_key_version, customer_name_nonce, customer_name_ciphertext,
+                   id_reference_key_version, id_reference_nonce, id_reference_ciphertext, submitted_at,
+                   decided_at, decided_by)
+                values (?, ?, ?, 'SENIOR_CITIZEN', 'VERIFIED', 'SENIOR_ID', '••••1234', 1,
+                        decode('000000000000000000000000', 'hex'),
+                        decode('0000000000000000000000000000000000', 'hex'), 1,
+                        decode('000000000000000000000000', 'hex'),
+                        decode('0000000000000000000000000000000000', 'hex'), now(), now(), ?)
+                """, claimId, restaurantId, orderId, actorId);
+        return claimId;
+    }
+
+    // ------------------------------------------------------------------ the whole run, both ways round
+
+    @Test
+    void theFourStepsAreRepeatableOnAnAlreadyMigratedDatabaseAndRunFromNothingAtAll() {
+        migrateToTheVersionBeforeTheRolesStep();
+        seedOneVerifiedClaim();
+        Map<String, Integer> before = counts();
+
+        assertThat(flyway("37").migrate().migrationsExecuted)
+                .as("a V33 database migrates to the head in four steps").isEqualTo(4);
+
+        assertThat(flyway("37").migrate().migrationsExecuted).isZero();
+        assertThat(flyway("37").info().current().getVersion().getVersion()).isEqualTo("37");
+        assertThat(counts()).as("the restaurant's working day survived all four").isEqualTo(before);
+        assertThat(jdbc.queryForObject("select count(*) from statutory_claims", Integer.class)).isEqualTo(1);
+
+        // And from nothing at all, which is what a fresh deployment does.
+        flyway("37").clean();
+        assertThat(flyway("37").migrate().targetSchemaVersion).isEqualTo("37");
+        assertThat(jdbc.queryForObject("select count(*) from shifts", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from audit_events", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from data_subject_requests", Integer.class)).isZero();
+    }
+
     // ------------------------------------------------------------------------------------------------ helpers
 
     private Flyway flyway(String target) {
