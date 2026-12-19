@@ -235,7 +235,10 @@ class StaffOrderQueryIT {
         assertThat(http.get(ORDERS, null).status()).isEqualTo(401);
         assertThat(http.get(ORDERS + "/" + order.orderId(), null).status()).isEqualTo(401);
         assertThat(http.get(ORDERS, "not.a.token").status()).isEqualTo(401);
-        assertThat(http.send("POST", ORDERS, casaAdmin, "{}").status()).isIn(404, 405);
+        // POST on the collection is the counter's own order-entry route, so it needs a token like the rest: with
+        // one, an empty body is refused by validation rather than by the matcher.
+        assertThat(http.send("POST", ORDERS, null, "{}").status()).isEqualTo(401);
+        assertThat(http.send("POST", ORDERS, casaAdmin, "{}").status()).isEqualTo(400);
         assertThat(http.send("DELETE", ORDERS + "/" + order.orderId(), casaAdmin, null).status()).isIn(404, 405);
         Set<String> statuses = new HashSet<>();
         statuses.add(jdbc.queryForObject("select status from orders where id = ?", String.class, order.orderId()));

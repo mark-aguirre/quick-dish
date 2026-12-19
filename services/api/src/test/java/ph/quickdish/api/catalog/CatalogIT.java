@@ -163,7 +163,7 @@ class CatalogIT {
     }
 
     @Test
-    void theStaffUseCasesEnforceTheAdminRoleThemselvesAndFailClosedWithoutATenant() {
+    void theStaffUseCasesEnforceTheirOwnPermissionAndFailClosedWithoutATenant() {
         TenantId tenant = new TenantId(casaId);
 
         assertThatThrownBy(() -> TenantContext.runAs(tenant, () -> catalog.listCategories(0, 10)))
@@ -178,8 +178,14 @@ class CatalogIT {
                 return null;
             }))
                     .isInstanceOf(AccessDeniedException.class);
+            // A role name is not a permission: the service is guarded by the authority the matrix derives from
+            // the role, so a token carrying only ROLE_ADMIN reaches nothing either.
             SecurityContextHolder.getContext().setAuthentication(
                     new TestingAuthenticationToken("admin", "n/a", "ROLE_ADMIN"));
+            assertThatThrownBy(() -> TenantContext.runAs(tenant, () -> catalog.listCategories(0, 10)))
+                    .isInstanceOf(AccessDeniedException.class);
+            SecurityContextHolder.getContext().setAuthentication(new TestingAuthenticationToken("admin", "n/a",
+                    "ROLE_ADMIN", "PERM_CATALOG_READ", "PERM_CATALOG_WRITE"));
             assertThat(TenantContext.runAs(tenant, () -> catalog.listCategories(0, 10)).items()).isEmpty();
             assertThatThrownBy(() -> catalog.listCategories(0, 10))
                     .isInstanceOf(TenantContext.MissingTenantException.class);

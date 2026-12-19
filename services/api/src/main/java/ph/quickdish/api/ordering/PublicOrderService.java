@@ -127,9 +127,15 @@ public class PublicOrderService {
             // Whether a receipt can be read is the payment's own answer, taken from the money side's port.
             boolean receiptAvailable = paidPayments.paidPayment(tenant, holder.orderId()).isPresent();
             // The headline total is what the diner owes, service charge included, which is the one number the
-            // status page and the payment screen have to agree on.
+            // status page and the payment screen have to agree on. An order created before calculations were
+            // snapshotted has none, which the contract allows for `calculation` alone: its total is the one
+            // frozen on the order row, and it carries no service charge, because neither existed back then.
+            long totalCentavos = pricing.calculation() == null ? order.getTotalCentavos()
+                    : pricing.calculation().amountDueCentavos();
+            long serviceChargeCentavos = pricing.calculation() == null ? 0
+                    : pricing.calculation().serviceChargeCentavos();
             return new PublicOrderView(order.getPublicId(), order.getOrderNumber(), order.getStatus(),
-                    pricing.calculation().amountDueCentavos(), pricing.calculation().serviceChargeCentavos(),
+                    totalCentavos, serviceChargeCentavos,
                     CURRENCY, new PublicOrderView.Restaurant(order.getRestaurantName()),
                     new PublicOrderView.Table(order.getTableLabel()),
                     order.getChairLabel() == null ? null : new PublicOrderView.Chair(order.getChairLabel()),

@@ -78,11 +78,17 @@ class PaymentStore {
         Instant now = clock.instant();
         jdbc.sql("insert into payments (id, restaurant_id, order_id, calculation_snapshot_id, provider, environment, status, amount_centavos, "
                         + "created_at, updated_at) "
-                        + "values (:id, :restaurantId, :orderId, :snapshotId, :provider, :environment, 'CREATING', :amount, "
-                        + ":now, :now) on conflict (restaurant_id, order_id) "
-                        // The conflict target names the settleable index's whole predicate, status included: an
-                        // EXPIRED attempt is not a conflict, which is what lets an order that failed at the
-                        // provider be paid at all.
+                        + "select :id, :restaurantId, :orderId, :snapshotId, :provider, :environment, 'CREATING', :amount, "
+                        + ":now, :now "
+                        // A spent attempt is left behind by design (the settleable index no longer forbids it), so
+                        // the insert has to say what the index no longer can: one hosted checkout per order, ever.
+                        // Without this an order whose first attempt failed would get a second CREATING row, and a
+                        // second session the provider-session key then refuses with a 500.
+                        + "where not exists (select 1 from payments "
+                        + "where restaurant_id = :restaurantId and order_id = :orderId) "
+                        + "on conflict (restaurant_id, order_id) "
+                        // The conflict target names the settleable index's whole predicate, status included; it is
+                        // what keeps two callers racing on a first attempt to a single row.
                         + "where order_id is not null and status in ('CREATING', 'PENDING', 'PAID') do nothing")
                 .param("id", UUID.randomUUID())
                 .param("restaurantId", tenant.value())
@@ -93,8 +99,11 @@ class PaymentStore {
                 .param("amount", amountCentavos)
                 .param("now", OffsetDateTime.ofInstant(now, ZoneOffset.UTC))
                 .update();
-        Payment payment = payments.lockByRestaurantIdAndOrderId(tenant.value(), orderId)
-                .orElseThrow(() -> new IllegalStateException("The payment row of an order could not be reserved"));
+        Optional<Payment> settleable = payments.lockByRestaurantIdAndOrderId(tenant.value(), orderId);
+        if (settleable.isEmpty()) {
+            return closed(tenant, "order_id", orderId);
+        }
+        Payment payment = settleable.get();
         if (payment.getAmountCentavos() != amountCentavos) {
             throw new IllegalStateException("The existing payment amount differs from the frozen order calculation");
         }
@@ -103,6 +112,23 @@ class PaymentStore {
             throw new IllegalStateException("The existing payment belongs to a different calculation snapshot");
         }
         return decide(payment, provider, environment, lease, now);
+    }
+
+    /**
+     * The attempt a subject already spent, as a {@link Claim.Closed}. It is reached only when the subject has a
+     * payment row and none of them is settleable, which is one shape: an earlier attempt that failed or expired.
+     * Cash is still accepted for such a subject — that is what the narrowed index is for — but a second hosted
+     * checkout is not, exactly as it was before the index was narrowed.
+     */
+    private Claim closed(TenantId tenant, String subjectColumn, UUID subjectId) {
+        PaymentStatus status = jdbc.sql("select status from payments where restaurant_id = :restaurantId "
+                        + "and " + subjectColumn + " = :subjectId order by created_at desc, id desc limit 1")
+                .param("restaurantId", tenant.value())
+                .param("subjectId", subjectId)
+                .query((rs, row) -> PaymentStatus.valueOf(rs.getString("status")))
+                .optional()
+                .orElseThrow(() -> new IllegalStateException("The payment row of a subject could not be reserved"));
+        return new Claim.Closed(status);
     }
 
     /** What the locked payment row allows, which is the same question whichever subject the payment names. */
@@ -138,8 +164,10 @@ class PaymentStore {
         jdbc.sql("""
                 insert into payments (id, restaurant_id, tab_id, tab_share_id, calculation_snapshot_id, provider,
                         environment, status, amount_centavos, created_at, updated_at)
-                values (:id, :restaurantId, :tabId, :shareId, :snapshotId, :provider, :environment, 'CREATING',
-                        :amount, :now, :now)
+                select :id, :restaurantId, :tabId, :shareId, :snapshotId, :provider, :environment, 'CREATING',
+                        :amount, :now, :now
+                 where not exists (select 1 from payments
+                                    where restaurant_id = :restaurantId and tab_share_id = :shareId)
                 on conflict (restaurant_id, tab_share_id)
                 where tab_share_id is not null and status in ('CREATING', 'PENDING', 'PAID') do nothing
                 """)
@@ -153,8 +181,11 @@ class PaymentStore {
                 .param("amount", amountCentavos)
                 .param("now", OffsetDateTime.ofInstant(now, ZoneOffset.UTC))
                 .update();
-        Payment payment = payments.lockByRestaurantIdAndTabShareId(tenant.value(), shareId)
-                .orElseThrow(() -> new IllegalStateException("The payment row of a share could not be reserved"));
+        Optional<Payment> settleable = payments.lockByRestaurantIdAndTabShareId(tenant.value(), shareId);
+        if (settleable.isEmpty()) {
+            return closed(tenant, "tab_share_id", shareId);
+        }
+        Payment payment = settleable.get();
         if (payment.getAmountCentavos() != amountCentavos) {
             throw new IllegalStateException("The existing payment amount differs from the share's amount due");
         }

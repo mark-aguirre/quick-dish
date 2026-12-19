@@ -24,6 +24,16 @@ class OpenApiContractTest {
     private static final Path CONTRACT = Path.of("..", "..", "contracts", "openapi", "quickdish.yaml");
     private static final Pattern REF = Pattern.compile("^\\s*\\$ref:\\s*'#/([^']+)'\\s*$");
 
+    /** The permission each staff tab operation names, which is what its description has to state. */
+    private static final Map<String, String> TAB_PERMISSIONS = Map.of(
+            "get /api/staff/v1/tabs", "TAB_READ",
+            "get /api/staff/v1/tabs/{tabId}", "TAB_READ",
+            "post /api/staff/v1/tabs/{tabId}/close", "TAB_CLOSE",
+            "post /api/staff/v1/tabs/{tabId}/move", "TAB_MOVE",
+            "post /api/staff/v1/tabs/{tabId}/shares/{shareId}/void", "TAB_SHARE_VOID",
+            "post /api/staff/v1/tabs/{tabId}/shares/{shareId}/refunds", "TAB_SHARE_REFUND",
+            "get /api/staff/v1/tabs/{tabId}/shares/{shareId}/receipt", "RECEIPT_READ");
+
     private static Map<String, Object> document;
 
     @BeforeAll
@@ -264,7 +274,7 @@ class OpenApiContractTest {
                 .noneMatch(property -> property.toLowerCase().matches(".*(hash|cipher|nonce|secret|restaurant).*"));
         assertThat(map(at(schemas, "PublicMenu", "properties")).keySet())
                 .containsExactlyInAnyOrder("restaurant", "table", "chair", "menuVersion", "ordering",
-                        "orderingMode", "hours", "promotions", "categories", "tax");
+                        "orderingMode", "hours", "promotions", "categories", "tax", "privacy");
         // The diner is told whether the prices carry VAT, and nothing else of the restaurant's tax identity.
         assertThat(map(at(schemas, "PublicTax", "properties")).keySet()).containsExactly("vatRegistered");
         assertThat(map(at(schemas, "PublicRestaurant", "properties")).keySet())
@@ -408,7 +418,7 @@ class OpenApiContractTest {
     }
 
     @Test
-    void documentsAdminOnlyDiscountClaimReviewAndDecisionOperations() {
+    void documentsDiscountClaimReviewAndDecisionOperationsWithTheirPermissions() {
         Map<String, String> operations = Map.of(
                 "get /api/staff/v1/discount-claims", "listDiscountClaims",
                 "get /api/staff/v1/discount-claims/{claimId}", "getDiscountClaim",
@@ -419,7 +429,11 @@ class OpenApiContractTest {
             Object operation = at(document, "paths", parts[1], parts[0]);
             assertThat(at(operation, "operationId")).isEqualTo(operationId);
             assertThat(at(operation, "security")).isEqualTo(List.of(Map.of("StaffBearer", List.of())));
-            assertThat(String.valueOf(at(operation, "description"))).contains("`ADMIN` role");
+            // Reading a claim and deciding it are two permissions; the counter holds both, which is what lets a
+            // cashier take a senior's card without an administrator in the building.
+            String permission = parts[0].equals("get") ? "DISCOUNT_CLAIM_READ" : "DISCOUNT_CLAIM_DECIDE";
+            assertThat(String.valueOf(at(operation, "description"))).as(route)
+                    .contains("Requires `" + permission + "` (`ADMIN`, `MANAGER`, `CASHIER`)");
             assertThat(map(at(operation, "responses")).keySet()).contains("200", "401", "403");
         });
         Map<String, Object> schemas = map(at(document, "components", "schemas"));
@@ -569,11 +583,11 @@ class OpenApiContractTest {
         // round-trips it into the replace unchanged.
         assertThat(at(schemas, "RestaurantSettings", "required")).isEqualTo(List.of("name", "slug", "logoImageId",
                 "openingHours", "timeZone", "openNow", "paymentMethods", "ordering", "orderingMode",
-                "serviceChargeRateBasisPoints", "tax", "updatedAt"));
+                "serviceChargeRateBasisPoints", "tax", "privacy", "updatedAt"));
         assertThat(map(at(schemas, "RestaurantSettings", "properties")).keySet())
                 .containsExactlyInAnyOrder("name", "slug", "logoImageId", "openingHours", "timeZone", "openNow",
                         "paymentMethods", "ordering", "orderingMode", "serviceChargeRateBasisPoints", "updatedAt",
-                        "tax")
+                        "tax", "privacy")
                 .noneMatch(property -> property.toLowerCase()
                         .matches(".*(key|bucket|secret|credential|hash|token|restaurantid|tenant).*"));
         assertThat(at(schemas, "RestaurantSettings", "properties", "timeZone", "const")).isEqualTo("Asia/Manila");
@@ -720,7 +734,9 @@ class OpenApiContractTest {
                         .matches(".*(password|hash|token|digest|secret|credential|restaurantid|tenant).*"));
         assertThat(at(schemas, "StaffMemberStatus", "enum"))
                 .isEqualTo(List.of("INVITED", "ACTIVE", "DEACTIVATED"));
-        assertThat(at(schemas, "StaffRoleName", "enum")).isEqualTo(List.of("ADMIN", "KITCHEN"));
+        // The four roles of the matrix, in the order the console lists them: most authority first.
+        assertThat(at(schemas, "StaffRoleName", "enum"))
+                .isEqualTo(List.of("ADMIN", "MANAGER", "CASHIER", "KITCHEN"));
         assertThat(at(schemas, "StaffMemberPage", "properties", "size", "maximum")).isEqualTo(100);
         for (String name : List.of("StaffInviteRequest", "StaffRolesRequest", "StaffInvitationAcceptRequest",
                 "StaffPasswordResetRequest", "StaffPasswordResetConfirmRequest")) {
@@ -790,13 +806,16 @@ class OpenApiContractTest {
                 "post /api/staff/v1/tabs/{tabId}/shares/{shareId}/void", "voidShare",
                 "post /api/staff/v1/tabs/{tabId}/shares/{shareId}/refunds", "refundShare",
                 "get /api/staff/v1/tabs/{tabId}/shares/{shareId}/receipt", "getStaffShareReceipt");
+        // Reading a bill, closing it and moving it are the counter's work; voiding a share and refunding one are
+        // a manager's, or a cashier's with a manager standing there.
         staff.forEach((route, operationId) -> {
             String[] parts = route.split(" ");
             Object operation = at(document, "paths", parts[1], parts[0]);
             assertThat(operation).as(route).isNotNull();
             assertThat(at(operation, "operationId")).as(route).isEqualTo(operationId);
             assertThat(at(operation, "security")).as(route).isEqualTo(List.of(Map.of("StaffBearer", List.of())));
-            assertThat(String.valueOf(at(operation, "description"))).as(route).contains("`ADMIN` role");
+            assertThat(String.valueOf(at(operation, "description"))).as(route)
+                    .contains("Requires `" + TAB_PERMISSIONS.get(route) + "`");
             assertThat(map(at(operation, "responses")).keySet()).as(route).contains("401", "403", "404", "429");
             assertThat(at(operation, "responses", "200", "headers", "Cache-Control", "schema", "const")).as(route)
                     .isEqualTo("no-store");
@@ -944,8 +963,12 @@ class OpenApiContractTest {
             assertThat(at(operation, "operationId")).as(route).isEqualTo(operationId);
             assertThat(at(operation, "security")).as(route).isEqualTo(List.of(Map.of("StaffBearer", List.of())));
             assertThat(map(at(operation, "responses")).keySet()).as(route).contains("401", "403");
-            String role = route.contains("/payments") ? "`ADMIN` role" : "`ADMIN` or `KITCHEN` role";
-            assertThat(String.valueOf(at(operation, "description"))).as(route).contains(role);
+            // The board is one permission the kitchen holds; the order list is another the kitchen also holds;
+            // the payments list is the counter's. No route here is named by a role.
+            String permission = route.contains("/kitchen/") ? "KITCHEN_BOARD"
+                    : route.contains("/payments") ? "PAYMENT_READ" : "ORDER_READ";
+            assertThat(String.valueOf(at(operation, "description"))).as(route)
+                    .contains("Requires `" + permission + "`");
         });
         assertThat(map(at(document, "paths", "/api/staff/v1/kitchen/orders/{orderId}/transitions", "post",
                 "responses")).keySet()).contains("200", "400", "404", "409");
@@ -1006,7 +1029,10 @@ class OpenApiContractTest {
                 "id", "orderId", "orderNumber", "tableNumber", "chairNumber", "restaurantName", "provider", "environment",
                 "status", "amountCentavos", "currency", "paymentMethod", "providerSessionId", "providerPaymentId",
                 "paidAt", "reconciliationCode", "lastFailureCode", "createdAt", "updatedAt", "refundState",
-                "refundedCentavos", "refundPendingCentavos", "refundableCentavos", "refundCount");
+                "refundedCentavos", "refundPendingCentavos", "refundableCentavos", "refundCount",
+                // A counter sale adds what the cashier was handed, what they gave back and who took it. All
+                // three are null for a payment a provider settled, and none of them names a diner.
+                "tenderedCentavos", "changeCentavos", "collectedBy");
         assertThat(map(at(schemas, "StaffPaymentSummary", "properties")).keySet()).containsExactlyInAnyOrder(
                 "totalCount", "successfulCount", "collectedCentavos", "pendingCount", "pendingCentavos",
                 "failedCount", "refundedCentavos", "netCollectedCentavos");
@@ -1091,8 +1117,9 @@ class OpenApiContractTest {
         assertThat(at(schemas, "CancelOrderRequest", "required"))
                 .isEqualTo(List.of("clientRequestId", "expectedVersion", "reasonCode"));
         assertThat(map(at(schemas, "CancelOrderRequest", "properties")).keySet())
-                .as("a cancel cannot name an amount")
-                .containsExactlyInAnyOrder("clientRequestId", "expectedVersion", "reasonCode", "note");
+                .as("a cancel cannot name an amount, and carries only the manager's grant besides")
+                .containsExactlyInAnyOrder("clientRequestId", "expectedVersion", "reasonCode", "note",
+                        "managerOverrideToken");
         assertThat(at(schemas, "RefundRequest", "additionalProperties")).isEqualTo(false);
         assertThat(at(schemas, "RefundRequest", "required"))
                 .isEqualTo(List.of("clientRequestId", "expectedVersion", "reasonCode", "mode"));
@@ -1136,10 +1163,12 @@ class OpenApiContractTest {
         assertThat(at(token, "in")).isEqualTo("header");
         assertThat(at(token, "required")).isEqualTo(true);
         assertThat(map(at(diner, "responses")).keySet()).containsExactlyInAnyOrder("200", "404", "409", "429");
-        // Both staff operations are ADMIN only: a kitchen caller has no route to a receipt at all.
+        // Reading a receipt and reprinting one are the counter's work; the kitchen holds neither permission, so
+        // a kitchen caller still has no route to a receipt at all.
         for (Object operation : List.of(staff, print)) {
             assertThat(at(operation, "security")).isEqualTo(List.of(Map.of("StaffBearer", List.of())));
-            assertThat(String.valueOf(at(operation, "description"))).contains("ADMIN").contains("KITCHEN");
+            assertThat(String.valueOf(at(operation, "description")))
+                    .contains("(`ADMIN`, `MANAGER`, `CASHIER`)").doesNotContain("`KITCHEN`");
             assertThat(map(at(operation, "responses")).keySet())
                     .contains("400", "401", "403", "404", "409", "429");
             assertThat(at(operation, "tags")).isEqualTo(List.of("Receipts"));
@@ -1196,11 +1225,13 @@ class OpenApiContractTest {
         assertThat((List<Object>) at(schemas, "ReceiptAmounts", "required"))
                 .containsExactlyInAnyOrderElementsOf(map(at(schemas, "ReceiptAmounts", "properties")).keySet());
         assertThat(at(schemas, "Receipt", "properties", "currency", "const")).isEqualTo("PHP");
-        assertThat("0000000001")
-                .matches(String.valueOf(at(schemas, "Receipt", "properties", "receiptNumber", "pattern")));
-        assertThat(List.of("OR-0000000001", "1", "000000000A"))
-                .noneMatch(text -> text.matches(String.valueOf(at(schemas, "Receipt", "properties",
-                        "receiptNumber", "pattern"))));
+        String receiptNumber = String.valueOf(at(schemas, "Receipt", "properties", "receiptNumber", "pattern"));
+        // A restaurant that has entered no series still prints ten bare digits; one that has entered a permit
+        // prefix prints the prefix in front of them. Both are the same number the receipt was issued with.
+        assertThat(List.of("0000000001", "OR-0000000001", "SI0000000001")).allMatch(text -> text.matches(
+                receiptNumber));
+        assertThat(List.of("1", "000000000A", "or-0000000001", "TOOLONGPREFIX0000000001"))
+                .noneMatch(text -> text.matches(receiptNumber));
         assertThat("0000000001-CN2").matches(String.valueOf(at(schemas, "ReceiptCreditNote", "properties",
                 "creditNoteNumber", "pattern")));
         assertThat(at(schemas, "VatRegistration", "enum")).isEqualTo(List.of("VAT_REGISTERED", "NON_VAT"));
@@ -1230,9 +1261,14 @@ class OpenApiContractTest {
             assertThat((List<Object>) at(schemas, "TaxSettingsRequest", "properties", nullable, "type"))
                     .as(nullable).contains("null");
         }
+        // The nine BIR fields of phase 3 sit beside the original seven: the permit's own number and dates, the
+        // machine identification and serial, the accreditation, and the series a receipt number is built from.
         assertThat(map(at(schemas, "TaxSettings", "properties")).keySet())
                 .containsExactlyInAnyOrder("vatRegistration", "registeredName", "tin", "businessAddress",
-                        "branchCode", "birPermit", "invoiceSeries", "official")
+                        "branchCode", "birPermit", "invoiceSeries", "official",
+                        "birPermitNumber", "birPermitIssuedOn", "birPermitValidUntil", "birMin",
+                        "birSerialNumber", "birAccreditationNumber", "invoiceSeriesPrefix", "invoiceSeriesStart",
+                        "invoiceSeriesEnd", "invoiceSeriesLocked", "invoiceSeriesExhausted")
                 .noneMatch(property -> property.toLowerCase()
                         .matches(".*(key|bucket|secret|credential|hash|token|restaurantid|tenant).*"));
         assertThat(String.valueOf(at(document, "paths", "/api/staff/v1/settings", "put", "description")))

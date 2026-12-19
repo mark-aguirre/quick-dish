@@ -11,9 +11,13 @@ import static org.mockito.Mockito.when;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
+import java.util.stream.Stream;
+import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -245,9 +249,19 @@ class StaffOrderRefundAccessIT {
                 {"clientRequestId":"%s","expectedVersion":%d,"reasonCode":"WRONG_ORDER","mode":"FULL"}
                 """.formatted(UUID.randomUUID(), order.version())).status()).isEqualTo(403);
 
-        // The service: its own @PreAuthorize carries the same rule, which a controller change cannot widen.
-        assertThat(RefundService.class.getAnnotation(org.springframework.security.access.prepost.PreAuthorize.class)
-                .value()).isEqualTo("hasRole('ADMIN')");
+        // The service: its own @PreAuthorize carries the same rule, which a controller change cannot widen. It
+        // names the permission rather than a role, and admits the override authority so the service itself can
+        // answer override-required instead of the filter chain refusing the attempt first.
+        assertThat(Stream.of(RefundService.class.getDeclaredMethods())
+                .filter(method -> method.getName().equals("createRefund"))
+                .map(method -> method.getAnnotation(PreAuthorize.class))
+                .filter(Objects::nonNull)
+                .map(PreAuthorize::value)
+                .toList())
+                .singleElement(InstanceOfAssertFactories.STRING)
+                .contains("PERM_ORDER_REFUND")
+                .contains("PERM_ORDER_REFUND_VIA_OVERRIDE")
+                .doesNotContain("hasRole");
     }
 
     // --------------------------------------------------------------------------------------------- helpers
