@@ -16,8 +16,10 @@ import ph.quickdish.api.catalog.PublishedMenu;
 import ph.quickdish.api.catalog.PublishedMenu.PublishedCategory;
 import ph.quickdish.api.catalog.PublishedMenu.PublishedModifierGroup;
 import ph.quickdish.api.catalog.PublishedMenu.PublishedProduct;
+import ph.quickdish.api.privacy.PrivacyNotice;
 import ph.quickdish.api.promotion.PromotionQueryService;
 import ph.quickdish.api.tenant.OpeningHours;
+import ph.quickdish.api.tenant.PrivacyPolicyStore;
 import ph.quickdish.api.tenant.OrderingAvailability;
 import ph.quickdish.api.tenant.OrderingMode;
 import ph.quickdish.api.tenant.RestaurantDirectory;
@@ -91,9 +93,26 @@ public class PublicMenuService {
                                         window.closesAt()))
                                 .toList()),
                 new PublicMenuView.PublicTax(profile.vatRegistered()),
+                privacyNotice(profile),
                 deals.promotions(),
                 published.categories().stream().map(category -> category(category, scene, deals)).toList());
         return new PublicMenu(view, etag(published.menuVersion(), table, view, deals.stateDigest(), profile));
+    }
+
+    /**
+     * The restaurant's notice, rendered with its own name, officer block and retention period. It is rendered per
+     * request from a shipped, versioned document, so the version a diner's consent record names can always be
+     * reproduced from a build.
+     */
+    private static PublicMenuView.PublicPrivacyNotice privacyNotice(PublicProfile profile) {
+        PrivacyNotice.Document document = PrivacyNotice.render(profile.privacy());
+        PrivacyPolicyStore.DpoContact dpo = document.dpo();
+        return new PublicMenuView.PublicPrivacyNotice(document.noticeVersion(), profile.privacy().publishedAt(),
+                document.controllerName(), document.retentionYears(),
+                dpo == null ? null : new PublicMenuView.PrivacyDpo(dpo.name(), dpo.email(), dpo.phone()),
+                document.sections().stream()
+                        .map(section -> new PublicMenuView.PrivacySection(section.heading(), section.paragraphs()))
+                        .toList());
     }
 
     private static PublicMenuView.Ordering ordering(PublicProfile profile) {
@@ -153,7 +172,16 @@ public class PublicMenuService {
                 String.valueOf(profile.vatRegistered()),
                 // A restaurant that switched payment model changes which flow the diner's app renders, so a
                 // cached menu that still leads into the old one cannot be answered with 304 either.
-                String.valueOf(profile.orderingMode())));
+                String.valueOf(profile.orderingMode()),
+                // Publishing the notice, editing the officer block or changing the retention period the notice
+                // states all change what a diner must be shown before they hand over an ID. Without these lines a
+                // published notice would be answered 304 for ever, and a stale cache is not something a diner can
+                // fix by reloading - which is why a version mismatch on the way back in is recorded rather than
+                // refused.
+                String.valueOf(profile.privacy().publishedVersion()),
+                String.valueOf(profile.privacy().publishedAt()),
+                String.valueOf(profile.privacy().dpo()),
+                String.valueOf(profile.privacy().claimEvidenceRetentionDays())));
         for (PublicMenuView.Category category : view.categories()) {
             for (PublicMenuView.Product product : category.products()) {
                 if (product.mostOrderedRank() != null || product.chefRecommended()) {

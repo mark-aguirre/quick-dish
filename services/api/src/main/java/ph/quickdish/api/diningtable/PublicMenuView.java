@@ -23,8 +23,40 @@ public record PublicMenuView(
         OrderingMode orderingMode,
         Hours hours,
         PublicTax tax,
+        PublicPrivacyNotice privacy,
         List<PublicPromotion> promotions,
         List<Category> categories) {
+
+    /**
+     * The restaurant's privacy notice as a diner is shown it, carried inside the menu rather than on a route of its
+     * own: a privacy feature that widened the unauthenticated surface would be self-defeating, and the notice is a
+     * fact about the restaurant, which is what this payload already carries. It names no restaurant or table
+     * identifier.
+     *
+     * @param noticeVersion the version of the text below. A claim's consent record names the version the diner was
+     *        actually shown, so this value is sent back with the claim
+     * @param publishedAt when the restaurant published it, or null when it has published none. Null never stops a
+     *        claim: the diner is shown the same text, because refusing a statutory discount over a button the
+     *        restaurant has not pressed would deny an entitlement to the exact people this notice is about
+     * @param dpo null when the restaurant designated nobody, in which case the notice tells the diner to ask staff
+     */
+    public record PublicPrivacyNotice(String noticeVersion, java.time.Instant publishedAt, String controllerName,
+            int retentionYears, PrivacyDpo dpo, List<PrivacySection> sections) {
+        public PublicPrivacyNotice {
+            sections = List.copyOf(sections);
+        }
+    }
+
+    /** The officer a data subject contacts, as the Act requires the controller to publish it. */
+    public record PrivacyDpo(String name, String email, String phone) {
+    }
+
+    /** One section of the notice: a heading, and the paragraphs under it. There is no markup in it. */
+    public record PrivacySection(String heading, List<String> paragraphs) {
+        public PrivacySection {
+            paragraphs = List.copyOf(paragraphs);
+        }
+    }
 
     /** @param logoUrl the restaurant's logo on this same scene's product-image route, or null when it set none */
     public record Restaurant(String name, String slug, String logoUrl) {

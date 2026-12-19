@@ -130,14 +130,25 @@ public enum AuditEvent {
     BUSINESS_DAY_LOCKED(AuditCategory.SHIFT, AuditSubject.RESTAURANT, "businessDate", "zNumber"),
 
     // ---------------------------------------------------------------------------------------------- PRIVACY
-    RETENTION_POLICY_CHANGED(AuditCategory.PRIVACY, AuditSubject.RESTAURANT),
-    PRIVACY_NOTICE_PUBLISHED(AuditCategory.PRIVACY, AuditSubject.RESTAURANT),
-    CLAIM_EVIDENCE_PURGED(AuditCategory.PRIVACY, AuditSubject.STATUTORY_CLAIM),
-    DSR_RECEIVED(AuditCategory.PRIVACY, AuditSubject.DATA_SUBJECT_REQUEST),
-    DSR_FULFILLED(AuditCategory.PRIVACY, AuditSubject.DATA_SUBJECT_REQUEST),
-    DSR_REFUSED(AuditCategory.PRIVACY, AuditSubject.DATA_SUBJECT_REQUEST),
-    STAFF_DATA_EXPORTED(AuditCategory.PRIVACY, AuditSubject.STAFF_MEMBER),
-    STAFF_DATA_ERASED(AuditCategory.PRIVACY, AuditSubject.STAFF_MEMBER);
+    RETENTION_POLICY_CHANGED(AuditCategory.PRIVACY, AuditSubject.RESTAURANT, "changedFields",
+            "claimEvidenceDays", "staffChangeDays", "dsrRecordDays"),
+    PRIVACY_NOTICE_PUBLISHED(AuditCategory.PRIVACY, AuditSubject.RESTAURANT, "noticeVersion",
+            "dpoContactPresent"),
+    /**
+     * The one event in this catalog a scheduler emits. A purge written by the retention job is a {@code SYSTEM}
+     * row with no actor and no roles; one written by a fulfilled request is an ordinary console row, and
+     * {@code trigger} is what tells the two apart.
+     */
+    CLAIM_EVIDENCE_PURGED(AuditCategory.PRIVACY, AuditSubject.STATUTORY_CLAIM, "claimStatus", "submittedAt",
+            "trigger", "requestId"),
+    DSR_RECEIVED(AuditCategory.PRIVACY, AuditSubject.DATA_SUBJECT_REQUEST, "subjectKind", "requestKind",
+            "channel", "dueAt"),
+    DSR_FULFILLED(AuditCategory.PRIVACY, AuditSubject.DATA_SUBJECT_REQUEST, "requestKind", "verificationMethod",
+            "linkedRecordCount", "daysToClose"),
+    DSR_REFUSED(AuditCategory.PRIVACY, AuditSubject.DATA_SUBJECT_REQUEST, "requestKind", "reasonCode",
+            "eligibleAt"),
+    STAFF_DATA_EXPORTED(AuditCategory.PRIVACY, AuditSubject.STAFF_MEMBER, "requestId", "changeEventCount"),
+    STAFF_DATA_ERASED(AuditCategory.PRIVACY, AuditSubject.STAFF_MEMBER, "requestId");
 
     /** What an act is performed on. An act with no subject of its own names the restaurant. */
     public enum AuditSubject {

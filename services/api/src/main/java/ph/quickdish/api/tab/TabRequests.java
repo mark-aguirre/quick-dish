@@ -60,7 +60,26 @@ public final class TabRequests {
             DiscountPreference preference,
             @NotBlank @Size(max = 120) String customerName,
             @NotBlank @Size(max = 40) String idType,
-            @NotBlank @Size(max = 40) String idReference) {
+            @NotBlank @Size(max = 40) String idReference,
+            @Valid ShareClaimConsentRequest consent) {
+
+        /** Compatibility constructor for the call sites that predate the privacy notice. */
+        public ShareClaimRequest(Integer shareIndex, StatutoryClaimType type, DiscountPreference preference,
+                String customerName, String idType, String idReference) {
+            this(shareIndex, type, preference, customerName, idType, idReference, null);
+        }
+    }
+
+    /**
+     * The claimant's acknowledgement of the privacy notice, ticked on their own device. A share is always claimed
+     * there, so this channel is never a counter attestation and the row names no staff member.
+     *
+     * @param noticeVersion the version the claimant was shown, stored as sent
+     * @param acknowledged true only; false is the same refusal as an absent consent block
+     */
+    public record ShareClaimConsentRequest(
+            @NotNull @Pattern(regexp = "[A-Z0-9_.]{1,40}") String noticeVersion,
+            @NotNull Boolean acknowledged) {
     }
 
     /**

@@ -138,6 +138,19 @@ class SecurityConfiguration {
                         .requestMatchers(HttpMethod.POST, "/api/staff/v1/overrides").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/staff/v1/audit-events")
                         .hasAuthority(perm(StaffPermission.AUDIT_READ))
+                        // The Data Privacy Act program. The register and the notice preview are the same
+                        // administrator's work, so they share DSR_HANDLE; publishing the notice is the one act
+                        // that changes what every diner is shown, so it is PRIVACY_WRITE, and that specific rule
+                        // stands above the prefix rules it narrows. The access pack needs CLAIM_EVIDENCE_READ as
+                        // well, which no matcher can express over one sub-path alone: the service and the
+                        // controller carry it as @PreAuthorize, so the two permissions are checked together where
+                        // the decrypted name is actually produced.
+                        .requestMatchers(HttpMethod.POST, "/api/staff/v1/privacy/notice/publish")
+                        .hasAuthority(perm(StaffPermission.PRIVACY_WRITE))
+                        .requestMatchers("/api/staff/v1/privacy/requests/**")
+                        .hasAuthority(perm(StaffPermission.DSR_HANDLE))
+                        .requestMatchers("/api/staff/v1/privacy/**")
+                        .hasAuthority(perm(StaffPermission.DSR_HANDLE))
                         // The drawer and the business day. Opening a shift, closing it and taking an X-read are
                         // counter work; moving cash into or out of the drawer is the sensitive one, so it admits
                         // the override form for the same reason a cash void does — without it the filter chain

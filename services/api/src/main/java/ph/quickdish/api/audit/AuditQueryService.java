@@ -3,6 +3,7 @@ package ph.quickdish.api.audit;
 import java.sql.Array;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -115,6 +116,37 @@ public class AuditQueryService {
                 .list();
         int totalPages = (int) ((total + pageSize - 1) / pageSize);
         return new AuditEventPageView(items, pageNumber, pageSize, total, totalPages);
+    }
+
+    /**
+     * How many audited acts one member performed, by category and over which window.
+     *
+     * <p>It answers a staff member's own access request and nothing else, which is why it counts rather than lists:
+     * an audit row names the people who were acted on as well as the person who acted, and an access request is
+     * about the requester. Guarded by {@code DSR_HANDLE} beside {@code AUDIT_READ}, both of which an
+     * administrator holds, so the pack needs no new permission.
+     */
+    @PreAuthorize("hasAnyAuthority('PERM_AUDIT_READ', 'PERM_DSR_HANDLE')")
+    @Transactional(readOnly = true)
+    public List<ActorActivity> actorActivity(TenantId tenant, UUID actorUserId) {
+        return jdbc.sql("""
+                select category, count(*) as row_count, min(occurred_at) as earliest_at,
+                       max(occurred_at) as latest_at
+                  from audit_events
+                 where restaurant_id = :restaurantId and actor_user_id = :actorUserId
+                 group by category
+                 order by category
+                """)
+                .param("restaurantId", tenant.value())
+                .param("actorUserId", actorUserId)
+                .query((rs, rowNumber) -> new ActorActivity(AuditCategory.valueOf(rs.getString("category")),
+                        rs.getLong("row_count"), rs.getObject("earliest_at", Instant.class),
+                        rs.getObject("latest_at", Instant.class)))
+                .list();
+    }
+
+    /** One category of one member's audited acts: how many, and the window they fall in. */
+    public record ActorActivity(AuditCategory category, long rowCount, Instant earliestAt, Instant latestAt) {
     }
 
     private static Map<String, Object> filters(TenantId tenant, AuditRange range, String category, String event,

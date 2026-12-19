@@ -63,7 +63,7 @@ public record StartCheckoutCommand(TableResolution table, UUID clientRequestId, 
      *        of the two options
      */
     public record StatutoryClaim(StatutoryClaimType type, DiscountPreference preference, String customerName,
-            String idType, String idReference) {
+            String idType, String idReference, ClaimConsent consent) {
 
         public StatutoryClaim {
             Objects.requireNonNull(type, "type");
@@ -75,7 +75,20 @@ public record StartCheckoutCommand(TableResolution table, UUID clientRequestId, 
 
         /** Call sites that predate the preference, for which it is {@code BEST}. */
         public StatutoryClaim(StatutoryClaimType type, String customerName, String idType, String idReference) {
-            this(type, DiscountPreference.BEST, customerName, idType, idReference);
+            this(type, DiscountPreference.BEST, customerName, idType, idReference, null);
         }
+
+        /** Call sites that predate the privacy notice, which carry no acknowledgement. */
+        public StatutoryClaim(StatutoryClaimType type, DiscountPreference preference, String customerName,
+                String idType, String idReference) {
+            this(type, preference, customerName, idType, idReference, null);
+        }
+    }
+
+    /**
+     * The claimant's acknowledgement as the request carried it. The channel is not here: {@code CheckoutService}
+     * derives it from the order's own channel, so a browser cannot claim to be a counter.
+     */
+    public record ClaimConsent(String noticeVersion, boolean acknowledged) {
     }
 }

@@ -10,6 +10,12 @@ public final class DiscountClaimViews {
     private DiscountClaimViews() {
     }
 
+    /**
+     * @param customerName in full for a caller holding {@code CLAIM_EVIDENCE_READ}, masked otherwise, and null
+     *        once the evidence has been purged
+     * @param evidenceState which of those three it is, stated rather than inferred, so no client ever prints a
+     *        sentinel string onto a document
+     */
     public record ClaimSummary(
             UUID id,
             UUID orderId,
@@ -20,6 +26,7 @@ public final class DiscountClaimViews {
             StatutoryClaimStatus status,
             long version,
             String customerName,
+            ClaimEvidenceState evidenceState,
             String idType,
             String idReferenceMasked,
             Instant submittedAt,
@@ -37,6 +44,7 @@ public final class DiscountClaimViews {
             StatutoryClaimStatus status,
             long version,
             String customerName,
+            ClaimEvidenceState evidenceState,
             String idType,
             String idReferenceMasked,
             Instant submittedAt,

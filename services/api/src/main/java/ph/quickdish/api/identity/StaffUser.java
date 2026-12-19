@@ -169,6 +169,23 @@ public class StaffUser implements TenantScoped {
     }
 
     /**
+     * Answers an erasure request by replacing what the Act asks about and keeping what the trail needs: the
+     * address and the name go, the password is cleared, and the id, the roles and the status stay, so every audit,
+     * shift, movement and claim-decision reference still names the person who acted.
+     *
+     * <p>Only a member who can no longer sign in may be pseudonymised, which the caller checks; clearing the
+     * password of an active member would leave a row the {@code staff_users_active_has_password} check refuses.
+     */
+    void pseudonymise(String tombstoneEmail, String label) {
+        if (status != StaffMemberStatus.DEACTIVATED) {
+            throw new IllegalStateException("Only a deactivated member may be pseudonymised");
+        }
+        this.email = validatedEmail(tombstoneEmail);
+        this.displayName = validatedDisplayName(label);
+        this.passwordHash = null;
+    }
+
+    /**
      * Gives access back: {@code ACTIVE} for a member who has a password, {@code INVITED} for one who never set
      * one, because there is no credential to return them to. The caller mails a fresh invitation in that case.
      *

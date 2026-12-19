@@ -20,6 +20,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ph.quickdish.api.common.tenant.TenantId;
+import ph.quickdish.api.discount.ClaimConsentChannel;
 import ph.quickdish.api.discount.DiscountSelection;
 import ph.quickdish.api.discount.DiscountSelectionOption;
 import ph.quickdish.api.discount.MerchantAdjustment;
@@ -440,7 +441,7 @@ public class TabSplitService {
             StatutoryDiscountService.ClaimedShare recorded = discounts.recordClaimedShareCalculation(tenant,
                     share.getId(), priced.selection(),
                     new StatutoryDiscountService.ClaimEvidence(claim.type(), claim.preference(),
-                            claim.customerName(), claim.idType(), claim.idReference()),
+                            claim.customerName(), claim.idType(), claim.idReference(), consentOf(claim)),
                     policyVersion);
             share.attachCalculation(recorded.snapshotId(), recorded.claimId(), clock.instant());
             LOG.info("A claimed share was priced from one selected candidate selectedOption={} shareIndex={}",
@@ -473,6 +474,19 @@ public class TabSplitService {
     /** Whole centavos as pesos, for the one refusal that names an amount. Exact, so no rounding is introduced. */
     private static String pesos(long centavos) {
         return BigDecimal.valueOf(centavos).movePointLeft(2).toPlainString();
+    }
+
+    /**
+     * The claimant's acknowledgement, always as a diner's own tick: a share is claimed on the diner's own device
+     * by definition, so there is no channel to derive and no staff member to name. A null consent travels through
+     * as null, because whether an unacknowledged claim is pre-program or a refusal is the restaurant's cutoff to
+     * decide, and that decision lives in one place.
+     */
+    private static StatutoryDiscountService.ClaimConsent consentOf(ShareClaimRequest claim) {
+        TabRequests.ShareClaimConsentRequest consent = claim.consent();
+        return consent == null ? null
+                : new StatutoryDiscountService.ClaimConsent(consent.noticeVersion(),
+                        Boolean.TRUE.equals(consent.acknowledged()), ClaimConsentChannel.DINER_DEVICE, null);
     }
 
     /** The claim a share made, as a diner may read it: never the holder's name. */

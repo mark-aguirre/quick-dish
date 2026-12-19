@@ -3,6 +3,7 @@ package ph.quickdish.api.audit;
 import java.time.Clock;
 import java.time.ZoneOffset;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -50,6 +51,19 @@ public class AuditTrail {
                 :id, :restaurantId, :occurredAt, :actorUserId, string_to_array(:actorRoles, ','), :source, :event,
                 :category, :subjectType, :subjectId, :subjectLabel, cast(:details as jsonb), :overrideGrantId,
                 :clientRequestId, :requestId)
+            """;
+
+    /**
+     * The actorless row. The role array is the literal {@code '{}'} rather than a parameter, because an empty
+     * array is the whole point of it and {@code string_to_array} of an empty string is not worth depending on.
+     */
+    private static final String INSERT_SYSTEM = """
+            insert into audit_events (
+                id, restaurant_id, occurred_at, actor_user_id, actor_roles, source, event, category,
+                subject_type, subject_id, subject_label, details, override_grant_id, client_request_id, request_id)
+            values (
+                :id, :restaurantId, :occurredAt, null, '{}'::text[], :source, :event,
+                :category, :subjectType, :subjectId, :subjectLabel, cast(:details as jsonb), null, null, null)
             """;
 
     /**
@@ -130,6 +144,39 @@ public class AuditTrail {
                 .param("clientRequestId", clientRequestId.toString())
                 .query(UUID.class)
                 .optional();
+    }
+
+    /**
+     * Records one act a scheduler performed, in the caller's transaction, against the tenant it names.
+     *
+     * <p>{@link #write} cannot do it: it hardcodes {@link AuditSource#STAFF_CONSOLE} and reads
+     * {@link CurrentStaff#current()}, which throws with no request bound. The row carries
+     * {@code source = SYSTEM}, a null actor and an <strong>empty</strong> role array, because the scheduler held
+     * no roles and a placeholder role would make the trail state something that was not true;
+     * {@code V37} widened {@code audit_events_actor_roles_valid} by exactly that much. The tenant is passed rather
+     * than read from a request, so the caller binds it explicitly.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void recordSystem(TenantId tenant, AuditEvent event, UUID subjectId, String subjectLabel,
+            AuditDetails details) {
+        Objects.requireNonNull(tenant, "tenant");
+        try {
+            jdbc.sql(INSERT_SYSTEM)
+                    .param("id", UUID.randomUUID())
+                    .param("restaurantId", tenant.value())
+                    .param("occurredAt", clock.instant().atOffset(ZoneOffset.UTC))
+                    .param("source", AuditSource.SYSTEM.name())
+                    .param("event", event.name())
+                    .param("category", event.category().name())
+                    .param("subjectType", event.subjectType().name())
+                    .param("subjectId", subjectId)
+                    .param("subjectLabel", label(subjectLabel))
+                    .param("details", document(event, details))
+                    .update();
+        } catch (RuntimeException e) {
+            LOG.error("System audit row refused event={} restaurantId={}", event, tenant.value(), e);
+            throw e;
+        }
     }
 
     private void write(AuditEvent event, UUID subjectId, String subjectLabel, AuditDetails details,

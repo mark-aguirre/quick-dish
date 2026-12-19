@@ -28,6 +28,7 @@ import ph.quickdish.api.promotion.PromotionDefinition.PromotionType;
 import ph.quickdish.api.promotion.PromotionPolicy;
 import ph.quickdish.api.promotion.PromotionReservationService;
 import ph.quickdish.api.promotion.PromotionReservationService.ReleaseReason;
+import ph.quickdish.api.tenant.PrivacyPolicyStore;
 import ph.quickdish.api.tenant.RestaurantDirectory;
 import ph.quickdish.api.tenant.VatRegistration;
 
@@ -37,6 +38,16 @@ public class StatutoryDiscountService {
 
     /** The {@code order_items.source} value of a line a merchant campaign added. */
     private static final String REWARD_SOURCE = "PROMOTION_REWARD";
+
+    /** The stable slug a client branches on when the privacy notice was not acknowledged. */
+    private static final String CONSENT_REQUIRED = "consent-required";
+
+    /**
+     * What a pre-program consent row records as the version displayed, because no notice was displayed at all.
+     * It is not a notice version and is never rendered; it is the honest value for the column, and it is what makes
+     * the pre-program history countable rather than indistinguishable from a real acknowledgement.
+     */
+    private static final String NO_NOTICE_DISPLAYED = "NONE_DISPLAYED";
 
     private static final Logger LOG = LoggerFactory.getLogger(StatutoryDiscountService.class);
 
@@ -49,6 +60,8 @@ public class StatutoryDiscountService {
     private final RefundCalculator refundCalculator;
     private final PromotionReservationService reservations;
     private final RestaurantDirectory restaurants;
+    private final PrivacyPolicyStore policies;
+    private final ClaimEvidenceCustody custody;
     private final ApplicationEventPublisher events;
     private final EntityManager entityManager;
     private final JdbcClient jdbc;
@@ -57,8 +70,10 @@ public class StatutoryDiscountService {
     StatutoryDiscountService(StatutoryClaimRepository claims, CalculationSnapshotRepository snapshots,
             OrderDiscountSelectionRepository selections, ClaimEvidenceCipher evidenceCipher,
             BestEligibleDiscountSelector selector, PromotionReservationService reservations,
-            RestaurantDirectory restaurants, ApplicationEventPublisher events, EntityManager entityManager,
-            JdbcClient jdbc, Clock clock) {
+            RestaurantDirectory restaurants, PrivacyPolicyStore policies, ClaimEvidenceCustody custody,
+            ApplicationEventPublisher events, EntityManager entityManager, JdbcClient jdbc, Clock clock) {
+        this.policies = policies;
+        this.custody = custody;
         this.events = events;
         this.claims = claims;
         this.snapshots = snapshots;
@@ -97,11 +112,13 @@ public class StatutoryDiscountService {
         String idReference = required(evidence.idReference(), "idReference");
         UUID claimId = UUID.randomUUID();
         Instant now = clock.instant();
+        ClaimEvidenceCustody.Consent consent = resolveConsent(tenant, evidence.consent(), now);
         ClaimEvidenceCipher.SealedEvidence sealed = evidenceCipher.seal(
                 tenant, claimId, customerName, idReference);
         StatutoryClaim claim = claims.saveAndFlush(StatutoryClaim.pending(tenant, claimId, orderId,
                 Objects.requireNonNull(evidence.type(), "type"), preferenceOf(evidence), idType,
                 ClaimEvidenceCipher.mask(idReference), sealed, now));
+        custody.recordConsent(tenant, claimId, consent, now);
 
         entityManager.flush();
         VatRegistration registration = restaurants.vatRegistration(tenant);
@@ -269,11 +286,13 @@ public class StatutoryDiscountService {
         String idReference = required(evidence.idReference(), "idReference");
         UUID claimId = UUID.randomUUID();
         Instant now = clock.instant();
+        ClaimEvidenceCustody.Consent consent = resolveConsent(tenant, evidence.consent(), now);
         ClaimEvidenceCipher.SealedEvidence sealed = evidenceCipher.seal(tenant, claimId, customerName,
                 idReference);
         StatutoryClaim claim = claims.saveAndFlush(StatutoryClaim.pendingForShare(tenant, claimId, shareId,
                 Objects.requireNonNull(evidence.type(), "type"), preferenceOf(evidence), idType,
                 ClaimEvidenceCipher.mask(idReference), sealed, now));
+        custody.recordConsent(tenant, claimId, consent, now);
         VatRegistration registration = restaurants.vatRegistration(tenant);
         CalculationSnapshot snapshot = snapshots.saveAndFlush(CalculationSnapshot.createForShare(tenant, shareId,
                 claim.getId(), claim.getClaimType(), claim.getStatus(), true, promotionPolicyVersion,
@@ -461,13 +480,21 @@ public class StatutoryDiscountService {
     }
 
     private ClaimView toView(TenantId tenant, StatutoryClaim claim, CalculationSnapshot snapshot) {
-        ClaimEvidenceCipher.OpenedEvidence evidence = evidenceCipher.open(tenant, claim.getId(),
-                claim.sealedName(), claim.sealedIdReference());
         return new ClaimView(claim.getId(), claim.getOrderId(), claim.getClaimType(), claim.getStatus(),
-                claim.getVersion(), evidence.customerName(), claim.getIdType(), claim.getIdReferenceMasked(),
+                claim.getVersion(), openName(tenant, claim), claim.getIdType(), claim.getIdReferenceMasked(),
                 claim.getSubmittedAt(), claim.getDecidedAt(), claim.getDecidedBy(), claim.getRejectionReason(),
                 snapshot.getId(), snapshot.isProvisional(), snapshot.calculation(),
-                storedSelection(tenant, snapshot.getId()));
+                storedSelection(tenant, snapshot.getId()), claim.evidenceState(), claim.getEvidencePurgedAt());
+    }
+
+    /**
+     * The claimant's name, or null on a claim whose evidence was purged. Nothing is decrypted in that case: the
+     * sealed value is gone, and a reader that asked for it would have thrown inside the getter.
+     */
+    private String openName(TenantId tenant, StatutoryClaim claim) {
+        return claim.sealedName()
+                .map(sealed -> evidenceCipher.openName(tenant, claim.getId(), sealed))
+                .orElse(null);
     }
 
     private CalculationSnapshot currentSnapshot(TenantId tenant, UUID orderId) {
@@ -695,12 +722,11 @@ public class StatutoryDiscountService {
         CalculationSnapshot snapshot = snapshots
                 .findFirstByRestaurantIdAndTabShareIdOrderByCreatedAtDesc(tenant.value(), claim.getTabShareId())
                 .orElseThrow(() -> new IllegalStateException("A claimed share has no calculation snapshot"));
-        ClaimEvidenceCipher.OpenedEvidence evidence = evidenceCipher.open(tenant, claim.getId(),
-                claim.sealedName(), claim.sealedIdReference());
         return new ClaimView(claim.getId(), null, claim.getClaimType(), claim.getStatus(), claim.getVersion(),
-                evidence.customerName(), claim.getIdType(), claim.getIdReferenceMasked(), claim.getSubmittedAt(),
+                openName(tenant, claim), claim.getIdType(), claim.getIdReferenceMasked(), claim.getSubmittedAt(),
                 claim.getDecidedAt(), claim.getDecidedBy(), claim.getRejectionReason(), snapshot.getId(),
-                snapshot.isProvisional(), snapshot.calculation(), storedSelection(tenant, snapshot.getId()));
+                snapshot.isProvisional(), snapshot.calculation(), storedSelection(tenant, snapshot.getId()),
+                claim.evidenceState(), claim.getEvidencePurgedAt());
     }
 
     /** The stored selection of one snapshot, or null for a snapshot written before this calculation version. */
@@ -837,6 +863,33 @@ public class StatutoryDiscountService {
         return evidence.preference() == null ? DiscountPreference.BEST : evidence.preference();
     }
 
+    /**
+     * Decides what the claim's consent row says, which is the one place the restaurant's consent cutoff is read.
+     * Both creation paths come through here, so the gate cannot hold on one and not the other.
+     *
+     * <p>Before the cutoff an absent or unacknowledged consent block is accepted and recorded as pre-program, with
+     * a warning, because the three claim request bodies refuse unknown fields and so neither deploy order avoids a
+     * broken window — and a refusal in the middle of a senior citizen's checkout is the one failure this program
+     * must not cause. After it, the same request is {@code 400 consent-required}.
+     *
+     * @throws ApiProblemException 400 {@code consent-required} once the restaurant's cutoff has passed
+     */
+    private ClaimEvidenceCustody.Consent resolveConsent(TenantId tenant, ClaimConsent submitted, Instant now) {
+        if (submitted != null && submitted.acknowledged()) {
+            return new ClaimEvidenceCustody.Consent(submitted.noticeVersion(), submitted.channel(),
+                    submitted.recordedBy());
+        }
+        Instant requiredFrom = policies.consentRequiredFrom(tenant).orElse(now);
+        if (!now.isBefore(requiredFrom)) {
+            LOG.info("Statutory claim refused: the privacy notice was not acknowledged");
+            throw new ApiProblemException(HttpStatus.BAD_REQUEST,
+                    "Please confirm you have read the privacy notice.", CONSENT_REQUIRED);
+        }
+        LOG.warn("A statutory claim was accepted with no consent record, before this restaurant's cutoff "
+                + "restaurantId={} consentRequiredFrom={}", tenant.value(), requiredFrom);
+        return new ClaimEvidenceCustody.Consent(NO_NOTICE_DISPLAYED, ClaimConsentChannel.LEGACY_PRE_CONSENT, null);
+    }
+
     private static String required(String value, String field) {
         if (value == null || value.isBlank()) {
             throw new IllegalArgumentException(field + " is required");
@@ -861,15 +914,29 @@ public class StatutoryDiscountService {
      * The claimant's own submission. The preference travels with the claim it belongs to, so it is stated once
      * here rather than as a separate argument to {@code createPending}.
      *
+     * <p>{@code consent} is a <strong>required component</strong>, which is the whole point of it: there are two
+     * creation paths today and any number later, and a rule enforced in each is a rule the next one misses. A
+     * required component makes a missed one a compile error. Its <em>value</em> may be null, which represents a
+     * request that carried no consent block at all — the one state the cutoff exists to decide about — and there
+     * is deliberately no compatibility constructor that omits it.
+     *
      * @param preference what the claimant asked the selection to do; absent means {@code BEST}
      */
     public record ClaimEvidence(StatutoryClaimType type, DiscountPreference preference, String customerName,
-            String idType, String idReference) {
+            String idType, String idReference, ClaimConsent consent) {
+    }
 
-        /** Compatibility constructor for a claimant who stated no preference, which is {@code BEST}. */
-        public ClaimEvidence(StatutoryClaimType type, String customerName, String idType, String idReference) {
-            this(type, DiscountPreference.BEST, customerName, idType, idReference);
-        }
+    /**
+     * The acknowledgement a claim arrived with. The channel and the recording staff member are decided by the
+     * server from the order, never named by the request: that is what makes a counter attestation tellable from a
+     * diner's own tick, because a browser cannot claim to be a counter.
+     *
+     * @param noticeVersion the version the claimant was actually shown, stored as sent
+     * @param acknowledged false is the same refusal as an absent consent block
+     * @param recordedBy the cashier who took the attestation, and null for a diner's own tick
+     */
+    public record ClaimConsent(String noticeVersion, boolean acknowledged, ClaimConsentChannel channel,
+            UUID recordedBy) {
     }
 
     public record PendingClaim(UUID claimId, UUID snapshotId, long version, StatutoryClaimStatus status,
@@ -885,9 +952,15 @@ public class StatutoryDiscountService {
             long merchantDiscountCentavos, long vatExemptCentavos, long statutoryDiscountCentavos) {
     }
 
+    /**
+     * @param customerName the claimant's name, and null once the evidence has been purged
+     * @param evidenceState what the reader may see of the evidence, as a named state rather than something a
+     *        client infers from a null name
+     */
     public record ClaimView(UUID claimId, UUID orderId, StatutoryClaimType type, StatutoryClaimStatus status,
             long version, String customerName, String idType, String idReferenceMasked, Instant submittedAt,
             Instant decidedAt, UUID decidedBy, String rejectionReason, UUID snapshotId, boolean provisional,
-            StatutoryCalculation calculation, RecordedDiscountSelection selection) {
+            StatutoryCalculation calculation, RecordedDiscountSelection selection,
+            ClaimEvidenceState evidenceState, Instant evidencePurgedAt) {
     }
 }

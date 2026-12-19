@@ -34,7 +34,37 @@ public final class RestaurantSettingsViews {
             OrderingStateView ordering,
             int serviceChargeRateBasisPoints,
             TaxSettingsView tax,
+            PrivacySettingsView privacy,
             Instant updatedAt) {
+    }
+
+    /**
+     * The Data Privacy Act program as it now stands. It carries no requester contact and no claimant name: this is
+     * a screen about a policy, not a screen about people.
+     *
+     * @param noticeVersion the version this restaurant published, and null when it has published none, which the
+     *        console shows as a warning rather than as a reason to stop collecting
+     * @param claimsWithoutConsentCount how many claims are held with no consent record, which is the size of the
+     *        pre-program history. Nothing was backfilled: nobody was asked, and recording that they were would be
+     *        an invention
+     * @param auditTrailRetention stated rather than configured, because no code deletes an audit row
+     */
+    public record PrivacySettingsView(
+            int claimEvidenceRetentionDays,
+            int staffChangeRetentionDays,
+            int dsrRecordRetentionDays,
+            PrivacyDpoView dpo,
+            String npcRegistrationNumber,
+            Instant consentRequiredFrom,
+            String noticeVersion,
+            Instant noticePublishedAt,
+            long claimsWithoutConsentCount,
+            long claimsWithPurgedEvidenceCount,
+            String auditTrailRetention) {
+    }
+
+    /** The Data Protection Officer the notice publishes, or null when the restaurant designated none. */
+    public record PrivacyDpoView(String name, String email, String phone) {
     }
 
     /**

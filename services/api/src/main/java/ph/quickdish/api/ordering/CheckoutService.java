@@ -36,6 +36,7 @@ import ph.quickdish.api.common.web.ApiProblemException;
 import ph.quickdish.api.diningtable.OrderableTableService;
 import ph.quickdish.api.diningtable.OrderableTableService.OrderableTable;
 import ph.quickdish.api.diningtable.TableResolution;
+import ph.quickdish.api.discount.ClaimConsentChannel;
 import ph.quickdish.api.discount.MerchantAdjustment;
 import ph.quickdish.api.discount.ServiceCharge;
 import ph.quickdish.api.discount.StatutoryCalculation;
@@ -248,7 +249,8 @@ public class CheckoutService {
             try {
                 claim = discounts.createPending(tenant, orderId,
                         new StatutoryDiscountService.ClaimEvidence(requested.type(), requested.preference(),
-                                requested.customerName(), requested.idType(), requested.idReference()));
+                                requested.customerName(), requested.idType(), requested.idReference(),
+                                consentOf(requested, channel, command.createdByStaffId())));
             } catch (UnlawfulDiscountPreferenceException refused) {
                 // The one lawful refusal of this request: the diner asked to keep the merchant promotion while it
                 // costs them more than the statutory benefit. Only this type is caught. A wider catch would also
@@ -566,6 +568,29 @@ public class CheckoutService {
      */
     private static String pesos(long centavos) {
         return BigDecimal.valueOf(centavos).movePointLeft(2).toPlainString();
+    }
+
+    /**
+     * The claim's acknowledgement with the channel this server derived, never the one a body claimed.
+     *
+     * <p>A staff-entered order records {@code COUNTER_STAFF} and names the cashier, because the attestation is
+     * theirs: they showed the notice to the person whose card they were already checking. Anything else is the
+     * diner's own tick on their own device, and names nobody. Deriving it rather than trusting a field is what
+     * makes the register's answer to "was this the diner or the counter" worth reading at all.
+     *
+     * <p>A {@code null} consent travels through as null: whether an unacknowledged claim is accepted as
+     * pre-program or refused is the restaurant's consent cutoff to decide, and that decision lives in one place.
+     */
+    private static StatutoryDiscountService.ClaimConsent consentOf(StartCheckoutCommand.StatutoryClaim claim,
+            OrderChannel channel, UUID createdByStaffId) {
+        StartCheckoutCommand.ClaimConsent consent = claim.consent();
+        if (consent == null) {
+            return null;
+        }
+        boolean counter = channel.isStaffEntered();
+        return new StatutoryDiscountService.ClaimConsent(consent.noticeVersion(), consent.acknowledged(),
+                counter ? ClaimConsentChannel.COUNTER_STAFF : ClaimConsentChannel.DINER_DEVICE,
+                counter ? createdByStaffId : null);
     }
 
     /**

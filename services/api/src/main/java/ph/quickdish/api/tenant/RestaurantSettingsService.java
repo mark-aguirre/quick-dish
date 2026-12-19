@@ -21,6 +21,7 @@ import ph.quickdish.api.catalog.ProductImageService;
 import ph.quickdish.api.common.tenant.TenantContext;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.common.web.ApiProblemException;
+import ph.quickdish.api.discount.ClaimEvidenceCustody;
 import ph.quickdish.api.discount.ServiceCharge;
 import ph.quickdish.api.identity.CurrentStaff;
 import ph.quickdish.api.identity.StaffPermission;
@@ -29,11 +30,14 @@ import ph.quickdish.api.receipt.ReceiptNumberLedger;
 import ph.quickdish.api.tab.TabQuery;
 import ph.quickdish.api.tab.TabRules;
 import ph.quickdish.api.tenant.RestaurantSettingsRequests.OpeningHourRequest;
+import ph.quickdish.api.tenant.RestaurantSettingsRequests.PrivacySettingsRequest;
 import ph.quickdish.api.tenant.RestaurantSettingsRequests.SettingsRequest;
 import ph.quickdish.api.tenant.RestaurantSettingsRequests.TaxSettingsRequest;
 import ph.quickdish.api.tenant.RestaurantSettingsViews.OpeningHourView;
 import ph.quickdish.api.tenant.RestaurantSettingsViews.OrderingStateView;
 import ph.quickdish.api.tenant.RestaurantSettingsViews.PaymentMethodsView;
+import ph.quickdish.api.tenant.RestaurantSettingsViews.PrivacyDpoView;
+import ph.quickdish.api.tenant.RestaurantSettingsViews.PrivacySettingsView;
 import ph.quickdish.api.tenant.RestaurantSettingsViews.SettingsView;
 import ph.quickdish.api.tenant.RestaurantSettingsViews.TaxSettingsView;
 
@@ -68,19 +72,27 @@ public class RestaurantSettingsService {
     /** How many table names a mode-change refusal lists before it stops naming them. */
     private static final int OPEN_TAB_NAMES = 5;
 
+    /**
+     * How long the audit trail is kept, stated rather than configured. No code deletes an audit row: the trail is
+     * the first thing an examination reads, and a purge path for it is a deliberate, audited migration rather than
+     * a setting a screen can move.
+     */
+    private static final String AUDIT_TRAIL_RETENTION = "10 years";
+
     private final RestaurantRepository restaurants;
     private final OpeningHourRepository openingHours;
     private final PaymentCredentialService credentials;
     private final ProductImageService images;
     private final TabQuery tabs;
     private final ReceiptNumberLedger receiptNumbers;
+    private final ClaimEvidenceCustody claimEvidence;
     private final AuditTrail audit;
     private final Clock clock;
     private final String configuredPaymentEnvironment;
 
     RestaurantSettingsService(RestaurantRepository restaurants, OpeningHourRepository openingHours,
             PaymentCredentialService credentials, ProductImageService images, TabQuery tabs,
-            ReceiptNumberLedger receiptNumbers, AuditTrail audit, Clock clock,
+            ReceiptNumberLedger receiptNumbers, ClaimEvidenceCustody claimEvidence, AuditTrail audit, Clock clock,
             @Value("${quickdish.payment.environment:}") String configuredPaymentEnvironment) {
         this.restaurants = restaurants;
         this.openingHours = openingHours;
@@ -88,6 +100,7 @@ public class RestaurantSettingsService {
         this.images = images;
         this.tabs = tabs;
         this.receiptNumbers = receiptNumbers;
+        this.claimEvidence = claimEvidence;
         this.audit = audit;
         this.clock = clock;
         this.configuredPaymentEnvironment = configuredPaymentEnvironment;
@@ -149,6 +162,20 @@ public class RestaurantSettingsService {
         requireSeriesRangeMovable(tenant, previousTax, nextTax);
         restaurant.replaceTaxSettings(nextTax);
 
+        // The privacy program is its own permission inside this one body, for the reason the tax identity is: the
+        // three retention periods decide when a person's data is destroyed, and the officer contact is what the
+        // published notice tells a data subject to write to. It is checked only when the block actually changes,
+        // so a save that leaves it alone needs nothing extra, and an absent block leaves it exactly as it stands.
+        PrivacyProgram previousPrivacy = restaurant.privacyProgram();
+        PrivacyProgram nextPrivacy = privacyProgram(previousPrivacy, request.privacy(), clock.instant());
+        boolean privacyChanged = !nextPrivacy.equals(previousPrivacy);
+        if (privacyChanged && !StaffPermissions.holds(CurrentStaff.current().roles(),
+                StaffPermission.PRIVACY_WRITE)) {
+            LOG.info("Settings save refused: the privacy program may only be changed by an administrator");
+            throw new ApiProblemException(HttpStatus.FORBIDDEN, "Your account can't change the privacy program.");
+        }
+        restaurant.replacePrivacyProgram(nextPrivacy);
+
         openingHours.deleteByRestaurantId(tenant.value());
         for (OpeningHours.Window window : windows) {
             openingHours.save(OpeningHour.create(tenant, window));
@@ -184,7 +211,60 @@ public class RestaurantSettingsService {
                             .build());
             recordPermitAndSeriesChanges(tenant, restaurant.getName(), previousTax, nextTax);
         }
+        if (privacyChanged) {
+            // Field names and the three periods themselves, because the periods are the policy: "which fields
+            // changed" cannot answer the question an audit asks, which is how long this restaurant now keeps a
+            // person's identification. No contact and no registration number appears here.
+            audit.record(AuditEvent.RETENTION_POLICY_CHANGED, tenant.value(), restaurant.getName(),
+                    AuditDetails.of(AuditEvent.RETENTION_POLICY_CHANGED)
+                            .names("changedFields", AuditDetails.changedFieldNames(previousPrivacy, nextPrivacy))
+                            .number("claimEvidenceDays", nextPrivacy.claimEvidenceRetentionDays())
+                            .number("staffChangeDays", nextPrivacy.staffChangeRetentionDays())
+                            .number("dsrRecordDays", nextPrivacy.dsrRecordRetentionDays())
+                            .build());
+            LOG.info("The privacy retention policy changed claimEvidenceDays={} staffChangeDays={} "
+                            + "dsrRecordDays={}", nextPrivacy.claimEvidenceRetentionDays(),
+                    nextPrivacy.staffChangeRetentionDays(), nextPrivacy.dsrRecordRetentionDays());
+        }
         return view(restaurant, windows);
+    }
+
+    /**
+     * Normalises the privacy block before anything is written. An absent block leaves every field exactly as it
+     * stands: it arrived after the clients that send this document, and an older console omitting it must not
+     * reset three retention periods and clear a published officer contact by omission.
+     *
+     * @throws ApiProblemException 400 {@code retention-period-invalid} for a period outside its bounds, naming the
+     *         field and both bounds; 400 for a contact field that fails its own format rule
+     */
+    private static PrivacyProgram privacyProgram(PrivacyProgram stored, PrivacySettingsRequest request,
+            Instant now) {
+        if (request == null) {
+            return stored;
+        }
+        Instant cutoff = request.consentRequiredFrom() == null
+                ? stored.consentRequiredFrom() : request.consentRequiredFrom();
+        if (cutoff.isAfter(now.plus(PrivacyProgram.MAX_CONSENT_DELAY))) {
+            throw new ApiProblemException(HttpStatus.BAD_REQUEST,
+                    "consentRequiredFrom must be at most 30 days in the future.");
+        }
+        try {
+            return new PrivacyProgram(
+                    orStored(request.claimEvidenceRetentionDays(), stored.claimEvidenceRetentionDays()),
+                    orStored(request.staffChangeRetentionDays(), stored.staffChangeRetentionDays()),
+                    orStored(request.dsrRecordRetentionDays(), stored.dsrRecordRetentionDays()),
+                    request.dpoName(), request.dpoEmail(), request.dpoPhone(),
+                    request.npcRegistrationNumber(), cutoff);
+        } catch (IllegalArgumentException e) {
+            LOG.debug("The privacy block was refused: it failed its own bounds");
+            throw new ApiProblemException(HttpStatus.BAD_REQUEST, e.getMessage(),
+                    PrivacyProgram.RETENTION_PERIOD_INVALID);
+        }
+    }
+
+    /** An omitted period keeps the one in force: a period is a policy, not a form field to be blanked. */
+    private static int orStored(Integer requested, int stored) {
+        return requested == null ? stored : requested;
     }
 
     /**
@@ -296,7 +376,27 @@ public class RestaurantSettingsService {
                 OrderingStateView.of(restaurant.orderingState()), restaurant.getServiceChargeRateBp(),
                 TaxSettingsView.of(restaurant.taxSettings(), restaurant.getName(),
                         receiptNumbers.lastSequenceNumber(restaurant.tenantId()).orElse(null)),
+                privacyView(restaurant),
                 restaurant.getUpdatedAt());
+    }
+
+    /**
+     * The privacy card. The two counters are the point of it: the pre-program history has a size, and so does what
+     * the retention policy has already destroyed, which is how a restaurant can see that the program is running
+     * rather than take the screen's word for it.
+     */
+    private PrivacySettingsView privacyView(Restaurant restaurant) {
+        PrivacyProgram program = restaurant.privacyProgram();
+        TenantId tenant = restaurant.tenantId();
+        return new PrivacySettingsView(program.claimEvidenceRetentionDays(), program.staffChangeRetentionDays(),
+                program.dsrRecordRetentionDays(),
+                program.dpoContactPresent()
+                        ? new PrivacyDpoView(program.dpoName(), program.dpoEmail(), program.dpoPhone()) : null,
+                program.npcRegistrationNumber(), program.consentRequiredFrom(),
+                restaurant.getPrivacyNoticeVersion(), restaurant.getPrivacyNoticePublishedAt(),
+                claimEvidence.claimsWithoutConsentCount(tenant),
+                claimEvidence.claimsWithPurgedEvidenceCount(tenant),
+                AUDIT_TRAIL_RETENTION);
     }
 
     /**

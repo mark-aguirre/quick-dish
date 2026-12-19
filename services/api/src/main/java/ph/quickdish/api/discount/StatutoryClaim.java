@@ -8,6 +8,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import jakarta.persistence.Version;
 import java.time.Instant;
+import java.util.Optional;
 import java.util.UUID;
 import ph.quickdish.api.common.crypto.EncryptedValue;
 import ph.quickdish.api.common.tenant.TenantId;
@@ -58,23 +59,45 @@ class StatutoryClaim implements TenantScoped {
     @Column(name = "id_reference_masked", nullable = false, updatable = false)
     private String idReferenceMasked;
 
-    @Column(name = "customer_name_key_version", nullable = false, updatable = false)
-    private int customerNameKeyVersion;
+    /**
+     * The six evidence columns. All of them are nullable, because a purge destroys the identity and keeps the
+     * transaction: once the retention period has run, the name and the full identification number are gone and
+     * everything a BIR examiner reads — the type, the mask, the decision and every centavo — is still here.
+     *
+     * <p>They stay {@code updatable = false}. This entity is still a type that cannot rewrite evidence; the purge
+     * and the name correction are done by {@link ClaimEvidenceCustody} with hand-written SQL, which is where the
+     * replaced {@code enforce_statutory_claim_transition} trigger's two lawful shapes are already understood.
+     */
+    @Column(name = "customer_name_key_version", updatable = false)
+    private Integer customerNameKeyVersion;
 
-    @Column(name = "customer_name_nonce", nullable = false, updatable = false)
+    @Column(name = "customer_name_nonce", updatable = false)
     private byte[] customerNameNonce;
 
-    @Column(name = "customer_name_ciphertext", nullable = false, updatable = false)
+    @Column(name = "customer_name_ciphertext", updatable = false)
     private byte[] customerNameCiphertext;
 
-    @Column(name = "id_reference_key_version", nullable = false, updatable = false)
-    private int idReferenceKeyVersion;
+    @Column(name = "id_reference_key_version", updatable = false)
+    private Integer idReferenceKeyVersion;
 
-    @Column(name = "id_reference_nonce", nullable = false, updatable = false)
+    @Column(name = "id_reference_nonce", updatable = false)
     private byte[] idReferenceNonce;
 
-    @Column(name = "id_reference_ciphertext", nullable = false, updatable = false)
+    @Column(name = "id_reference_ciphertext", updatable = false)
     private byte[] idReferenceCiphertext;
+
+    /** When the name and the identification number were destroyed, and null while they are still held. */
+    @Column(name = "evidence_purged_at", updatable = false)
+    private Instant evidencePurgedAt;
+
+    @Column(name = "evidence_purge_reason", updatable = false, length = 24)
+    private String evidencePurgeReason;
+
+    @Column(name = "evidence_corrected_at", updatable = false)
+    private Instant evidenceCorrectedAt;
+
+    @Column(name = "evidence_annotated_at", updatable = false)
+    private Instant evidenceAnnotatedAt;
 
     @Column(name = "submitted_at", nullable = false, updatable = false)
     private Instant submittedAt;
@@ -194,12 +217,45 @@ class StatutoryClaim implements TenantScoped {
         return rejectionReason;
     }
 
-    EncryptedValue sealedName() {
-        return new EncryptedValue(customerNameKeyVersion, customerNameNonce, customerNameCiphertext);
+    /** When the evidence was destroyed under the retention policy, and null while it is still held. */
+    Instant getEvidencePurgedAt() {
+        return evidencePurgedAt;
     }
 
-    EncryptedValue sealedIdReference() {
-        return new EncryptedValue(idReferenceKeyVersion, idReferenceNonce, idReferenceCiphertext);
+    String getEvidencePurgeReason() {
+        return evidencePurgeReason;
+    }
+
+    Instant getEvidenceCorrectedAt() {
+        return evidenceCorrectedAt;
+    }
+
+    /** When a corrected identification number was recorded against this claim, if one ever was. */
+    Instant getEvidenceAnnotatedAt() {
+        return evidenceAnnotatedAt;
+    }
+
+    /**
+     * The sealed name, or empty once it has been purged. It cannot keep returning a value:
+     * {@link EncryptedValue}'s compact constructor requires the nonce and the ciphertext, so a purged row would
+     * throw inside the getter rather than read as purged.
+     */
+    Optional<EncryptedValue> sealedName() {
+        return customerNameCiphertext == null
+                ? Optional.empty()
+                : Optional.of(new EncryptedValue(customerNameKeyVersion, customerNameNonce,
+                        customerNameCiphertext));
+    }
+
+    Optional<EncryptedValue> sealedIdReference() {
+        return idReferenceCiphertext == null
+                ? Optional.empty()
+                : Optional.of(new EncryptedValue(idReferenceKeyVersion, idReferenceNonce, idReferenceCiphertext));
+    }
+
+    /** What a reader may see of this claim's evidence, before the caller's own permission narrows it. */
+    ClaimEvidenceState evidenceState() {
+        return evidencePurgedAt == null ? ClaimEvidenceState.AVAILABLE : ClaimEvidenceState.PURGED;
     }
 
     void verify(UUID actor, Instant now) {

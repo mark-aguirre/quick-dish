@@ -125,6 +125,18 @@ public class StaffDiscountClaimService {
     }
 
     /**
+     * What this caller is actually looking at. A purged claim reads {@code PURGED} whatever the caller holds: the
+     * permission decides whether a name may be read, and there is no longer a name.
+     */
+    private static ClaimEvidenceState evidenceStateFor(CurrentStaff staff,
+            StatutoryDiscountService.ClaimView claim) {
+        if (claim.evidenceState() == ClaimEvidenceState.PURGED) {
+            return ClaimEvidenceState.PURGED;
+        }
+        return mayReadEvidence(staff) ? ClaimEvidenceState.AVAILABLE : ClaimEvidenceState.MASKED;
+    }
+
+    /**
      * The holder's name as this caller may see it: in full for a member who holds {@code CLAIM_EVIDENCE_READ}, and
      * otherwise a first name and an initial, which is enough to match a queue entry to the person at the counter
      * and not enough to copy a register of senior citizens out of the screen.
@@ -149,6 +161,7 @@ public class StaffDiscountClaimService {
         return new ClaimSummary(claim.claimId(), claim.orderId(), order.orderNumber(), order.tableNumber(),
                 order.chairNumber(), claim.type(), claim.status(), claim.version(),
                 nameFor(CurrentStaff.current(), claim.customerName()),
+                evidenceStateFor(CurrentStaff.current(), claim),
                 claim.idType(), claim.idReferenceMasked(), claim.submittedAt(),
                 claim.calculation().payableCentavos(), CURRENCY);
     }
@@ -170,6 +183,7 @@ public class StaffDiscountClaimService {
         return new ClaimDetail(claim.claimId(), claim.orderId(), order.orderNumber(), order.tableNumber(),
                 order.chairNumber(), claim.type(), claim.status(), claim.version(),
                 nameFor(CurrentStaff.current(), claim.customerName()),
+                evidenceStateFor(CurrentStaff.current(), claim),
                 claim.idType(), claim.idReferenceMasked(), claim.submittedAt(), claim.decidedAt(), claim.decidedBy(),
                 claim.rejectionReason(), claim.calculation().payableCentavos(), calculation,
                 claim.orderId() == null ? shareItems(tenant, claim.claimId())

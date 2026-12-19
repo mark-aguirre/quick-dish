@@ -75,7 +75,16 @@ public class RestaurantDirectory {
             boolean openNow,
             boolean vatRegistered,
             OrderingMode orderingMode,
-            List<OpeningWindow> today) {
+            List<OpeningWindow> today,
+            PrivacyPolicyStore.ControllerIdentity privacy) {
+
+        /** Compatibility constructor for the call sites that predate the published privacy notice. */
+        public PublicProfile(String name, String slug, UUID logoImageId, boolean acceptingOrders, String pauseNote,
+                boolean openNow, boolean vatRegistered, OrderingMode orderingMode, List<OpeningWindow> today) {
+            this(name, slug, logoImageId, acceptingOrders, pauseNote, openNow, vatRegistered, orderingMode, today,
+                    new PrivacyPolicyStore.ControllerIdentity(name, null, PrivacyProgram.CLAIM_EVIDENCE_DEFAULT_DAYS,
+                            5, null, null));
+        }
     }
 
     /** One of today's windows as local clock text, {@code HH:MM} (and {@code 24:00} for midnight). */
@@ -122,11 +131,20 @@ public class RestaurantDirectory {
                             .stream()
                             .map(OpeningHour::window)
                             .toList();
+                    PrivacyProgram program = restaurant.privacyProgram();
                     return new PublicProfile(restaurant.getName(), restaurant.getSlug(),
                             restaurant.getLogoImageId(), restaurant.isAcceptingOrders(),
                             restaurant.getOrderingPauseNote(), OpeningHours.openAt(at, today),
                             restaurant.getVatRegistration().vatRegistered(), restaurant.getOrderingMode(),
-                            today.stream().map(RestaurantDirectory::window).toList());
+                            today.stream().map(RestaurantDirectory::window).toList(),
+                            // The notice rides in the menu payload, so it has to be part of this profile: a
+                            // published notice the menu's ETag does not digest is a notice a cached diner is
+                            // answered 304 for, indefinitely, and no reload can fix that.
+                            new PrivacyPolicyStore.ControllerIdentity(restaurant.getName(),
+                                    PrivacyPolicyStore.contactOf(program),
+                                    program.claimEvidenceRetentionDays(), program.claimEvidenceRetentionYears(),
+                                    restaurant.getPrivacyNoticeVersion(),
+                                    restaurant.getPrivacyNoticePublishedAt()));
                 });
     }
 

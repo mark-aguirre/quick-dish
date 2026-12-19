@@ -65,7 +65,8 @@ public record CheckoutRequest(
             DiscountPreference preference,
             String customerName,
             String idType,
-            String idReference) {
+            String idReference,
+            ConsentRequest consent) {
 
         public StatutoryClaimRequest {
             if (type == null) {
@@ -80,7 +81,40 @@ public record CheckoutRequest(
         /** Compatibility constructor for a claimant who states no preference, which is {@code BEST}. */
         public StatutoryClaimRequest(StatutoryClaimType type, String customerName, String idType,
                 String idReference) {
-            this(type, DiscountPreference.BEST, customerName, idType, idReference);
+            this(type, DiscountPreference.BEST, customerName, idType, idReference, null);
+        }
+
+        /** Compatibility constructor for the call sites that predate the privacy notice. */
+        public StatutoryClaimRequest(StatutoryClaimType type, DiscountPreference preference, String customerName,
+                String idType, String idReference) {
+            this(type, preference, customerName, idType, idReference, null);
+        }
+    }
+
+    /**
+     * The claimant's acknowledgement of the privacy notice, collected with the evidence it is about.
+     *
+     * <p>Neither the channel nor the recording staff member can be named here: a counter attestation is told apart
+     * from a diner's own tick by the order's channel, which the server knows and the body cannot claim.
+     *
+     * @param noticeVersion the version the claimant was actually shown, taken from the menu payload. It is stored
+     *        as sent, because it is a record of what was displayed and not an assertion the server re-checks: a
+     *        stale cached page is not something a diner can fix, and it must never cost them a lawful discount
+     * @param acknowledged true only; false is the same refusal as an absent consent block
+     */
+    public record ConsentRequest(String noticeVersion, Boolean acknowledged) {
+
+        private static final int VERSION_MAX = 40;
+        private static final java.util.regex.Pattern VERSION =
+                java.util.regex.Pattern.compile("[A-Z0-9_.]{1,40}");
+
+        public ConsentRequest {
+            if (noticeVersion == null || !VERSION.matcher(noticeVersion).matches()) {
+                throw OrderRules.invalid(
+                        "statutoryClaim.consent.noticeVersion must be 1 to %d characters of A-Z, 0-9, '_' and '.'."
+                                .formatted(VERSION_MAX));
+            }
+            acknowledged = acknowledged != null && acknowledged;
         }
     }
 
@@ -107,9 +141,14 @@ public record CheckoutRequest(
     }
 
     private StartCheckoutCommand.StatutoryClaim claim() {
-        return statutoryClaim == null ? null
-                : new StartCheckoutCommand.StatutoryClaim(statutoryClaim.type(), statutoryClaim.preference(),
-                        statutoryClaim.customerName(), statutoryClaim.idType(), statutoryClaim.idReference());
+        if (statutoryClaim == null) {
+            return null;
+        }
+        ConsentRequest consent = statutoryClaim.consent();
+        return new StartCheckoutCommand.StatutoryClaim(statutoryClaim.type(), statutoryClaim.preference(),
+                statutoryClaim.customerName(), statutoryClaim.idType(), statutoryClaim.idReference(),
+                consent == null ? null
+                        : new StartCheckoutCommand.ClaimConsent(consent.noticeVersion(), consent.acknowledged()));
     }
 
     /**

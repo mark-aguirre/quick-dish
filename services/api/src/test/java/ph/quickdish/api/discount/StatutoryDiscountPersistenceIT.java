@@ -374,14 +374,19 @@ class StatutoryDiscountPersistenceIT {
     }
 
     private StatutoryDiscountService.ClaimEvidence evidence() {
-        return new StatutoryDiscountService.ClaimEvidence(
-                StatutoryClaimType.SENIOR_CITIZEN, "Juan Dela Cruz", "NCSC", "NCSC-12345678");
+        return evidence(DiscountPreference.BEST);
+    }
+
+    /** The diner's own acknowledgement of the privacy notice, which a claim cannot be created without. */
+    private static StatutoryDiscountService.ClaimConsent consent() {
+        return new StatutoryDiscountService.ClaimConsent("QUICKDISH_PRIVACY_NOTICE_1.0", true,
+                ClaimConsentChannel.DINER_DEVICE, null);
     }
 
     /** The same claimant, stating what they want the selection to do. */
     private StatutoryDiscountService.ClaimEvidence evidence(DiscountPreference preference) {
         return new StatutoryDiscountService.ClaimEvidence(StatutoryClaimType.SENIOR_CITIZEN, preference,
-                "Juan Dela Cruz", "NCSC", "NCSC-12345678");
+                "Juan Dela Cruz", "NCSC", "NCSC-12345678", consent());
     }
 
     private int count(String sql, Object... args) {

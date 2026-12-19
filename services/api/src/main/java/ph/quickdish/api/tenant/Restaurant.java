@@ -156,6 +156,56 @@ public class Restaurant {
             insertable = false)
     private Instant cashShiftEnforcedFrom;
 
+    /**
+     * Which version of the shipped privacy notice this restaurant publishes, and who said so when. The text is
+     * versioned in code (one document a lawyer can review), so what a restaurant stores is the decision to publish
+     * it rather than the words.
+     */
+    @Column(name = "privacy_notice_version", length = 40)
+    private String privacyNoticeVersion;
+
+    @Column(name = "privacy_notice_published_at")
+    private Instant privacyNoticePublishedAt;
+
+    @Column(name = "privacy_notice_published_by")
+    private UUID privacyNoticePublishedBy;
+
+    @Column(name = "dpo_name", length = 120)
+    private String dpoName;
+
+    @Column(name = "dpo_email", length = 254)
+    private String dpoEmail;
+
+    @Column(name = "dpo_phone", length = 32)
+    private String dpoPhone;
+
+    @Column(name = "npc_registration_number", length = 60)
+    private String npcRegistrationNumber;
+
+    /**
+     * The three retention periods, each defaulted and bounded by {@code V37} as well as by the settings service,
+     * because a statutory minimum should not be enforceable and editable by the same person. They are
+     * {@code insertable = false} for the same reason {@code cashShiftEnforcedFrom} is: the catalogue default is the
+     * value a new restaurant starts with, and an entity that inserted a zero would be refused by the bounds check.
+     */
+    @Column(name = "claim_evidence_retention_days", nullable = false, insertable = false)
+    private int claimEvidenceRetentionDays = PrivacyProgram.CLAIM_EVIDENCE_DEFAULT_DAYS;
+
+    @Column(name = "staff_change_retention_days", nullable = false, insertable = false)
+    private int staffChangeRetentionDays = PrivacyProgram.STAFF_CHANGE_DEFAULT_DAYS;
+
+    @Column(name = "dsr_record_retention_days", nullable = false, insertable = false)
+    private int dsrRecordRetentionDays = PrivacyProgram.DSR_RECORD_DEFAULT_DAYS;
+
+    /**
+     * From when a statutory claim must carry a privacy-notice acknowledgement. {@code V37} sets it seven days
+     * ahead, which is the grace the deploy needs: the claim request bodies refuse unknown fields, so neither
+     * deploy order avoids a broken window, and a 400 in the middle of a senior citizen's checkout is the one
+     * failure this program must not cause.
+     */
+    @Column(name = "consent_required_from", nullable = false, insertable = false)
+    private Instant consentRequiredFrom;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -365,6 +415,70 @@ public class Restaurant {
     /** When this restaurant's cash had to start naming a shift, which is when the shift migration ran. */
     Instant getCashShiftEnforcedFrom() {
         return cashShiftEnforcedFrom;
+    }
+
+    /** The privacy program as it now stands: the three periods, the controller contact and the consent cutoff. */
+    PrivacyProgram privacyProgram() {
+        return new PrivacyProgram(claimEvidenceRetentionDays, staffChangeRetentionDays, dsrRecordRetentionDays,
+                dpoName, dpoEmail, dpoPhone, npcRegistrationNumber, consentRequiredFrom);
+    }
+
+    /**
+     * Replaces the whole privacy block, exactly as the tax block replaces: a field the administrator cleared is
+     * cleared here. The periods arrive already bounded by {@link PrivacyProgram}, and the database bounds them
+     * again, so neither this entity nor a direct update can go below a statutory floor.
+     */
+    void replacePrivacyProgram(PrivacyProgram program) {
+        Objects.requireNonNull(program, "program");
+        this.claimEvidenceRetentionDays = program.claimEvidenceRetentionDays();
+        this.staffChangeRetentionDays = program.staffChangeRetentionDays();
+        this.dsrRecordRetentionDays = program.dsrRecordRetentionDays();
+        this.dpoName = program.dpoName();
+        this.dpoEmail = program.dpoEmail();
+        this.dpoPhone = program.dpoPhone();
+        this.npcRegistrationNumber = program.npcRegistrationNumber();
+        this.consentRequiredFrom = program.consentRequiredFrom();
+    }
+
+    /** Which version of the shipped notice this restaurant publishes, or null when it has published none. */
+    String getPrivacyNoticeVersion() {
+        return privacyNoticeVersion;
+    }
+
+    Instant getPrivacyNoticePublishedAt() {
+        return privacyNoticePublishedAt;
+    }
+
+    UUID getPrivacyNoticePublishedBy() {
+        return privacyNoticePublishedBy;
+    }
+
+    /**
+     * Records that this restaurant publishes the version this build ships. The three columns move together,
+     * because "published" is one fact: a version with no instant would leave the console unable to say who
+     * published what.
+     */
+    void publishPrivacyNotice(String version, UUID publishedBy, Instant at) {
+        this.privacyNoticeVersion = Objects.requireNonNull(version, "version");
+        this.privacyNoticePublishedBy = Objects.requireNonNull(publishedBy, "publishedBy");
+        this.privacyNoticePublishedAt = Objects.requireNonNull(at, "at").truncatedTo(ChronoUnit.MICROS);
+    }
+
+    int getClaimEvidenceRetentionDays() {
+        return claimEvidenceRetentionDays;
+    }
+
+    int getStaffChangeRetentionDays() {
+        return staffChangeRetentionDays;
+    }
+
+    int getDsrRecordRetentionDays() {
+        return dsrRecordRetentionDays;
+    }
+
+    /** From when a statutory claim of this restaurant must carry a privacy-notice acknowledgement. */
+    Instant getConsentRequiredFrom() {
+        return consentRequiredFrom;
     }
 
     /** The restaurant's own choice of payment methods, or empty when it follows its PayMongo setup. */

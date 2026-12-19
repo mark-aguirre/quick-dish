@@ -40,6 +40,9 @@ public final class RestaurantSettingsRequests {
      *        writer can get past them
      * @param tax the whole tax identity. It is required because the document replaces: exempting one object would
      *        leave the TIN, the permit and the invoice series unclearable
+     * @param privacy the whole privacy program, or null to leave it exactly as it stands. Unlike the tax block it
+     *        is optional, because it arrived after the clients that send this document and an older console
+     *        omitting it must not reset three retention periods and clear a published officer contact by omission
      */
     public record SettingsRequest(
             @NotBlank @Size(max = 120) String name,
@@ -48,7 +51,39 @@ public final class RestaurantSettingsRequests {
             @NotNull @Size(max = OpeningHours.MAX_WINDOWS) List<@Valid OpeningHourRequest> openingHours,
             @Size(min = 1, max = 4) List<@NotBlank String> paymentMethods,
             @Min(0) @Max(ServiceCharge.MAX_RATE_BASIS_POINTS) Integer serviceChargeRateBasisPoints,
-            @NotNull TaxSettingsRequest tax) {
+            @NotNull TaxSettingsRequest tax,
+            PrivacySettingsRequest privacy) {
+
+        /** Compatibility constructor for the clients and tests that predate the privacy program. */
+        public SettingsRequest(String name, OrderingMode orderingMode, UUID logoImageId,
+                List<OpeningHourRequest> openingHours, List<String> paymentMethods,
+                Integer serviceChargeRateBasisPoints, TaxSettingsRequest tax) {
+            this(name, orderingMode, logoImageId, openingHours, paymentMethods, serviceChargeRateBasisPoints, tax,
+                    null);
+        }
+    }
+
+    /**
+     * The restaurant's Data Privacy Act program, as a whole document inside the settings replace. Changing it
+     * requires {@code PRIVACY_WRITE}.
+     *
+     * <p>It carries no bean-validation annotation of its own for the same reason the tax block carries none: every
+     * rule — the three periods and their floors, the officer's name, address and phone, the registration number
+     * and how far ahead the consent cutoff may be set — lives in {@link PrivacyProgram}, so a refusal always names
+     * the field and the bound rather than depending on which layer caught it first.
+     *
+     * @param consentRequiredFrom absent or null leaves the stored cutoff unchanged, because moving the gate is a
+     *        deliberate act and not something a round-tripped form should do by omission
+     */
+    public record PrivacySettingsRequest(
+            Integer claimEvidenceRetentionDays,
+            Integer staffChangeRetentionDays,
+            Integer dsrRecordRetentionDays,
+            String dpoName,
+            String dpoEmail,
+            String dpoPhone,
+            String npcRegistrationNumber,
+            java.time.Instant consentRequiredFrom) {
     }
 
     /**

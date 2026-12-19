@@ -222,8 +222,14 @@ class DiscountSelectionPersistenceIT {
     }
 
     private StatutoryDiscountService.ClaimEvidence evidence() {
-        return new StatutoryDiscountService.ClaimEvidence(
-                StatutoryClaimType.SENIOR_CITIZEN, "Juan Dela Cruz", "NCSC", "NCSC-12345678");
+        return new StatutoryDiscountService.ClaimEvidence(StatutoryClaimType.SENIOR_CITIZEN,
+                DiscountPreference.BEST, "Juan Dela Cruz", "NCSC", "NCSC-12345678", consent());
+    }
+
+    /** The diner's own acknowledgement of the privacy notice, which a claim cannot be created without. */
+    private static StatutoryDiscountService.ClaimConsent consent() {
+        return new StatutoryDiscountService.ClaimConsent("QUICKDISH_PRIVACY_NOTICE_1.0", true,
+                ClaimConsentChannel.DINER_DEVICE, null);
     }
 
     private UUID restaurant() {
