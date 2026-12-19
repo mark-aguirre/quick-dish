@@ -1,6 +1,7 @@
 package ph.quickdish.api.receipt;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 import ph.quickdish.api.catalog.TaxTreatment;
@@ -49,7 +50,14 @@ public final class ReceiptViews {
             String currency) {
     }
 
-    /** The legal identity frozen when the receipt was issued, so a later settings edit never rewrites it. */
+    /**
+     * The legal identity frozen when the receipt was issued, so a later settings edit never rewrites it. The
+     * permit fields and the series prefix are the restaurant's own registration data, printed verbatim; none of
+     * them is a claim about this product's accreditation.
+     *
+     * @param invoiceSeriesPrefix the prefix this receipt's number was printed with, or null for one numbered
+     *        before the restaurant entered a series
+     */
     public record RestaurantView(
             String registeredName,
             String tradeName,
@@ -58,6 +66,12 @@ public final class ReceiptViews {
             String branchCode,
             String birPermit,
             String invoiceSeries,
+            String birPermitNumber,
+            String birMin,
+            String birSerialNumber,
+            String birAccreditationNumber,
+            LocalDate birPermitValidUntil,
+            String invoiceSeriesPrefix,
             VatRegistration vatRegistration) {
     }
 

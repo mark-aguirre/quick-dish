@@ -44,7 +44,7 @@ import ph.quickdish.api.receipt.OrderReceiptQuery;
  * <p>The SQL text is fixed: filter values are only ever bound as parameters, never concatenated.
  */
 @Service
-@PreAuthorize("hasAnyRole('ADMIN', 'KITCHEN')")
+@PreAuthorize("hasAuthority('PERM_ORDER_READ')")
 public class StaffOrderService {
 
     public static final int DEFAULT_PAGE_SIZE = 50;

@@ -11,6 +11,7 @@ import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Locale;
@@ -110,6 +111,51 @@ public class Restaurant {
     @Column(name = "invoice_series", length = 300)
     private String invoiceSeries;
 
+    /**
+     * The structured permit fields, beside the free text above rather than instead of it: a restaurant may already
+     * have typed text that issued receipts froze, and parsing it into tax fields is a guess. Each is printed
+     * verbatim and frozen onto every receipt as it is issued.
+     */
+    @Column(name = "bir_permit_number", length = 60)
+    private String birPermitNumber;
+
+    @Column(name = "bir_permit_issued_on")
+    private LocalDate birPermitIssuedOn;
+
+    @Column(name = "bir_permit_valid_until")
+    private LocalDate birPermitValidUntil;
+
+    @Column(name = "bir_min", length = 40)
+    private String birMin;
+
+    @Column(name = "bir_serial_number", length = 40)
+    private String birSerialNumber;
+
+    @Column(name = "bir_accreditation_number", length = 60)
+    private String birAccreditationNumber;
+
+    /**
+     * The invoice series: a printed prefix and a one-time start offset over the gap-free receipt counter, which is
+     * itself untouched. A start of 1 prints exactly what every existing receipt printed.
+     */
+    @Column(name = "invoice_series_prefix", length = 8)
+    private String invoiceSeriesPrefix;
+
+    @Column(name = "invoice_series_start", nullable = false)
+    private long invoiceSeriesStart = TaxSettings.SERIES_MIN;
+
+    @Column(name = "invoice_series_end")
+    private Long invoiceSeriesEnd;
+
+    /**
+     * When the open-shift requirement started applying to this restaurant, which is when {@code V36} ran. Cash
+     * settled before it legitimately carries no shift; cash settled after it and carrying none is a bug, and that
+     * is the line the unattributed-cash figures of a register read draw.
+     */
+    @Column(name = "cash_shift_enforced_from", nullable = false, updatable = false,
+            insertable = false)
+    private Instant cashShiftEnforcedFrom;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -188,6 +234,15 @@ public class Restaurant {
         this.branchCode = tax.branchCode();
         this.birPermit = tax.birPermit();
         this.invoiceSeries = tax.invoiceSeries();
+        this.birPermitNumber = tax.birPermitNumber();
+        this.birPermitIssuedOn = tax.birPermitIssuedOn();
+        this.birPermitValidUntil = tax.birPermitValidUntil();
+        this.birMin = tax.birMin();
+        this.birSerialNumber = tax.birSerialNumber();
+        this.birAccreditationNumber = tax.birAccreditationNumber();
+        this.invoiceSeriesPrefix = tax.invoiceSeriesPrefix();
+        this.invoiceSeriesStart = tax.invoiceSeriesStart();
+        this.invoiceSeriesEnd = tax.invoiceSeriesEnd();
     }
 
     /**
@@ -302,7 +357,14 @@ public class Restaurant {
     /** The tax identity as it now stands; the registered name is null until an administrator entered one. */
     TaxSettings taxSettings() {
         return new TaxSettings(vatRegistration, taxRegisteredName, tin, businessAddress, branchCode, birPermit,
-                invoiceSeries);
+                invoiceSeries, birPermitNumber, birPermitIssuedOn, birPermitValidUntil, birMin, birSerialNumber,
+                birAccreditationNumber, invoiceSeriesPrefix,
+                invoiceSeriesStart == 0 ? TaxSettings.SERIES_MIN : invoiceSeriesStart, invoiceSeriesEnd);
+    }
+
+    /** When this restaurant's cash had to start naming a shift, which is when the shift migration ran. */
+    Instant getCashShiftEnforcedFrom() {
+        return cashShiftEnforcedFrom;
     }
 
     /** The restaurant's own choice of payment methods, or empty when it follows its PayMongo setup. */

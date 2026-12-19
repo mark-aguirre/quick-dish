@@ -7,6 +7,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 import ph.quickdish.api.discount.ServiceCharge;
@@ -68,7 +69,16 @@ public final class RestaurantSettingsRequests {
             String businessAddress,
             String branchCode,
             String birPermit,
-            String invoiceSeries) {
+            String invoiceSeries,
+            String birPermitNumber,
+            LocalDate birPermitIssuedOn,
+            LocalDate birPermitValidUntil,
+            String birMin,
+            String birSerialNumber,
+            String birAccreditationNumber,
+            String invoiceSeriesPrefix,
+            Long invoiceSeriesStart,
+            Long invoiceSeriesEnd) {
     }
 
     /**

@@ -15,12 +15,19 @@ public final class ReceiptNotice {
     }
 
     /**
-     * Whether the document may be headed an official receipt. True only when permit information is entered: an
-     * invoice series on its own is not a permit, and the series still prints verbatim beside the number.
+     * Whether the document may be headed an official receipt. True only when permit information is entered, as a
+     * permit number or as the legacy free text: an invoice series on its own is not a permit, and the series still
+     * prints verbatim beside the number. It says nothing about this product's own accreditation, which
+     * {@link #NOTICE} states plainly and which is printed whatever this returns.
      *
-     * @param birPermit the permit text the restaurant entered, or null
+     * @param birPermitNumber the structured permit number, or null
+     * @param birPermit the legacy permit text the restaurant entered, or null
      */
-    public static boolean official(String birPermit) {
-        return birPermit != null && !birPermit.isBlank();
+    public static boolean official(String birPermitNumber, String birPermit) {
+        return present(birPermitNumber) || present(birPermit);
+    }
+
+    private static boolean present(String value) {
+        return value != null && !value.isBlank();
     }
 }

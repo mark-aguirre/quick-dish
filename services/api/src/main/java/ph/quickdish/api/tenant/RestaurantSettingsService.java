@@ -25,6 +25,7 @@ import ph.quickdish.api.discount.ServiceCharge;
 import ph.quickdish.api.identity.CurrentStaff;
 import ph.quickdish.api.identity.StaffPermission;
 import ph.quickdish.api.identity.StaffPermissions;
+import ph.quickdish.api.receipt.ReceiptNumberLedger;
 import ph.quickdish.api.tab.TabQuery;
 import ph.quickdish.api.tab.TabRules;
 import ph.quickdish.api.tenant.RestaurantSettingsRequests.OpeningHourRequest;
@@ -61,6 +62,8 @@ public class RestaurantSettingsService {
             "The settings changed while you were saving. Reload and try again.";
     /** The stable slug a client branches on when the tax block, rather than the rest of the document, is wrong. */
     private static final String TAX_SETTINGS_INVALID = "tax-settings-invalid";
+    /** The slug for the one tax change a restaurant that has issued receipts can no longer make. */
+    private static final String INVOICE_SERIES_LOCKED = "invoice-series-locked";
 
     /** How many table names a mode-change refusal lists before it stops naming them. */
     private static final int OPEN_TAB_NAMES = 5;
@@ -70,19 +73,21 @@ public class RestaurantSettingsService {
     private final PaymentCredentialService credentials;
     private final ProductImageService images;
     private final TabQuery tabs;
+    private final ReceiptNumberLedger receiptNumbers;
     private final AuditTrail audit;
     private final Clock clock;
     private final String configuredPaymentEnvironment;
 
     RestaurantSettingsService(RestaurantRepository restaurants, OpeningHourRepository openingHours,
-            PaymentCredentialService credentials, ProductImageService images, TabQuery tabs, AuditTrail audit,
-            Clock clock,
+            PaymentCredentialService credentials, ProductImageService images, TabQuery tabs,
+            ReceiptNumberLedger receiptNumbers, AuditTrail audit, Clock clock,
             @Value("${quickdish.payment.environment:}") String configuredPaymentEnvironment) {
         this.restaurants = restaurants;
         this.openingHours = openingHours;
         this.credentials = credentials;
         this.images = images;
         this.tabs = tabs;
+        this.receiptNumbers = receiptNumbers;
         this.audit = audit;
         this.clock = clock;
         this.configuredPaymentEnvironment = configuredPaymentEnvironment;
@@ -141,6 +146,7 @@ public class RestaurantSettingsService {
             LOG.info("Settings save refused: the tax identity may only be changed by an administrator");
             throw new ApiProblemException(HttpStatus.FORBIDDEN, "Your account can't change the tax identity.");
         }
+        requireSeriesRangeMovable(tenant, previousTax, nextTax);
         restaurant.replaceTaxSettings(nextTax);
 
         openingHours.deleteByRestaurantId(tenant.value());
@@ -176,6 +182,7 @@ public class RestaurantSettingsService {
                     AuditDetails.of(AuditEvent.TAX_IDENTITY_UPDATED)
                             .names("changedFields", AuditDetails.changedFieldNames(previousTax, nextTax))
                             .build());
+            recordPermitAndSeriesChanges(tenant, restaurant.getName(), previousTax, nextTax);
         }
         return view(restaurant, windows);
     }
@@ -236,6 +243,48 @@ public class RestaurantSettingsService {
         throw TabRules.modeChangeBlocked(String.join(", ", openTabs));
     }
 
+    /**
+     * The permit fields and the series fields each get a row of their own beside {@code TAX_IDENTITY_UPDATED},
+     * because an auditor reading the trail asks about the permit and about the numbering as separate things. Field
+     * names only: a permit number is the restaurant's registration data, and the trail records who changed what.
+     */
+    private void recordPermitAndSeriesChanges(TenantId tenant, String name, TaxSettings previous,
+            TaxSettings next) {
+        List<String> permitFields = TaxSettings.changedPermitFields(previous, next);
+        if (!permitFields.isEmpty()) {
+            audit.record(AuditEvent.BIR_PERMIT_UPDATED, tenant.value(), name,
+                    AuditDetails.of(AuditEvent.BIR_PERMIT_UPDATED)
+                            .names("changedFields", permitFields)
+                            .build());
+        }
+        List<String> seriesFields = TaxSettings.changedSeriesFields(previous, next);
+        if (!seriesFields.isEmpty()) {
+            audit.record(AuditEvent.RECEIPT_SERIES_CHANGED, tenant.value(), name,
+                    AuditDetails.of(AuditEvent.RECEIPT_SERIES_CHANGED)
+                            .names("changedFields", seriesFields)
+                            .build());
+        }
+    }
+
+    /**
+     * The series start and end are immutable once the restaurant has issued its first receipt. Moving the start
+     * afterwards would mint a number that is already printed, which the receipt number's unique key would refuse
+     * inside a paid sale's first receipt read — days later, to a cashier who changed nothing. The prefix stays
+     * editable, because it is frozen per receipt and so never restates an issued document.
+     */
+    private void requireSeriesRangeMovable(TenantId tenant, TaxSettings previous, TaxSettings next) {
+        if (!TaxSettings.seriesRangeMoved(previous, next)) {
+            return;
+        }
+        if (receiptNumbers.lastSequenceNumber(tenant).isEmpty()) {
+            return;
+        }
+        LOG.info("Settings save refused: the invoice series range cannot move after the first receipt");
+        throw new ApiProblemException(HttpStatus.BAD_REQUEST,
+                "This restaurant has already issued receipts, so the invoice series start and end can no longer "
+                        + "change. The prefix can.", INVOICE_SERIES_LOCKED);
+    }
+
     private SettingsView view(Restaurant restaurant, List<OpeningHours.Window> windows) {
         List<String> supported = supportedMethods(restaurant.tenantId());
         List<String> selected = restaurant.selectedPaymentMethods().orElse(null);
@@ -245,7 +294,9 @@ public class RestaurantSettingsService {
                 OpeningHours.TIME_ZONE, OpeningHours.openAt(clock.instant(), windows),
                 new PaymentMethodsView(supported, selected, PaymentMethod.effective(supported, selected)),
                 OrderingStateView.of(restaurant.orderingState()), restaurant.getServiceChargeRateBp(),
-                TaxSettingsView.of(restaurant.taxSettings(), restaurant.getName()), restaurant.getUpdatedAt());
+                TaxSettingsView.of(restaurant.taxSettings(), restaurant.getName(),
+                        receiptNumbers.lastSequenceNumber(restaurant.tenantId()).orElse(null)),
+                restaurant.getUpdatedAt());
     }
 
     /**
@@ -256,7 +307,10 @@ public class RestaurantSettingsService {
         try {
             return TaxSettings.of(request.vatRegistration(), request.registeredName(), request.tin(),
                     request.businessAddress(), request.branchCode(), request.birPermit(),
-                    request.invoiceSeries());
+                    request.invoiceSeries(), request.birPermitNumber(), request.birPermitIssuedOn(),
+                    request.birPermitValidUntil(), request.birMin(), request.birSerialNumber(),
+                    request.birAccreditationNumber(), request.invoiceSeriesPrefix(),
+                    request.invoiceSeriesStart(), request.invoiceSeriesEnd());
         } catch (IllegalArgumentException e) {
             LOG.debug("Tax settings refused: the document failed its own format rules");
             throw new ApiProblemException(HttpStatus.BAD_REQUEST, e.getMessage(), TAX_SETTINGS_INVALID);

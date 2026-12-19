@@ -43,6 +43,8 @@ import ph.quickdish.api.payment.RefundStore.SoldLine;
 import ph.quickdish.api.promotion.PromotionReservationService;
 import ph.quickdish.api.identity.OverrideService;
 import ph.quickdish.api.identity.StaffPermission;
+import ph.quickdish.api.shift.OpenShiftLookup;
+import ph.quickdish.api.shift.ShiftRef;
 import ph.quickdish.api.tab.TabActions;
 import ph.quickdish.api.tab.TabPaymentRelease;
 import ph.quickdish.api.tab.TabQuery;
@@ -109,6 +111,7 @@ public class RefundService {
     private final TabPaymentRelease tabRelease;
     private final QuickDishMetrics metrics;
     private final OverrideService overrides;
+    private final OpenShiftLookup openShifts;
     private final AuditTrail audit;
     private final TransactionTemplate transaction;
     private final Clock clock;
@@ -118,8 +121,8 @@ public class RefundService {
             RefundProperties properties, RefundPolicy policy, PaymentExpiryService expiry, OrderAmendment orders,
             StatutoryDiscountService calculations, PromotionReservationService reservations, TabQuery tabs,
             TabActions tabActions, TabPaymentRelease tabRelease, QuickDishMetrics metrics,
-            OverrideService overrides, AuditTrail audit, PlatformTransactionManager transactionManager,
-            Clock clock) {
+            OverrideService overrides, OpenShiftLookup openShifts, AuditTrail audit,
+            PlatformTransactionManager transactionManager, Clock clock) {
         this.tabs = tabs;
         this.tabActions = tabActions;
         this.tabRelease = tabRelease;
@@ -138,6 +141,7 @@ public class RefundService {
         this.reservations = reservations;
         this.metrics = metrics;
         this.overrides = overrides;
+        this.openShifts = openShifts;
         this.audit = audit;
         this.transaction = new TransactionTemplate(transactionManager);
         this.clock = clock;
@@ -635,11 +639,13 @@ public class RefundService {
             PricedRefund priced, OrderActionReason reasonCode, UUID actor, UUID clientRequestId, Instant now) {
         String providerReason = policy.providerReason(reasonCode);
         if (isCash(payment) && priced.amountCentavos() > 0) {
+            ShiftRef shift = openShifts.requireOpen(tenant);
             Refund cash = refunds.saveAndFlush(Refund.settledCashForShare(tenant, shareId, roundId,
                     payment.getId(), priced.resultingSnapshotId(), mode, priced.amountCentavos(),
                     priced.grossCentavos(), priced.merchantDiscountCentavos(), priced.vatExemptCentavos(),
                     priced.statutoryDiscountCentavos(), priced.serviceChargeCentavos(), CURRENCY, reasonCode,
-                    actor, clientRequestId, payment.getProvider(), payment.getEnvironment(), providerReason, now));
+                    actor, clientRequestId, payment.getProvider(), payment.getEnvironment(), providerReason,
+                    shift, now));
             if (roundId != null) {
                 store.insertLines(tenant, roundId, cash.getId(), priced.lines(), now);
             }
@@ -1072,11 +1078,14 @@ public class RefundService {
      */
     private Refund writeCash(TenantId tenant, UUID orderId, Payment payment, RefundMode mode, PricedRefund priced,
             OrderActionReason reasonCode, UUID actor, UUID clientRequestId, String providerReason, Instant now) {
+        // The open drawer the money leaves, locked for the rest of this transaction. Without one there is no
+        // drawer to take cash out of, and the refund is refused rather than recorded against nothing.
+        ShiftRef shift = openShifts.requireOpen(tenant);
         Refund stored = refunds.saveAndFlush(Refund.settledCash(tenant, orderId, payment.getId(),
                 priced.resultingSnapshotId(), mode, priced.amountCentavos(), priced.grossCentavos(),
                 priced.merchantDiscountCentavos(), priced.vatExemptCentavos(),
                 priced.statutoryDiscountCentavos(), priced.serviceChargeCentavos(), CURRENCY, reasonCode, actor,
-                clientRequestId, payment.getProvider(), payment.getEnvironment(), providerReason, now));
+                clientRequestId, payment.getProvider(), payment.getEnvironment(), providerReason, shift, now));
         store.insertLines(tenant, orderId, stored.getId(), priced.lines(), now);
         store.recordCashRefund(tenant, payment.getId(), priced.amountCentavos(), now);
         metrics.refundRequested(mode.name());

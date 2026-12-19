@@ -24,7 +24,7 @@ import ph.quickdish.api.ordering.StaffOrderViews.OrderPage;
  */
 @RestController
 @RequestMapping("/api/staff/v1/orders")
-@PreAuthorize("hasAnyRole('ADMIN', 'KITCHEN')")
+@PreAuthorize("hasAuthority('PERM_ORDER_READ')")
 class StaffOrderController {
 
     private final StaffOrderService orders;

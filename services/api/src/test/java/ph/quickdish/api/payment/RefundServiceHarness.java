@@ -69,6 +69,8 @@ final class RefundServiceHarness implements AutoCloseable {
     final QuickDishMetrics metrics = mock(QuickDishMetrics.class);
     final ph.quickdish.api.identity.OverrideService overrides =
             mock(ph.quickdish.api.identity.OverrideService.class);
+    final ph.quickdish.api.shift.OpenShiftLookup openShifts =
+            mock(ph.quickdish.api.shift.OpenShiftLookup.class);
     final ph.quickdish.api.audit.AuditTrail audit = mock(ph.quickdish.api.audit.AuditTrail.class);
     final Payment payment = mock(Payment.class);
     final Refund written = mock(Refund.class);
@@ -83,8 +85,11 @@ final class RefundServiceHarness implements AutoCloseable {
                         java.time.Duration.ofSeconds(10)), PaymentProperties.Reservation.defaults(),
                         PaymentProperties.Fake.none()),
                 properties, new RefundPolicy(properties), expiry, orders, calculations, reservations, tabQuery,
-                tabActions, tabRelease, metrics, overrides, audit,
+                tabActions, tabRelease, metrics, overrides, openShifts, audit,
                 transactionManager, Clock.fixed(NOW, ZoneOffset.UTC));
+        // Every cash refund asks for the open drawer first; a provider refund never does.
+        when(openShifts.requireOpen(any())).thenReturn(
+                new ph.quickdish.api.shift.ShiftRef(UUID.fromString("88888888-8888-4888-8888-888888888888")));
     }
 
     /** A harness whose order passes every eligibility gate. */

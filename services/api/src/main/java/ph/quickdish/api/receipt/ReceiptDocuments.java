@@ -214,14 +214,18 @@ class ReceiptDocuments {
                 creditNotes(tenant, orderId, receipt, order, lines), CURRENCY);
     }
 
-    private static RestaurantView restaurant(Receipt receipt) {
+    static RestaurantView restaurant(Receipt receipt) {
         // The TIN is rendered from the digits the receipt froze, by the one rule that renders it anywhere.
         TaxSettings frozen = new TaxSettings(receipt.getVatRegistration(), receipt.getRegisteredName(),
                 receipt.getTin(), receipt.getBusinessAddress(), receipt.getBranchCode(), receipt.getBirPermit(),
-                receipt.getInvoiceSeries());
+                receipt.getInvoiceSeries(), receipt.getBirPermitNumber(), null,
+                receipt.getBirPermitValidUntil(), receipt.getBirMin(), receipt.getBirSerialNumber(),
+                receipt.getBirAccreditationNumber(), receipt.getSeriesPrefix(), TaxSettings.SERIES_MIN, null);
         return new RestaurantView(receipt.getRegisteredName(), receipt.getTradeName(), frozen.formattedTin(),
                 receipt.getBusinessAddress(), receipt.getBranchCode(), receipt.getBirPermit(),
-                receipt.getInvoiceSeries(), receipt.getVatRegistration());
+                receipt.getInvoiceSeries(), receipt.getBirPermitNumber(), receipt.getBirMin(),
+                receipt.getBirSerialNumber(), receipt.getBirAccreditationNumber(),
+                receipt.getBirPermitValidUntil(), receipt.getSeriesPrefix(), receipt.getVatRegistration());
     }
 
     private static List<LineView> lines(List<SoldLine> lines,

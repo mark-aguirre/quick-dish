@@ -7,9 +7,11 @@ import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.UUID;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.common.tenant.TenantScoped;
+import ph.quickdish.api.tenant.TaxSettings;
 import ph.quickdish.api.tenant.VatRegistration;
 
 /**
@@ -24,9 +26,6 @@ import ph.quickdish.api.tenant.VatRegistration;
 @Entity
 @Table(name = "receipts")
 class Receipt implements TenantScoped {
-
-    /** The sequence is printed zero-padded to ten digits, with no invented series prefix. */
-    static final String NUMBER_FORMAT = "%010d";
 
     @Id
     @Column(updatable = false)
@@ -88,6 +87,29 @@ class Receipt implements TenantScoped {
     @Column(name = "invoice_series", updatable = false, length = 300)
     private String invoiceSeries;
 
+    /**
+     * The series prefix this receipt's number was printed with. Frozen here rather than read from the restaurant,
+     * so two receipts a prefix change apart each state the number they were printed with and neither is restated.
+     */
+    @Column(name = "series_prefix", updatable = false, length = 8)
+    private String seriesPrefix;
+
+    @Column(name = "bir_permit_number", updatable = false, length = 60)
+    private String birPermitNumber;
+
+    @Column(name = "bir_min", updatable = false, length = 40)
+    private String birMin;
+
+    @Column(name = "bir_serial_number", updatable = false, length = 40)
+    private String birSerialNumber;
+
+    /** The restaurant's own accreditation number, never this product's. */
+    @Column(name = "bir_accreditation_number", updatable = false, length = 60)
+    private String birAccreditationNumber;
+
+    @Column(name = "bir_permit_valid_until", updatable = false)
+    private LocalDate birPermitValidUntil;
+
     @Column(name = "payment_method", updatable = false, length = 20)
     private String paymentMethod;
 
@@ -133,30 +155,26 @@ class Receipt implements TenantScoped {
      *
      * @param sequenceNumber the restaurant's own next number, taken from its counter inside this transaction
      * @param registeredName the registered business name, or the trade name when there is none
+     * @param tax the restaurant's tax identity as it stands now, every printed field of which is copied here
      */
     static Receipt issue(TenantId tenant, UUID orderId, UUID calculationSnapshotId, long sequenceNumber,
-            boolean official, VatRegistration vatRegistration, String registeredName, String tradeName,
-            String tin, String businessAddress, String branchCode, String birPermit, String invoiceSeries,
+            VatRegistration vatRegistration, String registeredName, String tradeName, TaxSettings tax,
             String paymentMethod, ReceiptAmounts amounts, Instant issuedAt) {
-        return row(tenant, orderId, null, calculationSnapshotId, sequenceNumber, official, vatRegistration,
-                registeredName, tradeName, tin, businessAddress, branchCode, birPermit, invoiceSeries,
-                paymentMethod, amounts, issuedAt);
+        return row(tenant, orderId, null, calculationSnapshotId, sequenceNumber, vatRegistration,
+                registeredName, tradeName, tax, paymentMethod, amounts, issuedAt);
     }
 
     /** The same document issued to the purchaser of one share of a tab. */
     static Receipt issueForShare(TenantId tenant, UUID tabShareId, UUID calculationSnapshotId, long sequenceNumber,
-            boolean official, VatRegistration vatRegistration, String registeredName, String tradeName,
-            String tin, String businessAddress, String branchCode, String birPermit, String invoiceSeries,
+            VatRegistration vatRegistration, String registeredName, String tradeName, TaxSettings tax,
             String paymentMethod, ReceiptAmounts amounts, Instant issuedAt) {
-        return row(tenant, null, tabShareId, calculationSnapshotId, sequenceNumber, official, vatRegistration,
-                registeredName, tradeName, tin, businessAddress, branchCode, birPermit, invoiceSeries,
-                paymentMethod, amounts, issuedAt);
+        return row(tenant, null, tabShareId, calculationSnapshotId, sequenceNumber, vatRegistration,
+                registeredName, tradeName, tax, paymentMethod, amounts, issuedAt);
     }
 
     private static Receipt row(TenantId tenant, UUID orderId, UUID tabShareId, UUID calculationSnapshotId,
-            long sequenceNumber, boolean official, VatRegistration vatRegistration, String registeredName,
-            String tradeName, String tin, String businessAddress, String branchCode, String birPermit,
-            String invoiceSeries, String paymentMethod, ReceiptAmounts amounts, Instant issuedAt) {
+            long sequenceNumber, VatRegistration vatRegistration, String registeredName,
+            String tradeName, TaxSettings tax, String paymentMethod, ReceiptAmounts amounts, Instant issuedAt) {
         if ((orderId == null) == (tabShareId == null)) {
             throw new IllegalArgumentException("A receipt is issued for an order or a share, never both or neither");
         }
@@ -167,17 +185,24 @@ class Receipt implements TenantScoped {
         receipt.tabShareId = tabShareId;
         receipt.calculationSnapshotId = calculationSnapshotId;
         receipt.sequenceNumber = sequenceNumber;
-        receipt.receiptNumber = number(sequenceNumber);
+        receipt.receiptNumber = InvoiceNumber.of(tax.invoiceSeriesPrefix(), tax.invoiceSeriesStart(),
+                sequenceNumber);
         receipt.issuedAt = issuedAt;
-        receipt.official = official;
+        receipt.official = tax.official();
         receipt.vatRegistration = vatRegistration;
         receipt.registeredName = registeredName;
         receipt.tradeName = tradeName;
-        receipt.tin = tin;
-        receipt.businessAddress = businessAddress;
-        receipt.branchCode = branchCode;
-        receipt.birPermit = birPermit;
-        receipt.invoiceSeries = invoiceSeries;
+        receipt.tin = tax.tin();
+        receipt.businessAddress = tax.businessAddress();
+        receipt.branchCode = tax.branchCode();
+        receipt.birPermit = tax.birPermit();
+        receipt.invoiceSeries = tax.invoiceSeries();
+        receipt.seriesPrefix = tax.invoiceSeriesPrefix();
+        receipt.birPermitNumber = tax.birPermitNumber();
+        receipt.birMin = tax.birMin();
+        receipt.birSerialNumber = tax.birSerialNumber();
+        receipt.birAccreditationNumber = tax.birAccreditationNumber();
+        receipt.birPermitValidUntil = tax.birPermitValidUntil();
         receipt.paymentMethod = paymentMethod;
         receipt.grossCentavos = amounts.grossCentavos();
         receipt.merchantDiscountCentavos = amounts.merchantDiscountCentavos();
@@ -190,11 +215,6 @@ class Receipt implements TenantScoped {
         receipt.statutoryDiscountCentavos = amounts.statutoryDiscountCentavos();
         receipt.totalDueCentavos = amounts.totalDueCentavos();
         return receipt;
-    }
-
-    /** The printed form of one sequence number: ten digits, zero-padded, growing past 9999999999. */
-    static String number(long sequenceNumber) {
-        return NUMBER_FORMAT.formatted(sequenceNumber);
     }
 
     @Override
@@ -265,6 +285,30 @@ class Receipt implements TenantScoped {
 
     String getInvoiceSeries() {
         return invoiceSeries;
+    }
+
+    String getSeriesPrefix() {
+        return seriesPrefix;
+    }
+
+    String getBirPermitNumber() {
+        return birPermitNumber;
+    }
+
+    String getBirMin() {
+        return birMin;
+    }
+
+    String getBirSerialNumber() {
+        return birSerialNumber;
+    }
+
+    String getBirAccreditationNumber() {
+        return birAccreditationNumber;
+    }
+
+    LocalDate getBirPermitValidUntil() {
+        return birPermitValidUntil;
     }
 
     String getPaymentMethod() {

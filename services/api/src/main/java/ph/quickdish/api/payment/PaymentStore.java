@@ -15,6 +15,7 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ph.quickdish.api.common.tenant.TenantId;
+import ph.quickdish.api.shift.ShiftRef;
 import ph.quickdish.api.tenant.PaymentEnvironment;
 
 /**
@@ -238,11 +239,12 @@ class PaymentStore {
                 insert into payments (id, restaurant_id, order_id, tab_id, tab_share_id,
                         calculation_snapshot_id, provider, environment, status, amount_centavos, currency,
                         payment_method, paid_at, tendered_centavos, change_centavos, collected_by,
-                        client_request_id, created_at, updated_at)
+                        client_request_id, shift_id, created_at, updated_at)
                 values (:id, :restaurantId, :orderId, :tabId, :shareId, :snapshotId, 'CASH', 'NONE', 'PAID',
                         :amount, :currency, 'cash', :now, :tendered, :change, :collectedBy, :clientRequestId,
-                        :now, :now)
+                        :shiftId, :now, :now)
                 """)
+                .param("shiftId", payment.shift().shiftId())
                 .param("id", payment.paymentId())
                 .param("restaurantId", payment.tenant().value())
                 .param("orderId", payment.orderId())
@@ -289,10 +291,17 @@ class PaymentStore {
      * @param calculationSnapshotId the frozen calculation this tender settles
      * @param collectedBy the staff member who took the money
      * @param clientRequestId the key this tender was taken under, which is what a replay is answered from
+     * @param shift the open drawer this money went into. It is required rather than nullable, so a cash row with
+     *        no drawer behind it cannot be expressed at all: cash nobody counted is the gap the shift feature
+     *        exists to close, and a rule spread over the five services that take cash is a rule the sixth misses
      */
     record CashPayment(UUID paymentId, TenantId tenant, UUID orderId, UUID tabId, UUID shareId,
             UUID calculationSnapshotId, long amountCentavos, String currency, long tenderedCentavos,
-            long changeCentavos, UUID collectedBy, UUID clientRequestId, Instant paidAt) {
+            long changeCentavos, UUID collectedBy, UUID clientRequestId, ShiftRef shift, Instant paidAt) {
+
+        CashPayment {
+            java.util.Objects.requireNonNull(shift, "shift");
+        }
     }
 
     /** A tender that was already taken, as the replay branch reads it back. */

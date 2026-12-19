@@ -91,16 +91,15 @@ class ReceiptIssuer {
         TaxSettings tax = identity.tax();
 
         long sequence = numbers.next(tenant);
+        warnIfSeriesExhausted(tax, sequence);
         // The legal identity is the restaurant's as it stands now and is frozen here, but the registration
         // describes the sale, so it comes from the calculation the order was charged under: a restaurant that has
         // since switched to non-VAT must not turn a VAT-inclusive sale into a non-VAT one.
         // issuedAt is truncated to what timestamptz keeps, so the value this call returns is the value every
         // later read of the same row returns.
         Receipt receipt = receipts.saveAndFlush(Receipt.issue(tenant, orderId, order.snapshotId(), sequence,
-                tax.official(), order.snapshot().vatRegistration(), identity.registeredName(),
-                identity.tradeName(), tax.tin(), tax.businessAddress(), tax.branchCode(), tax.birPermit(),
-                tax.invoiceSeries(), method(paymentMethod), amounts,
-                clock.instant().truncatedTo(ChronoUnit.MICROS)));
+                order.snapshot().vatRegistration(), identity.registeredName(), identity.tradeName(), tax,
+                method(paymentMethod), amounts, clock.instant().truncatedTo(ChronoUnit.MICROS)));
         metrics.receiptIssued();
         LOG.info("Receipt issued order={} sequence={}", orderId, sequence);
         return receipt;
@@ -140,14 +139,25 @@ class ReceiptIssuer {
                 .orElseThrow(() -> new IllegalStateException("The restaurant of a paid share no longer exists"));
         TaxSettings tax = identity.tax();
         long sequence = numbers.next(tenant);
+        warnIfSeriesExhausted(tax, sequence);
         Receipt receipt = receipts.saveAndFlush(Receipt.issueForShare(tenant, shareId, share.snapshotId(),
-                sequence, tax.official(), share.snapshot().vatRegistration(), identity.registeredName(),
-                identity.tradeName(), tax.tin(), tax.businessAddress(), tax.branchCode(), tax.birPermit(),
-                tax.invoiceSeries(), method(paymentMethod), amounts,
-                clock.instant().truncatedTo(ChronoUnit.MICROS)));
+                sequence, share.snapshot().vatRegistration(), identity.registeredName(), identity.tradeName(),
+                tax, method(paymentMethod), amounts, clock.instant().truncatedTo(ChronoUnit.MICROS)));
         metrics.receiptIssued();
         LOG.info("Share receipt issued tabNumber={} sequence={}", share.tabNumber(), sequence);
         return receipt;
+    }
+
+    /**
+     * Exhausting the authorized series never blocks a sale: the number is issued anyway, this line is logged, and
+     * the settings screen and every register read report the exhaustion, which is a condition only an accountant
+     * can clear. Refusing to issue would stop a restaurant trading over paperwork.
+     */
+    private static void warnIfSeriesExhausted(TaxSettings tax, long sequence) {
+        if (tax.exhaustedAt(sequence)) {
+            LOG.warn("The authorized invoice series is exhausted printedNumber={} seriesEnd={}",
+                    tax.printedNumberAt(sequence), tax.invoiceSeriesEnd());
+        }
     }
 
     /**

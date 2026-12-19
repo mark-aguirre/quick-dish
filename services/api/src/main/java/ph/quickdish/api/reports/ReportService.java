@@ -31,7 +31,7 @@ import ph.quickdish.api.reports.ReportViews.StatutoryTotals;
  * no confirmed payment are filled in as zeros, because an owner reading a week needs to see the quiet Tuesday.
  */
 @Service
-@PreAuthorize("hasRole('ADMIN')")
+@PreAuthorize("hasAuthority('PERM_REPORT_READ')")
 public class ReportService {
 
     public static final int DEFAULT_PAGE_SIZE = 50;

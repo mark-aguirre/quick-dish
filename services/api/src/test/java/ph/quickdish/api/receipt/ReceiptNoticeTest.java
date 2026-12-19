@@ -16,8 +16,14 @@ class ReceiptNoticeTest {
 
     @Test
     void onlyPermitInformationMakesAReceiptOfficial() {
-        assertThat(ReceiptNotice.official("Permit 0123-456")).isTrue();
-        assertThat(ReceiptNotice.official(null)).isFalse();
-        assertThat(ReceiptNotice.official("   ")).isFalse();
+        assertThat(ReceiptNotice.official(null, "Permit 0123-456")).isTrue();
+        assertThat(ReceiptNotice.official(null, null)).isFalse();
+        assertThat(ReceiptNotice.official("   ", "   ")).isFalse();
+    }
+
+    @Test
+    void aPermitNumberOnItsOwnIsEnoughAndStillClaimsNoAccreditation() {
+        assertThat(ReceiptNotice.official("FP012025-0001-00001", null)).isTrue();
+        assertThat(ReceiptNotice.NOTICE).doesNotContain("is a BIR-accredited");
     }
 }

@@ -27,6 +27,8 @@ import ph.quickdish.api.payment.CashPaymentViews.CashPayment;
 import ph.quickdish.api.payment.CashPaymentViews.SubjectKind;
 import ph.quickdish.api.payment.PaymentStore.CollectedCash;
 import ph.quickdish.api.promotion.PromotionReservationService;
+import ph.quickdish.api.shift.OpenShiftLookup;
+import ph.quickdish.api.shift.ShiftRef;
 import ph.quickdish.api.tab.TabPaymentRelease;
 import ph.quickdish.api.tab.TabQuery;
 import ph.quickdish.api.tab.TabShareFacts;
@@ -51,9 +53,14 @@ import ph.quickdish.api.tab.TabShareFacts;
  *   <li><strong>Close a live checkout.</strong> A diner's hosted session is expired at PayMongo first, and only a
  *       confirmed expiry continues, so the same subject can never be paid twice.</li>
  *   <li><strong>Settle.</strong> One transaction: freeze the calculation, compare the amount the cashier was
- *       shown with the stored one, compute the change, insert the payment, release the subject, redeem the
- *       promotion holds and record the act.</li>
+ *       shown with the stored one, compute the change, take the open drawer's row lock, insert the payment
+ *       against that drawer, release the subject, redeem the promotion holds and record the act.</li>
  * </ol>
+ *
+ * <p>Cash moves only inside an open shift: without one this answers {@code 409 shift-not-open}, because cash with
+ * no shift is cash nobody counted. The requirement is carried by the type the insert takes rather than checked
+ * here, so no later cash path can forget it, and the drawer's row lock is held until this transaction commits, so
+ * no tender can land after the count that was supposed to include it.
  *
  * <p>No receipt is issued or printed here. {@code ReceiptService} is already idempotent and race-safe for exactly
  * this reason, and a cash sale is not a different kind of sale: the console reads the receipt route once this
@@ -74,6 +81,7 @@ public class CashPaymentService {
     private final TabPaymentRelease tabRelease;
     private final StatutoryDiscountService discounts;
     private final PromotionReservationService reservations;
+    private final OpenShiftLookup openShifts;
     private final AuditTrail audit;
     private final TransactionTemplate transaction;
     private final Clock clock;
@@ -81,7 +89,7 @@ public class CashPaymentService {
     CashPaymentService(PaymentStore store, PaymentRepository payments, PaymentExpiryService expiry,
             PayableOrderService orders, OrderPaymentRelease orderRelease, TabQuery tabs,
             TabPaymentRelease tabRelease, StatutoryDiscountService discounts,
-            PromotionReservationService reservations, AuditTrail audit,
+            PromotionReservationService reservations, OpenShiftLookup openShifts, AuditTrail audit,
             PlatformTransactionManager transactionManager, Clock clock) {
         this.store = store;
         this.payments = payments;
@@ -92,6 +100,7 @@ public class CashPaymentService {
         this.tabRelease = tabRelease;
         this.discounts = discounts;
         this.reservations = reservations;
+        this.openShifts = openShifts;
         this.audit = audit;
         this.transaction = new TransactionTemplate(transactionManager);
         this.clock = clock;
@@ -166,11 +175,15 @@ public class CashPaymentService {
         requireExpectedAmount(amountDue, command);
         long change = CashChange.of(amountDue, command.tenderedCentavos());
 
+        // The open drawer this money goes into, locked for the rest of this transaction: a tender that observed
+        // the shift open has committed before the close, which takes the same row, can.
+        ShiftRef shift = openShifts.requireOpen(tenant);
+
         Instant now = clock.instant();
         UUID paymentId = UUID.randomUUID();
         store.insertCashPayment(new PaymentStore.CashPayment(paymentId, tenant, orderId, null, null,
                 frozen.calculationSnapshotId(), amountDue, CURRENCY, command.tenderedCentavos(), change, actor,
-                command.clientRequestId(), now));
+                command.clientRequestId(), shift, now));
         OrderPaymentRelease.Result released = orderRelease.release(tenant, orderId, frozen.orderNumber(),
                 amountDue);
         if (released != OrderPaymentRelease.Result.RELEASED) {
@@ -204,11 +217,13 @@ public class CashPaymentService {
         requireExpectedAmount(amountDue, command);
         long change = CashChange.of(amountDue, command.tenderedCentavos());
 
+        ShiftRef shift = openShifts.requireOpen(tenant);
+
         Instant now = clock.instant();
         UUID paymentId = UUID.randomUUID();
         store.insertCashPayment(new PaymentStore.CashPayment(paymentId, tenant, null, tabId, shareId,
                 share.calculationSnapshotId(), amountDue, CURRENCY, command.tenderedCentavos(), change, actor,
-                command.clientRequestId(), now));
+                command.clientRequestId(), shift, now));
         TabPaymentRelease.Result released = tabRelease.release(tenant, shareId, share.paymentReference(),
                 amountDue);
         if (released != TabPaymentRelease.Result.RELEASED) {

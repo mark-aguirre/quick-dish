@@ -1,6 +1,7 @@
 package ph.quickdish.api.tenant;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
@@ -53,13 +54,32 @@ public final class RestaurantSettingsViews {
             String branchCode,
             String birPermit,
             String invoiceSeries,
+            String birPermitNumber,
+            LocalDate birPermitIssuedOn,
+            LocalDate birPermitValidUntil,
+            String birMin,
+            String birSerialNumber,
+            String birAccreditationNumber,
+            String invoiceSeriesPrefix,
+            long invoiceSeriesStart,
+            Long invoiceSeriesEnd,
+            boolean invoiceSeriesLocked,
+            boolean invoiceSeriesExhausted,
             boolean official) {
 
-        static TaxSettingsView of(TaxSettings tax, String displayName) {
+        /**
+         * @param lastSequenceNumber the last receipt number this restaurant has allocated, or null when it has
+         *        issued none. It is what locks the series range and what says whether the range is used up
+         */
+        static TaxSettingsView of(TaxSettings tax, String displayName, Long lastSequenceNumber) {
             String registered = tax.registeredName();
             return new TaxSettingsView(tax.vatRegistration(),
                     registered == null || registered.isBlank() ? displayName : registered, tax.formattedTin(),
-                    tax.businessAddress(), tax.branchCode(), tax.birPermit(), tax.invoiceSeries(), tax.official());
+                    tax.businessAddress(), tax.branchCode(), tax.birPermit(), tax.invoiceSeries(),
+                    tax.birPermitNumber(), tax.birPermitIssuedOn(), tax.birPermitValidUntil(), tax.birMin(),
+                    tax.birSerialNumber(), tax.birAccreditationNumber(), tax.invoiceSeriesPrefix(),
+                    tax.invoiceSeriesStart(), tax.invoiceSeriesEnd(), lastSequenceNumber != null,
+                    lastSequenceNumber != null && tax.exhaustedAt(lastSequenceNumber), tax.official());
         }
     }
 

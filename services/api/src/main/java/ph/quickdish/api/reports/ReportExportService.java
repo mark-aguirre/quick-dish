@@ -39,7 +39,7 @@ import ph.quickdish.api.reports.ReportViews.StatutoryTotals;
  * event it records.
  */
 @Service
-@PreAuthorize("hasRole('ADMIN')")
+@PreAuthorize("hasAuthority('PERM_REPORT_EXPORT')")
 public class ReportExportService {
 
     /** The most rows one export may hold. The bounded date range keeps every report but the item cut far below it. */

@@ -90,8 +90,9 @@ public enum AuditEvent {
     KITCHEN_STATION_CREATED(AuditCategory.SETTINGS, AuditSubject.KITCHEN_STATION),
     KITCHEN_STATION_UPDATED(AuditCategory.SETTINGS, AuditSubject.KITCHEN_STATION, "changedFields"),
     KITCHEN_STATION_DELETED(AuditCategory.SETTINGS, AuditSubject.KITCHEN_STATION),
-    BIR_PERMIT_UPDATED(AuditCategory.SETTINGS, AuditSubject.RESTAURANT),
-    RECEIPT_SERIES_CHANGED(AuditCategory.SETTINGS, AuditSubject.RESTAURANT),
+    /** Field names only: a permit number is the restaurant's registration data, not a fact for a trail row. */
+    BIR_PERMIT_UPDATED(AuditCategory.SETTINGS, AuditSubject.RESTAURANT, "changedFields"),
+    RECEIPT_SERIES_CHANGED(AuditCategory.SETTINGS, AuditSubject.RESTAURANT, "changedFields"),
 
     // ------------------------------------------------------------------------------------------------ STAFF
     STAFF_INVITED(AuditCategory.STAFF, AuditSubject.STAFF_MEMBER, "roles"),
@@ -112,14 +113,21 @@ public enum AuditEvent {
             "reason"),
 
     // ------------------------------------------------------------------------------------------------ SHIFT
-    SHIFT_OPENED(AuditCategory.SHIFT, AuditSubject.SHIFT),
-    SHIFT_CLOSED(AuditCategory.SHIFT, AuditSubject.SHIFT),
-    X_READ_TAKEN(AuditCategory.SHIFT, AuditSubject.SHIFT),
-    Z_READ_TAKEN(AuditCategory.SHIFT, AuditSubject.SHIFT),
-    CASH_COUNT_RECORDED(AuditCategory.SHIFT, AuditSubject.SHIFT),
-    CASH_VARIANCE_APPROVED(AuditCategory.SHIFT, AuditSubject.SHIFT),
-    CASH_DRAWER_ADJUSTED(AuditCategory.SHIFT, AuditSubject.SHIFT),
-    BUSINESS_DAY_LOCKED(AuditCategory.SHIFT, AuditSubject.RESTAURANT),
+    SHIFT_OPENED(AuditCategory.SHIFT, AuditSubject.SHIFT, "openingFloatCentavos", "businessDate"),
+    /**
+     * The close and the count are two rows of one request, which the trail's own key allows and which an auditor's
+     * reading wants: closing the drawer and counting it are separate acts even when one request performs both.
+     */
+    SHIFT_CLOSED(AuditCategory.SHIFT, AuditSubject.SHIFT, "expectedCentavos", "countedCentavos",
+            "varianceCentavos"),
+    X_READ_TAKEN(AuditCategory.SHIFT, AuditSubject.SHIFT, "netSalesCentavos", "expectedDrawerCentavos"),
+    Z_READ_TAKEN(AuditCategory.SHIFT, AuditSubject.SHIFT, "zNumber", "businessDate", "netSalesCentavos",
+            "receiptCount"),
+    CASH_COUNT_RECORDED(AuditCategory.SHIFT, AuditSubject.SHIFT, "countedCentavos", "varianceCentavos",
+            "withinTolerance"),
+    CASH_VARIANCE_APPROVED(AuditCategory.SHIFT, AuditSubject.SHIFT, "varianceCentavos"),
+    CASH_DRAWER_ADJUSTED(AuditCategory.SHIFT, AuditSubject.SHIFT, "kind", "amountCentavos", "reasonCode"),
+    BUSINESS_DAY_LOCKED(AuditCategory.SHIFT, AuditSubject.RESTAURANT, "businessDate", "zNumber"),
 
     // ---------------------------------------------------------------------------------------------- PRIVACY
     RETENTION_POLICY_CHANGED(AuditCategory.PRIVACY, AuditSubject.RESTAURANT),

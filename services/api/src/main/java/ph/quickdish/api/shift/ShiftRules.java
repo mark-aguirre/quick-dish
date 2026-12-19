@@ -1,0 +1,81 @@
+package ph.quickdish.api.shift;
+
+import java.time.LocalDate;
+import org.springframework.http.HttpStatus;
+import ph.quickdish.api.common.web.ApiProblemException;
+
+/**
+ * The refusals of the drawer and the day close, each with the stable problem code a client branches on. No message
+ * names what the drawer holds, what a sale was worth, or anything of another restaurant.
+ */
+final class ShiftRules {
+
+    private ShiftRules() {
+    }
+
+    /** A shift of another restaurant, and an unknown id, look exactly alike. */
+    static ApiProblemException notFound() {
+        return new ApiProblemException(HttpStatus.NOT_FOUND, "The requested resource was not found.");
+    }
+
+    /** One drawer per restaurant: a second open names who opened the live one and when. */
+    static ApiProblemException shiftAlreadyOpen(String openedByName) {
+        return new ApiProblemException(HttpStatus.CONFLICT,
+                openedByName == null
+                        ? "A shift is already open. Close it before opening another."
+                        : "A shift opened by " + openedByName + " is still open. Close it before opening another.",
+                "shift-already-open");
+    }
+
+    /** Cash can only move through an open drawer, which is the gap this whole feature exists to close. */
+    static ApiProblemException shiftNotOpen(String message) {
+        return new ApiProblemException(HttpStatus.CONFLICT, message, "shift-not-open");
+    }
+
+    /** A Z-read states what a counted drawer held, so every shift has to be closed first. */
+    static ApiProblemException shiftOpen() {
+        return new ApiProblemException(HttpStatus.CONFLICT,
+                "A shift is still open. Count the drawer and close it before taking the Z-read.", "shift-open");
+    }
+
+    /** A close, or an approval, of something that is not a shift waiting for it. */
+    static ApiProblemException shiftNotClosable(String message) {
+        return new ApiProblemException(HttpStatus.CONFLICT, message, "shift-not-closable");
+    }
+
+    /** There is nothing to approve: no variance, a variance within tolerance, or one already approved. */
+    static ApiProblemException varianceNotPending() {
+        return new ApiProblemException(HttpStatus.CONFLICT,
+                "This shift has no variance waiting for approval.", "variance-not-pending");
+    }
+
+    /** The day is filed: no shift may be opened for it, and no second Z-read may be taken of it. */
+    static ApiProblemException businessDayLocked(String message) {
+        return new ApiProblemException(HttpStatus.CONFLICT, message, "business-day-locked");
+    }
+
+    /** The date a Z-read would close is not one this read may name. */
+    static ApiProblemException businessDateInvalid(String message) {
+        return new ApiProblemException(HttpStatus.BAD_REQUEST, message, "business-date-invalid");
+    }
+
+    /**
+     * Between midnight and the start of the business day there is no safe default: the read is refused until the
+     * manager states which of the two dates it closes, and both are named so stating one is a single tap.
+     */
+    static ApiProblemException businessDateRequired(LocalDate yesterday, LocalDate today) {
+        return businessDateInvalid("State the business date this read closes: " + yesterday + " (yesterday) or "
+                + today + " (today).");
+    }
+
+    /** An amount outside the bounds the drawer accepts. The message names the bound, never the drawer's total. */
+    static ApiProblemException cashCountInvalid(String message) {
+        return new ApiProblemException(HttpStatus.BAD_REQUEST, message, "cash-count-invalid");
+    }
+
+    /** The request key already recorded something else, so it cannot answer for this. */
+    static ApiProblemException requestKeyReused() {
+        return new ApiProblemException(HttpStatus.CONFLICT,
+                "This request key was already used for a different act.", "request-key-reused");
+    }
+}

@@ -29,7 +29,7 @@ import ph.quickdish.api.reports.ReportViews.StatutoryReport;
  */
 @RestController
 @RequestMapping("/api/staff/v1/reports")
-@PreAuthorize("hasRole('ADMIN')")
+@PreAuthorize("hasAuthority('PERM_REPORT_READ')")
 class StaffReportController {
 
     private static final String CSV_CONTENT_TYPE = "text/csv; charset=utf-8";

@@ -138,6 +138,30 @@ class SecurityConfiguration {
                         .requestMatchers(HttpMethod.POST, "/api/staff/v1/overrides").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/staff/v1/audit-events")
                         .hasAuthority(perm(StaffPermission.AUDIT_READ))
+                        // The drawer and the business day. Opening a shift, closing it and taking an X-read are
+                        // counter work; moving cash into or out of the drawer is the sensitive one, so it admits
+                        // the override form for the same reason a cash void does — without it the filter chain
+                        // would refuse a cashier before the service could answer override-required, and the
+                        // manager prompt could never open. Approving a recorded variance and everything about a
+                        // Z-read belong to the owner and the shift lead: a cashier closes a drawer, a manager
+                        // closes a day. Each specific rule stands above the prefix rule it narrows.
+                        .requestMatchers(HttpMethod.POST, "/api/staff/v1/shifts")
+                        .hasAuthority(perm(StaffPermission.SHIFT_OPEN))
+                        .requestMatchers(HttpMethod.POST, "/api/staff/v1/shifts/*/close")
+                        .hasAuthority(perm(StaffPermission.SHIFT_CLOSE))
+                        .requestMatchers(HttpMethod.POST, "/api/staff/v1/shifts/*/x-reads")
+                        .hasAuthority(perm(StaffPermission.SHIFT_READ_X))
+                        .requestMatchers(HttpMethod.POST, "/api/staff/v1/shifts/*/cash-movements")
+                        .hasAnyAuthority(perm(StaffPermission.CASH_DRAWER_ADJUST),
+                                viaOverride(StaffPermission.CASH_DRAWER_ADJUST))
+                        .requestMatchers(HttpMethod.POST, "/api/staff/v1/shifts/*/variance-approval")
+                        .hasAuthority(perm(StaffPermission.CASH_VARIANCE_APPROVE))
+                        .requestMatchers(HttpMethod.GET, "/api/staff/v1/shifts/**")
+                        .hasAuthority(perm(StaffPermission.SHIFT_READ_X))
+                        .requestMatchers("/api/staff/v1/z-reads/**")
+                        .hasAuthority(perm(StaffPermission.SHIFT_READ_Z))
+                        .requestMatchers("/api/staff/v1/z-reads")
+                        .hasAuthority(perm(StaffPermission.SHIFT_READ_Z))
                         // Promotions: the owner writes them, the shift lead reads them.
                         .requestMatchers(HttpMethod.GET, "/api/staff/v1/promotions/**")
                         .hasAuthority(perm(StaffPermission.PROMOTION_READ))

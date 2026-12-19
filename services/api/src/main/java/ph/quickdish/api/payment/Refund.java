@@ -12,6 +12,7 @@ import java.util.UUID;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.common.tenant.TenantScoped;
 import ph.quickdish.api.ordering.OrderActionReason;
+import ph.quickdish.api.shift.ShiftRef;
 import ph.quickdish.api.tenant.PaymentEnvironment;
 
 /**
@@ -128,6 +129,14 @@ class Refund implements TenantScoped {
     @Column(name = "settled_at")
     private Instant settledAt;
 
+    /**
+     * The drawer this refund's cash left, or null for a refund that went back through a payment provider and so
+     * passed through no drawer at all. A cash refund always names one: the record type that writes it takes the
+     * open shift, so cash handed back with no drawer behind it cannot be expressed.
+     */
+    @Column(name = "shift_id", updatable = false)
+    private UUID shiftId;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -208,12 +217,13 @@ class Refund implements TenantScoped {
             RefundMode kind, long amountCentavos, long grossCentavos, long merchantDiscountCentavos,
             long vatExemptCentavos, long statutoryDiscountCentavos, long serviceChargeCentavos, String currency,
             OrderActionReason reasonCode, UUID actorId, UUID clientRequestId, String provider,
-            PaymentEnvironment environment, String providerReason, Instant now) {
+            PaymentEnvironment environment, String providerReason, ShiftRef shift, Instant now) {
         Refund refund = base(tenant, orderId, paymentId, resultingSnapshotId, kind, amountCentavos, grossCentavos,
                 merchantDiscountCentavos, vatExemptCentavos, statutoryDiscountCentavos, serviceChargeCentavos,
                 currency, reasonCode, actorId, clientRequestId, provider, environment, providerReason, now);
         refund.status = RefundStatus.SUCCEEDED;
         refund.settledAt = now;
+        refund.shiftId = Objects.requireNonNull(shift, "shift").shiftId();
         return refund;
     }
 
@@ -223,11 +233,11 @@ class Refund implements TenantScoped {
             long merchantDiscountCentavos, long vatExemptCentavos, long statutoryDiscountCentavos,
             long serviceChargeCentavos, String currency, OrderActionReason reasonCode, UUID actorId,
             UUID clientRequestId, String provider, PaymentEnvironment environment, String providerReason,
-            Instant now) {
+            ShiftRef shift, Instant now) {
         Refund refund = settledCash(tenant, roundId, paymentId, resultingSnapshotId, kind, amountCentavos,
                 grossCentavos, merchantDiscountCentavos, vatExemptCentavos, statutoryDiscountCentavos,
                 serviceChargeCentavos, currency, reasonCode, actorId, clientRequestId, provider, environment,
-                providerReason, now);
+                providerReason, shift, now);
         refund.tabShareId = Objects.requireNonNull(shareId, "shareId");
         return refund;
     }
