@@ -58,6 +58,7 @@ function panel(tab: StaffTabDetail) {
       onCloseTab={() => undefined}
       onMoveTab={() => undefined}
       onVoidShare={() => undefined}
+      onTakeCash={() => undefined}
       onRefundShare={() => undefined}
       onViewReceipt={() => undefined}
     />

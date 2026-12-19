@@ -12,6 +12,7 @@ function order(stationIds: Array<string | null>, overrides: Partial<KitchenOrder
     tableNumber: "Table 03",
     chairNumber: null,
     roundLabel: null,
+    channel: "DINE_IN_QR",
     status: "NEW",
     version: 1,
     totalCentavos: 31000,

@@ -10,7 +10,7 @@ export interface StaffProfile {
   roles: StaffRole[];
 }
 
-export type StaffRouteId = "menu" | "categories" | "tables" | "orders" | "tabs" | "discounts" | "promotions" | "payments" | "reports" | "audit" | "kitchen" | "staff" | "settings";
+export type StaffRouteId = "order-entry" | "menu" | "categories" | "tables" | "orders" | "tabs" | "discounts" | "promotions" | "payments" | "reports" | "audit" | "kitchen" | "staff" | "settings";
 
 /** The bands the navigation groups its areas into, in the order they appear. */
 export type StaffRouteGroupId = "setup" | "operations" | "sales" | "administration";
@@ -42,9 +42,11 @@ export const STAFF_ROUTE_GROUPS: readonly StaffRouteGroup[] = [
  * cannot drift apart. The backend still enforces its own roles on every call.
  */
 export const STAFF_ROUTES: readonly StaffRoute[] = [
-  // Declaration order decides where each role lands, so the counter's screen comes first: a cashier and a shift
-  // lead both start on Orders and the kitchen still starts on the board, its only area. A role is listed when it
-  // can do something useful on the screen, not merely read one number on it.
+  // Declaration order decides where each role lands, so the counter's screen comes first: a cashier, a shift lead
+  // and the owner all start on New order, which is what a counter terminal should open on, and the kitchen still
+  // starts on the board, its only area. A role is listed when it can do something useful on the screen, not
+  // merely read one number on it.
+  { id: "order-entry", href: "/order-entry", label: "New order", group: "operations", roles: ["ADMIN", "MANAGER", "CASHIER"] },
   { id: "orders", href: "/orders", label: "Orders", group: "operations", roles: ["ADMIN", "MANAGER", "CASHIER"] },
   { id: "tabs", href: "/tabs", label: "Tabs", group: "operations", roles: ["ADMIN", "MANAGER", "CASHIER"] },
   { id: "menu", href: "/menu", label: "Menu", group: "setup", roles: ["ADMIN", "MANAGER"] },

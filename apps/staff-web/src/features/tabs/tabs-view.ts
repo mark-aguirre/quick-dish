@@ -133,6 +133,14 @@ export function shareRefundRefusal(code: string | undefined): string {
   }
 }
 
+/**
+ * True when a share can still be settled with cash: it is waiting to be paid and has something to pay. A share
+ * whose diner started paying online is included, because closing that session is what the API does first.
+ */
+export function canTakeCashForShare(share: Pick<StaffTabShare, "status" | "amountDueCentavos">): boolean {
+  return (share.status === "PLANNED" || share.status === "PAYING") && share.amountDueCentavos > 0;
+}
+
 /** True when a share can still be voided: money that arrived is unmade by a refund, not by a status. */
 export function canVoidShare(share: Pick<StaffTabShare, "status">): boolean {
   return share.status === "PLANNED" || share.status === "PAYING";

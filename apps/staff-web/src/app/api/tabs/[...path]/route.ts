@@ -24,9 +24,9 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
 }
 
 /**
- * The four acts staff take on a tab: close it, move it to another table, void an unpaid share and refund a
- * paid one. Every shape is dispatched explicitly; anything else is this app's own 404, so a path from the
- * browser can never choose a backend operation the console has no screen for.
+ * The five acts staff take on a tab: close it, move it to another table, void an unpaid share, take cash for
+ * one and refund a paid one. Every shape is dispatched explicitly; anything else is this app's own 404, so a
+ * path from the browser can never choose a backend operation the console has no screen for.
  */
 export async function POST(request: Request, context: RouteContext): Promise<Response> {
   const { path } = await context.params;
@@ -38,6 +38,7 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
     const pathParams = { tabId: path[0]!, shareId: path[2]! };
     if (path[3] === "void") return backendProxy(request, "voidTabShare", { pathParams });
     if (path[3] === "refunds") return backendProxy(request, "refundTabShare", { pathParams });
+    if (path[3] === "cash-payment") return backendProxy(request, "collectShareCash", { pathParams });
   }
   return notFound(request);
 }

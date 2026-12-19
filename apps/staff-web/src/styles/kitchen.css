@@ -1098,3 +1098,15 @@
   font-size: 0.82rem;
   font-weight: 600;
 }
+/* Takeout: bagged, not plated. The badge is the one thing a cook has to read differently about this ticket. */
+.qk-ticket__channel {
+  margin-left: 6px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--qd-warning-bg);
+  color: var(--qd-warning-fg);
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}

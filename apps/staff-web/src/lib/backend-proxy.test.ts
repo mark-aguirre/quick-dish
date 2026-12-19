@@ -65,7 +65,7 @@ function post(body: unknown, cookie: string = sessionCookies(), extra: Record<st
 describe("operation table", () => {
   it("reaches the backend only through staff paths of the generated contract", async () => {
     const entries = Object.entries(proxyModule.STAFF_OPERATIONS);
-    expect(entries).toHaveLength(83);
+    expect(entries).toHaveLength(86);
     for (const [name, operation] of entries) {
       fetchMock.mockReset();
       fetchMock.mockResolvedValue(jsonResponse({}));
@@ -108,6 +108,47 @@ describe("operation table", () => {
     expect(operations.createKitchenStation.roles).toEqual(["ADMIN", "MANAGER"]);
     expect(operations.listStaff.roles).toEqual(["ADMIN", "MANAGER"]);
     expect(operations.setStaffRoles.roles).toEqual(["ADMIN"]);
+  });
+
+  it("admits the three counter-sale operations from the counter and nowhere else", () => {
+    const { STAFF_OPERATIONS: operations } = proxyModule;
+    expect(operations.createStaffOrder).toMatchObject({ method: "post", path: "/api/staff/v1/orders", roles: ["ADMIN", "MANAGER", "CASHIER"], body: "json", response: "json" });
+    expect(operations.collectOrderCash).toMatchObject({ method: "post", path: "/api/staff/v1/orders/{orderId}/cash-payment", roles: ["ADMIN", "MANAGER", "CASHIER"], body: "json", response: "json" });
+    expect(operations.collectShareCash).toMatchObject({ method: "post", path: "/api/staff/v1/tabs/{tabId}/shares/{shareId}/cash-payment", roles: ["ADMIN", "MANAGER", "CASHIER"], body: "json", response: "json" });
+    // The counter screen names a table for a staff-entered dine-in order, so the counter reads the tables.
+    expect(operations.listTables.roles).toEqual(["ADMIN", "MANAGER", "CASHIER"]);
+  });
+
+  it("lets a cashier enter an order and take cash, and refuses a cook both", async () => {
+    const paths = [
+      ["createStaffOrder", "/api/staff/v1/orders"],
+      ["collectOrderCash", "/api/staff/v1/orders/o-1/cash-payment"],
+      ["collectShareCash", "/api/staff/v1/tabs/t-1/shares/s-1/cash-payment"],
+    ] as const;
+
+    for (const [name, path] of paths) {
+      fetchMock.mockReset();
+      fetchMock.mockResolvedValueOnce(jsonResponse({}));
+
+      const allowed = await proxyModule.backendProxy(
+        post({ clientRequestId: "11111111-2222-4333-8444-555555555555" }, sessionCookies(CASHIER_PROFILE), {}, `${STAFF_ORIGIN}/api/anything`),
+        name,
+        { pathParams: { orderId: "o-1", tabId: "t-1", shareId: "s-1" } },
+      );
+
+      expect(allowed.status, name).toBe(200);
+      expect(upstreamCalls()[0].url.pathname, name).toBe(path);
+
+      fetchMock.mockReset();
+      const refused = await proxyModule.backendProxy(
+        post({ clientRequestId: "11111111-2222-4333-8444-555555555555" }, sessionCookies(KITCHEN_PROFILE), {}, `${STAFF_ORIGIN}/api/anything`),
+        name,
+        { pathParams: { orderId: "o-1", tabId: "t-1", shareId: "s-1" } },
+      );
+
+      expect(refused.status, name).toBe(403);
+      expect(fetchMock, name).not.toHaveBeenCalled();
+    }
   });
 
   it("admits the four overridable acts from the counter, so the API can ask for a manager", () => {

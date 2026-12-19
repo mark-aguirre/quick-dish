@@ -135,6 +135,9 @@ export function KitchenTicket({ orderId, station, paper, autoPrint, restaurantLa
             )}
           </header>
 
+          {order.channel === "TAKEOUT" && (
+            <p className="qkt__channel" data-testid="kitchen-ticket-channel">TAKEOUT</p>
+          )}
           <dl className="qkt__facts">
             <div>
               <dt>Order</dt>

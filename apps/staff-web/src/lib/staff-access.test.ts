@@ -7,7 +7,7 @@ describe("staff route access policy", () => {
   it("shows an administrator every area, banded by group", () => {
     expect(groupedRoutesFor(["ADMIN"]).map((group) => [group.label, group.routes.map((route) => route.label)])).toEqual([
       ["Setup", ["Menu", "Categories", "Tables & QR"]],
-      ["Operations", ["Orders", "Tabs", "Kitchen"]],
+      ["Operations", ["New order", "Orders", "Tabs", "Kitchen"]],
       ["Sales", ["Discount claims", "Promotions", "Payments", "Reports"]],
       ["Administration", ["Audit log", "Staff", "Settings"]],
     ]);
@@ -16,6 +16,7 @@ describe("staff route access policy", () => {
 
   it("gives a manager the floor, the menu, the reports and the audit log, but not staff or settings", () => {
     expect(routesFor(["MANAGER"]).map((route) => route.id)).toEqual([
+      "order-entry",
       "orders",
       "tabs",
       "menu",
@@ -30,7 +31,7 @@ describe("staff route access policy", () => {
   });
 
   it("gives a cashier the counter only", () => {
-    expect(routesFor(["CASHIER"]).map((route) => route.label)).toEqual(["Orders", "Tabs", "Discount claims", "Payments"]);
+    expect(routesFor(["CASHIER"]).map((route) => route.label)).toEqual(["New order", "Orders", "Tabs", "Discount claims", "Payments"]);
   });
 
   it("shows kitchen staff the Kitchen only", () => {
@@ -50,7 +51,7 @@ describe("staff route access policy", () => {
 
   it("combines the routes of every role a person holds without duplicates", () => {
     expect(routesFor(["KITCHEN", "ADMIN"])).toHaveLength(STAFF_ROUTES.length);
-    expect(routesFor(["CASHIER", "KITCHEN"]).map((route) => route.id)).toEqual(["orders", "tabs", "kitchen", "discounts", "payments"]);
+    expect(routesFor(["CASHIER", "KITCHEN"]).map((route) => route.id)).toEqual(["order-entry", "orders", "tabs", "kitchen", "discounts", "payments"]);
   });
 
   it("shows nothing to a profile without a recognised role", () => {
@@ -81,12 +82,20 @@ describe("staff route access policy", () => {
     expect(canAccessRoute(["MANAGER"], "staff")).toBe(false);
   });
 
-  it("starts the counter on Orders and the kitchen on its board", () => {
-    expect(homePathFor(["ADMIN"])).toBe("/orders");
-    expect(homePathFor(["MANAGER"])).toBe("/orders");
-    expect(homePathFor(["CASHIER"])).toBe("/orders");
+  it("starts the counter on New order and the kitchen on its board", () => {
+    expect(homePathFor(["ADMIN"])).toBe("/order-entry");
+    expect(homePathFor(["MANAGER"])).toBe("/order-entry");
+    expect(homePathFor(["CASHIER"])).toBe("/order-entry");
     expect(homePathFor(["KITCHEN"])).toBe("/kitchen");
-    expect(homePathFor(["CASHIER", "KITCHEN"])).toBe("/orders");
+    expect(homePathFor(["CASHIER", "KITCHEN"])).toBe("/order-entry");
+  });
+
+  it("gives the counter screen to the three roles that sell, and never to the kitchen", () => {
+    const route = STAFF_ROUTES.find((candidate) => candidate.id === "order-entry");
+
+    expect(route).toMatchObject({ href: "/order-entry", label: "New order", group: "operations", roles: ["ADMIN", "MANAGER", "CASHIER"] });
+    expect(canAccessRoute(["CASHIER"], "order-entry")).toBe(true);
+    expect(canAccessRoute(["KITCHEN"], "order-entry")).toBe(false);
   });
 
   it("names all four roles the API issues", () => {

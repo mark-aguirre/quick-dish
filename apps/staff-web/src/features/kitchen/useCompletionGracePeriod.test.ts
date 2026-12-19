@@ -14,6 +14,7 @@ function order(id: string, orderNumber: string): KitchenOrder {
     tableNumber: "Table 7",
     chairNumber: "Chair 01",
     roundLabel: null,
+    channel: "DINE_IN_QR",
     status: "PREPARING",
     version: 2,
     totalCentavos: 31_000,

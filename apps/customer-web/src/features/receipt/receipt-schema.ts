@@ -37,9 +37,14 @@ export const receiptSchema: z.ZodType<Receipt> = z.object({
     cancelledAt: z.string().max(64).nullable(),
   }),
   payment: z.object({
-    method: z.enum(["card", "gcash", "paymaya", "qrph"]).nullable(),
+    method: z.enum(["card", "gcash", "paymaya", "qrph", "cash"]).nullable(),
     settledAt: z.string().max(64),
     maskedProviderId: z.string().max(120).nullable(),
+    // Both are null for a payment that reached a provider and both are present for cash taken at the counter,
+    // where zero change is an exact tender rather than a missing figure. They default to null so a receipt
+    // issued before cash existed still parses.
+    tenderedCentavos: centavos().nullable().default(null),
+    changeCentavos: centavos().nullable().default(null),
   }),
   amounts: z.object({
     grossCentavos: centavos(),

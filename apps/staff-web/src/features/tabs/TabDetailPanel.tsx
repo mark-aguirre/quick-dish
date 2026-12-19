@@ -7,6 +7,7 @@ import { formatManilaDateTime, formatPhp } from "../shared/format";
 import {
   balanceCentavos,
   canRefundShare,
+  canTakeCashForShare,
   canVoidShare,
   closeReasonLabel,
   shareStatusLabel,
@@ -23,12 +24,13 @@ interface TabDetailPanelProps {
   onCloseTab(): void;
   onMoveTab(): void;
   onVoidShare(share: StaffTabShare): void;
+  onTakeCash(share: StaffTabShare): void;
   onRefundShare(share: StaffTabShare): void;
   onViewReceipt(share: StaffTabShare): void;
 }
 
 /** One tab in full: what it owes, the rounds the kitchen has, and the shares the money hangs off. */
-export function TabDetailPanel({ detail, busy, onClose, onCloseTab, onMoveTab, onVoidShare, onRefundShare, onViewReceipt }: Readonly<TabDetailPanelProps>) {
+export function TabDetailPanel({ detail, busy, onClose, onCloseTab, onMoveTab, onVoidShare, onTakeCash, onRefundShare, onViewReceipt }: Readonly<TabDetailPanelProps>) {
   const balance = balanceCentavos(detail);
   const statutory = statutoryDiscountCentavos(detail);
   const closed = detail.status === "CLOSED";
@@ -102,6 +104,9 @@ export function TabDetailPanel({ detail, busy, onClose, onCloseTab, onMoveTab, o
                     </div>
                     <span className="qo-money">{formatPhp(share.amountDueCentavos)}</span>
                     <span className="qtb-shares__actions">
+                      {canTakeCashForShare(share) ? (
+                        <button className="qst-button qst-button--primary" type="button" disabled={busy} data-testid="share-take-cash" onClick={() => onTakeCash(share)}>Take cash</button>
+                      ) : null}
                       {canVoidShare(share) ? (
                         <button className="qst-button" type="button" disabled={busy} onClick={() => onVoidShare(share)}>Void share</button>
                       ) : null}

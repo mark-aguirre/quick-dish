@@ -21,11 +21,21 @@ export function paymentStatusLabel(status: PaymentStatus): "Successful" | "Pendi
 }
 
 export function paymentMethodLabel(method: string | null | undefined): string {
-  const labels: Record<string, string> = { card: "Card", gcash: "GCash", paymaya: "Maya", qrph: "QR Ph" };
+  const labels: Record<string, string> = { card: "Card", gcash: "GCash", paymaya: "Maya", qrph: "QR Ph", cash: "Cash" };
   return method ? labels[method] ?? "Unavailable" : "Unavailable";
 }
 
+/** True when this payment is money taken at the counter, which reached no provider at all. */
+export function isCashPayment(payment: Pick<Payment, "provider">): boolean {
+  return payment.provider === "CASH";
+}
+
+/**
+ * The reference a payment is traced by. Cash has none to show — no session, no provider payment — and saying so
+ * is the truthful answer: "Unavailable" would read as a provider reference that failed to arrive.
+ */
 export function paymentReference(payment: Payment): string {
+  if (isCashPayment(payment)) return "Cash at the counter";
   return payment.providerPaymentId ?? payment.providerSessionId ?? "Unavailable";
 }
 

@@ -22,6 +22,7 @@ const PAYMENT_METHOD_LABELS: Readonly<Record<NonNullable<Payment["method"]>, str
   gcash: "GCash",
   paymaya: "Maya",
   qrph: "QR Ph",
+  cash: "Cash",
 };
 
 const CLAIM_LABELS: Readonly<Record<StatutoryDiscount["type"], string>> = {
@@ -132,6 +133,14 @@ export function amountRows(receipt: Receipt): AmountRow[] {
     rows.push({ key: "statutoryDiscount", label, centavos: amounts.statutoryDiscountCentavos, deduction: true });
   }
   rows.push({ key: "totalDue", label: "Total due", centavos: amounts.totalDueCentavos, total: true });
+  // What was handed over at the counter and what came back, under the total where a cash receipt prints them.
+  // A payment that reached a provider carries neither; a cash sale carries both, and change of zero is an
+  // exact tender, so the pair appears together or not at all.
+  const { tenderedCentavos, changeCentavos } = receipt.payment;
+  if (tenderedCentavos !== null && changeCentavos !== null) {
+    rows.push({ key: "tendered", label: "Cash tendered", centavos: tenderedCentavos });
+    rows.push({ key: "change", label: "Change", centavos: changeCentavos });
+  }
   if (amounts.refundedCentavos > 0) {
     rows.push({ key: "refunded", label: "Refunded", centavos: amounts.refundedCentavos, deduction: true });
     rows.push({ key: "netOfRefunds", label: "Net of refunds", centavos: amounts.netOfRefundsCentavos, total: true });

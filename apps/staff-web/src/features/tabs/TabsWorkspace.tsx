@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { adminRequest } from "../shared/admin-api";
 import { staffTabDetailSchema, staffTabPageSchema } from "../shared/admin-schemas";
 import { formatManilaDateTime, formatPhp } from "../shared/format";
+import { CashTenderDialog } from "../shared/CashTenderDialog";
 import { ReceiptDialog } from "../orders/ReceiptDialog";
 import { ShareRefundDialog } from "./ShareRefundDialog";
 import { TabActionDialog } from "./TabActionDialog";
@@ -27,6 +28,7 @@ export function TabsWorkspace() {
   const [detail, setDetail] = useState<StaffTabDetail>();
   const [action, setAction] = useState<{ action: TabAction; share?: StaffTabShare }>();
   const [refunding, setRefunding] = useState<StaffTabShare>();
+  const [tendering, setTendering] = useState<StaffTabShare>();
   const [receiptShare, setReceiptShare] = useState<StaffTabShare>();
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string>();
@@ -54,15 +56,24 @@ export function TabsWorkspace() {
     };
   }, [load]);
 
+  /** Reads one tab and shows it, answering what was read so a caller can look inside it as well. */
+  async function reread(id: string): Promise<StaffTabDetail | undefined> {
+    try {
+      const loaded = await adminRequest(`/api/tabs/${id}`, staffTabDetailSchema);
+      if (openId.current === id) setDetail(loaded);
+      return loaded;
+    } catch {
+      setNotice("That tab could not be opened. Refresh and try again.");
+      return undefined;
+    }
+  }
+
   async function open(id: string) {
     openId.current = id;
     setBusy(true);
     setNotice(undefined);
     try {
-      const loaded = await adminRequest(`/api/tabs/${id}`, staffTabDetailSchema);
-      if (openId.current === id) setDetail(loaded);
-    } catch {
-      setNotice("That tab could not be opened. Refresh and try again.");
+      await reread(id);
     } finally {
       setBusy(false);
     }
@@ -150,8 +161,24 @@ export function TabsWorkspace() {
           onCloseTab={() => setAction({ action: "close" })}
           onMoveTab={() => setAction({ action: "move" })}
           onVoidShare={(share) => setAction({ action: "void", share })}
+          onTakeCash={setTendering}
           onRefundShare={setRefunding}
           onViewReceipt={setReceiptShare}
+        />
+      ) : null}
+
+      {detail && tendering ? (
+        <CashTenderDialog
+          amountDueCentavos={tendering.amountDueCentavos}
+          tenderPath={`/api/tabs/${detail.id}/shares/${tendering.id}/cash-payment`}
+          subject={`Tab ${detail.tabNumber} · ${tendering.label}`}
+          onAmountChanged={async () => {
+            if (!openId.current) return undefined;
+            const current = await reread(openId.current);
+            return current?.shares.find((share) => share.id === tendering.id)?.amountDueCentavos;
+          }}
+          onCollected={() => { if (openId.current) void open(openId.current); }}
+          onClose={() => setTendering(undefined)}
         />
       ) : null}
 

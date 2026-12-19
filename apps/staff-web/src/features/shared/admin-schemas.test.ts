@@ -200,6 +200,7 @@ const ORDER_DETAIL = {
   orderNumber: "20260323-0007",
   tableNumber: "Table 7",
   chairNumber: "Chair 01",
+  channel: "DINE_IN_QR",
   status: "CANCELLED",
   version: 4,
   totalCentavos: 32143,
@@ -365,9 +366,44 @@ const PAYMENT = {
   refundPendingCentavos: 0,
   refundableCentavos: 17857,
   refundCount: 1,
+  tenderedCentavos: null,
+  changeCentavos: null,
+  collectedBy: null,
+} as const;
+
+/** The same sale settled at the counter: no session, no provider payment, and the drawer's own three facts. */
+const CASH_PAYMENT = {
+  ...PAYMENT,
+  provider: "CASH",
+  environment: "NONE",
+  paymentMethod: "cash",
+  providerSessionId: null,
+  providerPaymentId: null,
+  reconciliationCode: null,
+  refundState: "NONE",
+  refundedCentavos: 0,
+  refundableCentavos: 32143,
+  refundCount: 0,
+  tenderedCentavos: 50000,
+  changeCentavos: 17857,
+  collectedBy: { id: "8a1b2c3d-3333-4333-8333-333333333333", displayName: "Rosa Dela Cruz" },
 } as const;
 
 describe("the staff payment page schema", () => {
+  it("keeps a cash payment's tender, change and collector, and refuses a provider rail it does not know", () => {
+    const page = staffPaymentPageSchema.parse({
+      items: [structuredClone(CASH_PAYMENT)],
+      page: 0,
+      size: 50,
+      totalElements: 1,
+      totalPages: 1,
+      summary: { totalCount: 1, successfulCount: 1, collectedCentavos: 32143, pendingCount: 0, pendingCentavos: 0, failedCount: 0, refundedCentavos: 0, netCollectedCentavos: 32143 },
+    });
+
+    expect(page.items[0]).toEqual(CASH_PAYMENT);
+    expect(staffPaymentPageSchema.safeParse({ items: [{ ...CASH_PAYMENT, provider: "STRIPE" }], page: 0, size: 50, totalElements: 1, totalPages: 1, summary: { totalCount: 1, successfulCount: 1, collectedCentavos: 0, pendingCount: 0, pendingCentavos: 0, failedCount: 0 } }).success).toBe(false);
+  });
+
   it("keeps every new refund field on a payment and in the summary", () => {
     const page = staffPaymentPageSchema.parse({
       items: [structuredClone(PAYMENT)],

@@ -30,7 +30,7 @@ describe("Restaurant signup page", () => {
 
   it("redirects a signed-in administrator to the console", async () => {
     setRequestCookies(sessionCookies(ADMIN_PROFILE));
-    await expect(SignupPage()).rejects.toEqual(expect.objectContaining({ location: "/orders" }));
+    await expect(SignupPage()).rejects.toEqual(expect.objectContaining({ location: "/order-entry" }));
     await expect(SignupPage()).rejects.toBeInstanceOf(RedirectSignal);
   });
 

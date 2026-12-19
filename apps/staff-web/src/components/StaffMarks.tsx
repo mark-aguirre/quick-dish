@@ -53,6 +53,14 @@ export function StaffNavIcon({ id }: StaffNavIconProps) {
         </>
       );
       break;
+    case "order-entry":
+      icon = (
+        <>
+          <path d="M7 4h10v16H7zM9 4V2h6v2" />
+          <path d="M12 9v6m-3-3h6" />
+        </>
+      );
+      break;
     case "orders":
       icon = (
         <>

@@ -1,0 +1,139 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CashTenderDialog } from "./CashTenderDialog";
+
+const fetchMock = vi.fn<typeof fetch>();
+const onClose = vi.fn();
+const onCollected = vi.fn();
+const REQUEST_KEY = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const PAYMENT_ID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const TENDER_PATH = "/api/orders/cccccccc-cccc-4ccc-8ccc-cccccccccccc/cash-payment";
+
+const json = (body: unknown, status = 201) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }));
+const problem = (code: string, status = 409) =>
+  Promise.resolve(new Response(JSON.stringify({ type: `urn:quickdish:problem:${code}`, title: "Refused", status }), { status, headers: { "content-type": "application/problem+json" } }));
+
+function collected(overrides: Record<string, unknown> = {}) {
+  return {
+    paymentId: PAYMENT_ID,
+    subjectKind: "ORDER",
+    orderNumber: "20260323-0007",
+    paymentReference: null,
+    amountDueCentavos: 34_200,
+    tenderedCentavos: 50_000,
+    changeCentavos: 15_800,
+    paidAt: "2026-03-23T04:10:00Z",
+    subjectStatus: "NEW",
+    receiptAvailable: true,
+    ...overrides,
+  };
+}
+
+function openTender(props: Partial<Parameters<typeof CashTenderDialog>[0]> = {}) {
+  return render(
+    <CashTenderDialog
+      amountDueCentavos={34_200}
+      tenderPath={TENDER_PATH}
+      subject="Order 20260323-0007"
+      onCollected={onCollected}
+      onClose={onClose}
+      {...props}
+    />,
+  );
+}
+
+function bodyOf(call = -1) {
+  return JSON.parse(String(fetchMock.mock.calls.at(call)?.[1]?.body)) as Record<string, unknown>;
+}
+
+beforeEach(() => {
+  fetchMock.mockReset();
+  onClose.mockReset();
+  onCollected.mockReset();
+  vi.stubGlobal("fetch", fetchMock);
+  vi.stubGlobal("crypto", { ...globalThis.crypto, randomUUID: vi.fn(() => REQUEST_KEY) });
+});
+
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+describe("CashTenderDialog", () => {
+  it("will not confirm until the tender covers the amount due, and never above the change cap", () => {
+    openTender();
+    const confirm = screen.getByRole("button", { name: "Take ₱342.00" });
+    const field = screen.getByLabelText(/Cash received/);
+
+    expect(confirm).toBeDisabled();
+
+    fireEvent.change(field, { target: { value: "300" } });
+    expect(confirm).toBeDisabled();
+    expect(screen.getByText("That doesn't cover the ₱342.00 due.")).toBeInTheDocument();
+
+    fireEvent.change(field, { target: { value: "500" } });
+    expect(confirm).toBeEnabled();
+    expect(screen.getByTestId("cash-change-preview")).toHaveTextContent("₱158.00");
+
+    // Exactly ₱10,000 of change is the cap and is allowed; one centavo more is an extra zero somewhere.
+    fireEvent.change(field, { target: { value: "10342" } });
+    expect(confirm).toBeEnabled();
+
+    fireEvent.change(field, { target: { value: "10342.01" } });
+    expect(confirm).toBeDisabled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("fills the field from a quick tender and offers no note smaller than the amount due", () => {
+    openTender();
+
+    expect(screen.getByRole("button", { name: "₱20.00" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "₱100.00" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "₱500.00" }));
+    expect(screen.getByLabelText(/Cash received/)).toHaveValue("500.00");
+
+    fireEvent.click(screen.getByRole("button", { name: "Exact" }));
+    expect(screen.getByLabelText(/Cash received/)).toHaveValue("342.00");
+    expect(screen.getByTestId("cash-change-preview")).toHaveTextContent("₱0.00");
+  });
+
+  it("sends the amount it showed with one request key, and reads back the change the server computed", async () => {
+    fetchMock.mockReturnValueOnce(json(collected()));
+    openTender();
+
+    fireEvent.change(screen.getByLabelText(/Cash received/), { target: { value: "500" } });
+    fireEvent.click(screen.getByRole("button", { name: "Take ₱342.00" }));
+
+    await waitFor(() => expect(screen.getByTestId("cash-change")).toHaveTextContent("₱158.00"));
+    expect(fetchMock.mock.calls[0][0]).toBe(TENDER_PATH);
+    expect(bodyOf()).toEqual({ clientRequestId: REQUEST_KEY, tenderedCentavos: 50_000, expectedAmountDueCentavos: 34_200 });
+    expect(onCollected).toHaveBeenCalledWith(collected());
+  });
+
+  it("clears the tender after a refusal, so nobody confirms a figure they did not read", async () => {
+    fetchMock.mockReturnValueOnce(problem("payment-in-progress"));
+    openTender();
+
+    fireEvent.change(screen.getByLabelText(/Cash received/), { target: { value: "500" } });
+    fireEvent.click(screen.getByRole("button", { name: "Take ₱342.00" }));
+
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Someone may still be paying for this online."));
+    expect(screen.getByLabelText(/Cash received/)).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Take ₱342.00" })).toBeDisabled();
+    expect(onCollected).not.toHaveBeenCalled();
+  });
+
+  it("re-reads the subject when the amount moved, and shows the new figure rather than retrying", async () => {
+    fetchMock.mockReturnValueOnce(problem("cash-amount-changed"));
+    const onAmountChanged = vi.fn().mockResolvedValue(28_000);
+    openTender({ onAmountChanged });
+
+    fireEvent.change(screen.getByLabelText(/Cash received/), { target: { value: "500" } });
+    fireEvent.click(screen.getByRole("button", { name: "Take ₱342.00" }));
+
+    await waitFor(() => expect(screen.getByTestId("cash-amount-due")).toHaveTextContent("₱280.00"));
+    expect(onAmountChanged).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("alert")).toHaveTextContent("The amount due changed.");
+    expect(screen.getByRole("button", { name: "Take ₱280.00" })).toBeDisabled();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(onCollected).not.toHaveBeenCalled();
+  });
+});

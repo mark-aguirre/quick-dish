@@ -1,0 +1,461 @@
+/*
+ * New order: the counter screen a cashier or waiter builds an order on, and the cash tender that settles it.
+ * It is the one console screen that has to work on a 1024px terminal in portrait, so the category rail becomes
+ * a scroller below 900px and the dock stays on screen rather than scrolling away under the grid.
+ */
+.qoe-workspace {
+  display: grid;
+  gap: 16px;
+  align-content: start;
+}
+.qoe-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 16px;
+  align-items: start;
+}
+.qoe-main {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+}
+.qoe-channel {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--qd-line);
+  border-radius: 12px;
+  background: var(--qd-surface);
+}
+.qoe-channel legend {
+  padding: 0 4px;
+  font-weight: 600;
+}
+.qoe-channel__option {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--qd-line);
+  border-radius: 999px;
+  cursor: pointer;
+}
+.qoe-channel__option[data-selected] {
+  border-color: var(--qd-green);
+  background: var(--qd-mint);
+  color: var(--qd-green);
+  font-weight: 600;
+}
+.qoe-channel__hint {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--qd-muted);
+  font-size: 0.88rem;
+}
+.qoe-field {
+  display: grid;
+  gap: 4px;
+}
+.qoe-field > span {
+  font-weight: 600;
+}
+.qoe-field input,
+.qoe-field select {
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--qd-border-control);
+  border-radius: 12px;
+  background: var(--qd-surface);
+  color: var(--qd-ink);
+  font: inherit;
+  font-size: 16px;
+}
+.qoe-field small {
+  color: var(--qd-muted);
+  font-size: 0.82rem;
+}
+.qoe-table {
+  max-width: 320px;
+}
+.qoe-menu {
+  display: grid;
+  grid-template-columns: 180px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+.qoe-rail {
+  display: grid;
+  gap: 4px;
+  align-content: start;
+}
+.qoe-rail__item {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--qd-line);
+  border-radius: 12px;
+  background: var(--qd-surface);
+  color: var(--qd-ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.qoe-rail__item[aria-current="true"] {
+  border-color: var(--qd-green);
+  background: var(--qd-mint);
+  color: var(--qd-green);
+  font-weight: 600;
+}
+.qoe-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.qoe-grid__empty {
+  margin: 0;
+  color: var(--qd-muted);
+}
+.qoe-product {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  min-height: 72px;
+  padding: 10px 12px;
+  border: 1px solid var(--qd-line);
+  border-radius: 12px;
+  background: var(--qd-surface);
+  color: var(--qd-ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.qoe-product:hover:not(:disabled) {
+  border-color: var(--qd-green);
+}
+.qoe-product:disabled {
+  background: var(--qd-disabled-bg);
+  color: var(--qd-disabled-fg);
+  cursor: not-allowed;
+}
+.qoe-product__name {
+  font-weight: 600;
+}
+.qoe-product__flag {
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.qoe-dock {
+  position: sticky;
+  top: 12px;
+  display: grid;
+  gap: 12px;
+  align-content: start;
+  padding: 14px;
+  border: 1px solid var(--qd-line);
+  border-radius: 16px;
+  background: var(--qd-surface);
+}
+.qoe-dock h2 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+.qoe-dock__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+.qoe-dock__error {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--qd-danger-bg);
+  color: var(--qd-danger-fg);
+  font-weight: 600;
+}
+.qoe-cart__lines {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.qoe-cart__lines > li {
+  display: grid;
+  gap: 6px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--qd-line);
+}
+.qoe-cart__head {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+}
+.qoe-cart__name {
+  font-weight: 600;
+}
+.qoe-cart__options {
+  margin: 0;
+  color: var(--qd-muted);
+  font-size: 0.82rem;
+}
+.qoe-cart__controls {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+}
+.qoe-cart__note input {
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 1px solid var(--qd-border-control);
+  border-radius: 12px;
+  font: inherit;
+  font-size: 16px;
+}
+.qoe-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.qoe-stepper button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--qd-line);
+  border-radius: 12px;
+  background: var(--qd-surface);
+  color: var(--qd-ink);
+  cursor: pointer;
+}
+.qoe-stepper button svg {
+  width: 18px;
+  height: 18px;
+}
+.qoe-stepper output {
+  min-width: 28px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  text-align: center;
+}
+.qoe-cart__total {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  margin: 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--qd-line);
+  font-weight: 600;
+}
+.qoe-cart__empty,
+.qoe-cart__hint {
+  margin: 0;
+  color: var(--qd-muted);
+  font-size: 0.88rem;
+}
+.qoe-created {
+  display: grid;
+  gap: 10px;
+}
+.qoe-created__number {
+  margin: 0;
+  font-weight: 700;
+}
+.qoe-created__figures {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+}
+.qoe-created__figures > div {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+}
+.qoe-created__figures dt {
+  color: var(--qd-muted);
+}
+.qoe-created__figures dd {
+  margin: 0;
+  font-weight: 600;
+}
+.qoe-created__paid {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--qd-success-bg);
+  color: var(--qd-success-fg);
+  font-weight: 600;
+}
+.qoe-options,
+.qoe-claim {
+  width: min(520px, 94vw);
+}
+.qoe-group {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--qd-line);
+  border-radius: 12px;
+}
+.qoe-group legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 4px;
+  font-weight: 600;
+}
+.qoe-group__rule {
+  color: var(--qd-muted);
+  font-size: 0.82rem;
+  font-weight: 400;
+}
+.qoe-group__error {
+  margin: 0;
+  color: var(--qd-danger-fg);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+.qoe-option {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  min-height: 44px;
+  cursor: pointer;
+}
+.qoe-options__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+/* The cash tender, shared by the counter screen, the Orders list and the Tabs screen. */
+.qct-dialog {
+  width: min(460px, 94vw);
+}
+.qct-due,
+.qct-change {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  align-items: baseline;
+  margin: 0 0 12px;
+  font-weight: 600;
+}
+.qct-change strong {
+  /* Mango is reserved for the order in progress and this one figure: the money handed back. */
+  color: var(--qd-mango-strong);
+  font-size: 1.4rem;
+}
+.qct-figures {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 14px;
+}
+.qct-figures > div {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+}
+.qct-figures dt {
+  color: var(--qd-muted);
+}
+.qct-figures dd {
+  margin: 0;
+  font-weight: 600;
+}
+.qct-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.qct-field {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 12px;
+}
+.qct-field > span {
+  font-weight: 600;
+}
+.qct-field input {
+  min-height: 48px;
+  padding: 8px 12px;
+  border: 1px solid var(--qd-border-control);
+  border-radius: 12px;
+  font: inherit;
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+}
+.qct-field small {
+  color: var(--qd-muted);
+  font-size: 0.82rem;
+}
+.qct-error {
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--qd-danger-bg);
+  color: var(--qd-danger-fg);
+  font-weight: 600;
+}
+.qct-button {
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--qd-line);
+  border-radius: 12px;
+  background: var(--qd-surface);
+  color: var(--qd-ink);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.qct-button--primary {
+  border-color: var(--qd-green);
+  background: var(--qd-green);
+  color: var(--qd-on-green);
+}
+.qct-button:disabled {
+  border-color: var(--qd-disabled-bg);
+  background: var(--qd-disabled-bg);
+  color: var(--qd-disabled-fg);
+  cursor: not-allowed;
+}
+.qct-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+@media (max-width: 1100px) {
+  .qoe-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .qoe-dock {
+    position: static;
+  }
+}
+
+@media (max-width: 900px) {
+  .qoe-menu {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .qoe-rail {
+    grid-auto-flow: column;
+    grid-auto-columns: max-content;
+    overflow-x: auto;
+    padding-bottom: 4px;
+  }
+}

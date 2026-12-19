@@ -59,7 +59,7 @@ describe("Staff sign-in page", () => {
   });
 
   it.each([
-    [ADMIN_PROFILE, "/orders"],
+    [ADMIN_PROFILE, "/order-entry"],
     [KITCHEN_PROFILE, "/kitchen"],
   ])("sends a visitor who is already signed in to their role's first route", async (profile, location) => {
     setRequestCookies(sessionCookies(profile));

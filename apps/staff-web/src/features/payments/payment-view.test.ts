@@ -4,6 +4,7 @@ import {
   buildPaymentCsv,
   dateRangeForPreset,
   filterCounts,
+  isCashPayment,
   paymentMethodLabel,
   paymentOutcome,
   paymentReference,
@@ -37,6 +38,22 @@ const payment: Payment = {
   refundPendingCentavos: 0,
   refundableCentavos: 78000,
   refundCount: 0,
+  tenderedCentavos: null,
+  changeCentavos: null,
+  collectedBy: null,
+};
+
+/** The same sale settled at the counter: no session, no provider payment, and the drawer's own three facts. */
+const cashPayment: Payment = {
+  ...payment,
+  provider: "CASH",
+  environment: "NONE",
+  paymentMethod: "cash",
+  providerSessionId: null,
+  providerPaymentId: null,
+  tenderedCentavos: 100000,
+  changeCentavos: 22000,
+  collectedBy: { id: "33333333-3333-4333-8333-333333333333", displayName: "Rosa Dela Cruz" },
 };
 
 describe("payment view helpers", () => {
@@ -77,6 +94,14 @@ describe("payment view helpers", () => {
     expect(paymentReference(payment)).toBe("pay_****9f3c");
     expect(paymentReference({ ...payment, providerPaymentId: null })).toBe("cs_****1a2b");
     expect(paymentReference({ ...payment, providerPaymentId: null, providerSessionId: null })).toBe("Unavailable");
+  });
+
+  it("names cash as the rail it is and says a counter sale has no provider reference", () => {
+    expect(paymentMethodLabel("cash")).toBe("Cash");
+    expect(isCashPayment(cashPayment)).toBe(true);
+    expect(isCashPayment(payment)).toBe(false);
+    expect(paymentReference(cashPayment)).toBe("Cash at the counter");
+    expect(buildPaymentCsv([cashPayment])).toContain("Cash,780.00,Successful,Cash at the counter");
   });
 
   it("exports only safe fields and neutralizes spreadsheet formulas", () => {

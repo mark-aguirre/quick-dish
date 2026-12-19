@@ -1,9 +1,10 @@
 "use client";
 
 import type { components } from "@quickdish/api-client";
-import { ArrowRight, Armchair, Clock3, ReceiptText, TriangleAlert, Undo2, X } from "lucide-react";
+import { ArrowRight, Armchair, Banknote, Clock3, ReceiptText, TriangleAlert, Undo2, X } from "lucide-react";
 import { useState } from "react";
 import { AccessibleDialog } from "../shared/AccessibleDialog";
+import { CashTenderDialog } from "../shared/CashTenderDialog";
 import { formatManilaDateTime, formatPhp } from "../shared/format";
 import { OrderStatusBadge } from "./OrderStatusBadge";
 import { ReceiptDialog } from "./ReceiptDialog";
@@ -51,6 +52,7 @@ const REASON_LABELS: Readonly<Record<string, string>> = Object.fromEntries(REASO
 export function OrderDetailsDialog({ detail, onClose, onRefreshed }: Readonly<{ detail: Detail; onClose(): void; onRefreshed?(): void }>) {
   const [intent, setIntent] = useState<RefundIntent>();
   const [receiptOpen, setReceiptOpen] = useState(false);
+  const [tendering, setTendering] = useState(false);
 
   const refundable = refundableCentavos(detail);
   const canViewReceipt = receiptReadable(detail);
@@ -58,6 +60,9 @@ export function OrderDetailsDialog({ detail, onClose, onRefreshed }: Readonly<{ 
   const owed = owesRefund(detail);
   const canCancel = CANCELLABLE.has(detail.status);
   const canRefund = refundable > 0;
+  // A diner who would not pay by phone pays here. `totalCentavos` is what the order owes, the service charge
+  // included, which is the figure the API compares the tender against.
+  const canTakeCash = detail.status === "AWAITING_PAYMENT" && detail.totalCentavos > 0;
 
   return (
     <>
@@ -170,8 +175,13 @@ export function OrderDetailsDialog({ detail, onClose, onRefreshed }: Readonly<{ 
           ) : <p className="qo-detail__unavailable">Activity information is unavailable.</p>}
         </section>
 
-        {canCancel || canRefund || canViewReceipt ? (
+        {canCancel || canRefund || canViewReceipt || canTakeCash ? (
           <footer className="qo-detail__actions">
+            {canTakeCash ? (
+              <button type="button" className="qo-detail__action qo-detail__action--primary qd-focusable" data-testid="order-take-cash" onClick={() => setTendering(true)}>
+                <Banknote aria-hidden="true" />Take cash
+              </button>
+            ) : null}
             {canViewReceipt ? (
               <button type="button" className="qo-detail__action qd-focusable" data-testid="staff-receipt-open" onClick={() => setReceiptOpen(true)}>
                 <ReceiptText aria-hidden="true" />View receipt
@@ -195,6 +205,16 @@ export function OrderDetailsDialog({ detail, onClose, onRefreshed }: Readonly<{ 
       </AccessibleDialog>
 
       {receiptOpen ? <ReceiptDialog orderId={detail.id} orderNumber={detail.orderNumber} onClose={() => setReceiptOpen(false)} /> : null}
+
+      {tendering ? (
+        <CashTenderDialog
+          amountDueCentavos={detail.totalCentavos}
+          tenderPath={`/api/orders/${detail.id}/cash-payment`}
+          subject={`Order ${detail.orderNumber}`}
+          onCollected={() => onRefreshed?.()}
+          onClose={() => setTendering(false)}
+        />
+      ) : null}
 
       {intent ? (
         <RefundDialog

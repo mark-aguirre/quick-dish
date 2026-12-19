@@ -56,6 +56,7 @@ export function OrderTicket({
           <p className="qk-ticket__fulfillment">
             <FulfillmentIcon aria-hidden="true" />
             <strong>{order.tableNumber}</strong>
+            {order.channel === "TAKEOUT" ? <span className="qk-ticket__channel" data-testid="kitchen-takeout-badge">Takeout</span> : null}
             {order.roundLabel ? <span className="qk-ticket__round">{order.roundLabel}</span> : null}
           </p>
         </div>

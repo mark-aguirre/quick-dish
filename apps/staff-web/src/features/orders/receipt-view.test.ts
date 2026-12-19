@@ -68,6 +68,19 @@ describe("the amount block", () => {
     expect(row(refunded, "refunded")?.deduction).toBe(true);
   });
 
+  it("prints the cash trio under the total, and an exact tender as a change of zero", () => {
+    const base = receipt();
+    const cash = { ...base, payment: { ...base.payment, method: "cash" as const, maskedProviderId: null, tenderedCentavos: 50_000, changeCentavos: 5000 } };
+    const exact = { ...cash, payment: { ...cash.payment, tenderedCentavos: 45_000, changeCentavos: 0 } };
+
+    expect(paymentMethodLabel("cash")).toBe("Cash");
+    expect(keys(cash)).toEqual(["grossSales", "vatableSales", "vatAmount", "totalDue", "tendered", "change"]);
+    expect(row(cash, "change")?.centavos).toBe(5000);
+    expect(row(exact, "change")?.centavos).toBe(0);
+    // A payment that reached a provider carries neither figure, so neither row is printed.
+    expect(keys(base)).not.toContain("tendered");
+  });
+
   it("names the statutory discount by the claim it came from", () => {
     const claimed = receipt({
       amounts: { ...receipt().amounts, statutoryDiscountCentavos: 8036 },

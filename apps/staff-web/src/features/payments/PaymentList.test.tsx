@@ -41,6 +41,9 @@ function makePayment(overrides: Partial<Payment>): Payment {
     refundPendingCentavos: 0,
     refundableCentavos: 0,
     refundCount: 0,
+    tenderedCentavos: null,
+    changeCentavos: null,
+    collectedBy: null,
     ...overrides,
   };
 }

@@ -14,17 +14,19 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
   return notFound(request);
 }
 /**
- * The two money acts on one order, plus the print the receipt records before it is printed. Every shape is
- * dispatched explicitly; anything else is this app's own 404, so a path from the browser can never choose a
- * backend operation the console has no screen for.
+ * Entering an order at the counter, the three money acts on one order — cancel, refund, take cash — and the
+ * print the receipt records before it is printed. Every shape is dispatched explicitly; anything else is this
+ * app's own 404, so a path from the browser can never choose a backend operation the console has no screen for.
  */
 export async function POST(request: Request, context: RouteContext): Promise<Response> {
   const { path } = await context.params;
+  if (path.length === 1 && path[0] === "create") return backendProxy(request, "createStaffOrder");
   if (path.length === 3 && UUID.test(path[0]) && path[1] === "receipt" && path[2] === "prints") {
     return backendProxy(request, "recordReceiptPrint", { pathParams: { orderId: path[0] } });
   }
   if (path.length !== 2 || !UUID.test(path[0])) return notFound(request);
   if (path[1] === "cancel") return backendProxy(request, "cancelStaffOrder", { pathParams: { orderId: path[0] } });
   if (path[1] === "refunds") return backendProxy(request, "createOrderRefund", { pathParams: { orderId: path[0] } });
+  if (path[1] === "cash-payment") return backendProxy(request, "collectOrderCash", { pathParams: { orderId: path[0] } });
   return notFound(request);
 }

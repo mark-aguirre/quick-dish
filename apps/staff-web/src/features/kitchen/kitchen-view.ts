@@ -8,7 +8,13 @@ export function stageFor(order: KitchenOrder): KitchenStage {
   return order.status === "NEW" ? "new" : "preparing";
 }
 
-export function isTakeaway(order: KitchenOrder): boolean {
+/**
+ * Whether this food is carried out. The order's own channel says so now that a counter sale records one; the
+ * table-label reading stays beneath it for the restaurants that named a table after the counter before the
+ * channel existed, and for a board read from a server that has not shipped the field yet.
+ */
+export function isTakeaway(order: Pick<KitchenOrder, "channel" | "tableNumber">): boolean {
+  if (order.channel === "TAKEOUT") return true;
   return /take[ -]?away|pickup|pick-up/i.test(order.tableNumber);
 }
 

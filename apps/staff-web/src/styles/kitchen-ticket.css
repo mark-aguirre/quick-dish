@@ -31,6 +31,15 @@
   text-align: center;
   text-transform: uppercase;
 }
+/* Takeout, printed as a word rather than a colour: a thermal roll has one ink. */
+.qkt__channel {
+  margin: 0 0 var(--qd-space-2);
+  padding: 2px 0;
+  border: 2px solid #111;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-align: center;
+}
 .qkt__head {
   text-align: center;
 }

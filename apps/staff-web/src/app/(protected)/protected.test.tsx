@@ -9,6 +9,7 @@ import CategoriesPage from "./categories/page";
 import DiscountsPage from "./discounts/page";
 import KitchenPage from "./kitchen/page";
 import MenuPage from "./menu/page";
+import OrderEntryPage from "./order-entry/page";
 import OrdersPage from "./orders/page";
 import PaymentsPage from "./payments/page";
 import PromotionsPage from "./promotions/page";
@@ -22,6 +23,7 @@ const pages = [
   ["menu", MenuPage, "Your menu"],
   ["categories", CategoriesPage, "Your categories"],
   ["tables", TablesPage, "Your tables & QR"],
+  ["order-entry", OrderEntryPage, "New order"],
   ["orders", OrdersPage, "Your orders"],
   ["discounts", DiscountsPage, "Discount claims"],
   ["promotions", PromotionsPage, "Promotions"],
@@ -44,7 +46,7 @@ describe("protected layout", () => {
     setRequestCookies(sessionCookies(ADMIN_PROFILE));
     render(await ProtectedLayout({ children: <p>Page body</p> }));
     expect(screen.getByRole("banner")).toHaveTextContent("QuickDish");
-    expect(within(screen.getByRole("navigation", { name: "Primary" })).getAllByRole("link")).toHaveLength(13);
+    expect(within(screen.getByRole("navigation", { name: "Primary" })).getAllByRole("link")).toHaveLength(14);
     expect(screen.getByRole("main")).toHaveTextContent("Page body");
   });
 
@@ -81,7 +83,7 @@ describe("protected layout", () => {
 
 describe("home route", () => {
   it.each([
-    ["ADMIN", ADMIN_PROFILE, "/orders"],
+    ["ADMIN", ADMIN_PROFILE, "/order-entry"],
     ["KITCHEN", KITCHEN_PROFILE, "/kitchen"],
   ])("starts %s on its first route", async (_role, profile, location) => {
     setRequestCookies(sessionCookies(profile));

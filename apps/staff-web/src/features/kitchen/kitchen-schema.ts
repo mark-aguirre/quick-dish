@@ -30,6 +30,10 @@ export const kitchenOrderSchema = z.object({
   // defaults to null, like the station fields, so a server that has not shipped it yet still reads as a
   // board rather than failing it.
   roundLabel: z.string().nullable().default(null),
+  // Where the order came from. A cook reads TAKEOUT as the badge on the board and the word on the printed
+  // ticket: that food is bagged rather than plated. It defaults, like the fields above, so a server that has
+  // not shipped it yet reads as the diner order every order used to be.
+  channel: z.enum(["DINE_IN_QR", "DINE_IN_STAFF", "TAKEOUT"]).default("DINE_IN_QR"),
   status: kitchenStatusSchema,
   version: z.number().int().nonnegative(),
   totalCentavos: z.number().int().nonnegative(),

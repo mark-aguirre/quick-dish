@@ -2,7 +2,7 @@ import type { components } from "@quickdish/api-client";
 import { CircleCheck, Copy, FileText, LockKeyhole, Printer, ReceiptText, RefreshCw } from "lucide-react";
 import Link from "next/link";
 import { formatManilaDateTime, formatPhp } from "../shared/format";
-import { paymentMethodLabel, paymentOutcome, paymentReference } from "./payment-view";
+import { isCashPayment, paymentMethodLabel, paymentOutcome, paymentReference } from "./payment-view";
 import { PaymentStatusBadge } from "./PaymentStatusBadge";
 
 type Payment = components["schemas"]["StaffPayment"];
@@ -29,6 +29,7 @@ export function PaymentDetailsPanel({ payment, detail, detailLoading, detailErro
   }
   const outcome = paymentOutcome(payment.status);
   const reference = paymentReference(payment);
+  const cash = isCashPayment(payment);
   const heading = outcome === "successful" ? "Payment details" : outcome === "pending" ? "Payment pending" : "Payment failed";
   const supporting = outcome === "pending"
     ? "The guest started payment, but confirmation has not been received from the payment provider."
@@ -71,7 +72,18 @@ export function PaymentDetailsPanel({ payment, detail, detailLoading, detailErro
 
       <dl className="qp-transaction-info">
         <div><dt>Payment method</dt><dd>{paymentMethodLabel(payment.paymentMethod)}</dd></div>
-        <div><dt>Transaction reference</dt><dd><span>{reference}</span>{reference !== "Unavailable" && <button type="button" className="qp-icon-button qd-focusable" aria-label="Copy transaction reference" onClick={onCopy}><Copy aria-hidden="true" /></button>}</dd></div>
+        <div><dt>Transaction reference</dt><dd><span>{reference}</span>{!cash && reference !== "Unavailable" && <button type="button" className="qp-icon-button qd-focusable" aria-label="Copy transaction reference" onClick={onCopy}><Copy aria-hidden="true" /></button>}</dd></div>
+        {/*
+          A cash sale's own facts: what the customer handed over, what was given back, and who opened the
+          drawer. Zero change is an exact tender and is shown as such, not left out.
+        */}
+        {cash && payment.tenderedCentavos !== null && payment.changeCentavos !== null && (
+          <>
+            <div><dt>Tendered</dt><dd data-testid="payment-tendered">{formatPhp(payment.tenderedCentavos)}</dd></div>
+            <div><dt>Change</dt><dd data-testid="payment-change">{formatPhp(payment.changeCentavos)}</dd></div>
+          </>
+        )}
+        {cash && payment.collectedBy && <div><dt>Collected by</dt><dd>{payment.collectedBy.displayName}</dd></div>}
         <div><dt>{outcome === "successful" ? "Paid at" : "Time started"}</dt><dd>{formatManilaDateTime(timestamp)}</dd></div>
         {outcome === "pending" && <div><dt>Current provider status</dt><dd>Awaiting confirmation</dd></div>}
         {outcome === "failed" && <div><dt>Failure information</dt><dd>{failureMessage(payment.lastFailureCode)}</dd></div>}
@@ -95,7 +107,12 @@ export function PaymentDetailsPanel({ payment, detail, detailLoading, detailErro
         {outcome === "pending" && <button type="button" className="qp-print qd-focusable" onClick={onRefresh}><RefreshCw aria-hidden="true" />Refresh status</button>}
       </div>
 
-      {outcome === "successful" && <p className="qp-checkout-note"><LockKeyhole aria-hidden="true" />Payment completed during guest checkout.</p>}
+      {outcome === "successful" && (
+        <p className="qp-checkout-note">
+          <LockKeyhole aria-hidden="true" />
+          {cash ? "Cash taken at the counter. No payment provider was involved." : "Payment completed during guest checkout."}
+        </p>
+      )}
     </aside>
   );
 }
