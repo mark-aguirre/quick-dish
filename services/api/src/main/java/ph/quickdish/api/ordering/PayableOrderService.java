@@ -1,5 +1,6 @@
 package ph.quickdish.api.ordering;
 
+import jakarta.persistence.EntityManager;
 import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -26,14 +27,16 @@ public class PayableOrderService {
     private final OrderItemRepository items;
     private final OrderItemModifierRepository modifiers;
     private final JdbcClient jdbc;
+    private final EntityManager entityManager;
     private final Clock clock;
 
     PayableOrderService(OrderRepository orders, OrderItemRepository items, OrderItemModifierRepository modifiers,
-            JdbcClient jdbc, Clock clock) {
+            JdbcClient jdbc, EntityManager entityManager, Clock clock) {
         this.orders = orders;
         this.items = items;
         this.modifiers = modifiers;
         this.jdbc = jdbc;
+        this.entityManager = entityManager;
         this.clock = clock;
     }
 
@@ -83,6 +86,13 @@ public class PayableOrderService {
                     throw new ApiProblemException(HttpStatus.CONFLICT,
                             "This order's calculation changed while payment started.");
                 }
+                // The freeze is written beside the entity, deliberately: it must not bump the order's version,
+                // which is the token the console round-trips as expectedVersion. The managed copy therefore still
+                // reads unfrozen, and a caller that freezes inside its own transaction — the cash tender does, so
+                // the payment, the release and the audit row commit together — would have Hibernate flush that
+                // stale copy over the freeze and be refused by the trigger that makes a frozen calculation
+                // immutable. Re-reading the locked row here is what keeps the two in step.
+                entityManager.refresh(order);
             }
             return payable(tenant, order);
         });

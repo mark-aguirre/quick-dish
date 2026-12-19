@@ -383,6 +383,8 @@ class Order implements TenantScoped {
         return calculationFrozenAt;
     }
 
+
+
     /** The sealed access token as stored; only {@link OrderTokenSealer} opens it. */
     EncryptedValue sealedAccessToken() {
         return new EncryptedValue(accessTokenKeyVersion, accessTokenNonce, accessTokenCiphertext);
