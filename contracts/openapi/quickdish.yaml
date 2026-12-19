@@ -16,9 +16,11 @@ info:
     signed JWTs sent as `Authorization: Bearer`; refresh tokens last 30 days and are single use.
     All errors are RFC 9457 `application/problem+json` documents with a `requestId`.
     Clients may send an optional `X-Request-ID` request header of 1-64 characters from `A-Z a-z 0-9 . _ -`. A missing or malformed value is replaced by a generated one. Error responses echo the effective id in the `X-Request-ID` response header and in the problem `requestId`.
-    The **Catalog** operations are for staff with the `ADMIN` role. The restaurant is always taken from the access token.
+    The **Catalog** operations need `CATALOG_READ` to read and `CATALOG_WRITE` to change. The restaurant is always
+    taken from the access token.
     Money is integer PHP centavos. Every successful catalog change raises the restaurant's `menuVersion` by one.
-    The **Tables** operations are for staff with the `ADMIN` role: tables, their opaque scene tokens and the QR codes.
+    The **Tables** operations need `TABLE_READ`, `TABLE_WRITE` or `TABLE_TOKEN_REGENERATE`: tables, their opaque scene
+    tokens and the QR codes.
     The **Public Menu** operations need no authentication. They are addressed by the scene token inside a table's QR
     code; every unusable token gets one identical `404` and repeated failures are throttled with `429`.
     The **Checkout** operation is called by the customer BFF only (server to server). It prices the order on the server,
@@ -32,19 +34,35 @@ info:
     durable inbox before the `200`; a background worker then turns the payment `PAID` and the order `AWAITING_PAYMENT`
     to `NEW` exactly once, in one transaction. Nothing else, including the browser returning from the hosted checkout,
     can release an order.
-    The **Kitchen** operations are for staff with the `KITCHEN` or `ADMIN` role. The board lists only paid, unfinished
+    The **Kitchen** operations need `KITCHEN_BOARD`, and adding, renaming or removing a station needs
+    `KITCHEN_STATION_WRITE`. The board lists only paid, unfinished
     orders. An order moves along `NEW -> ACCEPTED -> PREPARING -> READY -> COMPLETED`, one step per request, with the
     `version` the caller last saw as `expectedVersion` (a stale version or an illegal move is `409`). The live stream
     (`text/event-stream`) starts with `snapshot-required`, then pushes committed changes of the signed-in restaurant only;
     after any reconnect the client reads the board again. V1 runs one API replica, so the stream is held in that
-    process's memory. **Staff Orders** (`ADMIN` or `KITCHEN`) and **Staff Payments** (`ADMIN`) are paged, tenant-scoped
+    process's memory. **Staff Orders** (`ORDER_READ`) and **Staff Payments** (`PAYMENT_READ`) are paged, tenant-scoped
     lists with bounded page size and allowlisted filters; provider identifiers are masked and no secret, token or
     provider payload is ever returned.
-    The **Restaurant Settings** operations are for staff with the `ADMIN` role: the restaurant's own name, logo,
+    The **Restaurant Settings** operations need `SETTINGS_READ` to read and `SETTINGS_WRITE` to replace: the
+    restaurant's own name, logo,
     opening hours, offered payment methods and the accepting-orders switch. While ordering is paused, the three
     public routes that can create or advance an order's money path (checkout, the cart quote and starting payment
     for an order with no session yet) answer `423` with the problem type `urn:quickdish:problem:ordering-paused`.
     The menu stays readable, and a verified PayMongo webhook still settles a payment and releases its order.
+
+    **Staff roles and permissions.** A member holds any non-empty subset of four roles — `ADMIN` runs the
+    restaurant, `MANAGER` runs a shift, `CASHIER` works the counter, `KITCHEN` works the board — and no role
+    implies another. Every staff operation names the permission it needs and the roles that hold it; the mapping
+    from role to permission is fixed in the server, identical in every restaurant, and not editable through the API.
+    Six acts are **overridable**: `ORDER_CANCEL_PAID`, `ORDER_REFUND`, `TAB_SHARE_VOID`, `TAB_SHARE_REFUND`,
+    `PAYMENT_CASH_VOID` and `CASH_DRAWER_ADJUST`. A `CASHIER` may perform one only under a manager's authority. The
+    protocol: the cashier sends the request without a token and the API answers `403`
+    `urn:quickdish:problem:override-required` naming the permission; the console then collects a manager's email and
+    password, calls `requestManagerOverride`, and repeats the original request with the returned single-use
+    `managerOverrideToken` in its body. A grant names one permission, is spent at most once, expires in five minutes
+    and may be spent only by the member who asked for it; every other outcome is one identical `403`
+    `urn:quickdish:problem:override-invalid`. A member who holds the permission outright is never prompted. Both the
+    act and the override are recorded in the audit trail, which names the cashier and the approving manager.
 
     **Rate limiting.** The server sheds load in five categories, each with its own per-window budget and its own
     key: `public-read` (600 requests per minute, safe reads under `/api/public/**`), `public-write` (300 per minute,
@@ -69,9 +87,11 @@ tags:
       Staff sign-in, refresh-token rotation and sign-out. Server-to-server (BFF) only. It also carries the three
       unauthenticated credential routes: accepting a staff invitation, asking for a password reset, and completing one.
   - name: Catalog
-    description: Categories, products, modifier groups and product images. Restaurant administrators (ADMIN) only.
+    description: Categories, products, modifier groups and product images. `CATALOG_READ` to read, `CATALOG_WRITE` to change,
+      `CATALOG_AVAILABILITY_WRITE` to switch an item off or restock it.
   - name: Tables
-    description: Dining tables, scene-token regeneration and QR code download. Restaurant administrators (ADMIN) only.
+    description: Dining tables, scene-token regeneration and QR code download. `TABLE_READ` to read, `TABLE_WRITE` to change,
+      `TABLE_TOKEN_REGENERATE` to replace a printed QR's token.
   - name: Public Menu
     description: Unauthenticated customer routes addressed by a table's scene token.
   - name: Checkout
@@ -84,8 +104,9 @@ tags:
       PayMongo payment per share. Only a restaurant whose `orderingMode` is `TABLE_TAB` has these routes; in
       `PAY_PER_ORDER` every tab route answers 404 and the chair QR starts an ordinary checkout. The diner's
       routes are addressed by the chair's scene token and then by an opaque tab token (`X-Tab-Token`), exactly as
-      the order routes use the order access token. The staff routes are for restaurant administrators (ADMIN)
-      only; kitchen staff have no access, not even read.
+      the order routes use the order access token. The staff routes need `TAB_READ`, `TAB_CLOSE`, `TAB_MOVE`,
+      `TAB_SHARE_VOID` or `TAB_SHARE_REFUND`; kitchen staff have no access, not even read. A `CASHIER` voids or
+      refunds a share only under a manager override.
 
       Deliberate refusals carry a stable problem `type` a client branches on instead of reading prose:
       `urn:quickdish:problem:tab-settling` (409, a split plan is live, so no round can be added),
@@ -101,31 +122,36 @@ tags:
   - name: Webhooks
     description: PayMongo's server-to-server callbacks. Public routes verified by the Paymongo-Signature HMAC, never by a bearer token.
   - name: Kitchen
-    description: The kitchen board, one order for a printed ticket, the one-step order workflow with optimistic concurrency, the live event stream, and the restaurant's stations. Kitchen staff (KITCHEN) and administrators (ADMIN) read all of it; only an administrator (ADMIN) adds, renames or removes a station. The stream also carries an order-amended hint, and an order the restaurant cancelled enters CANCELLED and leaves the board.
+    description: The kitchen board, one order for a printed ticket, the one-step order workflow with optimistic concurrency, the live event stream, and the restaurant's stations. `KITCHEN_BOARD` reads all of it; `KITCHEN_STATION_WRITE` adds, renames or removes a station. The stream also carries an order-amended hint, and an order the restaurant cancelled enters CANCELLED and leaves the board.
   - name: Staff Orders
-    description: Paged, tenant-scoped order list and detail. Kitchen staff (KITCHEN) and administrators (ADMIN). An order may now end CANCELLED, and an administrator's payload carries the order's refund totals; a kitchen caller receives none of them.
+    description: Paged, tenant-scoped order list and detail. Requires `ORDER_READ`. An order may now end CANCELLED, and a payload carries the order's refund totals for a caller who may see money; a kitchen caller receives none of them.
   - name: Staff Payments
-    description: Paged, tenant-scoped payment list with masked provider identifiers. Restaurant administrators (ADMIN) only. Every payment payload carries its refund totals and the window's summary carries what was refunded and net collected.
+    description: Paged, tenant-scoped payment list with masked provider identifiers. Requires `PAYMENT_READ`. Every payment payload carries its refund totals and the window's summary carries what was refunded and net collected.
   - name: Order Refunds
     description: >-
-      Cancelling an order and refunding a payment. Restaurant administrators (ADMIN) only; kitchen staff have no
-      access, not even read. Every refund is a difference between two stored calculations, so the VAT, promotion and
+      Cancelling an order and refunding a payment. Needs `ORDER_CANCEL_UNPAID`, `ORDER_CANCEL_PAID` or
+      `ORDER_REFUND`, each of the last two exercisable by a `CASHIER` only under a manager override; kitchen staff
+      have no access, not even read. Every refund is a difference between two stored calculations, so the VAT, promotion and
       statutory components of what went back are recorded beside the amount.
   - name: Receipts
     description: >-
       The receipt for a paid order, built from the order's frozen calculation, promotion and refund snapshots. Not a
       BIR-accredited document: official registration of the invoice format, a CAS or POS permit and an accountant's
       sign-off are required before relying on it legally. The diner reads and prints it with the order's own access
-      token; a restaurant administrator (ADMIN) reads it and records a reprint. Kitchen staff have no access.
+      token; staff read it with `RECEIPT_READ` and record a reprint with `RECEIPT_REPRINT`. Kitchen staff have no
+      access.
   - name: Restaurant Settings
     description: >-
       A restaurant's own profile, opening hours, payment methods, the accepting-orders switch, the ordering mode
       (pay per order, the default, or the table tab) and its tax identity (VAT registration, TIN, registered
-      business name and BIR permit text). Restaurant administrators (ADMIN) only.
+      business name and BIR permit text). `SETTINGS_READ` to read, `SETTINGS_WRITE` to replace, `ORDERING_PAUSE` to
+      pause or resume ordering, and `SETTINGS_TAX_WRITE` or `PAYMENT_CREDENTIALS_WRITE` for the tax and PayMongo
+      blocks, neither of which is ever overridable.
   - name: Staff Management
     description: |
-      A restaurant's own team: the staff list, invitations, roles, deactivation and password-reset mails. Restaurant
-      administrators (ADMIN) only.
+      A restaurant's own team: the staff list, invitations, roles, deactivation and password-reset mails, plus the
+      manager-override grant a cashier asks for. `STAFF_READ` reads the list; every change needs `STAFF_WRITE`,
+      which only `ADMIN` holds, so a manager can never grant themselves a role.
 
       Deliberate refusals carry a stable problem `type` the client branches on instead of reading prose:
       `urn:quickdish:problem:staff-email-taken` (409, that email is already on the team),
@@ -139,12 +165,25 @@ tags:
   - name: Reports
     description: >-
       Read-only sales, payment and statutory reporting for a bounded date range, and a server-generated CSV export of
-      each report. Restaurant administrators (ADMIN) only; kitchen staff have no access, not even read. A sale is a
+      each report. `REPORT_READ` to read and `REPORT_EXPORT` to download; kitchen staff have no access, not even read. A sale is a
       confirmed payment: only an order whose payment reached PAID is counted, and every amount is read from the
       frozen calculation the payment was bound to and the receipt printed from, so a report total equals the sum of
       the receipts it covers. Successful refunds are subtracted on the day of the original sale, not the day they
       settled. There is no provider fee, settlement or payout data anywhere in QuickDish, so no report states any;
       service charge does not exist yet either.
+  - name: Audit
+    description: >-
+      The restaurant's own trail of sensitive acts: who changed the menu, who refunded money, who changed the
+      settings, who changed someone's access, and which manager approved a cashier's override. Reading it needs
+      `AUDIT_READ` (`ADMIN`, `MANAGER`); a `CASHIER` and a `KITCHEN` member get 403, not even read. A row is written
+      in the same transaction as the act it records and can never be changed or removed afterwards, so the trail
+      either holds the act or the act did not happen. The trail starts on the day this version was deployed: nothing
+      is backfilled, because the actor's roles at the time and the request that carried the act are not recoverable
+      for older history, which stays in the specialised order, tab, receipt and staff-change records.
+
+      Details carry no diner name, no ID reference, no token, no password and no provider secret. Amounts are
+      integer PHP centavos. The trail is read for a bounded date range of at most 92 days, stricter than a report's
+      366, because an audit row is wider than a sales row.
 paths:
   /api/internal/v1/restaurants:
     post:
@@ -480,9 +519,9 @@ paths:
       operationId: listCategories
       summary: List the restaurant's categories
       description: |
-        Requires the `ADMIN` role. Returns the signed-in restaurant's categories that are not deleted, ordered by
-        `position`, then creation time. Several categories may share a position. The restaurant comes only from the
-        access token.
+        Requires `CATALOG_READ` (`ADMIN`, `MANAGER`, `CASHIER`). Returns the signed-in restaurant's categories that
+        are not deleted, ordered by `position`, then creation time. Several categories may share a position. The
+        restaurant comes only from the access token.
       security:
         - StaffBearer: []
       parameters:
@@ -507,7 +546,7 @@ paths:
       operationId: createCategory
       summary: Create a category
       description: |
-        Requires the `ADMIN` role. Raises the restaurant's `menuVersion` by one.
+        Requires `CATALOG_WRITE` (`ADMIN`, `MANAGER`). Raises the restaurant's `menuVersion` by one.
       security:
         - StaffBearer: []
       requestBody:
@@ -548,7 +587,8 @@ paths:
       operationId: getCategory
       summary: Get a category
       description: |
-        Requires the `ADMIN` role. A category of another restaurant, or a deleted one, is `404`.
+        Requires `CATALOG_READ` (`ADMIN`, `MANAGER`, `CASHIER`). A category of another restaurant, or a deleted
+        one, is `404`.
       security:
         - StaffBearer: []
       responses:
@@ -570,8 +610,8 @@ paths:
       operationId: updateCategory
       summary: Replace a category
       description: |
-        Requires the `ADMIN` role. Replaces every field. The `menuVersion` rises by one only when a value actually
-        changes; sending the current values changes nothing.
+        Requires `CATALOG_WRITE` (`ADMIN`, `MANAGER`). Replaces every field. The `menuVersion` rises by one only
+        when a value actually changes; sending the current values changes nothing.
       security:
         - StaffBearer: []
       requestBody:
@@ -601,8 +641,9 @@ paths:
       operationId: deleteCategory
       summary: Delete a category
       description: |
-        Requires the `ADMIN` role. Soft delete. A category that still has products is refused with `409`; delete or
-        move its products first. Deleting twice answers `404` the second time. Raises the `menuVersion` by one.
+        Requires `CATALOG_WRITE` (`ADMIN`, `MANAGER`). Soft delete. A category that still has products is refused
+        with `409`; delete or move its products first. Deleting twice answers `404` the second time. Raises the
+        `menuVersion` by one.
       security:
         - StaffBearer: []
       responses:
@@ -623,8 +664,9 @@ paths:
       operationId: listProducts
       summary: List the restaurant's products
       description: |
-        Requires the `ADMIN` role. Returns products that are not deleted, with their modifier groups, ordered by
-        `position`, then creation time. Several products may share a position. Unavailable products are included.
+        Requires `CATALOG_READ` (`ADMIN`, `MANAGER`, `CASHIER`). Returns products that are not deleted, with their
+        modifier groups, ordered by `position`, then creation time. Several products may share a position.
+        Unavailable products are included.
       security:
         - StaffBearer: []
       parameters:
@@ -656,9 +698,9 @@ paths:
       operationId: createProduct
       summary: Create a product with its modifier groups
       description: |
-        Requires the `ADMIN` role. Prices are whole PHP centavos. `categoryId` and `imageId` must belong to the
-        signed-in restaurant (anything else is `400`); an image can be used by one product only (`409` otherwise).
-        Raises the `menuVersion` by one.
+        Requires `CATALOG_WRITE` (`ADMIN`, `MANAGER`). Prices are whole PHP centavos. `categoryId` and `imageId`
+        must belong to the signed-in restaurant (anything else is `400`); an image can be used by one product only
+        (`409` otherwise). Raises the `menuVersion` by one.
       security:
         - StaffBearer: []
       requestBody:
@@ -701,7 +743,8 @@ paths:
       operationId: getProduct
       summary: Get a product
       description: |
-        Requires the `ADMIN` role. A product of another restaurant, or a deleted one, is `404`.
+        Requires `CATALOG_READ` (`ADMIN`, `MANAGER`, `CASHIER`). A product of another restaurant, or a deleted one,
+        is `404`.
       security:
         - StaffBearer: []
       responses:
@@ -723,11 +766,11 @@ paths:
       operationId: updateProduct
       summary: Replace a product and its modifier groups
       description: |
-        Requires the `ADMIN` role. Replaces every field, including the modifier groups: a group or option that
-        carries an `id` of this product is updated and keeps its id; one without an `id` is created; existing ones
-        that are not listed are removed (soft-deleted). An `id` that is not part of this product is `400`. Leaving
-        out `imageId` removes the image. A replaced or removed image is deleted, with its stored file, once the change
-        has been saved. The `menuVersion` rises by one only when something actually changes.
+        Requires `CATALOG_WRITE` (`ADMIN`, `MANAGER`). Replaces every field, including the modifier groups: a group
+        or option that carries an `id` of this product is updated and keeps its id; one without an `id` is created;
+        existing ones that are not listed are removed (soft-deleted). An `id` that is not part of this product is
+        `400`. Leaving out `imageId` removes the image. A replaced or removed image is deleted, with its stored
+        file, once the change has been saved. The `menuVersion` rises by one only when something actually changes.
       security:
         - StaffBearer: []
       requestBody:
@@ -759,9 +802,9 @@ paths:
       operationId: deleteProduct
       summary: Delete a product
       description: |
-        Requires the `ADMIN` role. Soft delete: the product, its groups and options are kept for later orders that
-        refer to them, and its image is released. Deleting twice answers `404` the second time. Raises the
-        `menuVersion` by one.
+        Requires `CATALOG_WRITE` (`ADMIN`, `MANAGER`). Soft delete: the product, its groups and options are kept
+        for later orders that refer to them, and its image is released. Deleting twice answers `404` the second
+        time. Raises the `menuVersion` by one.
       security:
         - StaffBearer: []
       responses:
@@ -780,7 +823,8 @@ paths:
       operationId: setProductAvailability
       summary: Switch a product on or off the menu
       description: |
-        Requires the `ADMIN` role. The `menuVersion` rises by one only when the value changes.
+        Requires `CATALOG_AVAILABILITY_WRITE` (`ADMIN`, `MANAGER`). The `menuVersion` rises by one only when the
+        value changes.
       security:
         - StaffBearer: []
       parameters:
@@ -818,9 +862,9 @@ paths:
       operationId: restockProduct
       summary: Add units to a product's stock
       description: |
-        Requires the `ADMIN` role. Adds whole units to a product that already tracks stock; a product whose
-        `stockQuantity` is null is `409`, because untracked stock has nothing to add to. Restocking a sold-out
-        product puts it back on the customer menu. The `menuVersion` rises by one.
+        Requires `CATALOG_AVAILABILITY_WRITE` (`ADMIN`, `MANAGER`). Adds whole units to a product that already
+        tracks stock; a product whose `stockQuantity` is null is `409`, because untracked stock has nothing to add
+        to. Restocking a sold-out product puts it back on the customer menu. The `menuVersion` rises by one.
       security:
         - StaffBearer: []
       parameters:
@@ -860,15 +904,15 @@ paths:
       operationId: uploadProductImage
       summary: Upload a product image
       description: |
-        Requires the `ADMIN` role. Accepts one JPEG, PNG or WebP file of at most 5 MiB in the `file` part. The type
-        is decided from the file's own bytes: the declared content type must be `image/jpeg`, `image/png` or
-        `image/webp` and must match them, the file must be complete and well formed, nothing may follow the image,
-        embedded metadata must not contain scripts, markup or executables, and the pixel size is capped (12,000 px a
-        side, 50 megapixels). The client's file name is ignored. The file is stored for the signed-in restaurant only.
-        The response gives an application `url` and an `id` to use as a product's `imageId`; it never exposes
-        storage keys, bucket names or credentials. An upload that is never attached to a product stays unused and
-        does not change the menu. Image bytes are not decoded, so a file with valid structure but corrupt pixel
-        data is accepted and will not render.
+        Requires `CATALOG_WRITE` (`ADMIN`, `MANAGER`). Accepts one JPEG, PNG or WebP file of at most 5 MiB in the
+        `file` part. The type is decided from the file's own bytes: the declared content type must be `image/jpeg`,
+        `image/png` or `image/webp` and must match them, the file must be complete and well formed, nothing may
+        follow the image, embedded metadata must not contain scripts, markup or executables, and the pixel size is
+        capped (12,000 px a side, 50 megapixels). The client's file name is ignored. The file is stored for the
+        signed-in restaurant only. The response gives an application `url` and an `id` to use as a product's
+        `imageId`; it never exposes storage keys, bucket names or credentials. An upload that is never attached to
+        a product stays unused and does not change the menu. Image bytes are not decoded, so a file with valid
+        structure but corrupt pixel data is accepted and will not render.
       security:
         - StaffBearer: []
       requestBody:
@@ -928,7 +972,7 @@ paths:
       tags: [Catalog]
       operationId: getProductImage
       summary: Read an uploaded product image
-      description: Returns one immutable image owned by the signed-in restaurant. Requires the `ADMIN` role.
+      description: Returns one immutable image owned by the signed-in restaurant. Requires `CATALOG_READ` (`ADMIN`, `MANAGER`, `CASHIER`).
       security:
         - StaffBearer: []
       parameters:
@@ -978,9 +1022,9 @@ paths:
       operationId: listTables
       summary: List the restaurant's tables
       description: |
-        Requires the `ADMIN` role. Returns the signed-in restaurant's tables ordered by `label`, then id. The
-        restaurant comes only from the access token; a `restaurantId` query parameter is ignored. A table never
-        carries its scene token here.
+        Requires `TABLE_READ` (`ADMIN`, `MANAGER`, `CASHIER`). Returns the signed-in restaurant's tables ordered by
+        `label`, then id. The restaurant comes only from the access token; a `restaurantId` query parameter is
+        ignored. A table never carries its scene token here.
       security:
         - StaffBearer: []
       parameters:
@@ -1005,9 +1049,10 @@ paths:
       operationId: createTable
       summary: Create a table and its first scene token
       description: |
-        Requires the `ADMIN` role. The server generates the scene token (192 random bits); it is shown only inside the
-        QR code from `downloadTableQr`. Labels are unique per restaurant ignoring case. `tokenExpiresAt` is optional,
-        must lie in the future and within 730 days; without it the token does not expire.
+        Requires `TABLE_WRITE` (`ADMIN`, `MANAGER`). The server generates the scene token (192 random bits); it is
+        shown only inside the QR code from `downloadTableQr`. Labels are unique per restaurant ignoring case.
+        `tokenExpiresAt` is optional, must lie in the future and within 730 days; without it the token does not
+        expire.
       security:
         - StaffBearer: []
       requestBody:
@@ -1054,9 +1099,10 @@ paths:
       operationId: updateTable
       summary: Rename a table or switch it on or off
       description: |
-        Requires the `ADMIN` role. Send `label`, `active` or both; omitted fields keep their value, and an empty body is
-        `400`. A table with `active: false` stops resolving its scene token: its QR code answers the same `404` as an
-        unknown one until the table is switched on again. A table of another restaurant is `404`.
+        Requires `TABLE_WRITE` (`ADMIN`, `MANAGER`). Send `label`, `active` or both; omitted fields keep their
+        value, and an empty body is `400`. A table with `active: false` stops resolving its scene token: its QR
+        code answers the same `404` as an unknown one until the table is switched on again. A table of another
+        restaurant is `404`.
       security:
         - StaffBearer: []
       requestBody:
@@ -1314,10 +1360,11 @@ paths:
       operationId: regenerateTableToken
       summary: Replace a table's scene token
       description: |
-        Requires the `ADMIN` role. Issues a new token and invalidates the old one in the same transaction: the printed
-        QR code stops working at once and the new one is available from `downloadTableQr`. Concurrent calls run one
-        after another. The body is optional; without `tokenExpiresAt` the new token does not expire (an earlier expiry
-        is not carried over). A table of another restaurant is `404`.
+        Requires `TABLE_TOKEN_REGENERATE` (`ADMIN`, `MANAGER`). Issues a new token and invalidates the old one in
+        the same transaction: the printed QR code stops working at once and the new one is available from
+        `downloadTableQr`. Concurrent calls run one after another. The body is optional; without `tokenExpiresAt`
+        the new token does not expire (an earlier expiry is not carried over). A table of another restaurant is
+        `404`.
       security:
         - StaffBearer: []
       requestBody:
@@ -1360,11 +1407,11 @@ paths:
       operationId: downloadTableQr
       summary: Download the table's QR code as SVG
       description: |
-        Requires the `ADMIN` role. Returns a self-contained SVG of the table's current token. The QR code encodes
-        exactly `{CUSTOMER_BASE_URL}/t/{scene}` at the highest error-correction level (H); the address holds no restaurant
-        or table identifier. The human table label is printed under the code and is not part of the encoded content. The
-        SVG contains no script, style sheet or external reference. The response is never cached because it contains the
-        token. A table of another restaurant is `404`.
+        Requires `TABLE_READ` (`ADMIN`, `MANAGER`, `CASHIER`). Returns a self-contained SVG of the table's current
+        token. The QR code encodes exactly `{CUSTOMER_BASE_URL}/t/{scene}` at the highest error-correction level
+        (H); the address holds no restaurant or table identifier. The human table label is printed under the code
+        and is not part of the encoded content. The SVG contains no script, style sheet or external reference. The
+        response is never cached because it contains the token. A table of another restaurant is `404`.
       security:
         - StaffBearer: []
       responses:
@@ -2165,13 +2212,13 @@ paths:
       operationId: listKitchenOrders
       summary: Read the kitchen board
       description: |
-        Requires the `ADMIN` or `KITCHEN` role. Returns every **paid, unfinished** order of the signed-in restaurant
-        (`NEW`, `ACCEPTED`, `PREPARING`, `READY`), the one that has waited longest first: ordered by when it reached the
-        kitchen (its `NEW` timeline entry), then by `orderNumber`, then id. Orders that are `AWAITING_PAYMENT` or
-        `PAYMENT_FAILED`, and `COMPLETED` orders, are never part of it. At most 300 orders are returned. The
-        restaurant comes only from the access token; there is no `restaurantId` parameter. A board order carries the
-        table, the lines with their options and notes, and the total that was paid; it carries no customer detail,
-        order token, payment or restaurant identifier. Responses are never cached.
+        Requires `KITCHEN_BOARD` (`ADMIN`, `MANAGER`, `KITCHEN`). Returns every **paid, unfinished** order of the
+        signed-in restaurant (`NEW`, `ACCEPTED`, `PREPARING`, `READY`), the one that has waited longest first:
+        ordered by when it reached the kitchen (its `NEW` timeline entry), then by `orderNumber`, then id. Orders
+        that are `AWAITING_PAYMENT` or `PAYMENT_FAILED`, and `COMPLETED` orders, are never part of it. At most 300
+        orders are returned. The restaurant comes only from the access token; there is no `restaurantId` parameter.
+        A board order carries the table, the lines with their options and notes, and the total that was paid; it
+        carries no customer detail, order token, payment or restaurant identifier. Responses are never cached.
 
         **Recovery.** Read the board on page load and again whenever `GET /api/staff/v1/kitchen/events` says
         `snapshot-required` (the first event of every connection). The board is the source of truth; the event stream only
@@ -2209,9 +2256,9 @@ paths:
       operationId: getKitchenOrder
       summary: Read one kitchen order, for a ticket
       description: |
-        Requires the `ADMIN` or `KITCHEN` role. One paid order of the signed-in restaurant, in the same shape the
-        board returns, so a kitchen ticket can be printed and reprinted. Unlike the board it also answers for a
-        `COMPLETED` order, because a ticket is reprinted after the order has left the board.
+        Requires `KITCHEN_BOARD` (`ADMIN`, `MANAGER`, `KITCHEN`). One paid order of the signed-in restaurant, in
+        the same shape the board returns, so a kitchen ticket can be printed and reprinted. Unlike the board it
+        also answers for a `COMPLETED` order, because a ticket is reprinted after the order has left the board.
 
         The restaurant comes only from the access token. An order of another restaurant, an id that does not exist,
         an order that is not paid (`AWAITING_PAYMENT`, `PAYMENT_FAILED`) and a `CANCELLED` order all get the same
@@ -2246,10 +2293,11 @@ paths:
       operationId: listKitchenStations
       summary: List the restaurant's kitchen stations
       description: |
-        Requires the `ADMIN` or `KITCHEN` role: the board filters by station and a ticket prints one, so the kitchen
-        reads them, while only an administrator may change them. Returns the signed-in restaurant's live stations in
-        display order, then by creation time, then id. A restaurant that has never added one gets an empty list,
-        which means every order prints on the one default kitchen ticket. Responses are never cached.
+        Requires `KITCHEN_BOARD` (`ADMIN`, `MANAGER`, `KITCHEN`): the board filters by station and a ticket prints
+        one, so the kitchen reads them, while only an administrator may change them. Returns the signed-in
+        restaurant's live stations in display order, then by creation time, then id. A restaurant that has never
+        added one gets an empty list, which means every order prints on the one default kitchen ticket. Responses
+        are never cached.
       security:
         - StaffBearer: []
       responses:
@@ -2278,7 +2326,7 @@ paths:
       operationId: createKitchenStation
       summary: Add a kitchen station
       description: |
-        Requires the `ADMIN` role; `KITCHEN` gets `403`. The name is trimmed and must be unique within the
+        Requires `KITCHEN_STATION_WRITE` (`ADMIN`, `MANAGER`). The name is trimmed and must be unique within the
         restaurant, ignoring case and surrounding spaces: a name a live station already holds is `409` with the
         problem type `urn:quickdish:problem:station-name-taken`. A restaurant may hold twelve live stations; a
         thirteenth is `409` with `urn:quickdish:problem:station-limit-reached`.
@@ -2329,9 +2377,9 @@ paths:
       operationId: updateKitchenStation
       summary: Rename or reposition a kitchen station
       description: |
-        Requires the `ADMIN` role; `KITCHEN` gets `403`. A whole-document replace of the station's editable fields:
-        every field of the body is written. A station of another restaurant, an id that does not exist and a station
-        that was deleted all get the same `404`. A name another live station already holds is `409` with
+        Requires `KITCHEN_STATION_WRITE` (`ADMIN`, `MANAGER`). A whole-document replace of the station's editable
+        fields: every field of the body is written. A station of another restaurant, an id that does not exist and
+        a station that was deleted all get the same `404`. A name another live station already holds is `409` with
         `urn:quickdish:problem:station-name-taken`.
       security:
         - StaffBearer: []
@@ -2368,10 +2416,10 @@ paths:
       operationId: deleteKitchenStation
       summary: Remove a kitchen station
       description: |
-        Requires the `ADMIN` role; `KITCHEN` gets `403`. The station stops being listed and every category assigned
-        to it returns to the default kitchen ticket in the same change, so no category is ever left pointing at a
-        station that is gone. A station of another restaurant, an id that does not exist and a station that was
-        already removed all get the same `404`.
+        Requires `KITCHEN_STATION_WRITE` (`ADMIN`, `MANAGER`). The station stops being listed and every category
+        assigned to it returns to the default kitchen ticket in the same change, so no category is ever left
+        pointing at a station that is gone. A station of another restaurant, an id that does not exist and a
+        station that was already removed all get the same `404`.
       security:
         - StaffBearer: []
       responses:
@@ -2402,7 +2450,7 @@ paths:
       operationId: transitionKitchenOrder
       summary: Move an order one step along the kitchen workflow
       description: |
-        Requires the `ADMIN` or `KITCHEN` role. The only legal path is
+        Requires `KITCHEN_BOARD` (`ADMIN`, `MANAGER`, `KITCHEN`). The only legal path is
         `NEW -> ACCEPTED -> PREPARING -> READY -> COMPLETED`: exactly one step forward. A skip, a repeat, a step back
         and any move of an order that is not paid (`AWAITING_PAYMENT`, `PAYMENT_FAILED`) is a `409` that changes nothing.
 
@@ -2452,9 +2500,9 @@ paths:
       operationId: streamKitchenEvents
       summary: Open the live kitchen event stream (server-sent events)
       description: |
-        Requires the `ADMIN` or `KITCHEN` role. A `text/event-stream` of the signed-in restaurant's order changes. A
-        screen only ever receives its own restaurant's events: the restaurant comes from the access token, which is checked
-        when the connection opens.
+        Requires `KITCHEN_BOARD` (`ADMIN`, `MANAGER`, `KITCHEN`). A `text/event-stream` of the signed-in
+        restaurant's order changes. A screen only ever receives its own restaurant's events: the restaurant comes
+        from the access token, which is checked when the connection opens.
 
         **Events.** Each event has the SSE fields `id` (= `eventId`) and `event` (= `type`), and a JSON `data` object with
         exactly the fields of `KitchenEvent`. The first event of every connection is `snapshot-required`: read
@@ -2529,12 +2577,13 @@ paths:
       operationId: listStaffOrders
       summary: List the restaurant's orders
       description: |
-        Requires the `ADMIN` or `KITCHEN` role. One page of the signed-in restaurant's orders of every status, newest
-        first (created time, then id, so paging never repeats or skips a row while nothing changes). Filters:
-        free-text `query`, `status`, and `from`/`to` (inclusive dates in the restaurant's local time, Asia/Manila,
-        matching the date in the order number). Search matches partial order numbers, table labels, statuses, and sold-item
-        snapshot names. Any other query parameter is ignored; none can select a restaurant. A page size above 100,
-        an unknown `status`, a malformed date or `from` after `to` is a `400`. Responses are never cached.
+        Requires `ORDER_READ` (`ADMIN`, `MANAGER`, `CASHIER`, `KITCHEN`). One page of the signed-in restaurant's
+        orders of every status, newest first (created time, then id, so paging never repeats or skips a row while
+        nothing changes). Filters: free-text `query`, `status`, and `from`/`to` (inclusive dates in the
+        restaurant's local time, Asia/Manila, matching the date in the order number). Search matches partial order
+        numbers, table labels, statuses, and sold-item snapshot names. Any other query parameter is ignored; none
+        can select a restaurant. A page size above 100, an unknown `status`, a malformed date or `from` after `to`
+        is a `400`. Responses are never cached.
       security:
         - StaffBearer: []
       parameters:
@@ -2587,9 +2636,10 @@ paths:
       operationId: getStaffOrder
       summary: Read one order with its lines and timeline
       description: |
-        Requires the `ADMIN` or `KITCHEN` role. The order as sold (names and prices are the snapshot taken at checkout)
-        and its status timeline, oldest first. It carries no customer access token or hash, no public id and no payment
-        detail. An order of another restaurant and an unknown id get the same `404`. Responses are never cached.
+        Requires `ORDER_READ` (`ADMIN`, `MANAGER`, `CASHIER`, `KITCHEN`). The order as sold (names and prices are
+        the snapshot taken at checkout) and its status timeline, oldest first. It carries no customer access token
+        or hash, no public id and no payment detail. An order of another restaurant and an unknown id get the same
+        `404`. Responses are never cached.
       security:
         - StaffBearer: []
       responses:
@@ -2626,10 +2676,11 @@ paths:
       operationId: cancelStaffOrder
       summary: Cancel an order, refunding it in full when it was paid
       description: |
-        Requires the `ADMIN` role; `KITCHEN` gets `403`. An unpaid order has its hosted checkout session closed
-        first, so nothing can be paid afterwards. A paid order is refunded for its whole remaining refundable
-        amount. The order ends `CANCELLED`, the kitchen never sees it again, and the staff member's reason is kept
-        with the act.
+        Requires `ORDER_CANCEL_UNPAID`, or `ORDER_CANCEL_PAID` once the order is paid (`ADMIN`, `MANAGER`; a
+        `CASHIER` cancels a paid order only with a manager override). An unpaid order has its hosted checkout
+        session closed first, so nothing can be paid afterwards. A paid order is refunded for its whole remaining
+        refundable amount. The order ends `CANCELLED`, the kitchen never sees it again, and the staff member's
+        reason is kept with the act.
 
         `200` means the cancel is done and nothing is left open, including a refund the provider accepted as
         `PENDING`. `202` means this product has not yet heard a decision, which is one of exactly two situations
@@ -2668,7 +2719,7 @@ paths:
               schema: { $ref: '#/components/schemas/StaffOrderDetail' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/StaffUnauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
+        '403': { $ref: '#/components/responses/OverridableForbidden' }
         '404': { $ref: '#/components/responses/StaffOrderNotFound' }
         '409': { $ref: '#/components/responses/OrderRefundConflict' }
         '429': { $ref: '#/components/responses/RefundRateLimited' }
@@ -2685,11 +2736,11 @@ paths:
       operationId: createOrderRefund
       summary: Refund a paid order in full, by amount, or by line
       description: |
-        Requires the `ADMIN` role; `KITCHEN` gets `403`. `mode` is `FULL` (everything still refundable), `AMOUNT`
-        (`amountCentavos`, at least the provider's documented minimum of 100 centavos) or `LINES` (whole units of
-        the order's own lines, named by `StaffOrderItem.orderItemId`). The refund is recorded as the difference
-        between the order's charged calculation and the one left after it, so the VAT, promotion and statutory
-        components of what went back are stored beside the amount.
+        Requires `ORDER_REFUND` (`ADMIN`, `MANAGER`), or a `CASHIER` with a manager override. `mode` is `FULL`
+        (everything still refundable), `AMOUNT` (`amountCentavos`, at least the provider's documented minimum of
+        100 centavos) or `LINES` (whole units of the order's own lines, named by `StaffOrderItem.orderItemId`). The
+        refund is recorded as the difference between the order's charged calculation and the one left after it, so
+        the VAT, promotion and statutory components of what went back are stored beside the amount.
 
         `201` means the provider has decided (`SUCCEEDED` or `PENDING`), or the refund took no money at all and was
         settled on the spot. `202` means this product has not yet heard a decision: the refund is committed as
@@ -2738,7 +2789,7 @@ paths:
               schema: { $ref: '#/components/schemas/OrderRefund' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/StaffUnauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
+        '403': { $ref: '#/components/responses/OverridableForbidden' }
         '404': { $ref: '#/components/responses/StaffOrderNotFound' }
         '409': { $ref: '#/components/responses/OrderRefundConflict' }
         '429': { $ref: '#/components/responses/RefundRateLimited' }
@@ -2755,10 +2806,10 @@ paths:
       operationId: getStaffOrderReceipt
       summary: Read one paid order's receipt with its print history
       description: |
-        Requires the `ADMIN` role; `KITCHEN` gets `403`. The same document the diner reads, plus the prints already
-        recorded, whether this copy is a reprint, and the claim holder's name for a verified statutory claim. The
-        receipt is issued on the first call, exactly as it is for the diner, so reading it never changes its
-        amounts or its number.
+        Requires `RECEIPT_READ` (`ADMIN`, `MANAGER`, `CASHIER`). The same document the diner reads, plus the prints
+        already recorded, whether this copy is a reprint, and the claim holder's name for a verified statutory
+        claim. The receipt is issued on the first call, exactly as it is for the diner, so reading it never changes
+        its amounts or its number.
 
         An order of another restaurant and an unknown id get the same `404`. An order with no confirmed payment
         gets `409`. Responses are never cached.
@@ -2792,10 +2843,10 @@ paths:
       operationId: recordReceiptPrint
       summary: Record that the receipt was printed
       description: |
-        Requires the `ADMIN` role; `KITCHEN` gets `403`. BIR practice tells an original from a reprint, so every
-        staff print is recorded with who made it and when, and the answer says whether this one is a reprint: it is
-        whenever a print of this receipt already existed. The console calls it before it prints, so a print that
-        was never recorded was never made. A diner reading the receipt records nothing.
+        Requires `RECEIPT_REPRINT` (`ADMIN`, `MANAGER`, `CASHIER`). BIR practice tells an original from a reprint,
+        so every staff print is recorded with who made it and when, and the answer says whether this one is a
+        reprint: it is whenever a print of this receipt already existed. The console calls it before it prints, so
+        a print that was never recorded was never made. A diner reading the receipt records nothing.
 
         A paid order whose receipt has not been issued yet has it issued first, so this operation never answers
         `404` for an order the restaurant was paid for. The body is empty and carries no field. An order with no
@@ -2829,7 +2880,7 @@ paths:
       tags: [Promotions]
       operationId: listPromotions
       summary: List merchant promotions
-      description: Requires the `ADMIN` role. Lists only the signed-in restaurant's promotions in derived status/start/name order.
+      description: Requires `PROMOTION_READ` (`ADMIN`, `MANAGER`). Lists only the signed-in restaurant's promotions in derived status/start/name order.
       security: [{ StaffBearer: [] }]
       parameters:
         - name: status
@@ -2857,7 +2908,7 @@ paths:
       tags: [Promotions]
       operationId: createPromotion
       summary: Create a promotion draft
-      description: Requires the `ADMIN` role. Target identifiers must belong to the signed-in restaurant.
+      description: Requires `PROMOTION_WRITE` (`ADMIN`). Target identifiers must belong to the signed-in restaurant.
       security: [{ StaffBearer: [] }]
       requestBody:
         required: true
@@ -2889,7 +2940,7 @@ paths:
       tags: [Promotions]
       operationId: getPromotion
       summary: Read one promotion
-      description: Requires the `ADMIN` role. A foreign and an unknown promotion return the same `404`.
+      description: Requires `PROMOTION_READ` (`ADMIN`, `MANAGER`). A foreign and an unknown promotion return the same `404`.
       security: [{ StaffBearer: [] }]
       responses:
         '200':
@@ -2905,7 +2956,7 @@ paths:
       tags: [Promotions]
       operationId: updatePromotion
       summary: Replace a promotion draft
-      description: Requires the `ADMIN` role. Editing a published promotion creates a new draft revision; `expectedVersion` prevents lost updates.
+      description: Requires `PROMOTION_WRITE` (`ADMIN`). Editing a published promotion creates a new draft revision; `expectedVersion` prevents lost updates.
       security: [{ StaffBearer: [] }]
       requestBody:
         required: true
@@ -2934,7 +2985,7 @@ paths:
       tags: [Promotions]
       operationId: publishPromotion
       summary: Publish the current draft revision
-      description: Requires the `ADMIN` role. Publishes the current revision immutably and atomically switches its active code.
+      description: Requires `PROMOTION_WRITE` (`ADMIN`). Publishes the current revision immutably and atomically switches its active code.
       security: [{ StaffBearer: [] }]
       requestBody:
         required: true
@@ -2959,7 +3010,7 @@ paths:
       tags: [Promotions]
       operationId: pausePromotion
       summary: Pause a published promotion
-      description: Requires the `ADMIN` role. Pausing disables the active code without changing the published revision.
+      description: Requires `PROMOTION_WRITE` (`ADMIN`). Pausing disables the active code without changing the published revision.
       security: [{ StaffBearer: [] }]
       requestBody:
         required: true
@@ -2984,7 +3035,7 @@ paths:
       tags: [Promotions]
       operationId: resumePromotion
       summary: Resume a paused promotion
-      description: Requires the `ADMIN` role. Resuming atomically reactivates the published revision's code.
+      description: Requires `PROMOTION_WRITE` (`ADMIN`). Resuming atomically reactivates the published revision's code.
       security: [{ StaffBearer: [] }]
       requestBody:
         required: true
@@ -3009,7 +3060,7 @@ paths:
       tags: [Promotions]
       operationId: archivePromotion
       summary: Archive a promotion
-      description: Requires the `ADMIN` role. Archiving preserves immutable revisions and disables active codes.
+      description: Requires `PROMOTION_WRITE` (`ADMIN`). Archiving preserves immutable revisions and disables active codes.
       security: [{ StaffBearer: [] }]
       requestBody:
         required: true
@@ -3035,12 +3086,12 @@ paths:
       operationId: getPromotionAnalytics
       summary: Read one promotion's attributable sales
       description: |
-        Requires the `ADMIN` role. Reports the paid orders that carried the campaign and what those orders
-        reconciled to. An order counts once its redemption settled, which means it was paid or was released with
-        nothing to pay; a checkout still holding capacity, an unpaid checkout and an expired hold are excluded.
-        The figures are attributable, not causal: they describe the orders that carried the campaign and never
-        claim it produced the sale. A foreign and an unknown promotion return the same `404`. Responses are never
-        cached.
+        Requires `PROMOTION_READ` (`ADMIN`, `MANAGER`). Reports the paid orders that carried the campaign and what
+        those orders reconciled to. An order counts once its redemption settled, which means it was paid or was
+        released with nothing to pay; a checkout still holding capacity, an unpaid checkout and an expired hold are
+        excluded. The figures are attributable, not causal: they describe the orders that carried the campaign and
+        never claim it produced the sale. A foreign and an unknown promotion return the same `404`. Responses are
+        never cached.
       security: [{ StaffBearer: [] }]
       parameters:
         - $ref: '#/components/parameters/From'
@@ -3061,7 +3112,7 @@ paths:
       tags: [Staff Discounts]
       operationId: listDiscountClaims
       summary: List statutory discount claims
-      description: Requires the `ADMIN` role. Lists only the signed-in restaurant's claims, newest first. Responses are never cached.
+      description: Requires `DISCOUNT_CLAIM_READ` (`ADMIN`, `MANAGER`, `CASHIER`). Lists only the signed-in restaurant's claims, newest first. Responses are never cached.
       security:
         - StaffBearer: []
       parameters:
@@ -3096,7 +3147,7 @@ paths:
       tags: [Staff Discounts]
       operationId: getDiscountClaim
       summary: Read one statutory discount claim
-      description: Requires the `ADMIN` role. Another restaurant's claim and an unknown id return the same `404`.
+      description: Requires `DISCOUNT_CLAIM_READ` (`ADMIN`, `MANAGER`, `CASHIER`). Another restaurant's claim and an unknown id return the same `404`.
       security:
         - StaffBearer: []
       responses:
@@ -3122,7 +3173,7 @@ paths:
       tags: [Staff Discounts]
       operationId: verifyDiscountClaim
       summary: Verify one pending statutory claim
-      description: Requires the `ADMIN` role. Uses optimistic concurrency and is idempotent for an already verified claim.
+      description: Requires `DISCOUNT_CLAIM_DECIDE` (`ADMIN`, `MANAGER`, `CASHIER`). Uses optimistic concurrency and is idempotent for an already verified claim.
       security:
         - StaffBearer: []
       requestBody:
@@ -3156,8 +3207,8 @@ paths:
       operationId: rejectDiscountClaim
       summary: Reject one pending statutory claim
       description: |
-        Requires the `ADMIN` role. A reason is mandatory; the regular-price calculation becomes final. Rejecting
-        restores the merchant promotion the order was sold with, in full.
+        Requires `DISCOUNT_CLAIM_DECIDE` (`ADMIN`, `MANAGER`, `CASHIER`). A reason is mandatory; the regular-price
+        calculation becomes final. Rejecting restores the merchant promotion the order was sold with, in full.
       security:
         - StaffBearer: []
       requestBody:
@@ -3186,7 +3237,8 @@ paths:
       operationId: listStaffPayments
       summary: List the restaurant's payments
       description: |
-        Requires the `ADMIN` role. One page of the signed-in restaurant's payments, newest first (created time, then id).
+        Requires `PAYMENT_READ` (`ADMIN`, `MANAGER`, `CASHIER`). One page of the signed-in restaurant's payments,
+        newest first (created time, then id).
         Filters: `status`, outcome `group`, free-text `query`, and `from`/`to` (inclusive dates in the restaurant's
         local time, Asia/Manila, of the day the payment was created). Search matches order number, table, payment method,
         provider and masked provider references. None can select a restaurant. Provider identifiers are masked
@@ -3243,7 +3295,7 @@ paths:
       operationId: listStaffTabs
       summary: List the restaurant's open, settling and recently closed tabs
       description: |
-        Requires the `ADMIN` role; `KITCHEN` gets `403`. The restaurant is taken only from the access token. A
+        Requires `TAB_READ` (`ADMIN`, `MANAGER`, `CASHIER`). The restaurant is taken only from the access token. A
         paged, tenant-scoped list with a bounded page size and an allowlisted status filter, newest first. Each
         row carries the table, when the tab opened, how many rounds it holds, the amount due, what has been paid
         and whether the tab has been flagged as abandoned. No tab token, scene token, provider session id or
@@ -3280,7 +3332,7 @@ paths:
       operationId: getStaffTab
       summary: Read one tab with its rounds and shares
       description: |
-        Requires the `ADMIN` role; `KITCHEN` gets `403`. The tab is matched together with the restaurant of the
+        Requires `TAB_READ` (`ADMIN`, `MANAGER`, `CASHIER`). The tab is matched together with the restaurant of the
         access token, so another restaurant's id gets the same `404` an unknown one gets. The payload carries the
         rounds as the kitchen has them, the split plan with every share's amount, status and receipt number, and
         the refunds recorded against each paid share. It never carries the tab token or a claim holder's name.
@@ -3308,7 +3360,8 @@ paths:
       operationId: closeTab
       summary: Close a tab and record why
       description: |
-        Requires the `ADMIN` role; `KITCHEN` gets `403`. An abandoned tab is flagged, never voided, and releases no
+        Requires `TAB_CLOSE` (`ADMIN`, `MANAGER`, `CASHIER`). An abandoned tab is flagged, never voided, and
+        releases no
         stock: the food was cooked and served, so the money is owed and only a person can tell a walkout from a
         long dinner. This is how that person finishes it.
 
@@ -3352,9 +3405,9 @@ paths:
       operationId: moveTab
       summary: Move a tab to another table
       description: |
-        Requires the `ADMIN` role; `KITCHEN` gets `403`. The party changed tables, so the bill goes with them: each
-        live round's table label is rewritten and its kitchen event republished, so the board and the next printed
-        ticket agree with the tab. The lines and their modifiers are never touched.
+        Requires `TAB_MOVE` (`ADMIN`, `MANAGER`, `CASHIER`). The party changed tables, so the bill goes with them:
+        each live round's table label is rewritten and its kitchen event republished, so the board and the next
+        printed ticket agree with the tab. The lines and their modifiers are never touched.
 
         A target table that already has a tab that is not closed is refused with `409`, naming the table. A tab
         that is already closed answers `200` with its current state. Repeating the request with the same
@@ -3391,11 +3444,11 @@ paths:
       operationId: voidShare
       summary: Void one unpaid share of a tab
       description: |
-        Requires the `ADMIN` role; `KITCHEN` gets `403`. A planned share can be voided outright and a paying one
-        has its hosted session expired first; a paid share is never voidable, because money that arrived is
-        unmade by a refund and nothing else. Voiding is recorded in the tab's own audit trail with the actor and
-        the reason. Repeating the request with the same `clientRequestId` and the same share answers `200` and
-        writes nothing; a repeat with different content is `409`.
+        Requires `TAB_SHARE_VOID` (`ADMIN`, `MANAGER`), or a `CASHIER` with a manager override. A planned share can
+        be voided outright and a paying one has its hosted session expired first; a paid share is never voidable,
+        because money that arrived is unmade by a refund and nothing else. Voiding is recorded in the tab's own
+        audit trail with the actor and the reason. Repeating the request with the same `clientRequestId` and the
+        same share answers `200` and writes nothing; a repeat with different content is `409`.
       security:
         - StaffBearer: []
       requestBody:
@@ -3414,7 +3467,7 @@ paths:
               schema: { $ref: '#/components/schemas/StaffTabDetail' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/StaffUnauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
+        '403': { $ref: '#/components/responses/OverridableForbidden' }
         '404': { $ref: '#/components/responses/TabNotFound' }
         '409': { $ref: '#/components/responses/TabConflict' }
         '429': { $ref: '#/components/responses/RateLimited' }
@@ -3427,10 +3480,10 @@ paths:
       operationId: refundShare
       summary: Refund a paid share of a tab
       description: |
-        Requires the `ADMIN` role; `KITCHEN` gets `403`, not even read. A share has its own payment, so every
-        refund invariant the order path rests on holds unchanged: the payment's refunded total, the per-method
-        eligibility window, the mode conflict and the remainder chain. The body is the same `RefundRequest` the
-        order path takes, with `expectedVersion` read from the share rather than from an order.
+        Requires `TAB_SHARE_REFUND` (`ADMIN`, `MANAGER`), or a `CASHIER` with a manager override. A share has its
+        own payment, so every refund invariant the order path rests on holds unchanged: the payment's refunded
+        total, the per-method eligibility window, the mode conflict and the remainder chain. The body is the same
+        `RefundRequest` the order path takes, with `expectedVersion` read from the share rather than from an order.
 
         `mode: LINES` is offered only when the named line's units belong to exactly one share, which is true for a
         whole-bill, by-item or by-seat split. On an even split every share paid for part of that dish, so
@@ -3476,7 +3529,7 @@ paths:
               schema: { $ref: '#/components/schemas/OrderRefund' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/StaffUnauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
+        '403': { $ref: '#/components/responses/OverridableForbidden' }
         '404': { $ref: '#/components/responses/TabNotFound' }
         '409': { $ref: '#/components/responses/OrderRefundConflict' }
         '429': { $ref: '#/components/responses/RefundRateLimited' }
@@ -3489,11 +3542,11 @@ paths:
       operationId: getStaffShareReceipt
       summary: Read the staff copy of a paid share's receipt
       description: |
-        Requires the `ADMIN` role; `KITCHEN` gets `403`. The same document the diner reads, plus what the staff
-        copy adds: the statutory claimant's name, so the restaurant can hand a Senior or PWD claimant the invoice
-        the law requires to name them, and the print trail. The receipt is issued on the first read, by staff or
-        by the diner, whichever comes first. A share with no confirmed payment gets `409`. Responses are never
-        cached.
+        Requires `RECEIPT_READ` (`ADMIN`, `MANAGER`, `CASHIER`). The same document the diner reads, plus what the
+        staff copy adds: the statutory claimant's name, so the restaurant can hand a Senior or PWD claimant the
+        invoice the law requires to name them, and the print trail. The receipt is issued on the first read, by
+        staff or by the diner, whichever comes first. A share with no confirmed payment gets `409`. Responses are
+        never cached.
       security:
         - StaffBearer: []
       responses:
@@ -3516,7 +3569,7 @@ paths:
       operationId: getRestaurantSettings
       summary: Read the signed-in restaurant's own settings
       description: |
-        Requires the `ADMIN` role; `KITCHEN` gets `403`. The restaurant is taken only from the access token. Returns
+        Requires `SETTINGS_READ` (`ADMIN`, `MANAGER`). The restaurant is taken only from the access token. Returns
         the display name, the read-only slug, the logo image id, the published opening hours, the payment methods the
         restaurant's PayMongo setup supports and the subset it offers, the accepting-orders switch, and the tax
         identity receipts are printed with. No secret, storage key, credential or provider identifier is ever
@@ -3541,10 +3594,12 @@ paths:
       operationId: updateRestaurantSettings
       summary: Replace the signed-in restaurant's editable settings
       description: |
-        Requires the `ADMIN` role; `KITCHEN` gets `403`. A whole-document replace of the editable fields: the name,
-        the logo, the opening hours, the chosen payment methods and the tax identity. The accepting-orders switch is
-        deliberately not part of this document, so saving a form that was loaded minutes ago can never resume
-        ordering someone else paused; use the pause and resume operations for that.
+        Requires `SETTINGS_WRITE` (`ADMIN`); the tax block additionally requires `SETTINGS_TAX_WRITE` and the
+        PayMongo block `PAYMENT_CREDENTIALS_WRITE`, both `ADMIN` and never overridable. A whole-document replace of
+        the editable fields: the name, the logo, the opening hours, the chosen payment methods and the tax
+        identity. The accepting-orders switch is deliberately not part of this document, so saving a form that was
+        loaded minutes ago can never resume ordering someone else paused; use the pause and resume operations for
+        that.
 
         `tax` is required and is replaced whole: an explicit null on `tin`, `businessAddress`, `branchCode`,
         `birPermit` or `invoiceSeries` clears it. A TIN that does not fit the format, or a blank registered name
@@ -3591,7 +3646,7 @@ paths:
       operationId: pauseOrdering
       summary: Stop taking new orders
       description: |
-        Requires the `ADMIN` role; `KITCHEN` gets `403`. New orders are refused with `423` at checkout, at the cart
+        Requires `ORDERING_PAUSE` (`ADMIN`, `MANAGER`). New orders are refused with `423` at checkout, at the cart
         quote and when starting payment for an order that has no hosted checkout session yet. The menu stays fully
         readable, an order that is already being paid is never disturbed, and a verified PayMongo webhook still
         settles and releases its order to the kitchen.
@@ -3625,7 +3680,7 @@ paths:
       operationId: resumeOrdering
       summary: Start taking new orders again
       description: |
-        Requires the `ADMIN` role; `KITCHEN` gets `403`. Clears the pause and its note. Idempotent: resuming a
+        Requires `ORDERING_PAUSE` (`ADMIN`, `MANAGER`). Clears the pause and its note. Idempotent: resuming a
         restaurant that is already accepting orders answers `200` with the current state. The body is empty.
       security:
         - StaffBearer: []
@@ -3648,7 +3703,7 @@ paths:
       operationId: listStaff
       summary: List the signed-in restaurant's staff
       description: |
-        Requires the `ADMIN` role; `KITCHEN` gets `403`. The restaurant is taken only from the access token, so one
+        Requires `STAFF_READ` (`ADMIN`, `MANAGER`). The restaurant is taken only from the access token, so one
         restaurant can never read another's team. Active and invited members come first, then deactivated ones, each
         group by display name. No row carries a password, a hash, a token or a token digest. Responses are never
         cached, because they carry staff email addresses.
@@ -3676,7 +3731,7 @@ paths:
       operationId: inviteStaff
       summary: Invite a person to the restaurant's staff
       description: |
-        Requires the `ADMIN` role; `KITCHEN` gets `403`. Creates a member with the status `INVITED` and no password,
+        Requires `STAFF_WRITE` (`ADMIN`). Creates a member with the status `INVITED` and no password,
         then mails them a single-use link that expires in seven days. No administrator ever chooses or sees another
         person's password.
 
@@ -3715,7 +3770,7 @@ paths:
       operationId: getStaffMember
       summary: Read one staff member of the signed-in restaurant
       description: |
-        Requires the `ADMIN` role; `KITCHEN` gets `403`. The target of the `Location` header an invitation returns.
+        Requires `STAFF_READ` (`ADMIN`, `MANAGER`). The target of the `Location` header an invitation returns.
         A member of another restaurant and an id that does not exist get the same `404`, so a foreign id discloses
         nothing.
       security:
@@ -3742,7 +3797,7 @@ paths:
       operationId: resendStaffInvitation
       summary: Send a waiting member a fresh invitation link
       description: |
-        Requires the `ADMIN` role; `KITCHEN` gets `403`. Only for a member whose status is `INVITED`: issuing the new
+        Requires `STAFF_WRITE` (`ADMIN`). Only for a member whose status is `INVITED`: issuing the new
         link revokes the previous one, so the old mail stops working. The body is empty.
 
         A member who already set a password is `409` with `urn:quickdish:problem:staff-invite-not-pending`; a
@@ -3773,7 +3828,7 @@ paths:
       operationId: setStaffRoles
       summary: Replace one staff member's roles
       description: |
-        Requires the `ADMIN` role; `KITCHEN` gets `403`. A whole-set replace of the member's roles. The change takes
+        Requires `STAFF_WRITE` (`ADMIN`). A whole-set replace of the member's roles. The change takes
         effect on that member's next request: their sessions are revoked, their still-valid access token is refused,
         and their live kitchen stream is closed.
 
@@ -3811,7 +3866,7 @@ paths:
       operationId: deactivateStaff
       summary: Remove a staff member's access
       description: |
-        Requires the `ADMIN` role; `KITCHEN` gets `403`. The member can no longer sign in, every session of theirs is
+        Requires `STAFF_WRITE` (`ADMIN`). The member can no longer sign in, every session of theirs is
         revoked, every invitation and reset link of theirs stops working, and their live kitchen stream is closed, so
         the removal takes effect on their next request rather than when their access token expires. This is also how
         a pending invitation is withdrawn. The body is empty. Idempotent: a member who is already deactivated answers
@@ -3844,7 +3899,7 @@ paths:
       operationId: reactivateStaff
       summary: Give a deactivated staff member access again
       description: |
-        Requires the `ADMIN` role; `KITCHEN` gets `403`. A member who had set a password returns to `ACTIVE` with
+        Requires `STAFF_WRITE` (`ADMIN`). A member who had set a password returns to `ACTIVE` with
         that password still valid. A member who never set one returns to `INVITED` and receives a fresh invitation
         link, because there is no credential to return to. The body is empty. Idempotent: a member who is already
         active or invited answers `200` unchanged.
@@ -3873,7 +3928,7 @@ paths:
       operationId: sendStaffPasswordReset
       summary: Mail a staff member a password-reset link
       description: |
-        Requires the `ADMIN` role; `KITCHEN` gets `403`. Mails that member a single-use link that expires in an hour.
+        Requires `STAFF_WRITE` (`ADMIN`). Mails that member a single-use link that expires in an hour.
         It never shows or sets a password, and it does not end the member's current sessions: only completing the
         reset does, so this cannot be used to sign a colleague out. The body is empty.
 
@@ -3904,7 +3959,7 @@ paths:
       operationId: getSalesReport
       summary: Read the daily sales report for a date range
       description: |
-        Requires the `ADMIN` role; `KITCHEN` gets `403`. The restaurant is taken only from the access token. One row
+        Requires `REPORT_READ` (`ADMIN`, `MANAGER`). The restaurant is taken only from the access token. One row
         per restaurant-local day (Asia/Manila) of the day the payment was confirmed, plus the window's totals. Only
         orders whose payment reached `PAID` are counted, each exactly once. Gross, discounts, refunds, net and the
         order counts come from the frozen calculation the payment was bound to; the VAT block comes from the frozen
@@ -3935,7 +3990,7 @@ paths:
       operationId: exportSalesReport
       summary: Download the daily sales report as CSV
       description: |
-        Requires the `ADMIN` role; `KITCHEN` gets `403`. The same numbers as `getSalesReport`, streamed as UTF-8 CSV
+        Requires `REPORT_EXPORT` (`ADMIN`, `MANAGER`). The same numbers as `getSalesReport`, streamed as UTF-8 CSV
         with a byte-order mark so a spreadsheet opens it correctly, CRLF line endings, and amounts as decimal pesos
         with two places. Any cell beginning with `=`, `+`, `-`, `@`, a tab or a carriage return is prefixed with an
         apostrophe so a spreadsheet cannot read it as a formula. Over 50000 rows answers `409`
@@ -3958,7 +4013,7 @@ paths:
       operationId: getSalesBreakdown
       summary: Read one cut of the sales for a date range
       description: |
-        Requires the `ADMIN` role; `KITCHEN` gets `403`. The same window as `getSalesReport`, grouped by one
+        Requires `REPORT_READ` (`ADMIN`, `MANAGER`). The same window as `getSalesReport`, grouped by one
         dimension: item, category, hour of day, table, chair or payment method. Rows are ordered by net sales,
         highest first, except the hour of day, which answers "when is the rush" and is ordered by the clock.
         Table and chair group on the labels frozen on the order, so a later rename does not restate
@@ -3991,7 +4046,7 @@ paths:
       operationId: exportSalesBreakdown
       summary: Download one cut of the sales as CSV
       description: |
-        Requires the `ADMIN` role; `KITCHEN` gets `403`. Every row of the chosen dimension, not just one page, with
+        Requires `REPORT_EXPORT` (`ADMIN`, `MANAGER`). Every row of the chosen dimension, not just one page, with
         the same CSV rules and the same 50000-row cap as `exportSalesReport`. Responses are never cached.
       security:
         - StaffBearer: []
@@ -4012,7 +4067,7 @@ paths:
       operationId: getPaymentReport
       summary: Read the payment and reconciliation report for a date range
       description: |
-        Requires the `ADMIN` role; `KITCHEN` gets `403`. Payment attempts by provider status and confirmed payments
+        Requires `REPORT_READ` (`ADMIN`, `MANAGER`). Payment attempts by provider status and confirmed payments
         by method over the window, with what was refunded against them and what is still on its way back. Payment
         rows are counted by the day the attempt was created; the method, refund and net figures count confirmed
         payments by the day they were confirmed, which is the basis the sales report uses. `providerFeesAvailable`
@@ -4042,7 +4097,7 @@ paths:
       operationId: exportPaymentReport
       summary: Download the payment and reconciliation report as CSV
       description: |
-        Requires the `ADMIN` role; `KITCHEN` gets `403`. The same numbers as `getPaymentReport` with the same CSV
+        Requires `REPORT_EXPORT` (`ADMIN`, `MANAGER`). The same numbers as `getPaymentReport` with the same CSV
         rules and the same 50000-row cap as `exportSalesReport`. Responses are never cached.
       security:
         - StaffBearer: []
@@ -4062,7 +4117,7 @@ paths:
       operationId: getStatutoryReport
       summary: Read the Senior and PWD discount report for a date range
       description: |
-        Requires the `ADMIN` role; `KITCHEN` gets `403`. The statutory discounts granted on confirmed payments in the
+        Requires `REPORT_READ` (`ADMIN`, `MANAGER`). The statutory discounts granted on confirmed payments in the
         window: claim counts, discount totals and VAT-exempt totals per claim type and verification status, plus one
         row per restaurant-local day. Aggregate only, deliberately: no customer name and no ID reference, masked or
         otherwise, appears anywhere in this report or its export. Responses are never cached.
@@ -4090,7 +4145,7 @@ paths:
       operationId: exportStatutoryReport
       summary: Download the Senior and PWD discount report as CSV
       description: |
-        Requires the `ADMIN` role; `KITCHEN` gets `403`. The same numbers as `getStatutoryReport` with the same CSV
+        Requires `REPORT_EXPORT` (`ADMIN`, `MANAGER`). The same numbers as `getStatutoryReport` with the same CSV
         rules and the same 50000-row cap as `exportSalesReport`, and the same rule that no personal data is in it.
         Responses are never cached.
       security:
@@ -4105,6 +4160,125 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/ReportExportTooLarge' }
         '429': { $ref: '#/components/responses/RateLimited' }
+  /api/staff/v1/audit-events:
+    get:
+      tags: [Audit]
+      operationId: listAuditEvents
+      summary: Read the restaurant's audit trail for a date range
+      description: |
+        Requires `AUDIT_READ` (`ADMIN`, `MANAGER`). One page of the signed-in restaurant's own audit rows, newest
+        first by the moment the act happened, then by id, so paging is stable while new rows arrive. The restaurant
+        is taken only from the access token.
+
+        `from` and `to` are restaurant-local dates (Asia/Manila), both required and inclusive, and the range must
+        not span more than 92 days: the whole trail of a busy restaurant is the one query that can hurt the
+        database. A range that breaks either rule answers `400` `urn:quickdish:problem:audit-range-invalid` naming
+        the bound. The optional `category`, `event`, `actorId`, `subjectType` and `subjectId` filters narrow the
+        window; an id belonging to another restaurant simply matches nothing, because a filter is not a lookup and
+        discloses nothing.
+
+        A row names the act, when it happened, who performed it, the roles they held at that moment, what it was
+        performed on, and the manager who approved it when it took an override. It carries no email, no diner name,
+        no ID reference, no token and no provider secret. Responses are never cached, because a row can carry a
+        staff member's display name.
+      security:
+        - StaffBearer: []
+      parameters:
+        - $ref: '#/components/parameters/AuditFrom'
+        - $ref: '#/components/parameters/AuditTo'
+        - name: category
+          in: query
+          required: false
+          description: Only rows in this category.
+          schema: { $ref: '#/components/schemas/AuditCategory' }
+        - name: event
+          in: query
+          required: false
+          description: Only rows of this exact event. An unknown name is a `400`.
+          schema: { $ref: '#/components/schemas/AuditEventName' }
+        - name: actorId
+          in: query
+          required: false
+          description: Only acts performed by this staff member.
+          schema: { type: string, format: uuid }
+        - name: subjectType
+          in: query
+          required: false
+          description: Only acts performed on this kind of thing, for example `PRODUCT` or `ORDER`.
+          schema: { type: string, maxLength: 32 }
+        - name: subjectId
+          in: query
+          required: false
+          description: Only acts performed on this one thing. Usually sent together with `subjectType`.
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: One page of audit rows.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuditEventPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/staff/v1/overrides:
+    post:
+      tags: [Staff Management]
+      operationId: requestManagerOverride
+      summary: Ask a manager to authorise one overridable act
+      description: |
+        Called by the member who needs the override, with their own access token: a cashier hands the terminal to a
+        manager, who types their own email and password, and the act that follows is recorded as the cashier's, with
+        the manager named as the approver.
+
+        The grant names exactly one permission, which must be one of the six overridable ones (anything else is
+        `400` `urn:quickdish:problem:override-not-overridable`). The named manager must be active, must hold
+        `MANAGER_OVERRIDE_GRANT`, and must hold the requested permission outright; a wrong email, a wrong password
+        and an account that cannot sign in all get the same `401`, and a manager who may not approve this gets
+        `403`. Failed credential checks are counted and answered with `429` and `Retry-After` once the budget is
+        spent, so this route cannot be used as a password oracle.
+
+        The `201` returns the token once. It is 43 URL-safe Base64 characters, is stored only as a SHA-256 digest,
+        expires in five minutes, is spendable once, only by the member who asked for it, and only for the permission
+        it names. The client keeps it in memory for the single request it authorises and sends it as
+        `managerOverrideToken` in that request's body; it must never be logged, stored or put in a URL. Repeating
+        the same `clientRequestId` answers `200` with the grant that key already minted and **no token**: a client
+        that lost its token asks again with a fresh key.
+      security:
+        - StaffBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ManagerOverrideRequest' }
+      responses:
+        '201':
+          description: The grant, with its single-use token. The token appears in this response and nowhere else.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagerOverrideGrant' }
+        '200':
+          description: >-
+            A replay of a `clientRequestId` that already minted a grant. The grant as it stands, with `token` null;
+            nothing was created.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagerOverrideGrant' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/InvalidCredentials' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
 components:
   securitySchemes:
     OperatorKey:
@@ -4120,8 +4294,10 @@ components:
       bearerFormat: JWT
       description: |
         Staff access token from the Staff Auth operations. Claims: `sub` (user id), `restaurant_id` and
-        `roles` (`ADMIN`, `KITCHEN`). The restaurant is taken only from this token, never from the request.
-        Endpoints that need a role answer `403` to staff without it and `401` without a valid token.
+        `roles` (`ADMIN`, `MANAGER`, `CASHIER`, `KITCHEN`). The restaurant is taken only from this token, never from
+        the request. The server turns the roles into the permissions each operation names, so a token carries no
+        permission of its own and a change to the mapping takes effect without reissuing it. Endpoints that need a
+        permission answer `403` to staff without it and `401` without a valid token.
   parameters:
     PaymongoSignature:
       name: Paymongo-Signature
@@ -4196,6 +4372,26 @@ components:
       description: >-
         Last day of the report, inclusive (ISO `YYYY-MM-DD`, in the restaurant's local time, Asia/Manila). Must not be
         before `from`, and the range must not span more than 366 days.
+      schema:
+        type: string
+        format: date
+    AuditFrom:
+      name: from
+      in: query
+      required: true
+      description: >-
+        First day of the window, inclusive (ISO `YYYY-MM-DD`, in the restaurant's local time, Asia/Manila).
+        Required: an unbounded trail is the expensive read by default.
+      schema:
+        type: string
+        format: date
+    AuditTo:
+      name: to
+      in: query
+      required: true
+      description: >-
+        Last day of the window, inclusive (ISO `YYYY-MM-DD`, in the restaurant's local time, Asia/Manila). Must not
+        be before `from`, and the window must not span more than 92 inclusive days.
       schema:
         type: string
         format: date
@@ -4439,7 +4635,27 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
     Forbidden:
-      description: The signed-in staff member lacks the role this operation needs.
+      description: The signed-in staff member lacks the permission this operation needs.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    OverridableForbidden:
+      description: |
+        Nothing was created or changed. The problem `type` says what the caller can do about it.
+
+        `urn:quickdish:problem:forbidden`: the member's roles hold this act under no circumstances. There is no
+        override that helps.
+
+        `urn:quickdish:problem:override-required`: the member may perform this act only under a manager's
+        authority and sent no `managerOverrideToken`. The `detail` names the permission a manager must approve.
+        Ask a manager for a grant with `requestManagerOverride` and repeat the request with its token.
+
+        `urn:quickdish:problem:override-invalid`: a `managerOverrideToken` was sent and does not stand up. An
+        unknown, expired, already-spent, revoked or foreign token, one issued to another member, one issued for
+        another permission, and one whose approving manager has since lost the permission all return this same
+        body, so nothing is revealed about someone else's grant. Ask for a new grant and try again. The refusal is
+        recorded in the audit trail even though the act was not performed.
       content:
         application/problem+json:
           schema:
@@ -6625,7 +6841,13 @@ components:
         type: { $ref: '#/components/schemas/StatutoryClaimType' }
         status: { $ref: '#/components/schemas/StatutoryClaimStatus' }
         version: { type: integer, format: int64, minimum: 0 }
-        customerName: { type: string }
+        customerName:
+          type: string
+          description: >-
+            The claim holder's name as they gave it, for a caller holding `CLAIM_EVIDENCE_READ` (`ADMIN`,
+            `MANAGER`). Any other caller reads it masked (`Juan D.`), the same way `idReferenceMasked` is masked: a
+            cashier decides a claim by looking at the ID at the counter, not by reading the evidence on file. Every
+            read of the full name is recorded in the audit trail.
         idType: { type: string }
         idReferenceMasked: { type: string }
         submittedAt: { type: string, format: date-time }
@@ -7660,6 +7882,11 @@ components:
           minLength: 1
           maxLength: 280
           description: A short explanation kept with the act. Required when `reasonCode` is OTHER, optional otherwise, and never shown to the diner.
+        managerOverrideToken:
+          allOf: [{ $ref: '#/components/schemas/ManagerOverrideToken' }]
+          description: >-
+            Needed only by a member who may cancel a paid order solely under a manager's authority, and only when
+            the order is paid. Cancelling an unpaid order never needs one.
     RefundRequest:
       type: object
       additionalProperties: false
@@ -7702,6 +7929,11 @@ components:
           description: Required for LINES and forbidden otherwise. Whole units of the order's own lines, each line named once.
           items:
             $ref: '#/components/schemas/RefundLineRequest'
+        managerOverrideToken:
+          allOf: [{ $ref: '#/components/schemas/ManagerOverrideToken' }]
+          description: >-
+            Needed only by a member who may refund solely under a manager's authority. One grant approves one
+            refund, of whichever order or share this request names.
     RefundLineRequest:
       type: object
       additionalProperties: false
@@ -8214,14 +8446,21 @@ components:
           format: date-time
     StaffRoleName:
       type: string
-      enum: [ADMIN, KITCHEN]
-      description: ADMIN runs the restaurant; KITCHEN works the order board. Neither implies the other.
+      enum: [ADMIN, MANAGER, CASHIER, KITCHEN]
+      description: |
+        ADMIN runs the restaurant: the menu, the settings, the tax identity, the promotions and the team.
+        MANAGER runs a shift: everything on the floor, including refunds and approving a cashier's override, but
+        no change to the team, the tax identity or the payment credentials.
+        CASHIER works the counter: orders, tabs, receipts, payments and discount claims, with a manager's
+        approval needed for money that goes back.
+        KITCHEN works the order board and nothing else.
+        No role implies another.
     StaffRoleNames:
       type: array
       minItems: 1
-      maxItems: 2
+      maxItems: 4
       uniqueItems: true
-      description: At least one role, at most both. A member may hold ADMIN and KITCHEN together.
+      description: At least one role, at most all four. A member may hold any combination, for example CASHIER and MANAGER.
       items:
         $ref: '#/components/schemas/StaffRoleName'
     StaffMemberStatus:
@@ -8368,6 +8607,284 @@ components:
           minLength: 12
           maxLength: 128
           description: Stored only as an Argon2id hash and never returned.
+    OverridablePermission:
+      type: string
+      enum: [ORDER_CANCEL_PAID, ORDER_REFUND, TAB_SHARE_VOID, TAB_SHARE_REFUND, PAYMENT_CASH_VOID, CASH_DRAWER_ADJUST]
+      description: |
+        The six acts a manager may authorise on another member's behalf: cancelling a paid order, refunding an
+        order, voiding a tab share, refunding a tab share, voiding a cash payment and adjusting the cash drawer.
+        Everything else is held outright or refused outright; changing the tax identity, the payment credentials or
+        someone's access can never be done under an override.
+    ManagerOverrideToken:
+      type: string
+      writeOnly: true
+      pattern: '^[A-Za-z0-9_-]{43}$'
+      description: >-
+        The single-use token from `requestManagerOverride`, 43 URL-safe Base64 characters. Stored only as a SHA-256
+        digest, spendable once, by the member it was issued to, for the permission it names, within five minutes.
+        Never log it, never store it and never put it in a URL.
+    ManagerOverrideRequest:
+      type: object
+      additionalProperties: false
+      description: >-
+        A manager's own credentials, typed on the asking member's terminal, to authorise one overridable act. The
+        password is never stored, never logged and never echoed.
+      required: [permission, managerEmail, managerPassword, clientRequestId]
+      properties:
+        permission:
+          $ref: '#/components/schemas/OverridablePermission'
+        managerEmail:
+          type: string
+          minLength: 3
+          maxLength: 254
+          description: The approving manager's email. Trimmed and lowercased before lookup, and never echoed.
+        managerPassword:
+          type: string
+          writeOnly: true
+          minLength: 12
+          maxLength: 128
+          description: The approving manager's password. Compared with the stored Argon2id hash and discarded with the request.
+        clientRequestId:
+          $ref: '#/components/schemas/ClientRequestId'
+          description: >-
+            The console's own key for this one grant, so a lost response does not mint a second grant. Repeating it
+            answers 200 with the grant it already minted and no token.
+    ManagerOverrideGrant:
+      type: object
+      additionalProperties: false
+      description: >-
+        One manager's authority to perform one overridable act, as granted. It names neither the manager's email nor
+        the restaurant, and the token it carries is returned exactly once.
+      required: [grantId, permission, grantedByDisplayName, expiresAt, token]
+      properties:
+        grantId:
+          type: string
+          format: uuid
+          description: The grant's id. Safe to show and to log; it is not the token.
+        permission:
+          $ref: '#/components/schemas/OverridablePermission'
+        grantedByDisplayName:
+          type: string
+          maxLength: 120
+          description: The approving manager's display name, so the console can show who authorised the act.
+        expiresAt:
+          type: string
+          format: date-time
+          description: Five minutes after it was granted. After this the grant is refused, spent or not.
+        token:
+          type: [string, 'null']
+          pattern: '^[A-Za-z0-9_-]{43}$'
+          description: >-
+            The single-use token, present only in the `201` that minted this grant. A replayed `clientRequestId`
+            answers `200` with null here: a client that lost its token asks again with a fresh key.
+    AuditCategory:
+      type: string
+      enum: [MENU, MONEY, SETTINGS, STAFF, SHIFT, PRIVACY]
+      description: |
+        Which part of the business the act belongs to. MENU: the catalog, its prices and its availability.
+        MONEY: anything that moved or unmade money, plus the acts that decide a discount. SETTINGS: the
+        restaurant's own configuration, its tables and its stations. STAFF: access and manager overrides.
+        SHIFT: shifts, drawers and the business day. PRIVACY: retention, notices and data-subject requests.
+    AuditEventSource:
+      type: string
+      enum: [STAFF_CONSOLE, SYSTEM, INTERNAL_API]
+      description: >-
+        Where the act came from. STAFF_CONSOLE is a signed-in member and always names an actor; SYSTEM is a
+        scheduled job of this product; INTERNAL_API is a QuickDish operator route.
+    AuditEventName:
+      type: string
+      description: >-
+        The act, as one stable name. The list is the whole catalog, including the names only later versions emit, so
+        a client can map every name it will ever see. A row is never renamed.
+      enum:
+        - MENU_CATEGORY_CREATED
+        - MENU_CATEGORY_UPDATED
+        - MENU_CATEGORY_DELETED
+        - MENU_CATEGORY_REORDERED
+        - MENU_ITEM_CREATED
+        - MENU_ITEM_UPDATED
+        - MENU_ITEM_DELETED
+        - MENU_PRICE_CHANGED
+        - MENU_AVAILABILITY_CHANGED
+        - MENU_STOCK_RESTOCKED
+        - MENU_IMAGE_UPLOADED
+        - ORDER_CANCELLED
+        - ORDER_REFUNDED
+        - TAB_CLOSED
+        - TAB_MOVED
+        - TAB_SHARE_VOIDED
+        - TAB_SHARE_REFUNDED
+        - RECEIPT_REPRINTED
+        - DISCOUNT_CLAIM_VERIFIED
+        - DISCOUNT_CLAIM_REJECTED
+        - CLAIM_EVIDENCE_VIEWED
+        - PROMOTION_CREATED
+        - PROMOTION_UPDATED
+        - PROMOTION_PUBLISHED
+        - PROMOTION_PAUSED
+        - PROMOTION_RESUMED
+        - PROMOTION_ARCHIVED
+        - REPORT_EXPORTED
+        - ORDER_CREATED_BY_STAFF
+        - CASH_PAYMENT_COLLECTED
+        - CASH_PAYMENT_VOIDED
+        - COUNTER_PAYMENT_RECORDED
+        - SETTINGS_UPDATED
+        - TAX_IDENTITY_UPDATED
+        - PAYMENT_CREDENTIALS_UPDATED
+        - ORDERING_PAUSED
+        - ORDERING_RESUMED
+        - TABLE_CREATED
+        - TABLE_UPDATED
+        - TABLE_TOKEN_REGENERATED
+        - CHAIR_TOKEN_REGENERATED
+        - CHAIR_ARCHIVED
+        - KITCHEN_STATION_CREATED
+        - KITCHEN_STATION_UPDATED
+        - KITCHEN_STATION_DELETED
+        - BIR_PERMIT_UPDATED
+        - RECEIPT_SERIES_CHANGED
+        - STAFF_INVITED
+        - STAFF_INVITE_RESENT
+        - STAFF_ROLES_CHANGED
+        - STAFF_DEACTIVATED
+        - STAFF_REACTIVATED
+        - STAFF_PASSWORD_RESET_SENT
+        - MANAGER_OVERRIDE_GRANTED
+        - MANAGER_OVERRIDE_USED
+        - MANAGER_OVERRIDE_DENIED
+        - SHIFT_OPENED
+        - SHIFT_CLOSED
+        - X_READ_TAKEN
+        - Z_READ_TAKEN
+        - CASH_COUNT_RECORDED
+        - CASH_VARIANCE_APPROVED
+        - CASH_DRAWER_ADJUSTED
+        - BUSINESS_DAY_LOCKED
+        - RETENTION_POLICY_CHANGED
+        - PRIVACY_NOTICE_PUBLISHED
+        - CLAIM_EVIDENCE_PURGED
+        - DSR_RECEIVED
+        - DSR_FULFILLED
+        - DSR_REFUSED
+        - STAFF_DATA_EXPORTED
+        - STAFF_DATA_ERASED
+    AuditActor:
+      type: object
+      additionalProperties: false
+      description: >-
+        The staff member who performed the act, with the roles they held at that moment, which is what an auditor
+        needs and what a current role list cannot answer. It carries no email.
+      required: [id, displayName, roles]
+      properties:
+        id:
+          type: string
+          format: uuid
+        displayName:
+          type: string
+          maxLength: 120
+        roles:
+          $ref: '#/components/schemas/StaffRoleNames'
+    AuditEvent:
+      type: object
+      additionalProperties: false
+      description: >-
+        One recorded act. It names what happened, when, who did it, what it was done to, and the manager who
+        approved it when it took an override. It carries no restaurant id, no email, no diner name, no ID
+        reference, no token, no storage key and no provider secret.
+      required: [id, occurredAt, event, category, source, actor, subjectType, subjectId, subjectLabel, details,
+        overrideApprovedBy, requestId]
+      properties:
+        id:
+          type: string
+          format: uuid
+        occurredAt:
+          type: string
+          format: date-time
+          description: When the act was committed, not when the row was read.
+        event:
+          $ref: '#/components/schemas/AuditEventName'
+        category:
+          $ref: '#/components/schemas/AuditCategory'
+        source:
+          $ref: '#/components/schemas/AuditEventSource'
+        actor:
+          oneOf:
+            - $ref: '#/components/schemas/AuditActor'
+            - type: 'null'
+          description: Null only when `source` is not `STAFF_CONSOLE`, which means this product acted on its own.
+        subjectType:
+          type: string
+          maxLength: 32
+          description: >-
+            What the act was performed on, for example `PRODUCT`, `ORDER`, `TAB_SHARE`, `STAFF_MEMBER` or
+            `RESTAURANT`. An act with no subject of its own names the restaurant.
+        subjectId:
+          type: [string, 'null']
+          format: uuid
+          description: The subject's id when it has one of this restaurant's own, otherwise null.
+        subjectLabel:
+          type: [string, 'null']
+          maxLength: 120
+          description: >-
+            How the subject was named at that moment, for example the product's name or the table's label, so a
+            later rename does not restate history. Written by the server from its own records, never from request
+            text, and never a diner's name.
+        details:
+          type: object
+          additionalProperties: true
+          description: >-
+            What changed, as a small flat document whose keys are fixed per event: a price change carries the
+            previous and new centavos, a settings replace carries the sections that changed, a roles change carries
+            the two role sets. Amounts are integer PHP centavos. It never carries a diner name, an ID reference, a
+            token, a password or a provider secret, and it is capped at 4096 bytes.
+        overrideApprovedBy:
+          oneOf:
+            - $ref: '#/components/schemas/AuditOverrideApproval'
+            - type: 'null'
+          description: The manager whose grant authorised this act, or null when the actor held the permission outright.
+        requestId:
+          type: [string, 'null']
+          maxLength: 64
+          description: The `X-Request-ID` of the request that performed the act, so a row joins the server logs.
+    AuditOverrideApproval:
+      type: object
+      additionalProperties: false
+      description: The manager who authorised an act they did not perform.
+      required: [grantId, managerId, managerDisplayName]
+      properties:
+        grantId:
+          type: string
+          format: uuid
+        managerId:
+          type: string
+          format: uuid
+        managerDisplayName:
+          type: string
+          maxLength: 120
+    AuditEventPage:
+      type: object
+      additionalProperties: false
+      required: [items, page, size, totalElements, totalPages]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditEvent'
+        page:
+          type: integer
+          minimum: 0
+        size:
+          type: integer
+          minimum: 1
+          maximum: 100
+        totalElements:
+          type: integer
+          format: int64
+          minimum: 0
+        totalPages:
+          type: integer
+          minimum: 0
     VatRegistration:
       type: string
       enum: [VAT_REGISTERED, NON_VAT]
@@ -9245,6 +9762,9 @@ components:
           minLength: 1
           maxLength: 500
           description: A short explanation kept with the act. Required when `reasonCode` is OTHER.
+        managerOverrideToken:
+          allOf: [{ $ref: '#/components/schemas/ManagerOverrideToken' }]
+          description: Needed only by a member who may void a share solely under a manager's authority.
     StaffTabSummary:
       type: object
       additionalProperties: false

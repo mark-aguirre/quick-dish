@@ -238,15 +238,15 @@ export interface paths {
         };
         /**
          * List the restaurant's categories
-         * @description Requires the `ADMIN` role. Returns the signed-in restaurant's categories that are not deleted, ordered by
-         *     `position`, then creation time. Several categories may share a position. The restaurant comes only from the
-         *     access token.
+         * @description Requires `CATALOG_READ` (`ADMIN`, `MANAGER`, `CASHIER`). Returns the signed-in restaurant's categories that
+         *     are not deleted, ordered by `position`, then creation time. Several categories may share a position. The
+         *     restaurant comes only from the access token.
          */
         get: operations["listCategories"];
         put?: never;
         /**
          * Create a category
-         * @description Requires the `ADMIN` role. Raises the restaurant's `menuVersion` by one.
+         * @description Requires `CATALOG_WRITE` (`ADMIN`, `MANAGER`). Raises the restaurant's `menuVersion` by one.
          */
         post: operations["createCategory"];
         delete?: never;
@@ -266,20 +266,22 @@ export interface paths {
         };
         /**
          * Get a category
-         * @description Requires the `ADMIN` role. A category of another restaurant, or a deleted one, is `404`.
+         * @description Requires `CATALOG_READ` (`ADMIN`, `MANAGER`, `CASHIER`). A category of another restaurant, or a deleted
+         *     one, is `404`.
          */
         get: operations["getCategory"];
         /**
          * Replace a category
-         * @description Requires the `ADMIN` role. Replaces every field. The `menuVersion` rises by one only when a value actually
-         *     changes; sending the current values changes nothing.
+         * @description Requires `CATALOG_WRITE` (`ADMIN`, `MANAGER`). Replaces every field. The `menuVersion` rises by one only
+         *     when a value actually changes; sending the current values changes nothing.
          */
         put: operations["updateCategory"];
         post?: never;
         /**
          * Delete a category
-         * @description Requires the `ADMIN` role. Soft delete. A category that still has products is refused with `409`; delete or
-         *     move its products first. Deleting twice answers `404` the second time. Raises the `menuVersion` by one.
+         * @description Requires `CATALOG_WRITE` (`ADMIN`, `MANAGER`). Soft delete. A category that still has products is refused
+         *     with `409`; delete or move its products first. Deleting twice answers `404` the second time. Raises the
+         *     `menuVersion` by one.
          */
         delete: operations["deleteCategory"];
         options?: never;
@@ -296,16 +298,17 @@ export interface paths {
         };
         /**
          * List the restaurant's products
-         * @description Requires the `ADMIN` role. Returns products that are not deleted, with their modifier groups, ordered by
-         *     `position`, then creation time. Several products may share a position. Unavailable products are included.
+         * @description Requires `CATALOG_READ` (`ADMIN`, `MANAGER`, `CASHIER`). Returns products that are not deleted, with their
+         *     modifier groups, ordered by `position`, then creation time. Several products may share a position.
+         *     Unavailable products are included.
          */
         get: operations["listProducts"];
         put?: never;
         /**
          * Create a product with its modifier groups
-         * @description Requires the `ADMIN` role. Prices are whole PHP centavos. `categoryId` and `imageId` must belong to the
-         *     signed-in restaurant (anything else is `400`); an image can be used by one product only (`409` otherwise).
-         *     Raises the `menuVersion` by one.
+         * @description Requires `CATALOG_WRITE` (`ADMIN`, `MANAGER`). Prices are whole PHP centavos. `categoryId` and `imageId`
+         *     must belong to the signed-in restaurant (anything else is `400`); an image can be used by one product only
+         *     (`409` otherwise). Raises the `menuVersion` by one.
          */
         post: operations["createProduct"];
         delete?: never;
@@ -325,24 +328,25 @@ export interface paths {
         };
         /**
          * Get a product
-         * @description Requires the `ADMIN` role. A product of another restaurant, or a deleted one, is `404`.
+         * @description Requires `CATALOG_READ` (`ADMIN`, `MANAGER`, `CASHIER`). A product of another restaurant, or a deleted one,
+         *     is `404`.
          */
         get: operations["getProduct"];
         /**
          * Replace a product and its modifier groups
-         * @description Requires the `ADMIN` role. Replaces every field, including the modifier groups: a group or option that
-         *     carries an `id` of this product is updated and keeps its id; one without an `id` is created; existing ones
-         *     that are not listed are removed (soft-deleted). An `id` that is not part of this product is `400`. Leaving
-         *     out `imageId` removes the image. A replaced or removed image is deleted, with its stored file, once the change
-         *     has been saved. The `menuVersion` rises by one only when something actually changes.
+         * @description Requires `CATALOG_WRITE` (`ADMIN`, `MANAGER`). Replaces every field, including the modifier groups: a group
+         *     or option that carries an `id` of this product is updated and keeps its id; one without an `id` is created;
+         *     existing ones that are not listed are removed (soft-deleted). An `id` that is not part of this product is
+         *     `400`. Leaving out `imageId` removes the image. A replaced or removed image is deleted, with its stored
+         *     file, once the change has been saved. The `menuVersion` rises by one only when something actually changes.
          */
         put: operations["updateProduct"];
         post?: never;
         /**
          * Delete a product
-         * @description Requires the `ADMIN` role. Soft delete: the product, its groups and options are kept for later orders that
-         *     refer to them, and its image is released. Deleting twice answers `404` the second time. Raises the
-         *     `menuVersion` by one.
+         * @description Requires `CATALOG_WRITE` (`ADMIN`, `MANAGER`). Soft delete: the product, its groups and options are kept
+         *     for later orders that refer to them, and its image is released. Deleting twice answers `404` the second
+         *     time. Raises the `menuVersion` by one.
          */
         delete: operations["deleteProduct"];
         options?: never;
@@ -365,7 +369,8 @@ export interface paths {
         head?: never;
         /**
          * Switch a product on or off the menu
-         * @description Requires the `ADMIN` role. The `menuVersion` rises by one only when the value changes.
+         * @description Requires `CATALOG_AVAILABILITY_WRITE` (`ADMIN`, `MANAGER`). The `menuVersion` rises by one only when the
+         *     value changes.
          */
         patch: operations["setProductAvailability"];
         trace?: never;
@@ -381,9 +386,9 @@ export interface paths {
         put?: never;
         /**
          * Add units to a product's stock
-         * @description Requires the `ADMIN` role. Adds whole units to a product that already tracks stock; a product whose
-         *     `stockQuantity` is null is `409`, because untracked stock has nothing to add to. Restocking a sold-out
-         *     product puts it back on the customer menu. The `menuVersion` rises by one.
+         * @description Requires `CATALOG_AVAILABILITY_WRITE` (`ADMIN`, `MANAGER`). Adds whole units to a product that already
+         *     tracks stock; a product whose `stockQuantity` is null is `409`, because untracked stock has nothing to add
+         *     to. Restocking a sold-out product puts it back on the customer menu. The `menuVersion` rises by one.
          */
         post: operations["restockProduct"];
         delete?: never;
@@ -403,15 +408,15 @@ export interface paths {
         put?: never;
         /**
          * Upload a product image
-         * @description Requires the `ADMIN` role. Accepts one JPEG, PNG or WebP file of at most 5 MiB in the `file` part. The type
-         *     is decided from the file's own bytes: the declared content type must be `image/jpeg`, `image/png` or
-         *     `image/webp` and must match them, the file must be complete and well formed, nothing may follow the image,
-         *     embedded metadata must not contain scripts, markup or executables, and the pixel size is capped (12,000 px a
-         *     side, 50 megapixels). The client's file name is ignored. The file is stored for the signed-in restaurant only.
-         *     The response gives an application `url` and an `id` to use as a product's `imageId`; it never exposes
-         *     storage keys, bucket names or credentials. An upload that is never attached to a product stays unused and
-         *     does not change the menu. Image bytes are not decoded, so a file with valid structure but corrupt pixel
-         *     data is accepted and will not render.
+         * @description Requires `CATALOG_WRITE` (`ADMIN`, `MANAGER`). Accepts one JPEG, PNG or WebP file of at most 5 MiB in the
+         *     `file` part. The type is decided from the file's own bytes: the declared content type must be `image/jpeg`,
+         *     `image/png` or `image/webp` and must match them, the file must be complete and well formed, nothing may
+         *     follow the image, embedded metadata must not contain scripts, markup or executables, and the pixel size is
+         *     capped (12,000 px a side, 50 megapixels). The client's file name is ignored. The file is stored for the
+         *     signed-in restaurant only. The response gives an application `url` and an `id` to use as a product's
+         *     `imageId`; it never exposes storage keys, bucket names or credentials. An upload that is never attached to
+         *     a product stays unused and does not change the menu. Image bytes are not decoded, so a file with valid
+         *     structure but corrupt pixel data is accepted and will not render.
          */
         post: operations["uploadProductImage"];
         delete?: never;
@@ -429,7 +434,7 @@ export interface paths {
         };
         /**
          * Read an uploaded product image
-         * @description Returns one immutable image owned by the signed-in restaurant. Requires the `ADMIN` role.
+         * @description Returns one immutable image owned by the signed-in restaurant. Requires `CATALOG_READ` (`ADMIN`, `MANAGER`, `CASHIER`).
          */
         get: operations["getProductImage"];
         put?: never;
@@ -449,17 +454,18 @@ export interface paths {
         };
         /**
          * List the restaurant's tables
-         * @description Requires the `ADMIN` role. Returns the signed-in restaurant's tables ordered by `label`, then id. The
-         *     restaurant comes only from the access token; a `restaurantId` query parameter is ignored. A table never
-         *     carries its scene token here.
+         * @description Requires `TABLE_READ` (`ADMIN`, `MANAGER`, `CASHIER`). Returns the signed-in restaurant's tables ordered by
+         *     `label`, then id. The restaurant comes only from the access token; a `restaurantId` query parameter is
+         *     ignored. A table never carries its scene token here.
          */
         get: operations["listTables"];
         put?: never;
         /**
          * Create a table and its first scene token
-         * @description Requires the `ADMIN` role. The server generates the scene token (192 random bits); it is shown only inside the
-         *     QR code from `downloadTableQr`. Labels are unique per restaurant ignoring case. `tokenExpiresAt` is optional,
-         *     must lie in the future and within 730 days; without it the token does not expire.
+         * @description Requires `TABLE_WRITE` (`ADMIN`, `MANAGER`). The server generates the scene token (192 random bits); it is
+         *     shown only inside the QR code from `downloadTableQr`. Labels are unique per restaurant ignoring case.
+         *     `tokenExpiresAt` is optional, must lie in the future and within 730 days; without it the token does not
+         *     expire.
          */
         post: operations["createTable"];
         delete?: never;
@@ -485,9 +491,10 @@ export interface paths {
         head?: never;
         /**
          * Rename a table or switch it on or off
-         * @description Requires the `ADMIN` role. Send `label`, `active` or both; omitted fields keep their value, and an empty body is
-         *     `400`. A table with `active: false` stops resolving its scene token: its QR code answers the same `404` as an
-         *     unknown one until the table is switched on again. A table of another restaurant is `404`.
+         * @description Requires `TABLE_WRITE` (`ADMIN`, `MANAGER`). Send `label`, `active` or both; omitted fields keep their
+         *     value, and an empty body is `400`. A table with `active: false` stops resolving its scene token: its QR
+         *     code answers the same `404` as an unknown one until the table is switched on again. A table of another
+         *     restaurant is `404`.
          */
         patch: operations["updateTable"];
         trace?: never;
@@ -646,10 +653,11 @@ export interface paths {
         put?: never;
         /**
          * Replace a table's scene token
-         * @description Requires the `ADMIN` role. Issues a new token and invalidates the old one in the same transaction: the printed
-         *     QR code stops working at once and the new one is available from `downloadTableQr`. Concurrent calls run one
-         *     after another. The body is optional; without `tokenExpiresAt` the new token does not expire (an earlier expiry
-         *     is not carried over). A table of another restaurant is `404`.
+         * @description Requires `TABLE_TOKEN_REGENERATE` (`ADMIN`, `MANAGER`). Issues a new token and invalidates the old one in
+         *     the same transaction: the printed QR code stops working at once and the new one is available from
+         *     `downloadTableQr`. Concurrent calls run one after another. The body is optional; without `tokenExpiresAt`
+         *     the new token does not expire (an earlier expiry is not carried over). A table of another restaurant is
+         *     `404`.
          */
         post: operations["regenerateTableToken"];
         delete?: never;
@@ -669,11 +677,11 @@ export interface paths {
         };
         /**
          * Download the table's QR code as SVG
-         * @description Requires the `ADMIN` role. Returns a self-contained SVG of the table's current token. The QR code encodes
-         *     exactly `{CUSTOMER_BASE_URL}/t/{scene}` at the highest error-correction level (H); the address holds no restaurant
-         *     or table identifier. The human table label is printed under the code and is not part of the encoded content. The
-         *     SVG contains no script, style sheet or external reference. The response is never cached because it contains the
-         *     token. A table of another restaurant is `404`.
+         * @description Requires `TABLE_READ` (`ADMIN`, `MANAGER`, `CASHIER`). Returns a self-contained SVG of the table's current
+         *     token. The QR code encodes exactly `{CUSTOMER_BASE_URL}/t/{scene}` at the highest error-correction level
+         *     (H); the address holds no restaurant or table identifier. The human table label is printed under the code
+         *     and is not part of the encoded content. The SVG contains no script, style sheet or external reference. The
+         *     response is never cached because it contains the token. A table of another restaurant is `404`.
          */
         get: operations["downloadTableQr"];
         put?: never;
@@ -1303,13 +1311,13 @@ export interface paths {
         };
         /**
          * Read the kitchen board
-         * @description Requires the `ADMIN` or `KITCHEN` role. Returns every **paid, unfinished** order of the signed-in restaurant
-         *     (`NEW`, `ACCEPTED`, `PREPARING`, `READY`), the one that has waited longest first: ordered by when it reached the
-         *     kitchen (its `NEW` timeline entry), then by `orderNumber`, then id. Orders that are `AWAITING_PAYMENT` or
-         *     `PAYMENT_FAILED`, and `COMPLETED` orders, are never part of it. At most 300 orders are returned. The
-         *     restaurant comes only from the access token; there is no `restaurantId` parameter. A board order carries the
-         *     table, the lines with their options and notes, and the total that was paid; it carries no customer detail,
-         *     order token, payment or restaurant identifier. Responses are never cached.
+         * @description Requires `KITCHEN_BOARD` (`ADMIN`, `MANAGER`, `KITCHEN`). Returns every **paid, unfinished** order of the
+         *     signed-in restaurant (`NEW`, `ACCEPTED`, `PREPARING`, `READY`), the one that has waited longest first:
+         *     ordered by when it reached the kitchen (its `NEW` timeline entry), then by `orderNumber`, then id. Orders
+         *     that are `AWAITING_PAYMENT` or `PAYMENT_FAILED`, and `COMPLETED` orders, are never part of it. At most 300
+         *     orders are returned. The restaurant comes only from the access token; there is no `restaurantId` parameter.
+         *     A board order carries the table, the lines with their options and notes, and the total that was paid; it
+         *     carries no customer detail, order token, payment or restaurant identifier. Responses are never cached.
          *
          *     **Recovery.** Read the board on page load and again whenever `GET /api/staff/v1/kitchen/events` says
          *     `snapshot-required` (the first event of every connection). The board is the source of truth; the event stream only
@@ -1336,9 +1344,9 @@ export interface paths {
         };
         /**
          * Read one kitchen order, for a ticket
-         * @description Requires the `ADMIN` or `KITCHEN` role. One paid order of the signed-in restaurant, in the same shape the
-         *     board returns, so a kitchen ticket can be printed and reprinted. Unlike the board it also answers for a
-         *     `COMPLETED` order, because a ticket is reprinted after the order has left the board.
+         * @description Requires `KITCHEN_BOARD` (`ADMIN`, `MANAGER`, `KITCHEN`). One paid order of the signed-in restaurant, in
+         *     the same shape the board returns, so a kitchen ticket can be printed and reprinted. Unlike the board it
+         *     also answers for a `COMPLETED` order, because a ticket is reprinted after the order has left the board.
          *
          *     The restaurant comes only from the access token. An order of another restaurant, an id that does not exist,
          *     an order that is not paid (`AWAITING_PAYMENT`, `PAYMENT_FAILED`) and a `CANCELLED` order all get the same
@@ -1363,16 +1371,17 @@ export interface paths {
         };
         /**
          * List the restaurant's kitchen stations
-         * @description Requires the `ADMIN` or `KITCHEN` role: the board filters by station and a ticket prints one, so the kitchen
-         *     reads them, while only an administrator may change them. Returns the signed-in restaurant's live stations in
-         *     display order, then by creation time, then id. A restaurant that has never added one gets an empty list,
-         *     which means every order prints on the one default kitchen ticket. Responses are never cached.
+         * @description Requires `KITCHEN_BOARD` (`ADMIN`, `MANAGER`, `KITCHEN`): the board filters by station and a ticket prints
+         *     one, so the kitchen reads them, while only an administrator may change them. Returns the signed-in
+         *     restaurant's live stations in display order, then by creation time, then id. A restaurant that has never
+         *     added one gets an empty list, which means every order prints on the one default kitchen ticket. Responses
+         *     are never cached.
          */
         get: operations["listKitchenStations"];
         put?: never;
         /**
          * Add a kitchen station
-         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. The name is trimmed and must be unique within the
+         * @description Requires `KITCHEN_STATION_WRITE` (`ADMIN`, `MANAGER`). The name is trimmed and must be unique within the
          *     restaurant, ignoring case and surrounding spaces: a name a live station already holds is `409` with the
          *     problem type `urn:quickdish:problem:station-name-taken`. A restaurant may hold twelve live stations; a
          *     thirteenth is `409` with `urn:quickdish:problem:station-limit-reached`.
@@ -1397,19 +1406,19 @@ export interface paths {
         get?: never;
         /**
          * Rename or reposition a kitchen station
-         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. A whole-document replace of the station's editable fields:
-         *     every field of the body is written. A station of another restaurant, an id that does not exist and a station
-         *     that was deleted all get the same `404`. A name another live station already holds is `409` with
+         * @description Requires `KITCHEN_STATION_WRITE` (`ADMIN`, `MANAGER`). A whole-document replace of the station's editable
+         *     fields: every field of the body is written. A station of another restaurant, an id that does not exist and
+         *     a station that was deleted all get the same `404`. A name another live station already holds is `409` with
          *     `urn:quickdish:problem:station-name-taken`.
          */
         put: operations["updateKitchenStation"];
         post?: never;
         /**
          * Remove a kitchen station
-         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. The station stops being listed and every category assigned
-         *     to it returns to the default kitchen ticket in the same change, so no category is ever left pointing at a
-         *     station that is gone. A station of another restaurant, an id that does not exist and a station that was
-         *     already removed all get the same `404`.
+         * @description Requires `KITCHEN_STATION_WRITE` (`ADMIN`, `MANAGER`). The station stops being listed and every category
+         *     assigned to it returns to the default kitchen ticket in the same change, so no category is ever left
+         *     pointing at a station that is gone. A station of another restaurant, an id that does not exist and a
+         *     station that was already removed all get the same `404`.
          */
         delete: operations["deleteKitchenStation"];
         options?: never;
@@ -1431,7 +1440,7 @@ export interface paths {
         put?: never;
         /**
          * Move an order one step along the kitchen workflow
-         * @description Requires the `ADMIN` or `KITCHEN` role. The only legal path is
+         * @description Requires `KITCHEN_BOARD` (`ADMIN`, `MANAGER`, `KITCHEN`). The only legal path is
          *     `NEW -> ACCEPTED -> PREPARING -> READY -> COMPLETED`: exactly one step forward. A skip, a repeat, a step back
          *     and any move of an order that is not paid (`AWAITING_PAYMENT`, `PAYMENT_FAILED`) is a `409` that changes nothing.
          *
@@ -1461,9 +1470,9 @@ export interface paths {
         };
         /**
          * Open the live kitchen event stream (server-sent events)
-         * @description Requires the `ADMIN` or `KITCHEN` role. A `text/event-stream` of the signed-in restaurant's order changes. A
-         *     screen only ever receives its own restaurant's events: the restaurant comes from the access token, which is checked
-         *     when the connection opens.
+         * @description Requires `KITCHEN_BOARD` (`ADMIN`, `MANAGER`, `KITCHEN`). A `text/event-stream` of the signed-in
+         *     restaurant's order changes. A screen only ever receives its own restaurant's events: the restaurant comes
+         *     from the access token, which is checked when the connection opens.
          *
          *     **Events.** Each event has the SSE fields `id` (= `eventId`) and `event` (= `type`), and a JSON `data` object with
          *     exactly the fields of `KitchenEvent`. The first event of every connection is `snapshot-required`: read
@@ -1507,12 +1516,13 @@ export interface paths {
         };
         /**
          * List the restaurant's orders
-         * @description Requires the `ADMIN` or `KITCHEN` role. One page of the signed-in restaurant's orders of every status, newest
-         *     first (created time, then id, so paging never repeats or skips a row while nothing changes). Filters:
-         *     free-text `query`, `status`, and `from`/`to` (inclusive dates in the restaurant's local time, Asia/Manila,
-         *     matching the date in the order number). Search matches partial order numbers, table labels, statuses, and sold-item
-         *     snapshot names. Any other query parameter is ignored; none can select a restaurant. A page size above 100,
-         *     an unknown `status`, a malformed date or `from` after `to` is a `400`. Responses are never cached.
+         * @description Requires `ORDER_READ` (`ADMIN`, `MANAGER`, `CASHIER`, `KITCHEN`). One page of the signed-in restaurant's
+         *     orders of every status, newest first (created time, then id, so paging never repeats or skips a row while
+         *     nothing changes). Filters: free-text `query`, `status`, and `from`/`to` (inclusive dates in the
+         *     restaurant's local time, Asia/Manila, matching the date in the order number). Search matches partial order
+         *     numbers, table labels, statuses, and sold-item snapshot names. Any other query parameter is ignored; none
+         *     can select a restaurant. A page size above 100, an unknown `status`, a malformed date or `from` after `to`
+         *     is a `400`. Responses are never cached.
          */
         get: operations["listStaffOrders"];
         put?: never;
@@ -1534,9 +1544,10 @@ export interface paths {
         };
         /**
          * Read one order with its lines and timeline
-         * @description Requires the `ADMIN` or `KITCHEN` role. The order as sold (names and prices are the snapshot taken at checkout)
-         *     and its status timeline, oldest first. It carries no customer access token or hash, no public id and no payment
-         *     detail. An order of another restaurant and an unknown id get the same `404`. Responses are never cached.
+         * @description Requires `ORDER_READ` (`ADMIN`, `MANAGER`, `CASHIER`, `KITCHEN`). The order as sold (names and prices are
+         *     the snapshot taken at checkout) and its status timeline, oldest first. It carries no customer access token
+         *     or hash, no public id and no payment detail. An order of another restaurant and an unknown id get the same
+         *     `404`. Responses are never cached.
          */
         get: operations["getStaffOrder"];
         put?: never;
@@ -1560,10 +1571,11 @@ export interface paths {
         put?: never;
         /**
          * Cancel an order, refunding it in full when it was paid
-         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. An unpaid order has its hosted checkout session closed
-         *     first, so nothing can be paid afterwards. A paid order is refunded for its whole remaining refundable
-         *     amount. The order ends `CANCELLED`, the kitchen never sees it again, and the staff member's reason is kept
-         *     with the act.
+         * @description Requires `ORDER_CANCEL_UNPAID`, or `ORDER_CANCEL_PAID` once the order is paid (`ADMIN`, `MANAGER`; a
+         *     `CASHIER` cancels a paid order only with a manager override). An unpaid order has its hosted checkout
+         *     session closed first, so nothing can be paid afterwards. A paid order is refunded for its whole remaining
+         *     refundable amount. The order ends `CANCELLED`, the kitchen never sees it again, and the staff member's
+         *     reason is kept with the act.
          *
          *     `200` means the cancel is done and nothing is left open, including a refund the provider accepted as
          *     `PENDING`. `202` means this product has not yet heard a decision, which is one of exactly two situations
@@ -1595,11 +1607,11 @@ export interface paths {
         put?: never;
         /**
          * Refund a paid order in full, by amount, or by line
-         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. `mode` is `FULL` (everything still refundable), `AMOUNT`
-         *     (`amountCentavos`, at least the provider's documented minimum of 100 centavos) or `LINES` (whole units of
-         *     the order's own lines, named by `StaffOrderItem.orderItemId`). The refund is recorded as the difference
-         *     between the order's charged calculation and the one left after it, so the VAT, promotion and statutory
-         *     components of what went back are stored beside the amount.
+         * @description Requires `ORDER_REFUND` (`ADMIN`, `MANAGER`), or a `CASHIER` with a manager override. `mode` is `FULL`
+         *     (everything still refundable), `AMOUNT` (`amountCentavos`, at least the provider's documented minimum of
+         *     100 centavos) or `LINES` (whole units of the order's own lines, named by `StaffOrderItem.orderItemId`). The
+         *     refund is recorded as the difference between the order's charged calculation and the one left after it, so
+         *     the VAT, promotion and statutory components of what went back are stored beside the amount.
          *
          *     `201` means the provider has decided (`SUCCEEDED` or `PENDING`), or the refund took no money at all and was
          *     settled on the spot. `202` means this product has not yet heard a decision: the refund is committed as
@@ -1629,10 +1641,10 @@ export interface paths {
         };
         /**
          * Read one paid order's receipt with its print history
-         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. The same document the diner reads, plus the prints already
-         *     recorded, whether this copy is a reprint, and the claim holder's name for a verified statutory claim. The
-         *     receipt is issued on the first call, exactly as it is for the diner, so reading it never changes its
-         *     amounts or its number.
+         * @description Requires `RECEIPT_READ` (`ADMIN`, `MANAGER`, `CASHIER`). The same document the diner reads, plus the prints
+         *     already recorded, whether this copy is a reprint, and the claim holder's name for a verified statutory
+         *     claim. The receipt is issued on the first call, exactly as it is for the diner, so reading it never changes
+         *     its amounts or its number.
          *
          *     An order of another restaurant and an unknown id get the same `404`. An order with no confirmed payment
          *     gets `409`. Responses are never cached.
@@ -1659,10 +1671,10 @@ export interface paths {
         put?: never;
         /**
          * Record that the receipt was printed
-         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. BIR practice tells an original from a reprint, so every
-         *     staff print is recorded with who made it and when, and the answer says whether this one is a reprint: it is
-         *     whenever a print of this receipt already existed. The console calls it before it prints, so a print that
-         *     was never recorded was never made. A diner reading the receipt records nothing.
+         * @description Requires `RECEIPT_REPRINT` (`ADMIN`, `MANAGER`, `CASHIER`). BIR practice tells an original from a reprint,
+         *     so every staff print is recorded with who made it and when, and the answer says whether this one is a
+         *     reprint: it is whenever a print of this receipt already existed. The console calls it before it prints, so
+         *     a print that was never recorded was never made. A diner reading the receipt records nothing.
          *
          *     A paid order whose receipt has not been issued yet has it issued first, so this operation never answers
          *     `404` for an order the restaurant was paid for. The body is empty and carries no field. An order with no
@@ -1684,13 +1696,13 @@ export interface paths {
         };
         /**
          * List merchant promotions
-         * @description Requires the `ADMIN` role. Lists only the signed-in restaurant's promotions in derived status/start/name order.
+         * @description Requires `PROMOTION_READ` (`ADMIN`, `MANAGER`). Lists only the signed-in restaurant's promotions in derived status/start/name order.
          */
         get: operations["listPromotions"];
         put?: never;
         /**
          * Create a promotion draft
-         * @description Requires the `ADMIN` role. Target identifiers must belong to the signed-in restaurant.
+         * @description Requires `PROMOTION_WRITE` (`ADMIN`). Target identifiers must belong to the signed-in restaurant.
          */
         post: operations["createPromotion"];
         delete?: never;
@@ -1710,12 +1722,12 @@ export interface paths {
         };
         /**
          * Read one promotion
-         * @description Requires the `ADMIN` role. A foreign and an unknown promotion return the same `404`.
+         * @description Requires `PROMOTION_READ` (`ADMIN`, `MANAGER`). A foreign and an unknown promotion return the same `404`.
          */
         get: operations["getPromotion"];
         /**
          * Replace a promotion draft
-         * @description Requires the `ADMIN` role. Editing a published promotion creates a new draft revision; `expectedVersion` prevents lost updates.
+         * @description Requires `PROMOTION_WRITE` (`ADMIN`). Editing a published promotion creates a new draft revision; `expectedVersion` prevents lost updates.
          */
         put: operations["updatePromotion"];
         post?: never;
@@ -1738,7 +1750,7 @@ export interface paths {
         put?: never;
         /**
          * Publish the current draft revision
-         * @description Requires the `ADMIN` role. Publishes the current revision immutably and atomically switches its active code.
+         * @description Requires `PROMOTION_WRITE` (`ADMIN`). Publishes the current revision immutably and atomically switches its active code.
          */
         post: operations["publishPromotion"];
         delete?: never;
@@ -1760,7 +1772,7 @@ export interface paths {
         put?: never;
         /**
          * Pause a published promotion
-         * @description Requires the `ADMIN` role. Pausing disables the active code without changing the published revision.
+         * @description Requires `PROMOTION_WRITE` (`ADMIN`). Pausing disables the active code without changing the published revision.
          */
         post: operations["pausePromotion"];
         delete?: never;
@@ -1782,7 +1794,7 @@ export interface paths {
         put?: never;
         /**
          * Resume a paused promotion
-         * @description Requires the `ADMIN` role. Resuming atomically reactivates the published revision's code.
+         * @description Requires `PROMOTION_WRITE` (`ADMIN`). Resuming atomically reactivates the published revision's code.
          */
         post: operations["resumePromotion"];
         delete?: never;
@@ -1804,7 +1816,7 @@ export interface paths {
         put?: never;
         /**
          * Archive a promotion
-         * @description Requires the `ADMIN` role. Archiving preserves immutable revisions and disables active codes.
+         * @description Requires `PROMOTION_WRITE` (`ADMIN`). Archiving preserves immutable revisions and disables active codes.
          */
         post: operations["archivePromotion"];
         delete?: never;
@@ -1824,12 +1836,12 @@ export interface paths {
         };
         /**
          * Read one promotion's attributable sales
-         * @description Requires the `ADMIN` role. Reports the paid orders that carried the campaign and what those orders
-         *     reconciled to. An order counts once its redemption settled, which means it was paid or was released with
-         *     nothing to pay; a checkout still holding capacity, an unpaid checkout and an expired hold are excluded.
-         *     The figures are attributable, not causal: they describe the orders that carried the campaign and never
-         *     claim it produced the sale. A foreign and an unknown promotion return the same `404`. Responses are never
-         *     cached.
+         * @description Requires `PROMOTION_READ` (`ADMIN`, `MANAGER`). Reports the paid orders that carried the campaign and what
+         *     those orders reconciled to. An order counts once its redemption settled, which means it was paid or was
+         *     released with nothing to pay; a checkout still holding capacity, an unpaid checkout and an expired hold are
+         *     excluded. The figures are attributable, not causal: they describe the orders that carried the campaign and
+         *     never claim it produced the sale. A foreign and an unknown promotion return the same `404`. Responses are
+         *     never cached.
          */
         get: operations["getPromotionAnalytics"];
         put?: never;
@@ -1849,7 +1861,7 @@ export interface paths {
         };
         /**
          * List statutory discount claims
-         * @description Requires the `ADMIN` role. Lists only the signed-in restaurant's claims, newest first. Responses are never cached.
+         * @description Requires `DISCOUNT_CLAIM_READ` (`ADMIN`, `MANAGER`, `CASHIER`). Lists only the signed-in restaurant's claims, newest first. Responses are never cached.
          */
         get: operations["listDiscountClaims"];
         put?: never;
@@ -1871,7 +1883,7 @@ export interface paths {
         };
         /**
          * Read one statutory discount claim
-         * @description Requires the `ADMIN` role. Another restaurant's claim and an unknown id return the same `404`.
+         * @description Requires `DISCOUNT_CLAIM_READ` (`ADMIN`, `MANAGER`, `CASHIER`). Another restaurant's claim and an unknown id return the same `404`.
          */
         get: operations["getDiscountClaim"];
         put?: never;
@@ -1895,7 +1907,7 @@ export interface paths {
         put?: never;
         /**
          * Verify one pending statutory claim
-         * @description Requires the `ADMIN` role. Uses optimistic concurrency and is idempotent for an already verified claim.
+         * @description Requires `DISCOUNT_CLAIM_DECIDE` (`ADMIN`, `MANAGER`, `CASHIER`). Uses optimistic concurrency and is idempotent for an already verified claim.
          */
         post: operations["verifyDiscountClaim"];
         delete?: never;
@@ -1917,8 +1929,8 @@ export interface paths {
         put?: never;
         /**
          * Reject one pending statutory claim
-         * @description Requires the `ADMIN` role. A reason is mandatory; the regular-price calculation becomes final. Rejecting
-         *     restores the merchant promotion the order was sold with, in full.
+         * @description Requires `DISCOUNT_CLAIM_DECIDE` (`ADMIN`, `MANAGER`, `CASHIER`). A reason is mandatory; the regular-price
+         *     calculation becomes final. Rejecting restores the merchant promotion the order was sold with, in full.
          */
         post: operations["rejectDiscountClaim"];
         delete?: never;
@@ -1936,7 +1948,8 @@ export interface paths {
         };
         /**
          * List the restaurant's payments
-         * @description Requires the `ADMIN` role. One page of the signed-in restaurant's payments, newest first (created time, then id).
+         * @description Requires `PAYMENT_READ` (`ADMIN`, `MANAGER`, `CASHIER`). One page of the signed-in restaurant's payments,
+         *     newest first (created time, then id).
          *     Filters: `status`, outcome `group`, free-text `query`, and `from`/`to` (inclusive dates in the restaurant's
          *     local time, Asia/Manila, of the day the payment was created). Search matches order number, table, payment method,
          *     provider and masked provider references. None can select a restaurant. Provider identifiers are masked
@@ -1961,7 +1974,7 @@ export interface paths {
         };
         /**
          * List the restaurant's open, settling and recently closed tabs
-         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. The restaurant is taken only from the access token. A
+         * @description Requires `TAB_READ` (`ADMIN`, `MANAGER`, `CASHIER`). The restaurant is taken only from the access token. A
          *     paged, tenant-scoped list with a bounded page size and an allowlisted status filter, newest first. Each
          *     row carries the table, when the tab opened, how many rounds it holds, the amount due, what has been paid
          *     and whether the tab has been flagged as abandoned. No tab token, scene token, provider session id or
@@ -1988,7 +2001,7 @@ export interface paths {
         };
         /**
          * Read one tab with its rounds and shares
-         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. The tab is matched together with the restaurant of the
+         * @description Requires `TAB_READ` (`ADMIN`, `MANAGER`, `CASHIER`). The tab is matched together with the restaurant of the
          *     access token, so another restaurant's id gets the same `404` an unknown one gets. The payload carries the
          *     rounds as the kitchen has them, the split plan with every share's amount, status and receipt number, and
          *     the refunds recorded against each paid share. It never carries the tab token or a claim holder's name.
@@ -2017,7 +2030,8 @@ export interface paths {
         put?: never;
         /**
          * Close a tab and record why
-         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. An abandoned tab is flagged, never voided, and releases no
+         * @description Requires `TAB_CLOSE` (`ADMIN`, `MANAGER`, `CASHIER`). An abandoned tab is flagged, never voided, and
+         *     releases no
          *     stock: the food was cooked and served, so the money is owed and only a person can tell a walkout from a
          *     long dinner. This is how that person finishes it.
          *
@@ -2053,9 +2067,9 @@ export interface paths {
         put?: never;
         /**
          * Move a tab to another table
-         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. The party changed tables, so the bill goes with them: each
-         *     live round's table label is rewritten and its kitchen event republished, so the board and the next printed
-         *     ticket agree with the tab. The lines and their modifiers are never touched.
+         * @description Requires `TAB_MOVE` (`ADMIN`, `MANAGER`, `CASHIER`). The party changed tables, so the bill goes with them:
+         *     each live round's table label is rewritten and its kitchen event republished, so the board and the next
+         *     printed ticket agree with the tab. The lines and their modifiers are never touched.
          *
          *     A target table that already has a tab that is not closed is refused with `409`, naming the table. A tab
          *     that is already closed answers `200` with its current state. Repeating the request with the same
@@ -2085,11 +2099,11 @@ export interface paths {
         put?: never;
         /**
          * Void one unpaid share of a tab
-         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. A planned share can be voided outright and a paying one
-         *     has its hosted session expired first; a paid share is never voidable, because money that arrived is
-         *     unmade by a refund and nothing else. Voiding is recorded in the tab's own audit trail with the actor and
-         *     the reason. Repeating the request with the same `clientRequestId` and the same share answers `200` and
-         *     writes nothing; a repeat with different content is `409`.
+         * @description Requires `TAB_SHARE_VOID` (`ADMIN`, `MANAGER`), or a `CASHIER` with a manager override. A planned share can
+         *     be voided outright and a paying one has its hosted session expired first; a paid share is never voidable,
+         *     because money that arrived is unmade by a refund and nothing else. Voiding is recorded in the tab's own
+         *     audit trail with the actor and the reason. Repeating the request with the same `clientRequestId` and the
+         *     same share answers `200` and writes nothing; a repeat with different content is `409`.
          */
         post: operations["voidShare"];
         delete?: never;
@@ -2114,10 +2128,10 @@ export interface paths {
         put?: never;
         /**
          * Refund a paid share of a tab
-         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`, not even read. A share has its own payment, so every
-         *     refund invariant the order path rests on holds unchanged: the payment's refunded total, the per-method
-         *     eligibility window, the mode conflict and the remainder chain. The body is the same `RefundRequest` the
-         *     order path takes, with `expectedVersion` read from the share rather than from an order.
+         * @description Requires `TAB_SHARE_REFUND` (`ADMIN`, `MANAGER`), or a `CASHIER` with a manager override. A share has its
+         *     own payment, so every refund invariant the order path rests on holds unchanged: the payment's refunded
+         *     total, the per-method eligibility window, the mode conflict and the remainder chain. The body is the same
+         *     `RefundRequest` the order path takes, with `expectedVersion` read from the share rather than from an order.
          *
          *     `mode: LINES` is offered only when the named line's units belong to exactly one share, which is true for a
          *     whole-bill, by-item or by-seat split. On an even split every share paid for part of that dish, so
@@ -2149,11 +2163,11 @@ export interface paths {
         };
         /**
          * Read the staff copy of a paid share's receipt
-         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. The same document the diner reads, plus what the staff
-         *     copy adds: the statutory claimant's name, so the restaurant can hand a Senior or PWD claimant the invoice
-         *     the law requires to name them, and the print trail. The receipt is issued on the first read, by staff or
-         *     by the diner, whichever comes first. A share with no confirmed payment gets `409`. Responses are never
-         *     cached.
+         * @description Requires `RECEIPT_READ` (`ADMIN`, `MANAGER`, `CASHIER`). The same document the diner reads, plus what the
+         *     staff copy adds: the statutory claimant's name, so the restaurant can hand a Senior or PWD claimant the
+         *     invoice the law requires to name them, and the print trail. The receipt is issued on the first read, by
+         *     staff or by the diner, whichever comes first. A share with no confirmed payment gets `409`. Responses are
+         *     never cached.
          */
         get: operations["getStaffShareReceipt"];
         put?: never;
@@ -2173,7 +2187,7 @@ export interface paths {
         };
         /**
          * Read the signed-in restaurant's own settings
-         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. The restaurant is taken only from the access token. Returns
+         * @description Requires `SETTINGS_READ` (`ADMIN`, `MANAGER`). The restaurant is taken only from the access token. Returns
          *     the display name, the read-only slug, the logo image id, the published opening hours, the payment methods the
          *     restaurant's PayMongo setup supports and the subset it offers, the accepting-orders switch, and the tax
          *     identity receipts are printed with. No secret, storage key, credential or provider identifier is ever
@@ -2182,10 +2196,12 @@ export interface paths {
         get: operations["getRestaurantSettings"];
         /**
          * Replace the signed-in restaurant's editable settings
-         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. A whole-document replace of the editable fields: the name,
-         *     the logo, the opening hours, the chosen payment methods and the tax identity. The accepting-orders switch is
-         *     deliberately not part of this document, so saving a form that was loaded minutes ago can never resume
-         *     ordering someone else paused; use the pause and resume operations for that.
+         * @description Requires `SETTINGS_WRITE` (`ADMIN`); the tax block additionally requires `SETTINGS_TAX_WRITE` and the
+         *     PayMongo block `PAYMENT_CREDENTIALS_WRITE`, both `ADMIN` and never overridable. A whole-document replace of
+         *     the editable fields: the name, the logo, the opening hours, the chosen payment methods and the tax
+         *     identity. The accepting-orders switch is deliberately not part of this document, so saving a form that was
+         *     loaded minutes ago can never resume ordering someone else paused; use the pause and resume operations for
+         *     that.
          *
          *     `tax` is required and is replaced whole: an explicit null on `tin`, `businessAddress`, `branchCode`,
          *     `birPermit` or `invoiceSeries` clears it. A TIN that does not fit the format, or a blank registered name
@@ -2224,7 +2240,7 @@ export interface paths {
         put?: never;
         /**
          * Stop taking new orders
-         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. New orders are refused with `423` at checkout, at the cart
+         * @description Requires `ORDERING_PAUSE` (`ADMIN`, `MANAGER`). New orders are refused with `423` at checkout, at the cart
          *     quote and when starting payment for an order that has no hosted checkout session yet. The menu stays fully
          *     readable, an order that is already being paid is never disturbed, and a verified PayMongo webhook still
          *     settles and releases its order to the kitchen.
@@ -2250,7 +2266,7 @@ export interface paths {
         put?: never;
         /**
          * Start taking new orders again
-         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. Clears the pause and its note. Idempotent: resuming a
+         * @description Requires `ORDERING_PAUSE` (`ADMIN`, `MANAGER`). Clears the pause and its note. Idempotent: resuming a
          *     restaurant that is already accepting orders answers `200` with the current state. The body is empty.
          */
         post: operations["resumeOrdering"];
@@ -2269,7 +2285,7 @@ export interface paths {
         };
         /**
          * List the signed-in restaurant's staff
-         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. The restaurant is taken only from the access token, so one
+         * @description Requires `STAFF_READ` (`ADMIN`, `MANAGER`). The restaurant is taken only from the access token, so one
          *     restaurant can never read another's team. Active and invited members come first, then deactivated ones, each
          *     group by display name. No row carries a password, a hash, a token or a token digest. Responses are never
          *     cached, because they carry staff email addresses.
@@ -2278,7 +2294,7 @@ export interface paths {
         put?: never;
         /**
          * Invite a person to the restaurant's staff
-         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. Creates a member with the status `INVITED` and no password,
+         * @description Requires `STAFF_WRITE` (`ADMIN`). Creates a member with the status `INVITED` and no password,
          *     then mails them a single-use link that expires in seven days. No administrator ever chooses or sees another
          *     person's password.
          *
@@ -2303,7 +2319,7 @@ export interface paths {
         };
         /**
          * Read one staff member of the signed-in restaurant
-         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. The target of the `Location` header an invitation returns.
+         * @description Requires `STAFF_READ` (`ADMIN`, `MANAGER`). The target of the `Location` header an invitation returns.
          *     A member of another restaurant and an id that does not exist get the same `404`, so a foreign id discloses
          *     nothing.
          */
@@ -2327,7 +2343,7 @@ export interface paths {
         put?: never;
         /**
          * Send a waiting member a fresh invitation link
-         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. Only for a member whose status is `INVITED`: issuing the new
+         * @description Requires `STAFF_WRITE` (`ADMIN`). Only for a member whose status is `INVITED`: issuing the new
          *     link revokes the previous one, so the old mail stops working. The body is empty.
          *
          *     A member who already set a password is `409` with `urn:quickdish:problem:staff-invite-not-pending`; a
@@ -2351,7 +2367,7 @@ export interface paths {
         get?: never;
         /**
          * Replace one staff member's roles
-         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. A whole-set replace of the member's roles. The change takes
+         * @description Requires `STAFF_WRITE` (`ADMIN`). A whole-set replace of the member's roles. The change takes
          *     effect on that member's next request: their sessions are revoked, their still-valid access token is refused,
          *     and their live kitchen stream is closed.
          *
@@ -2379,7 +2395,7 @@ export interface paths {
         put?: never;
         /**
          * Remove a staff member's access
-         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. The member can no longer sign in, every session of theirs is
+         * @description Requires `STAFF_WRITE` (`ADMIN`). The member can no longer sign in, every session of theirs is
          *     revoked, every invitation and reset link of theirs stops working, and their live kitchen stream is closed, so
          *     the removal takes effect on their next request rather than when their access token expires. This is also how
          *     a pending invitation is withdrawn. The body is empty. Idempotent: a member who is already deactivated answers
@@ -2406,7 +2422,7 @@ export interface paths {
         put?: never;
         /**
          * Give a deactivated staff member access again
-         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. A member who had set a password returns to `ACTIVE` with
+         * @description Requires `STAFF_WRITE` (`ADMIN`). A member who had set a password returns to `ACTIVE` with
          *     that password still valid. A member who never set one returns to `INVITED` and receives a fresh invitation
          *     link, because there is no credential to return to. The body is empty. Idempotent: a member who is already
          *     active or invited answers `200` unchanged.
@@ -2429,7 +2445,7 @@ export interface paths {
         put?: never;
         /**
          * Mail a staff member a password-reset link
-         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. Mails that member a single-use link that expires in an hour.
+         * @description Requires `STAFF_WRITE` (`ADMIN`). Mails that member a single-use link that expires in an hour.
          *     It never shows or sets a password, and it does not end the member's current sessions: only completing the
          *     reset does, so this cannot be used to sign a colleague out. The body is empty.
          *
@@ -2452,7 +2468,7 @@ export interface paths {
         };
         /**
          * Read the daily sales report for a date range
-         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. The restaurant is taken only from the access token. One row
+         * @description Requires `REPORT_READ` (`ADMIN`, `MANAGER`). The restaurant is taken only from the access token. One row
          *     per restaurant-local day (Asia/Manila) of the day the payment was confirmed, plus the window's totals. Only
          *     orders whose payment reached `PAID` are counted, each exactly once. Gross, discounts, refunds, net and the
          *     order counts come from the frozen calculation the payment was bound to; the VAT block comes from the frozen
@@ -2478,7 +2494,7 @@ export interface paths {
         };
         /**
          * Download the daily sales report as CSV
-         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. The same numbers as `getSalesReport`, streamed as UTF-8 CSV
+         * @description Requires `REPORT_EXPORT` (`ADMIN`, `MANAGER`). The same numbers as `getSalesReport`, streamed as UTF-8 CSV
          *     with a byte-order mark so a spreadsheet opens it correctly, CRLF line endings, and amounts as decimal pesos
          *     with two places. Any cell beginning with `=`, `+`, `-`, `@`, a tab or a carriage return is prefixed with an
          *     apostrophe so a spreadsheet cannot read it as a formula. Over 50000 rows answers `409`
@@ -2502,7 +2518,7 @@ export interface paths {
         };
         /**
          * Read one cut of the sales for a date range
-         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. The same window as `getSalesReport`, grouped by one
+         * @description Requires `REPORT_READ` (`ADMIN`, `MANAGER`). The same window as `getSalesReport`, grouped by one
          *     dimension: item, category, hour of day, table, chair or payment method. Rows are ordered by net sales,
          *     highest first, except the hour of day, which answers "when is the rush" and is ordered by the clock.
          *     Table and chair group on the labels frozen on the order, so a later rename does not restate
@@ -2527,7 +2543,7 @@ export interface paths {
         };
         /**
          * Download one cut of the sales as CSV
-         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. Every row of the chosen dimension, not just one page, with
+         * @description Requires `REPORT_EXPORT` (`ADMIN`, `MANAGER`). Every row of the chosen dimension, not just one page, with
          *     the same CSV rules and the same 50000-row cap as `exportSalesReport`. Responses are never cached.
          */
         get: operations["exportSalesBreakdown"];
@@ -2548,7 +2564,7 @@ export interface paths {
         };
         /**
          * Read the payment and reconciliation report for a date range
-         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. Payment attempts by provider status and confirmed payments
+         * @description Requires `REPORT_READ` (`ADMIN`, `MANAGER`). Payment attempts by provider status and confirmed payments
          *     by method over the window, with what was refunded against them and what is still on its way back. Payment
          *     rows are counted by the day the attempt was created; the method, refund and net figures count confirmed
          *     payments by the day they were confirmed, which is the basis the sales report uses. `providerFeesAvailable`
@@ -2573,7 +2589,7 @@ export interface paths {
         };
         /**
          * Download the payment and reconciliation report as CSV
-         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. The same numbers as `getPaymentReport` with the same CSV
+         * @description Requires `REPORT_EXPORT` (`ADMIN`, `MANAGER`). The same numbers as `getPaymentReport` with the same CSV
          *     rules and the same 50000-row cap as `exportSalesReport`. Responses are never cached.
          */
         get: operations["exportPaymentReport"];
@@ -2594,7 +2610,7 @@ export interface paths {
         };
         /**
          * Read the Senior and PWD discount report for a date range
-         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. The statutory discounts granted on confirmed payments in the
+         * @description Requires `REPORT_READ` (`ADMIN`, `MANAGER`). The statutory discounts granted on confirmed payments in the
          *     window: claim counts, discount totals and VAT-exempt totals per claim type and verification status, plus one
          *     row per restaurant-local day. Aggregate only, deliberately: no customer name and no ID reference, masked or
          *     otherwise, appears anywhere in this report or its export. Responses are never cached.
@@ -2617,13 +2633,83 @@ export interface paths {
         };
         /**
          * Download the Senior and PWD discount report as CSV
-         * @description Requires the `ADMIN` role; `KITCHEN` gets `403`. The same numbers as `getStatutoryReport` with the same CSV
+         * @description Requires `REPORT_EXPORT` (`ADMIN`, `MANAGER`). The same numbers as `getStatutoryReport` with the same CSV
          *     rules and the same 50000-row cap as `exportSalesReport`, and the same rule that no personal data is in it.
          *     Responses are never cached.
          */
         get: operations["exportStatutoryReport"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/audit-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the restaurant's audit trail for a date range
+         * @description Requires `AUDIT_READ` (`ADMIN`, `MANAGER`). One page of the signed-in restaurant's own audit rows, newest
+         *     first by the moment the act happened, then by id, so paging is stable while new rows arrive. The restaurant
+         *     is taken only from the access token.
+         *
+         *     `from` and `to` are restaurant-local dates (Asia/Manila), both required and inclusive, and the range must
+         *     not span more than 92 days: the whole trail of a busy restaurant is the one query that can hurt the
+         *     database. A range that breaks either rule answers `400` `urn:quickdish:problem:audit-range-invalid` naming
+         *     the bound. The optional `category`, `event`, `actorId`, `subjectType` and `subjectId` filters narrow the
+         *     window; an id belonging to another restaurant simply matches nothing, because a filter is not a lookup and
+         *     discloses nothing.
+         *
+         *     A row names the act, when it happened, who performed it, the roles they held at that moment, what it was
+         *     performed on, and the manager who approved it when it took an override. It carries no email, no diner name,
+         *     no ID reference, no token and no provider secret. Responses are never cached, because a row can carry a
+         *     staff member's display name.
+         */
+        get: operations["listAuditEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/overrides": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask a manager to authorise one overridable act
+         * @description Called by the member who needs the override, with their own access token: a cashier hands the terminal to a
+         *     manager, who types their own email and password, and the act that follows is recorded as the cashier's, with
+         *     the manager named as the approver.
+         *
+         *     The grant names exactly one permission, which must be one of the six overridable ones (anything else is
+         *     `400` `urn:quickdish:problem:override-not-overridable`). The named manager must be active, must hold
+         *     `MANAGER_OVERRIDE_GRANT`, and must hold the requested permission outright; a wrong email, a wrong password
+         *     and an account that cannot sign in all get the same `401`, and a manager who may not approve this gets
+         *     `403`. Failed credential checks are counted and answered with `429` and `Retry-After` once the budget is
+         *     spent, so this route cannot be used as a password oracle.
+         *
+         *     The `201` returns the token once. It is 43 URL-safe Base64 characters, is stored only as a SHA-256 digest,
+         *     expires in five minutes, is spendable once, only by the member who asked for it, and only for the permission
+         *     it names. The client keeps it in memory for the single request it authorises and sends it as
+         *     `managerOverrideToken` in that request's body; it must never be logged, stored or put in a URL. Repeating
+         *     the same `clientRequestId` answers `200` with the grant that key already minted and **no token**: a client
+         *     that lost its token asks again with a fresh key.
+         */
+        post: operations["requestManagerOverride"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3799,6 +3885,7 @@ export interface components {
             status: components["schemas"]["StatutoryClaimStatus"];
             /** Format: int64 */
             version: number;
+            /** @description The claim holder's name as they gave it, for a caller holding `CLAIM_EVIDENCE_READ` (`ADMIN`, `MANAGER`). Any other caller reads it masked (`Juan D.`), the same way `idReferenceMasked` is masked: a cashier decides a claim by looking at the ID at the counter, not by reading the evidence on file. Every read of the full name is recorded in the audit trail. */
             customerName: string;
             idType: string;
             idReferenceMasked: string;
@@ -4488,6 +4575,8 @@ export interface components {
             reasonCode: components["schemas"]["OrderActionReason"];
             /** @description A short explanation kept with the act. Required when `reasonCode` is OTHER, optional otherwise, and never shown to the diner. */
             note?: string;
+            /** @description Needed only by a member who may cancel a paid order solely under a manager's authority, and only when the order is paid. Cancelling an unpaid order never needs one. */
+            managerOverrideToken?: components["schemas"]["ManagerOverrideToken"];
         };
         /** @description Refund a paid order. `amountCentavos` is required for AMOUNT and forbidden otherwise; `lines` is required for LINES and forbidden otherwise. FULL takes neither. */
         RefundRequest: {
@@ -4506,6 +4595,8 @@ export interface components {
             amountCentavos?: components["schemas"]["OrderCentavos"];
             /** @description Required for LINES and forbidden otherwise. Whole units of the order's own lines, each line named once. */
             lines?: components["schemas"]["RefundLineRequest"][];
+            /** @description Needed only by a member who may refund solely under a manager's authority. One grant approves one refund, of whichever order or share this request names. */
+            managerOverrideToken?: components["schemas"]["ManagerOverrideToken"];
         };
         RefundLineRequest: {
             /**
@@ -4846,11 +4937,17 @@ export interface components {
             updatedAt: string;
         };
         /**
-         * @description ADMIN runs the restaurant; KITCHEN works the order board. Neither implies the other.
+         * @description ADMIN runs the restaurant: the menu, the settings, the tax identity, the promotions and the team.
+         *     MANAGER runs a shift: everything on the floor, including refunds and approving a cashier's override, but
+         *     no change to the team, the tax identity or the payment credentials.
+         *     CASHIER works the counter: orders, tabs, receipts, payments and discount claims, with a manager's
+         *     approval needed for money that goes back.
+         *     KITCHEN works the order board and nothing else.
+         *     No role implies another.
          * @enum {string}
          */
-        StaffRoleName: "ADMIN" | "KITCHEN";
-        /** @description At least one role, at most both. A member may hold ADMIN and KITCHEN together. */
+        StaffRoleName: "ADMIN" | "MANAGER" | "CASHIER" | "KITCHEN";
+        /** @description At least one role, at most all four. A member may hold any combination, for example CASHIER and MANAGER. */
         StaffRoleNames: components["schemas"]["StaffRoleName"][];
         /**
          * @description INVITED: invited, has no password yet, cannot sign in. ACTIVE: can sign in.
@@ -4926,6 +5023,117 @@ export interface components {
             token: string;
             /** @description Stored only as an Argon2id hash and never returned. */
             password: string;
+        };
+        /**
+         * @description The six acts a manager may authorise on another member's behalf: cancelling a paid order, refunding an
+         *     order, voiding a tab share, refunding a tab share, voiding a cash payment and adjusting the cash drawer.
+         *     Everything else is held outright or refused outright; changing the tax identity, the payment credentials or
+         *     someone's access can never be done under an override.
+         * @enum {string}
+         */
+        OverridablePermission: "ORDER_CANCEL_PAID" | "ORDER_REFUND" | "TAB_SHARE_VOID" | "TAB_SHARE_REFUND" | "PAYMENT_CASH_VOID" | "CASH_DRAWER_ADJUST";
+        /** @description The single-use token from `requestManagerOverride`, 43 URL-safe Base64 characters. Stored only as a SHA-256 digest, spendable once, by the member it was issued to, for the permission it names, within five minutes. Never log it, never store it and never put it in a URL. */
+        ManagerOverrideToken: string;
+        /** @description A manager's own credentials, typed on the asking member's terminal, to authorise one overridable act. The password is never stored, never logged and never echoed. */
+        ManagerOverrideRequest: {
+            permission: components["schemas"]["OverridablePermission"];
+            /** @description The approving manager's email. Trimmed and lowercased before lookup, and never echoed. */
+            managerEmail: string;
+            /** @description The approving manager's password. Compared with the stored Argon2id hash and discarded with the request. */
+            managerPassword: string;
+            /** @description The console's own key for this one grant, so a lost response does not mint a second grant. Repeating it answers 200 with the grant it already minted and no token. */
+            clientRequestId: components["schemas"]["ClientRequestId"];
+        };
+        /** @description One manager's authority to perform one overridable act, as granted. It names neither the manager's email nor the restaurant, and the token it carries is returned exactly once. */
+        ManagerOverrideGrant: {
+            /**
+             * Format: uuid
+             * @description The grant's id. Safe to show and to log; it is not the token.
+             */
+            grantId: string;
+            permission: components["schemas"]["OverridablePermission"];
+            /** @description The approving manager's display name, so the console can show who authorised the act. */
+            grantedByDisplayName: string;
+            /**
+             * Format: date-time
+             * @description Five minutes after it was granted. After this the grant is refused, spent or not.
+             */
+            expiresAt: string;
+            /** @description The single-use token, present only in the `201` that minted this grant. A replayed `clientRequestId` answers `200` with null here: a client that lost its token asks again with a fresh key. */
+            token: string | null;
+        };
+        /**
+         * @description Which part of the business the act belongs to. MENU: the catalog, its prices and its availability.
+         *     MONEY: anything that moved or unmade money, plus the acts that decide a discount. SETTINGS: the
+         *     restaurant's own configuration, its tables and its stations. STAFF: access and manager overrides.
+         *     SHIFT: shifts, drawers and the business day. PRIVACY: retention, notices and data-subject requests.
+         * @enum {string}
+         */
+        AuditCategory: "MENU" | "MONEY" | "SETTINGS" | "STAFF" | "SHIFT" | "PRIVACY";
+        /**
+         * @description Where the act came from. STAFF_CONSOLE is a signed-in member and always names an actor; SYSTEM is a scheduled job of this product; INTERNAL_API is a QuickDish operator route.
+         * @enum {string}
+         */
+        AuditEventSource: "STAFF_CONSOLE" | "SYSTEM" | "INTERNAL_API";
+        /**
+         * @description The act, as one stable name. The list is the whole catalog, including the names only later versions emit, so a client can map every name it will ever see. A row is never renamed.
+         * @enum {string}
+         */
+        AuditEventName: "MENU_CATEGORY_CREATED" | "MENU_CATEGORY_UPDATED" | "MENU_CATEGORY_DELETED" | "MENU_CATEGORY_REORDERED" | "MENU_ITEM_CREATED" | "MENU_ITEM_UPDATED" | "MENU_ITEM_DELETED" | "MENU_PRICE_CHANGED" | "MENU_AVAILABILITY_CHANGED" | "MENU_STOCK_RESTOCKED" | "MENU_IMAGE_UPLOADED" | "ORDER_CANCELLED" | "ORDER_REFUNDED" | "TAB_CLOSED" | "TAB_MOVED" | "TAB_SHARE_VOIDED" | "TAB_SHARE_REFUNDED" | "RECEIPT_REPRINTED" | "DISCOUNT_CLAIM_VERIFIED" | "DISCOUNT_CLAIM_REJECTED" | "CLAIM_EVIDENCE_VIEWED" | "PROMOTION_CREATED" | "PROMOTION_UPDATED" | "PROMOTION_PUBLISHED" | "PROMOTION_PAUSED" | "PROMOTION_RESUMED" | "PROMOTION_ARCHIVED" | "REPORT_EXPORTED" | "ORDER_CREATED_BY_STAFF" | "CASH_PAYMENT_COLLECTED" | "CASH_PAYMENT_VOIDED" | "COUNTER_PAYMENT_RECORDED" | "SETTINGS_UPDATED" | "TAX_IDENTITY_UPDATED" | "PAYMENT_CREDENTIALS_UPDATED" | "ORDERING_PAUSED" | "ORDERING_RESUMED" | "TABLE_CREATED" | "TABLE_UPDATED" | "TABLE_TOKEN_REGENERATED" | "CHAIR_TOKEN_REGENERATED" | "CHAIR_ARCHIVED" | "KITCHEN_STATION_CREATED" | "KITCHEN_STATION_UPDATED" | "KITCHEN_STATION_DELETED" | "BIR_PERMIT_UPDATED" | "RECEIPT_SERIES_CHANGED" | "STAFF_INVITED" | "STAFF_INVITE_RESENT" | "STAFF_ROLES_CHANGED" | "STAFF_DEACTIVATED" | "STAFF_REACTIVATED" | "STAFF_PASSWORD_RESET_SENT" | "MANAGER_OVERRIDE_GRANTED" | "MANAGER_OVERRIDE_USED" | "MANAGER_OVERRIDE_DENIED" | "SHIFT_OPENED" | "SHIFT_CLOSED" | "X_READ_TAKEN" | "Z_READ_TAKEN" | "CASH_COUNT_RECORDED" | "CASH_VARIANCE_APPROVED" | "CASH_DRAWER_ADJUSTED" | "BUSINESS_DAY_LOCKED" | "RETENTION_POLICY_CHANGED" | "PRIVACY_NOTICE_PUBLISHED" | "CLAIM_EVIDENCE_PURGED" | "DSR_RECEIVED" | "DSR_FULFILLED" | "DSR_REFUSED" | "STAFF_DATA_EXPORTED" | "STAFF_DATA_ERASED";
+        /** @description The staff member who performed the act, with the roles they held at that moment, which is what an auditor needs and what a current role list cannot answer. It carries no email. */
+        AuditActor: {
+            /** Format: uuid */
+            id: string;
+            displayName: string;
+            roles: components["schemas"]["StaffRoleNames"];
+        };
+        /** @description One recorded act. It names what happened, when, who did it, what it was done to, and the manager who approved it when it took an override. It carries no restaurant id, no email, no diner name, no ID reference, no token, no storage key and no provider secret. */
+        AuditEvent: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: date-time
+             * @description When the act was committed, not when the row was read.
+             */
+            occurredAt: string;
+            event: components["schemas"]["AuditEventName"];
+            category: components["schemas"]["AuditCategory"];
+            source: components["schemas"]["AuditEventSource"];
+            /** @description Null only when `source` is not `STAFF_CONSOLE`, which means this product acted on its own. */
+            actor: components["schemas"]["AuditActor"] | null;
+            /** @description What the act was performed on, for example `PRODUCT`, `ORDER`, `TAB_SHARE`, `STAFF_MEMBER` or `RESTAURANT`. An act with no subject of its own names the restaurant. */
+            subjectType: string;
+            /**
+             * Format: uuid
+             * @description The subject's id when it has one of this restaurant's own, otherwise null.
+             */
+            subjectId: string | null;
+            /** @description How the subject was named at that moment, for example the product's name or the table's label, so a later rename does not restate history. Written by the server from its own records, never from request text, and never a diner's name. */
+            subjectLabel: string | null;
+            /** @description What changed, as a small flat document whose keys are fixed per event: a price change carries the previous and new centavos, a settings replace carries the sections that changed, a roles change carries the two role sets. Amounts are integer PHP centavos. It never carries a diner name, an ID reference, a token, a password or a provider secret, and it is capped at 4096 bytes. */
+            details: {
+                [key: string]: unknown;
+            };
+            /** @description The manager whose grant authorised this act, or null when the actor held the permission outright. */
+            overrideApprovedBy: components["schemas"]["AuditOverrideApproval"] | null;
+            /** @description The `X-Request-ID` of the request that performed the act, so a row joins the server logs. */
+            requestId: string | null;
+        };
+        /** @description The manager who authorised an act they did not perform. */
+        AuditOverrideApproval: {
+            /** Format: uuid */
+            grantId: string;
+            /** Format: uuid */
+            managerId: string;
+            managerDisplayName: string;
+        };
+        AuditEventPage: {
+            items: components["schemas"]["AuditEvent"][];
+            page: number;
+            size: number;
+            /** Format: int64 */
+            totalElements: number;
+            totalPages: number;
         };
         /**
          * @description Whether the restaurant is VAT-registered. VAT_REGISTERED means menu prices are VAT-inclusive at the national rate; NON_VAT means they carry no VAT, so a receipt reports the whole sale as non-VAT sales. Every restaurant that existed before tax settings reads VAT_REGISTERED, which is how it was already priced.
@@ -5383,6 +5591,8 @@ export interface components {
             reasonCode: components["schemas"]["OrderActionReason"];
             /** @description A short explanation kept with the act. Required when `reasonCode` is OTHER. */
             note?: string;
+            /** @description Needed only by a member who may void a share solely under a manager's authority. */
+            managerOverrideToken?: components["schemas"]["ManagerOverrideToken"];
         };
         /** @description One tab as the console lists it. It carries no tab token, scene token, provider session id or checkout URL, and no claim holder's name. */
         StaffTabSummary: {
@@ -5895,8 +6105,32 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description The signed-in staff member lacks the role this operation needs. */
+        /** @description The signed-in staff member lacks the permission this operation needs. */
         Forbidden: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /**
+         * @description Nothing was created or changed. The problem `type` says what the caller can do about it.
+         *
+         *     `urn:quickdish:problem:forbidden`: the member's roles hold this act under no circumstances. There is no
+         *     override that helps.
+         *
+         *     `urn:quickdish:problem:override-required`: the member may perform this act only under a manager's
+         *     authority and sent no `managerOverrideToken`. The `detail` names the permission a manager must approve.
+         *     Ask a manager for a grant with `requestManagerOverride` and repeat the request with its token.
+         *
+         *     `urn:quickdish:problem:override-invalid`: a `managerOverrideToken` was sent and does not stand up. An
+         *     unknown, expired, already-spent, revoked or foreign token, one issued to another member, one issued for
+         *     another permission, and one whose approving manager has since lost the permission all return this same
+         *     body, so nothing is revealed about someone else's grant. Ask for a new grant and try again. The refusal is
+         *     recorded in the audit trail even though the act was not performed.
+         */
+        OverridableForbidden: {
             headers: {
                 [name: string]: unknown;
             };
@@ -6315,6 +6549,10 @@ export interface components {
         ReportFrom: string;
         /** @description Last day of the report, inclusive (ISO `YYYY-MM-DD`, in the restaurant's local time, Asia/Manila). Must not be before `from`, and the range must not span more than 366 days. */
         ReportTo: string;
+        /** @description First day of the window, inclusive (ISO `YYYY-MM-DD`, in the restaurant's local time, Asia/Manila). Required: an unbounded trail is the expensive read by default. */
+        AuditFrom: string;
+        /** @description Last day of the window, inclusive (ISO `YYYY-MM-DD`, in the restaurant's local time, Asia/Manila). Must not be before `from`, and the window must not span more than 92 inclusive days. */
+        AuditTo: string;
         /** @description Which cut of the window to group by. */
         ReportDimension: components["schemas"]["SalesDimension"];
         /** @description A staff member of the signed-in restaurant. A member of another restaurant looks exactly like one that does not exist. */
@@ -8379,7 +8617,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["StaffUnauthorized"];
-            403: components["responses"]["Forbidden"];
+            403: components["responses"]["OverridableForbidden"];
             404: components["responses"]["StaffOrderNotFound"];
             409: components["responses"]["OrderRefundConflict"];
             429: components["responses"]["RefundRateLimited"];
@@ -8438,7 +8676,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["StaffUnauthorized"];
-            403: components["responses"]["Forbidden"];
+            403: components["responses"]["OverridableForbidden"];
             404: components["responses"]["StaffOrderNotFound"];
             409: components["responses"]["OrderRefundConflict"];
             429: components["responses"]["RefundRateLimited"];
@@ -9113,7 +9351,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["StaffUnauthorized"];
-            403: components["responses"]["Forbidden"];
+            403: components["responses"]["OverridableForbidden"];
             404: components["responses"]["TabNotFound"];
             409: components["responses"]["TabConflict"];
             429: components["responses"]["RateLimited"];
@@ -9169,7 +9407,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["StaffUnauthorized"];
-            403: components["responses"]["Forbidden"];
+            403: components["responses"]["OverridableForbidden"];
             404: components["responses"]["TabNotFound"];
             409: components["responses"]["OrderRefundConflict"];
             429: components["responses"]["RefundRateLimited"];
@@ -9778,6 +10016,89 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             409: components["responses"]["ReportExportTooLarge"];
             429: components["responses"]["RateLimited"];
+        };
+    };
+    listAuditEvents: {
+        parameters: {
+            query: {
+                /** @description First day of the window, inclusive (ISO `YYYY-MM-DD`, in the restaurant's local time, Asia/Manila). Required: an unbounded trail is the expensive read by default. */
+                from: components["parameters"]["AuditFrom"];
+                /** @description Last day of the window, inclusive (ISO `YYYY-MM-DD`, in the restaurant's local time, Asia/Manila). Must not be before `from`, and the window must not span more than 92 inclusive days. */
+                to: components["parameters"]["AuditTo"];
+                /** @description Only rows in this category. */
+                category?: components["schemas"]["AuditCategory"];
+                /** @description Only rows of this exact event. An unknown name is a `400`. */
+                event?: components["schemas"]["AuditEventName"];
+                /** @description Only acts performed by this staff member. */
+                actorId?: string;
+                /** @description Only acts performed on this kind of thing, for example `PRODUCT` or `ORDER`. */
+                subjectType?: string;
+                /** @description Only acts performed on this one thing. Usually sent together with `subjectType`. */
+                subjectId?: string;
+                /** @description Zero-based page number. */
+                page?: components["parameters"]["Page"];
+                /** @description Items per page. */
+                size?: components["parameters"]["PageSize"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of audit rows. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditEventPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    requestManagerOverride: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ManagerOverrideRequest"];
+            };
+        };
+        responses: {
+            /** @description A replay of a `clientRequestId` that already minted a grant. The grant as it stands, with `token` null; nothing was created. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagerOverrideGrant"];
+                };
+            };
+            /** @description The grant, with its single-use token. The token appears in this response and nowhere else. */
+            201: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagerOverrideGrant"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["InvalidCredentials"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
         };
     };
 }
