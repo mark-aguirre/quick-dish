@@ -22,6 +22,12 @@ export function receipt(overrides: Partial<Receipt> = {}): Receipt {
       branchCode: "0001",
       birPermit: null,
       invoiceSeries: null,
+      birPermitNumber: null,
+      birMin: null,
+      birSerialNumber: null,
+      birAccreditationNumber: null,
+      birPermitValidUntil: null,
+      invoiceSeriesPrefix: null,
       vatRegistration: "VAT_REGISTERED",
     },
     order: {

@@ -179,6 +179,8 @@ export function SettingsWorkspace() {
           <TaxSettingsCard
             tax={draft.tax}
             official={settings.tax?.official ?? false}
+            seriesLocked={settings.tax?.invoiceSeriesLocked ?? false}
+            seriesExhausted={settings.tax?.invoiceSeriesExhausted ?? false}
             busy={busy}
             onChange={(tax: TaxDraft) => updateDraft({ tax })}
           />

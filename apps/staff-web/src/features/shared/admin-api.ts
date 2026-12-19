@@ -56,6 +56,20 @@ export async function adminRequest<T>(path: string, schema: z.ZodType<T>, init: 
   return (await adminRequestWithStatus(path, schema, init)).data;
 }
 
+/**
+ * The same request as {@link adminRequest} for an operation whose answer may legitimately be nothing at all:
+ * `GET /shifts/current` answers 204 when no drawer is open, which is a fact about the counter rather than a
+ * failure, and a 204 carries no body to parse.
+ */
+export async function adminRequestOrNone<T>(path: string, schema: z.ZodType<T>, init: RequestInit = {}): Promise<T | undefined> {
+  const response = await fetch(path, { ...init, cache: "no-store", headers: { "Content-Type": "application/json", ...init.headers } });
+  if (!response.ok) throw await refusal(response);
+  if (response.status === 204) return undefined;
+  const parsed = schema.safeParse((await response.json()) as unknown);
+  if (!parsed.success) throw new AdminApiError(502);
+  return parsed.data;
+}
+
 export async function adminVoid(path: string, init: RequestInit): Promise<void> {
   const response = await fetch(path, { ...init, cache: "no-store" });
   if (!response.ok) throw await refusal(response);

@@ -65,7 +65,7 @@ function post(body: unknown, cookie: string = sessionCookies(), extra: Record<st
 describe("operation table", () => {
   it("reaches the backend only through staff paths of the generated contract", async () => {
     const entries = Object.entries(proxyModule.STAFF_OPERATIONS);
-    expect(entries).toHaveLength(86);
+    expect(entries).toHaveLength(97);
     for (const [name, operation] of entries) {
       fetchMock.mockReset();
       fetchMock.mockResolvedValue(jsonResponse({}));
@@ -197,6 +197,43 @@ describe("operation table", () => {
 
       expect(response.status, name).toBe(200);
       expect(upstreamCalls()[0].url.pathname, name).toBe(path);
+    }
+  });
+
+  it("gives the drawer to the counter, keeps the business day to a manager, and refuses a cook every shift operation", async () => {
+    const { STAFF_OPERATIONS: operations } = proxyModule;
+    const drawer = ["openShift", "listShifts", "getCurrentShift", "getShift", "closeShift", "recordCashMovement", "takeXRead"] as const;
+    const businessDay = ["approveShiftVariance", "takeZRead", "listZReads", "getZRead"] as const;
+    const pathParams = { shiftId: "11111111-2222-4333-8444-555555555555", zReadId: "22222222-3333-4444-8555-666666666666" };
+
+    const call = async (name: (typeof drawer)[number] | (typeof businessDay)[number], cookie: string) => {
+      const spec = operations[name];
+      const url = `${STAFF_ORIGIN}/api/anything`;
+      const request = spec.body === "json"
+        ? post({ clientRequestId: "11111111-2222-4333-8444-555555555555" }, cookie, {}, url)
+        : new Request(url, sameOriginInit(spec.method.toUpperCase(), cookie));
+      return proxyModule.backendProxy(request, name, { pathParams });
+    };
+
+    for (const name of drawer) {
+      fetchMock.mockReset();
+      fetchMock.mockResolvedValueOnce(jsonResponse({}));
+      expect((await call(name, sessionCookies(CASHIER_PROFILE))).status, name).toBe(200);
+      expect(upstreamCalls()[0].url.pathname, name).toMatch(/^\/api\/staff\/v1\/shifts/);
+    }
+
+    for (const name of businessDay) {
+      fetchMock.mockReset();
+      expect((await call(name, sessionCookies(CASHIER_PROFILE))).status, name).toBe(403);
+      expect(fetchMock, name).not.toHaveBeenCalled();
+      fetchMock.mockResolvedValueOnce(jsonResponse({}));
+      expect((await call(name, sessionCookies(ADMIN_PROFILE))).status, name).toBe(200);
+    }
+
+    for (const name of [...drawer, ...businessDay]) {
+      fetchMock.mockReset();
+      expect((await call(name, sessionCookies(KITCHEN_PROFILE))).status, name).toBe(403);
+      expect(fetchMock, name).not.toHaveBeenCalled();
     }
   });
 

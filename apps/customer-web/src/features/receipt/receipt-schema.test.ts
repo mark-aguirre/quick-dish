@@ -12,6 +12,22 @@ describe("the receipt schema", () => {
     expect(parsed.success && parsed.data).toEqual(receipt);
   });
 
+  it("accepts a number carrying the restaurant's own series prefix, and its credit notes with it", () => {
+    const receipt = receiptFixture({
+      receiptNumber: "OR-0000000042",
+      creditNotes: [{ ...receiptFixture().creditNotes[0]!, creditNoteNumber: "OR-0000000042-CN1" }],
+    });
+
+    const parsed = receiptSchema.safeParse(receipt);
+
+    expect(parsed.success).toBe(true);
+    expect(parsed.success && parsed.data.receiptNumber).toBe("OR-0000000042");
+  });
+
+  it("refuses a number no permit issues, so a malformed document never renders as one", () => {
+    expect(receiptSchema.safeParse(receiptFixture({ receiptNumber: "or/0000000042" })).success).toBe(false);
+  });
+
   it("accepts the non-VAT shape too", () => {
     expect(receiptSchema.safeParse(nonVatReceiptFixture()).success).toBe(true);
   });
@@ -28,7 +44,9 @@ describe("the receipt schema", () => {
       "promotions", "receiptNumber", "restaurant", "statutoryDiscount",
     ]);
     expect(Object.keys(parsed.restaurant).sort()).toEqual([
-      "birPermit", "branchCode", "businessAddress", "invoiceSeries", "registeredName", "tin", "tradeName", "vatRegistration",
+      "birAccreditationNumber", "birMin", "birPermit", "birPermitNumber", "birPermitValidUntil", "birSerialNumber",
+      "branchCode", "businessAddress", "invoiceSeries", "invoiceSeriesPrefix", "registeredName", "tin", "tradeName",
+      "vatRegistration",
     ]);
     expect(Object.keys(parsed.amounts).sort()).toEqual([
       "grossCentavos", "merchantDiscountCentavos", "netOfRefundsCentavos", "nonVatSalesCentavos", "refundedCentavos",

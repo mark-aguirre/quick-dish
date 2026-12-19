@@ -9,6 +9,7 @@ import {
   NON_VAT_SENTENCE,
   amountRows,
   creditNoteStatusLabel,
+  formatManilaDate,
   formatManilaDateTime,
   formatTin,
   isNonVat,
@@ -140,6 +141,11 @@ export function ReceiptDocument({ receipt, orderId, print, backHref, backLabel }
           {restaurant.branchCode ? <p className="cm-receipt__detail">Branch code {restaurant.branchCode}</p> : null}
           {restaurant.birPermit ? <p className="cm-receipt__detail" data-testid="receipt-permit">{restaurant.birPermit}</p> : null}
           {restaurant.invoiceSeries ? <p className="cm-receipt__detail">{restaurant.invoiceSeries}</p> : null}
+          {restaurant.birPermitNumber ? <p className="cm-receipt__detail" data-testid="receipt-permit-number">Permit {restaurant.birPermitNumber}</p> : null}
+          {restaurant.birPermitValidUntil ? <p className="cm-receipt__detail">Permit valid until {formatManilaDate(restaurant.birPermitValidUntil)}</p> : null}
+          {restaurant.birMin ? <p className="cm-receipt__detail">MIN {restaurant.birMin}</p> : null}
+          {restaurant.birSerialNumber ? <p className="cm-receipt__detail">Serial {restaurant.birSerialNumber}</p> : null}
+          {restaurant.birAccreditationNumber ? <p className="cm-receipt__detail">Accreditation {restaurant.birAccreditationNumber}</p> : null}
           {isNonVat(receipt) ? <p className="cm-receipt__detail" data-testid="receipt-non-vat">{NON_VAT_SENTENCE}</p> : null}
         </header>
 

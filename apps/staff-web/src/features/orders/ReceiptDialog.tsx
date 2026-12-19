@@ -4,7 +4,7 @@ import { Printer, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { AdminApiError, adminRequest } from "../shared/admin-api";
 import { AccessibleDialog } from "../shared/AccessibleDialog";
-import { formatManilaDateTime, formatPhp } from "../shared/format";
+import { formatManilaDate, formatManilaDateTime, formatPhp } from "../shared/format";
 import { receiptPrintSchema, staffReceiptSchema } from "./receipt-schema";
 import type { StaffReceipt } from "./receipt-schema";
 import {
@@ -147,6 +147,11 @@ export function ReceiptDialog({ orderId, orderNumber, receiptPath, printsPath, e
             {receipt.restaurant.branchCode ? <p>Branch code {receipt.restaurant.branchCode}</p> : null}
             {receipt.restaurant.birPermit ? <p data-testid="staff-receipt-permit">{receipt.restaurant.birPermit}</p> : null}
             {receipt.restaurant.invoiceSeries ? <p>{receipt.restaurant.invoiceSeries}</p> : null}
+            {receipt.restaurant.birPermitNumber ? <p data-testid="staff-receipt-permit-number">Permit {receipt.restaurant.birPermitNumber}</p> : null}
+            {receipt.restaurant.birPermitValidUntil ? <p>Permit valid until {formatManilaDate(`${receipt.restaurant.birPermitValidUntil}T00:00:00Z`)}</p> : null}
+            {receipt.restaurant.birMin ? <p>MIN {receipt.restaurant.birMin}</p> : null}
+            {receipt.restaurant.birSerialNumber ? <p>Serial {receipt.restaurant.birSerialNumber}</p> : null}
+            {receipt.restaurant.birAccreditationNumber ? <p>Accreditation {receipt.restaurant.birAccreditationNumber}</p> : null}
             {isNonVat(receipt) ? <p data-testid="staff-receipt-non-vat">{NON_VAT_SENTENCE}</p> : null}
           </header>
 

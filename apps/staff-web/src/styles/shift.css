@@ -1,0 +1,222 @@
+/*
+ * The shift screen: the cash drawer, its movements, the blind count and the business day close. Flat white
+ * cards on cool paper, 1px hairlines, 44px controls and tabular money, as every other staff screen. Mango is
+ * reserved for the order in progress and the change figure, so nothing here uses it.
+ */
+.qsh-page,
+.qsh-workspace {
+  width: 100%;
+  max-width: var(--qs-content-max);
+  min-width: 0;
+}
+.qsh-page { gap: 0; }
+.qsh-workspace { display: grid; gap: var(--qd-space-4); }
+.qsh-workspace button,
+.qsh-workspace input,
+.qsh-workspace select,
+.qsh-workspace textarea { font: inherit; box-sizing: border-box; }
+
+/* Two panels on a counter terminal, stacked below 900px so the drawer card stays on screen in portrait. */
+.qsh-panels {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--qd-space-4);
+}
+@media (min-width: 900px) {
+  .qsh-panels { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+}
+
+.qsh-panel {
+  display: grid;
+  align-content: start;
+  gap: var(--qd-space-3);
+  padding: var(--qd-space-4);
+  border: 1px solid var(--qd-line);
+  border-radius: var(--qd-radius-card);
+  background: var(--qd-surface);
+}
+.qsh-panel h2 { margin: 0; color: var(--qd-green); font-size: 1.4rem; }
+.qsh-panel__meta { margin: 0; color: var(--qd-muted); }
+.qsh-subhead { margin: var(--qd-space-2) 0 0; color: var(--qd-ink); font-size: 1rem; }
+.qsh-hint { margin: 0; color: var(--qd-muted); font-size: 0.9rem; }
+.qsh-empty { margin: 0; color: var(--qd-muted); }
+.qsh-error {
+  margin: 0;
+  padding: var(--qd-space-3);
+  border: 1px solid var(--qd-danger-fg);
+  border-radius: var(--qd-radius-control);
+  background: var(--qd-danger-bg);
+  color: var(--qd-danger-fg);
+  font-weight: 600;
+}
+
+.qsh-drawer,
+.qsh-figures {
+  display: grid;
+  gap: var(--qd-space-1);
+  margin: 0;
+}
+.qsh-drawer > div,
+.qsh-figures > div {
+  display: flex;
+  gap: var(--qd-space-2);
+  justify-content: space-between;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--qd-line);
+}
+.qsh-drawer > div:last-child,
+.qsh-figures > div:last-child { border-bottom: none; }
+.qsh-drawer dt,
+.qsh-figures dt { color: var(--qd-ink); }
+.qsh-drawer dd,
+.qsh-figures dd { margin: 0; color: var(--qd-ink); font-variant-numeric: tabular-nums; font-weight: 700; }
+
+.qsh-movements,
+.qsh-reads {
+  display: grid;
+  gap: var(--qd-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.qsh-movements > li,
+.qsh-reads > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--qd-space-2);
+  justify-content: space-between;
+  padding: var(--qd-space-2) 0;
+  border-bottom: 1px solid var(--qd-line);
+}
+.qsh-movements small,
+.qsh-reads small { display: block; color: var(--qd-muted); font-size: 0.85rem; }
+.qsh-movements .qo-money,
+.qsh-reads .qo-money { font-variant-numeric: tabular-nums; font-weight: 700; }
+
+.qsh-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--qd-space-2);
+}
+.qsh-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--qd-space-2);
+  min-height: var(--qd-target-min);
+  padding: 0 var(--qd-space-4);
+  border: 1px solid var(--qd-green);
+  border-radius: var(--qd-radius-control);
+  background: var(--qd-surface);
+  color: var(--qd-green);
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+}
+.qsh-button--primary {
+  border-color: var(--qd-green);
+  background: var(--qd-green);
+  color: var(--qd-on-green);
+}
+.qsh-button:disabled {
+  border-color: var(--qd-disabled-bg);
+  background: var(--qd-disabled-bg);
+  color: var(--qd-disabled-fg);
+  cursor: not-allowed;
+}
+.qsh-button svg { inline-size: 1.05rem; block-size: 1.05rem; }
+
+.qsh-field { display: grid; gap: var(--qd-space-1); }
+.qsh-field > span { font-weight: 700; }
+.qsh-field input,
+.qsh-field select,
+.qsh-field textarea {
+  width: min(100%, 420px);
+  min-height: var(--qd-target-min);
+  padding: var(--qd-space-2) var(--qd-space-3);
+  border: 1px solid var(--qd-border-control);
+  border-radius: var(--qd-radius-control);
+  background: var(--qd-surface);
+  color: var(--qd-ink);
+  /* The 16px Input Rule: anything smaller makes a phone zoom the page on focus. */
+  font-size: 16px;
+}
+.qsh-field small { color: var(--qd-muted); font-size: 0.85rem; }
+
+.qsh-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--qd-space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.qsh-choice legend { padding: 0 0 var(--qd-space-1); font-weight: 700; }
+.qsh-choice__option {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--qd-space-2);
+  min-height: var(--qd-target-min);
+  padding: 0 var(--qd-space-3);
+  border: 1px solid var(--qd-line);
+  border-radius: var(--qd-radius-control);
+  background: var(--qd-surface);
+  cursor: pointer;
+}
+.qsh-choice__option[data-selected] { border-color: var(--qd-green); background: var(--qd-mint); font-weight: 700; }
+
+/* The drawer verdict: within tolerance reads as settled, an over is a warning, a short is the one to chase. */
+.qsh-verdict {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--qd-space-2);
+  margin: 0;
+  padding: var(--qd-space-3);
+  border-radius: var(--qd-radius-control);
+  font-weight: 700;
+}
+.qsh-verdict strong { font-variant-numeric: tabular-nums; }
+.qsh-verdict--success { background: var(--qd-success-bg); color: var(--qd-success-fg); }
+.qsh-verdict--warning { background: var(--qd-warning-bg); color: var(--qd-warning-fg); }
+.qsh-verdict--danger { background: var(--qd-danger-bg); color: var(--qd-danger-fg); }
+
+.qsh-pill {
+  display: inline-block;
+  padding: 2px var(--qd-space-2);
+  border-radius: 999px;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.qsh-pill--success { background: var(--qd-success-bg); color: var(--qd-success-fg); }
+.qsh-pill--warning { background: var(--qd-warning-bg); color: var(--qd-warning-fg); }
+.qsh-pill--danger { background: var(--qd-danger-bg); color: var(--qd-danger-fg); }
+
+.qsh-table-wrap { overflow-x: auto; }
+.qsh-table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
+.qsh-table th,
+.qsh-table td {
+  padding: var(--qd-space-2) var(--qd-space-3);
+  border-bottom: 1px solid var(--qd-line);
+  color: var(--qd-ink);
+  text-align: end;
+  white-space: nowrap;
+  vertical-align: top;
+}
+.qsh-table thead th { color: var(--qd-green); font-weight: 600; }
+.qsh-table th:first-child,
+.qsh-table td:first-child { text-align: start; }
+.qsh-table small { display: block; color: var(--qd-muted); font-weight: 400; }
+.qsh-table .qsh-button { min-height: 36px; margin-top: var(--qd-space-1); padding: 0 var(--qd-space-3); }
+
+.qsh-dialog { width: min(480px, 94vw); }
+.qsh-read-dialog { width: min(640px, 94vw); max-height: 92vh; overflow-y: auto; }
+.qsh-read-dialog__bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--qd-surface);
+}
+.qsh-read-dialog__actions { display: flex; align-items: center; gap: var(--qd-space-2); }

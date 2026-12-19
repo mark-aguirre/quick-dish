@@ -76,11 +76,11 @@ function renderShell(profile = ADMIN_PROFILE) {
 }
 
 describe("AppShell", () => {
-  it("offers an administrator the fourteen areas in order and marks the current one", () => {
+  it("offers an administrator the fifteen areas in order and marks the current one", () => {
     renderShell();
     const links = within(screen.getByRole("navigation", { name: "Primary" })).getAllByRole("link");
-    expect(links.map((link) => link.textContent)).toEqual(["Menu", "Categories", "Tables & QR", "New order", "Orders", "Tabs", "Kitchen", "Discount claims", "Promotions", "Payments", "Reports", "Audit log", "Staff", "Settings"]);
-    expect(links.map((link) => link.getAttribute("href"))).toEqual(["/menu", "/categories", "/tables", "/order-entry", "/orders", "/tabs", "/kitchen", "/discounts", "/promotions", "/payments", "/reports", "/audit", "/staff", "/settings"]);
+    expect(links.map((link) => link.textContent)).toEqual(["Menu", "Categories", "Tables & QR", "New order", "Shift", "Orders", "Tabs", "Kitchen", "Discount claims", "Promotions", "Payments", "Reports", "Audit log", "Staff", "Settings"]);
+    expect(links.map((link) => link.getAttribute("href"))).toEqual(["/menu", "/categories", "/tables", "/order-entry", "/shift", "/orders", "/tabs", "/kitchen", "/discounts", "/promotions", "/payments", "/reports", "/audit", "/staff", "/settings"]);
     expect(screen.getByRole("link", { name: "Orders" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("link", { name: "Menu" })).not.toHaveAttribute("aria-current");
   });
@@ -94,7 +94,7 @@ describe("AppShell", () => {
       "qs-nav-group-sales",
       "qs-nav-group-administration",
     ]);
-    expect(lists.map((list) => within(list).getAllByRole("link").length)).toEqual([3, 4, 4, 3]);
+    expect(lists.map((list) => within(list).getAllByRole("link").length)).toEqual([3, 5, 4, 3]);
     for (const heading of ["Setup", "Operations", "Sales", "Administration"]) {
       expect(screen.getByText(heading)).toBeInTheDocument();
     }
@@ -147,6 +147,7 @@ describe("AppShell", () => {
       "Categories",
       "Tables & QR",
       "New order",
+      "Shift",
       "Orders",
       "Tabs",
       "Kitchen",
@@ -158,7 +159,7 @@ describe("AppShell", () => {
       "Staff",
       "Settings",
     ]);
-    expect(container.querySelectorAll(".qs-nav__icon svg[aria-hidden='true']")).toHaveLength(14);
+    expect(container.querySelectorAll(".qs-nav__icon svg[aria-hidden='true']")).toHaveLength(15);
     expect(within(navigationLandmark).queryAllByRole("img")).toHaveLength(0);
   });
   it("shows actionable navigation counts and refreshes them from live events", async () => {

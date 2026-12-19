@@ -10,7 +10,7 @@ export interface StaffProfile {
   roles: StaffRole[];
 }
 
-export type StaffRouteId = "order-entry" | "menu" | "categories" | "tables" | "orders" | "tabs" | "discounts" | "promotions" | "payments" | "reports" | "audit" | "kitchen" | "staff" | "settings";
+export type StaffRouteId = "order-entry" | "shift" | "menu" | "categories" | "tables" | "orders" | "tabs" | "discounts" | "promotions" | "payments" | "reports" | "audit" | "kitchen" | "staff" | "settings";
 
 /** The bands the navigation groups its areas into, in the order they appear. */
 export type StaffRouteGroupId = "setup" | "operations" | "sales" | "administration";
@@ -47,6 +47,10 @@ export const STAFF_ROUTES: readonly StaffRoute[] = [
   // starts on the board, its only area. A role is listed when it can do something useful on the screen, not
   // merely read one number on it.
   { id: "order-entry", href: "/order-entry", label: "New order", group: "operations", roles: ["ADMIN", "MANAGER", "CASHIER"] },
+  // The drawer screen comes straight after New order: a cashier opens a shift before taking the first peso, and
+  // the same screen is where a manager counts the day out. It is never the first screen, so nobody lands on a
+  // day close when they meant to serve a customer.
+  { id: "shift", href: "/shift", label: "Shift", group: "operations", roles: ["ADMIN", "MANAGER", "CASHIER"] },
   { id: "orders", href: "/orders", label: "Orders", group: "operations", roles: ["ADMIN", "MANAGER", "CASHIER"] },
   { id: "tabs", href: "/tabs", label: "Tabs", group: "operations", roles: ["ADMIN", "MANAGER", "CASHIER"] },
   { id: "menu", href: "/menu", label: "Menu", group: "setup", roles: ["ADMIN", "MANAGER"] },

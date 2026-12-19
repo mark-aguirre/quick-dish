@@ -69,6 +69,15 @@ export function StaffNavIcon({ id }: StaffNavIconProps) {
         </>
       );
       break;
+    case "shift":
+      icon = (
+        <>
+          <rect x="3" y="8" width="18" height="11" rx="2" />
+          <path d="M3 12h18M10 15.5h4" />
+          <path d="M8 8V6a4 4 0 0 1 8 0v2" />
+        </>
+      );
+      break;
     case "discounts":
       icon = (
         <>

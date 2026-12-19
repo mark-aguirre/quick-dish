@@ -83,6 +83,10 @@ export function formatManilaDateTime(value: string): string {
   return new Intl.DateTimeFormat("en-PH", { timeZone: "Asia/Manila", year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(value));
 }
 
+/** A calendar date, for a permit validity the receipt prints without a time of day. */
+export function formatManilaDate(value: string): string {
+  return new Intl.DateTimeFormat("en-PH", { timeZone: "UTC", year: "numeric", month: "short", day: "numeric" }).format(new Date(`${value}T00:00:00Z`));
+}
 export function paymentMethodLabel(method: Payment["method"]): string {
   return method === null ? "Not recorded" : PAYMENT_METHOD_LABELS[method];
 }

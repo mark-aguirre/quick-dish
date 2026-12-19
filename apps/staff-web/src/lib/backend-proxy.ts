@@ -94,6 +94,20 @@ export const STAFF_OPERATIONS = {
   verifyDiscountClaim: operation({ method: "post", path: "/api/staff/v1/discount-claims/{claimId}/verify", roles: COUNTER, body: "json", response: "json" }),
   rejectDiscountClaim: operation({ method: "post", path: "/api/staff/v1/discount-claims/{claimId}/reject", roles: COUNTER, body: "json", response: "json" }),
   listStaffPayments: operation({ method: "get", path: "/api/staff/v1/payments", roles: COUNTER, body: "none", response: "json" }),
+  // The drawer is the counter's: a cashier opens a shift, moves cash in and out of it, counts it and takes an
+  // X-read. Closing a business day is a manager's act, so the Z-reads and a variance approval stop at the
+  // counter even though they are read from the same screen.
+  openShift: operation({ method: "post", path: "/api/staff/v1/shifts", roles: COUNTER, body: "json", response: "json" }),
+  listShifts: operation({ method: "get", path: "/api/staff/v1/shifts", roles: COUNTER, body: "none", response: "json" }),
+  getCurrentShift: operation({ method: "get", path: "/api/staff/v1/shifts/current", roles: COUNTER, body: "none", response: "json" }),
+  getShift: operation({ method: "get", path: "/api/staff/v1/shifts/{shiftId}", roles: COUNTER, body: "none", response: "json" }),
+  closeShift: operation({ method: "post", path: "/api/staff/v1/shifts/{shiftId}/close", roles: COUNTER, body: "json", response: "json" }),
+  recordCashMovement: operation({ method: "post", path: "/api/staff/v1/shifts/{shiftId}/cash-movements", roles: COUNTER, body: "json", response: "json" }),
+  takeXRead: operation({ method: "post", path: "/api/staff/v1/shifts/{shiftId}/x-reads", roles: COUNTER, body: "none", response: "json" }),
+  approveShiftVariance: operation({ method: "post", path: "/api/staff/v1/shifts/{shiftId}/variance-approval", roles: ADMIN_OR_MANAGER, body: "json", response: "json" }),
+  takeZRead: operation({ method: "post", path: "/api/staff/v1/z-reads", roles: ADMIN_OR_MANAGER, body: "json", response: "json" }),
+  listZReads: operation({ method: "get", path: "/api/staff/v1/z-reads", roles: ADMIN_OR_MANAGER, body: "none", response: "json" }),
+  getZRead: operation({ method: "get", path: "/api/staff/v1/z-reads/{zReadId}", roles: ADMIN_OR_MANAGER, body: "none", response: "json" }),
   listStaffTabs: operation({ method: "get", path: "/api/staff/v1/tabs", roles: COUNTER, body: "none", response: "json" }),
   getStaffTab: operation({ method: "get", path: "/api/staff/v1/tabs/{tabId}", roles: COUNTER, body: "none", response: "json" }),
   closeTab: operation({ method: "post", path: "/api/staff/v1/tabs/{tabId}/close", roles: COUNTER, body: "json", response: "json" }),

@@ -139,6 +139,16 @@ export function nameError(name: string): string | undefined {
 export const MAX_REGISTERED_NAME_LENGTH = 200;
 export const MAX_BUSINESS_ADDRESS_LENGTH = 300;
 export const MAX_BIR_TEXT_LENGTH = 300;
+export const MAX_PERMIT_NUMBER_LENGTH = 60;
+export const MAX_MIN_LENGTH = 40;
+export const MAX_SERIAL_NUMBER_LENGTH = 40;
+export const MAX_ACCREDITATION_NUMBER_LENGTH = 60;
+export const MAX_SERIES_PREFIX_LENGTH = 8;
+/**
+ * The highest number a series may name. Eight prefix characters plus the rendered ten digits is what keeps a
+ * printed receipt number inside the column it is stored in, so the bound is the contract's, not a preference.
+ */
+export const MAX_SERIES_NUMBER = 9_999_999_999;
 
 /** The tax identity being edited. Every field is text, and a blank field clears what was stored. */
 export interface TaxDraft {
@@ -149,6 +159,17 @@ export interface TaxDraft {
   branchCode: string;
   birPermit: string;
   invoiceSeries: string;
+  birPermitNumber: string;
+  birPermitIssuedOn: string;
+  birPermitValidUntil: string;
+  birMin: string;
+  birSerialNumber: string;
+  birAccreditationNumber: string;
+  invoiceSeriesPrefix: string;
+  /** The first number of the authorized series, as typed. Blank reads as 1, which prints the counter unchanged. */
+  invoiceSeriesStart: string;
+  /** The last number of the authorized series, as typed. Blank is a series with no stated end. */
+  invoiceSeriesEnd: string;
 }
 
 /** The digits of a typed TIN, so `123-456-789`, `123 456 789` and `123456789` are the one same TIN (D22). */
@@ -188,6 +209,53 @@ export function taxError(draft: TaxDraft): string | undefined {
   if (draft.invoiceSeries.trim().length > MAX_BIR_TEXT_LENGTH) return "Keep the invoice series to 300 characters.";
   for (const value of [draft.businessAddress, draft.birPermit, draft.invoiceSeries]) {
     if (controlCharacters(value.trim())) return "These details must not contain control characters.";
+  }
+  return permitError(draft);
+}
+
+/** Whole digits, or undefined when the text is not a series number this form may send. */
+function seriesNumber(value: string): number | undefined {
+  const trimmed = value.trim();
+  if (!/^[0-9]{1,11}$/.test(trimmed)) return undefined;
+  const parsed = Number(trimmed);
+  return Number.isSafeInteger(parsed) ? parsed : undefined;
+}
+
+/**
+ * The first problem with the permit details and the invoice series, or undefined when they can be sent. The
+ * rules mirror the contract's patterns, so the browser refuses what the server would, and no message ever
+ * repeats the value that was typed.
+ */
+export function permitError(draft: TaxDraft): string | undefined {
+  const texts: readonly [string, string, number][] = [
+    ["permit number", draft.birPermitNumber, MAX_PERMIT_NUMBER_LENGTH],
+    ["machine identification number", draft.birMin, MAX_MIN_LENGTH],
+    ["POS serial number", draft.birSerialNumber, MAX_SERIAL_NUMBER_LENGTH],
+    ["accreditation number", draft.birAccreditationNumber, MAX_ACCREDITATION_NUMBER_LENGTH],
+  ];
+  for (const [label, value, limit] of texts) {
+    const trimmed = value.trim();
+    if (trimmed.length > limit) return `Keep the ${label} to ${limit} characters.`;
+    if (controlCharacters(trimmed)) return `The ${label} must not contain control characters.`;
+  }
+
+  const issuedOn = draft.birPermitIssuedOn.trim();
+  const validUntil = draft.birPermitValidUntil.trim();
+  if (issuedOn !== "" && validUntil !== "" && validUntil < issuedOn) return "The permit cannot expire before it was issued.";
+
+  const prefix = draft.invoiceSeriesPrefix.trim();
+  if (prefix !== "" && !/^[A-Z0-9-]{1,8}$/.test(prefix)) return "Use 1 to 8 characters of A-Z, 0-9 and - for the series prefix.";
+
+  const start = draft.invoiceSeriesStart.trim();
+  if (start !== "") {
+    const parsed = seriesNumber(start);
+    if (parsed === undefined || parsed < 1 || parsed > MAX_SERIES_NUMBER) return "Enter a series start from 1 to 9,999,999,999.";
+  }
+  const end = draft.invoiceSeriesEnd.trim();
+  if (end !== "") {
+    const parsed = seriesNumber(end);
+    if (parsed === undefined || parsed < 1 || parsed > MAX_SERIES_NUMBER) return "Enter a series end from 1 to 9,999,999,999.";
+    if (parsed < (seriesNumber(start) ?? 1)) return "The series end cannot be below its start.";
   }
   return undefined;
 }
@@ -257,6 +325,16 @@ export function taxDraftFromSettings(settings: RestaurantSettings): TaxDraft {
     branchCode: tax?.branchCode ?? "",
     birPermit: tax?.birPermit ?? "",
     invoiceSeries: tax?.invoiceSeries ?? "",
+    birPermitNumber: tax?.birPermitNumber ?? "",
+    birPermitIssuedOn: tax?.birPermitIssuedOn ?? "",
+    birPermitValidUntil: tax?.birPermitValidUntil ?? "",
+    birMin: tax?.birMin ?? "",
+    birSerialNumber: tax?.birSerialNumber ?? "",
+    birAccreditationNumber: tax?.birAccreditationNumber ?? "",
+    invoiceSeriesPrefix: tax?.invoiceSeriesPrefix ?? "",
+    // A restaurant that has entered no series reads 1, which prints the gap-free counter unchanged.
+    invoiceSeriesStart: String(tax?.invoiceSeriesStart ?? 1),
+    invoiceSeriesEnd: tax?.invoiceSeriesEnd === null || tax?.invoiceSeriesEnd === undefined ? "" : String(tax.invoiceSeriesEnd),
   };
 }
 
@@ -271,6 +349,15 @@ export function taxRequestFromDraft(draft: TaxDraft): TaxSettingsRequest {
     branchCode: cleared(draft.branchCode),
     birPermit: cleared(draft.birPermit),
     invoiceSeries: cleared(draft.invoiceSeries),
+    birPermitNumber: cleared(draft.birPermitNumber),
+    birPermitIssuedOn: cleared(draft.birPermitIssuedOn),
+    birPermitValidUntil: cleared(draft.birPermitValidUntil),
+    birMin: cleared(draft.birMin),
+    birSerialNumber: cleared(draft.birSerialNumber),
+    birAccreditationNumber: cleared(draft.birAccreditationNumber),
+    invoiceSeriesPrefix: cleared(draft.invoiceSeriesPrefix),
+    invoiceSeriesStart: seriesNumber(draft.invoiceSeriesStart) ?? 1,
+    invoiceSeriesEnd: draft.invoiceSeriesEnd.trim() === "" ? null : (seriesNumber(draft.invoiceSeriesEnd) ?? null),
   };
 }
 

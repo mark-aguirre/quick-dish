@@ -95,6 +95,18 @@
   margin: 0;
   color: var(--qd-muted);
 }
+/* One group of related fields inside a card: the permit and invoice series under the tax identity. */
+.qst-group {
+  display: grid;
+  gap: var(--qd-space-3);
+  padding-top: var(--qd-space-3);
+  border-top: 1px solid var(--qd-line);
+}
+.qst-group h3 {
+  margin: 0;
+  color: var(--qd-green);
+  font-size: 1.05rem;
+}
 .qst-hint {
   margin: 0;
   color: var(--qd-muted);

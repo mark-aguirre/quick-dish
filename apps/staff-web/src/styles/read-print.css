@@ -1,0 +1,139 @@
+/*
+ * The X-read and Z-read document, on screen and on paper. Print and "save as PDF" are the browser's own
+ * dialog, so these rules are the whole feature: the console leaves the page and the document becomes plain
+ * black on white. The document sets its own colours rather than overriding a shared token, for the reason
+ * docs/receipts-summary.md records.
+ */
+.qrd-page {
+  display: grid;
+  gap: var(--qd-space-4);
+  justify-items: center;
+  padding: var(--qd-space-4);
+}
+.qrd-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--qd-space-2);
+  width: min(100%, 560px);
+}
+.qrd-state {
+  display: grid;
+  gap: var(--qd-space-2);
+  justify-items: start;
+  margin: 0;
+  color: var(--qd-ink);
+}
+.qrd-state h1 { margin: 0; color: var(--qd-green); font-size: 1.5rem; }
+
+.qrd {
+  width: min(100%, 560px);
+  padding: var(--qd-space-4);
+  border: 1px solid var(--qd-line);
+  border-radius: var(--qd-radius-card);
+  background: var(--qd-surface);
+  color: var(--qd-ink);
+}
+.qrd[data-paper="58mm"] { width: min(100%, 320px); }
+.qrd[data-paper="80mm"] { width: min(100%, 420px); }
+.qrd[data-paper="a4"] { width: min(100%, 720px); }
+
+.qrd-head { text-align: center; }
+.qrd-head p { margin: 2px 0 0; }
+.qrd-kind {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+.qrd-registered { font-weight: 700; }
+
+.qrd-section { margin-top: var(--qd-space-4); }
+.qrd-section h3 {
+  margin: 0 0 var(--qd-space-2);
+  font-size: 0.9375rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.qrd-block {
+  display: grid;
+  gap: 4px;
+  margin: var(--qd-space-3) 0 0;
+}
+.qrd-row {
+  display: flex;
+  gap: var(--qd-space-2);
+  justify-content: space-between;
+}
+.qrd-row dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.qrd-row--total {
+  padding-top: 6px;
+  border-top: 1px solid var(--qd-line);
+  font-weight: 700;
+}
+.qrd-row--success dt,
+.qrd-row--success dd { color: var(--qd-success-fg); font-weight: 700; }
+.qrd-row--warning dt,
+.qrd-row--warning dd { color: var(--qd-warning-fg); font-weight: 700; }
+.qrd-row--danger dt,
+.qrd-row--danger dd { color: var(--qd-danger-fg); font-weight: 700; }
+.qrd-note { margin: 0; font-size: 0.8125rem; }
+.qrd-notice {
+  margin: var(--qd-space-4) 0 0;
+  padding-top: var(--qd-space-2);
+  border-top: 1px solid var(--qd-line);
+  font-size: 0.75rem;
+}
+
+@media print {
+  /* The read opened in a dialog prints alone; the page around it does not come out with it. */
+  body:has(.qsh-read-dialog[open]) > *:not(.qsh-read-dialog) {
+    display: none !important;
+  }
+  .qsh-read-dialog {
+    position: static;
+    width: auto;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    overflow: visible;
+    background: #fff;
+    color: #000;
+  }
+  .qsh-read-dialog::backdrop { display: none; }
+  .qsh-read-dialog__bar,
+  .qsh-read-dialog__actions,
+  .qrd-bar {
+    display: none;
+  }
+  .qrd-page { display: block; padding: 0; }
+  .qrd {
+    width: auto;
+    max-width: none;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: #fff;
+    color: #000;
+    font-size: 10pt;
+  }
+  .qrd[data-paper="a4"] { font-size: 11pt; }
+  .qrd-row--success dt,
+  .qrd-row--success dd,
+  .qrd-row--warning dt,
+  .qrd-row--warning dd,
+  .qrd-row--danger dt,
+  .qrd-row--danger dd {
+    color: #000;
+  }
+  .qrd-row--total,
+  .qrd-notice {
+    border-top: 1px solid #000;
+  }
+  .qrd-section,
+  .qrd-block,
+  .qrd-row {
+    break-inside: avoid;
+  }
+}

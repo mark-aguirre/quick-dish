@@ -14,7 +14,8 @@ const vatRegistration = z.enum(["VAT_REGISTERED", "NON_VAT"]);
  * and this schema does not name never reaches the document: every new field of the contract belongs here.
  */
 export const receiptSchema: z.ZodType<Receipt> = z.object({
-  receiptNumber: z.string().regex(/^[0-9]{10,}$/),
+  // The restaurant's own series prefix, when it has entered one, before the ten-digit sequence.
+  receiptNumber: z.string().max(20).regex(/^([A-Z0-9-]{1,8})?[0-9]{10,}$/),
   issuedAt: z.string().max(64),
   official: z.boolean(),
   notice: z.string().min(1).max(1000),
@@ -26,6 +27,13 @@ export const receiptSchema: z.ZodType<Receipt> = z.object({
     branchCode: z.string().max(5).nullable(),
     birPermit: z.string().max(300).nullable(),
     invoiceSeries: z.string().max(300).nullable(),
+    // The permit identity frozen on this receipt at issue, printed verbatim and never restated afterwards.
+    birPermitNumber: z.string().max(60).nullable(),
+    birMin: z.string().max(40).nullable(),
+    birSerialNumber: z.string().max(40).nullable(),
+    birAccreditationNumber: z.string().max(60).nullable(),
+    birPermitValidUntil: z.string().max(10).nullable(),
+    invoiceSeriesPrefix: z.string().max(8).nullable(),
     vatRegistration,
   }),
   order: z.object({
@@ -103,7 +111,8 @@ export const receiptSchema: z.ZodType<Receipt> = z.object({
   creditNotes: z
     .array(
       z.object({
-        creditNoteNumber: z.string().regex(/^[0-9]{10,}-CN[0-9]{1,3}$/),
+        // The receipt's own number, prefix included, and the refund's ordinal over every refund of the order.
+        creditNoteNumber: z.string().regex(/^([A-Z0-9-]{1,8})?[0-9]{10,}-CN[0-9]{1,3}$/),
         refundId: z.string().regex(UUID),
         issuedAt: z.string().max(64),
         reasonCode: z.enum([
