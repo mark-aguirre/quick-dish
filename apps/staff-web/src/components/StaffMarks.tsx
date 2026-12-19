@@ -101,6 +101,14 @@ export function StaffNavIcon({ id }: StaffNavIconProps) {
         </>
       );
       break;
+    case "audit":
+      icon = (
+        <>
+          <path d="M12 3l7 3v5c0 4.3-2.9 7.6-7 9-4.1-1.4-7-4.7-7-9V6l7-3Z" />
+          <path d="m9 12 2 2 4-4" />
+        </>
+      );
+      break;
     case "staff":
       icon = (
         <>

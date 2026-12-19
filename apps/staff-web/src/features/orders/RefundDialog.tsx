@@ -6,6 +6,7 @@ import { useState } from "react";
 import { AdminApiError, adminRequestWithStatus } from "../shared/admin-api";
 import { orderRefundSchema, staffOrderDetailSchema } from "../shared/admin-schemas";
 import { AccessibleDialog } from "../shared/AccessibleDialog";
+import { ManagerOverrideDialog } from "../shared/ManagerOverrideDialog";
 import { formatPhp, pesosToCentavos } from "../shared/format";
 import {
   MODE_LABELS,
@@ -38,6 +39,7 @@ interface RefundDialogProps {
 type Phase =
   | { kind: "editing" }
   | { kind: "sending" }
+  | { kind: "override" }
   | { kind: "refused"; message: string }
   | { kind: "done"; headline: string; refund?: Refund };
 
@@ -101,10 +103,16 @@ export function RefundDialog({ detail, intent, initialMode, onClose, onSettled }
     }
   }
 
-  async function confirm() {
+  /**
+   * Sends the act, once, with the manager's grant when one was obtained. A cashier reaches the server without a
+   * token first: only the server knows whether this order was paid, so only the server can say that this act
+   * needs a manager, and the prompt opens on that answer alone.
+   */
+  async function confirm(managerOverrideToken?: string) {
     if (inFlight || reasonCode === "" || incomplete) return;
     setPhase({ kind: "sending" });
     const body: Record<string, unknown> = { clientRequestId, expectedVersion: detail.version, reasonCode };
+    if (managerOverrideToken) body.managerOverrideToken = managerOverrideToken;
     if (note.trim()) body.note = note.trim();
     if (!cancelling) {
       body.mode = mode;
@@ -129,8 +137,24 @@ export function RefundDialog({ detail, intent, initialMode, onClose, onSettled }
       }
       onSettled();
     } catch (error) {
-      setPhase({ kind: "refused", message: refusalSentence(error instanceof AdminApiError ? error.code : undefined, detail) });
+      const code = error instanceof AdminApiError ? error.code : undefined;
+      if (code === "override-required") {
+        setPhase({ kind: "override" });
+        return;
+      }
+      setPhase({ kind: "refused", message: refusalSentence(code, detail) });
     }
+  }
+
+  if (phase.kind === "override") {
+    return (
+      <ManagerOverrideDialog
+        permission={cancelling ? "ORDER_CANCEL_PAID" : "ORDER_REFUND"}
+        action={`${detail.orderNumber} · ${confirmLabel}`}
+        onGranted={(token) => void confirm(token)}
+        onClose={() => setPhase({ kind: "editing" })}
+      />
+    );
   }
 
   if (phase.kind === "done") {

@@ -24,7 +24,7 @@ const profileSchema = z.object({
   restaurantId: z.string().regex(UUID),
   email: z.string().min(1).max(300),
   displayName: z.string().min(1).max(200),
-  roles: z.array(z.enum(["ADMIN", "KITCHEN"])).max(8),
+  roles: z.array(z.enum(["ADMIN", "MANAGER", "CASHIER", "KITCHEN"])).max(8),
 });
 
 /** What the backend returns on login and refresh (`StaffSession`). Server-side only: it holds credentials. */

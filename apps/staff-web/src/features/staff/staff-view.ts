@@ -9,7 +9,9 @@ export type StaffMemberStatus = components["schemas"]["StaffMemberStatus"];
 export type StaffAction = "resend" | "roles" | "reset" | "deactivate" | "reactivate";
 
 export const ROLE_OPTIONS: ReadonlyArray<{ role: StaffRole; label: string; hint: string }> = [
-  { role: "ADMIN", label: STAFF_ROLE_LABELS.ADMIN, hint: "the whole console" },
+  { role: "ADMIN", label: STAFF_ROLE_LABELS.ADMIN, hint: "the whole console, including staff and settings" },
+  { role: "MANAGER", label: STAFF_ROLE_LABELS.MANAGER, hint: "the floor, the menu and the reports, and approves a cashier's refunds" },
+  { role: "CASHIER", label: STAFF_ROLE_LABELS.CASHIER, hint: "the counter: orders, tabs and discount claims" },
   { role: "KITCHEN", label: STAFF_ROLE_LABELS.KITCHEN, hint: "the order board only" },
 ];
 

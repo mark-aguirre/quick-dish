@@ -16,6 +16,10 @@ export const ADMIN_PROFILE: StaffProfile = {
 
 export const KITCHEN_PROFILE: StaffProfile = { ...ADMIN_PROFILE, id: "1c2d3e4f-0000-4000-8000-00000000abcd", email: "cook@casa-verde.test", displayName: "Ben Cruz", roles: ["KITCHEN"] };
 
+export const MANAGER_PROFILE: StaffProfile = { ...ADMIN_PROFILE, id: "2d3e4f50-0000-4000-8000-00000000bcde", email: "lead@casa-verde.test", displayName: "Cris Lim", roles: ["MANAGER"] };
+
+export const CASHIER_PROFILE: StaffProfile = { ...ADMIN_PROFILE, id: "3e4f5061-0000-4000-8000-00000000cdef", email: "counter@casa-verde.test", displayName: "Dina Santos", roles: ["CASHIER"] };
+
 export const ACCESS_TOKEN = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhZG1pbiJ9.access-signature-value";
 export const REFRESH_TOKEN = "refresh_token_value_0123456789_ABCDEFGHIJKLMN";
 export const NEW_ACCESS_TOKEN = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJuZXcifQ.new-access-signature";

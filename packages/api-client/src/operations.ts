@@ -99,6 +99,8 @@ export const ALLOWED_OPERATIONS = {
   "/api/staff/v1/promotions/{promotionId}/resume": { post: true },
   "/api/staff/v1/promotions/{promotionId}/archive": { post: true },
   "/api/staff/v1/promotions/{promotionId}/analytics": { get: true },
+  "/api/staff/v1/audit-events": { get: true },
+  "/api/staff/v1/overrides": { post: true },
   "/api/staff/v1/settings": { get: true, put: true },
   "/api/staff/v1/settings/ordering/pause": { post: true },
   "/api/staff/v1/settings/ordering/resume": { post: true },

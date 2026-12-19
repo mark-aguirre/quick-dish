@@ -29,96 +29,106 @@ function operation<P extends StaffResourcePath, M extends MethodsOf<P>>(spec: Op
 }
 
 const ADMIN: readonly StaffRole[] = ["ADMIN"];
-const ADMIN_OR_KITCHEN: readonly StaffRole[] = ["ADMIN", "KITCHEN"];
+const ADMIN_OR_MANAGER: readonly StaffRole[] = ["ADMIN", "MANAGER"];
+/** Whoever works a ticket: the board, its transitions and its stream. */
+const KITCHEN_LINE: readonly StaffRole[] = ["ADMIN", "MANAGER", "KITCHEN"];
+/** Whoever serves a diner at the counter. */
+const COUNTER: readonly StaffRole[] = ["ADMIN", "MANAGER", "CASHIER"];
+const ANY_STAFF: readonly StaffRole[] = ["ADMIN", "MANAGER", "CASHIER", "KITCHEN"];
 
 /**
  * The closed set of backend operations the console may reach, keyed by the contract's operation ids. A route
- * handler names one of these; nothing in a request can choose another path, method or host. Roles are the
- * console's own policy and are stricter than the contract where the console has no screen for a role: the
- * order and payment lists are administrator-only here although the API also lets the kitchen read orders.
+ * handler names one of these; nothing in a request can choose another path, method or host.
+ *
+ * An operation's roles are the union of the roles that hold its permission outright and the roles that may
+ * exercise it only under a manager override: the proxy admits the attempt and the API decides. Without that a
+ * cashier's refund would be refused here, the API would never answer `override-required`, and the override
+ * prompt could never open.
  */
 export const STAFF_OPERATIONS = {
-  listCategories: operation({ method: "get", path: "/api/staff/v1/categories", roles: ADMIN, body: "none", response: "json" }),
-  createCategory: operation({ method: "post", path: "/api/staff/v1/categories", roles: ADMIN, body: "json", response: "json" }),
-  getCategory: operation({ method: "get", path: "/api/staff/v1/categories/{categoryId}", roles: ADMIN, body: "none", response: "json" }),
-  updateCategory: operation({ method: "put", path: "/api/staff/v1/categories/{categoryId}", roles: ADMIN, body: "json", response: "json" }),
-  deleteCategory: operation({ method: "delete", path: "/api/staff/v1/categories/{categoryId}", roles: ADMIN, body: "none", response: "json" }),
-  listProducts: operation({ method: "get", path: "/api/staff/v1/products", roles: ADMIN, body: "none", response: "json" }),
-  createProduct: operation({ method: "post", path: "/api/staff/v1/products", roles: ADMIN, body: "json", response: "json" }),
-  getProduct: operation({ method: "get", path: "/api/staff/v1/products/{productId}", roles: ADMIN, body: "none", response: "json" }),
-  updateProduct: operation({ method: "put", path: "/api/staff/v1/products/{productId}", roles: ADMIN, body: "json", response: "json" }),
-  deleteProduct: operation({ method: "delete", path: "/api/staff/v1/products/{productId}", roles: ADMIN, body: "none", response: "json" }),
-  setProductAvailability: operation({ method: "patch", path: "/api/staff/v1/products/{productId}/availability", roles: ADMIN, body: "json", response: "json" }),
-  restockProduct: operation({ method: "post", path: "/api/staff/v1/products/{productId}/restock", roles: ADMIN, body: "json", response: "json" }),
-  uploadProductImage: operation({ method: "post", path: "/api/staff/v1/product-images", roles: ADMIN, body: "multipart", response: "json" }),
-  getProductImage: operation({ method: "get", path: "/api/staff/v1/product-images/{imageId}", roles: ADMIN, body: "none", response: "binary" }),
-  listTables: operation({ method: "get", path: "/api/staff/v1/tables", roles: ADMIN, body: "none", response: "json" }),
-  createTable: operation({ method: "post", path: "/api/staff/v1/tables", roles: ADMIN, body: "json", response: "json" }),
-  updateTable: operation({ method: "patch", path: "/api/staff/v1/tables/{tableId}", roles: ADMIN, body: "json", response: "json" }),
-  listTableChairs: operation({ method: "get", path: "/api/staff/v1/tables/{tableId}/chairs", roles: ADMIN, body: "none", response: "json" }),
-  addTableChair: operation({ method: "post", path: "/api/staff/v1/tables/{tableId}/chairs", roles: ADMIN, body: "json", response: "json" }),
-  updateTableChair: operation({ method: "patch", path: "/api/staff/v1/tables/{tableId}/chairs/{chairId}", roles: ADMIN, body: "json", response: "json" }),
-  reorderTableChairs: operation({ method: "post", path: "/api/staff/v1/tables/{tableId}/chairs/reorder", roles: ADMIN, body: "json", response: "json" }),
-  archiveTableChairs: operation({ method: "post", path: "/api/staff/v1/tables/{tableId}/chairs/archive", roles: ADMIN, body: "json", response: "json" }),
-  regenerateChairToken: operation({ method: "post", path: "/api/staff/v1/tables/{tableId}/chairs/{chairId}/regenerate-token", roles: ADMIN, body: "json", response: "json" }),
-  downloadChairQr: operation({ method: "get", path: "/api/staff/v1/tables/{tableId}/chairs/{chairId}/qr.svg", roles: ADMIN, body: "none", response: "binary" }),
-  getChairOrderingLink: operation({ method: "get", path: "/api/staff/v1/tables/{tableId}/chairs/{chairId}/ordering-link", roles: ADMIN, body: "none", response: "json" }),
-  regenerateTableToken: operation({ method: "post", path: "/api/staff/v1/tables/{tableId}/regenerate-token", roles: ADMIN, body: "none", response: "json" }),
-  downloadTableQr: operation({ method: "get", path: "/api/staff/v1/tables/{tableId}/qr.svg", roles: ADMIN, body: "none", response: "binary" }),
-  listKitchenOrders: operation({ method: "get", path: "/api/staff/v1/kitchen/orders", roles: ADMIN_OR_KITCHEN, body: "none", response: "json" }),
-  getKitchenOrder: operation({ method: "get", path: "/api/staff/v1/kitchen/orders/{orderId}", roles: ADMIN_OR_KITCHEN, body: "none", response: "json" }),
-  listKitchenStations: operation({ method: "get", path: "/api/staff/v1/kitchen/stations", roles: ADMIN_OR_KITCHEN, body: "none", response: "json" }),
-  createKitchenStation: operation({ method: "post", path: "/api/staff/v1/kitchen/stations", roles: ADMIN, body: "json", response: "json" }),
-  updateKitchenStation: operation({ method: "put", path: "/api/staff/v1/kitchen/stations/{stationId}", roles: ADMIN, body: "json", response: "json" }),
-  deleteKitchenStation: operation({ method: "delete", path: "/api/staff/v1/kitchen/stations/{stationId}", roles: ADMIN, body: "none", response: "json" }),
-  transitionKitchenOrder: operation({ method: "post", path: "/api/staff/v1/kitchen/orders/{orderId}/transitions", roles: ADMIN_OR_KITCHEN, body: "json", response: "json" }),
-  streamKitchenEvents: operation({ method: "get", path: "/api/staff/v1/kitchen/events", roles: ADMIN_OR_KITCHEN, body: "none", response: "stream" }),
-  listStaffOrders: operation({ method: "get", path: "/api/staff/v1/orders", roles: ADMIN, body: "none", response: "json" }),
-  getStaffOrder: operation({ method: "get", path: "/api/staff/v1/orders/{orderId}", roles: ADMIN, body: "none", response: "json" }),
-  cancelStaffOrder: operation({ method: "post", path: "/api/staff/v1/orders/{orderId}/cancel", roles: ADMIN, body: "json", response: "json" }),
-  createOrderRefund: operation({ method: "post", path: "/api/staff/v1/orders/{orderId}/refunds", roles: ADMIN, body: "json", response: "json" }),
-  getStaffOrderReceipt: operation({ method: "get", path: "/api/staff/v1/orders/{orderId}/receipt", roles: ADMIN, body: "none", response: "json" }),
-  recordReceiptPrint: operation({ method: "post", path: "/api/staff/v1/orders/{orderId}/receipt/prints", roles: ADMIN, body: "json", response: "json" }),
-  listDiscountClaims: operation({ method: "get", path: "/api/staff/v1/discount-claims", roles: ADMIN, body: "none", response: "json" }),
-  getDiscountClaim: operation({ method: "get", path: "/api/staff/v1/discount-claims/{claimId}", roles: ADMIN, body: "none", response: "json" }),
-  verifyDiscountClaim: operation({ method: "post", path: "/api/staff/v1/discount-claims/{claimId}/verify", roles: ADMIN, body: "json", response: "json" }),
-  rejectDiscountClaim: operation({ method: "post", path: "/api/staff/v1/discount-claims/{claimId}/reject", roles: ADMIN, body: "json", response: "json" }),
-  listStaffPayments: operation({ method: "get", path: "/api/staff/v1/payments", roles: ADMIN, body: "none", response: "json" }),
-  listStaffTabs: operation({ method: "get", path: "/api/staff/v1/tabs", roles: ADMIN, body: "none", response: "json" }),
-  getStaffTab: operation({ method: "get", path: "/api/staff/v1/tabs/{tabId}", roles: ADMIN, body: "none", response: "json" }),
-  closeTab: operation({ method: "post", path: "/api/staff/v1/tabs/{tabId}/close", roles: ADMIN, body: "json", response: "json" }),
-  moveTab: operation({ method: "post", path: "/api/staff/v1/tabs/{tabId}/move", roles: ADMIN, body: "json", response: "json" }),
-  voidTabShare: operation({ method: "post", path: "/api/staff/v1/tabs/{tabId}/shares/{shareId}/void", roles: ADMIN, body: "json", response: "json" }),
-  refundTabShare: operation({ method: "post", path: "/api/staff/v1/tabs/{tabId}/shares/{shareId}/refunds", roles: ADMIN, body: "json", response: "json" }),
-  getStaffShareReceipt: operation({ method: "get", path: "/api/staff/v1/tabs/{tabId}/shares/{shareId}/receipt", roles: ADMIN, body: "none", response: "json" }),
-  listPromotions: operation({ method: "get", path: "/api/staff/v1/promotions", roles: ADMIN, body: "none", response: "json" }),
+  listCategories: operation({ method: "get", path: "/api/staff/v1/categories", roles: COUNTER, body: "none", response: "json" }),
+  createCategory: operation({ method: "post", path: "/api/staff/v1/categories", roles: ADMIN_OR_MANAGER, body: "json", response: "json" }),
+  getCategory: operation({ method: "get", path: "/api/staff/v1/categories/{categoryId}", roles: COUNTER, body: "none", response: "json" }),
+  updateCategory: operation({ method: "put", path: "/api/staff/v1/categories/{categoryId}", roles: ADMIN_OR_MANAGER, body: "json", response: "json" }),
+  deleteCategory: operation({ method: "delete", path: "/api/staff/v1/categories/{categoryId}", roles: ADMIN_OR_MANAGER, body: "none", response: "json" }),
+  listProducts: operation({ method: "get", path: "/api/staff/v1/products", roles: COUNTER, body: "none", response: "json" }),
+  createProduct: operation({ method: "post", path: "/api/staff/v1/products", roles: ADMIN_OR_MANAGER, body: "json", response: "json" }),
+  getProduct: operation({ method: "get", path: "/api/staff/v1/products/{productId}", roles: COUNTER, body: "none", response: "json" }),
+  updateProduct: operation({ method: "put", path: "/api/staff/v1/products/{productId}", roles: ADMIN_OR_MANAGER, body: "json", response: "json" }),
+  deleteProduct: operation({ method: "delete", path: "/api/staff/v1/products/{productId}", roles: ADMIN_OR_MANAGER, body: "none", response: "json" }),
+  setProductAvailability: operation({ method: "patch", path: "/api/staff/v1/products/{productId}/availability", roles: ADMIN_OR_MANAGER, body: "json", response: "json" }),
+  restockProduct: operation({ method: "post", path: "/api/staff/v1/products/{productId}/restock", roles: ADMIN_OR_MANAGER, body: "json", response: "json" }),
+  uploadProductImage: operation({ method: "post", path: "/api/staff/v1/product-images", roles: ADMIN_OR_MANAGER, body: "multipart", response: "json" }),
+  getProductImage: operation({ method: "get", path: "/api/staff/v1/product-images/{imageId}", roles: COUNTER, body: "none", response: "binary" }),
+  listTables: operation({ method: "get", path: "/api/staff/v1/tables", roles: COUNTER, body: "none", response: "json" }),
+  createTable: operation({ method: "post", path: "/api/staff/v1/tables", roles: ADMIN_OR_MANAGER, body: "json", response: "json" }),
+  updateTable: operation({ method: "patch", path: "/api/staff/v1/tables/{tableId}", roles: ADMIN_OR_MANAGER, body: "json", response: "json" }),
+  listTableChairs: operation({ method: "get", path: "/api/staff/v1/tables/{tableId}/chairs", roles: COUNTER, body: "none", response: "json" }),
+  addTableChair: operation({ method: "post", path: "/api/staff/v1/tables/{tableId}/chairs", roles: ADMIN_OR_MANAGER, body: "json", response: "json" }),
+  updateTableChair: operation({ method: "patch", path: "/api/staff/v1/tables/{tableId}/chairs/{chairId}", roles: ADMIN_OR_MANAGER, body: "json", response: "json" }),
+  reorderTableChairs: operation({ method: "post", path: "/api/staff/v1/tables/{tableId}/chairs/reorder", roles: ADMIN_OR_MANAGER, body: "json", response: "json" }),
+  archiveTableChairs: operation({ method: "post", path: "/api/staff/v1/tables/{tableId}/chairs/archive", roles: ADMIN_OR_MANAGER, body: "json", response: "json" }),
+  regenerateChairToken: operation({ method: "post", path: "/api/staff/v1/tables/{tableId}/chairs/{chairId}/regenerate-token", roles: ADMIN_OR_MANAGER, body: "json", response: "json" }),
+  downloadChairQr: operation({ method: "get", path: "/api/staff/v1/tables/{tableId}/chairs/{chairId}/qr.svg", roles: COUNTER, body: "none", response: "binary" }),
+  getChairOrderingLink: operation({ method: "get", path: "/api/staff/v1/tables/{tableId}/chairs/{chairId}/ordering-link", roles: COUNTER, body: "none", response: "json" }),
+  regenerateTableToken: operation({ method: "post", path: "/api/staff/v1/tables/{tableId}/regenerate-token", roles: ADMIN_OR_MANAGER, body: "none", response: "json" }),
+  downloadTableQr: operation({ method: "get", path: "/api/staff/v1/tables/{tableId}/qr.svg", roles: COUNTER, body: "none", response: "binary" }),
+  listKitchenOrders: operation({ method: "get", path: "/api/staff/v1/kitchen/orders", roles: KITCHEN_LINE, body: "none", response: "json" }),
+  getKitchenOrder: operation({ method: "get", path: "/api/staff/v1/kitchen/orders/{orderId}", roles: KITCHEN_LINE, body: "none", response: "json" }),
+  listKitchenStations: operation({ method: "get", path: "/api/staff/v1/kitchen/stations", roles: KITCHEN_LINE, body: "none", response: "json" }),
+  createKitchenStation: operation({ method: "post", path: "/api/staff/v1/kitchen/stations", roles: ADMIN_OR_MANAGER, body: "json", response: "json" }),
+  updateKitchenStation: operation({ method: "put", path: "/api/staff/v1/kitchen/stations/{stationId}", roles: ADMIN_OR_MANAGER, body: "json", response: "json" }),
+  deleteKitchenStation: operation({ method: "delete", path: "/api/staff/v1/kitchen/stations/{stationId}", roles: ADMIN_OR_MANAGER, body: "none", response: "json" }),
+  transitionKitchenOrder: operation({ method: "post", path: "/api/staff/v1/kitchen/orders/{orderId}/transitions", roles: KITCHEN_LINE, body: "json", response: "json" }),
+  streamKitchenEvents: operation({ method: "get", path: "/api/staff/v1/kitchen/events", roles: KITCHEN_LINE, body: "none", response: "stream" }),
+  listStaffOrders: operation({ method: "get", path: "/api/staff/v1/orders", roles: ANY_STAFF, body: "none", response: "json" }),
+  getStaffOrder: operation({ method: "get", path: "/api/staff/v1/orders/{orderId}", roles: ANY_STAFF, body: "none", response: "json" }),
+  cancelStaffOrder: operation({ method: "post", path: "/api/staff/v1/orders/{orderId}/cancel", roles: COUNTER, body: "json", response: "json" }),
+  createOrderRefund: operation({ method: "post", path: "/api/staff/v1/orders/{orderId}/refunds", roles: COUNTER, body: "json", response: "json" }),
+  getStaffOrderReceipt: operation({ method: "get", path: "/api/staff/v1/orders/{orderId}/receipt", roles: COUNTER, body: "none", response: "json" }),
+  recordReceiptPrint: operation({ method: "post", path: "/api/staff/v1/orders/{orderId}/receipt/prints", roles: COUNTER, body: "json", response: "json" }),
+  listDiscountClaims: operation({ method: "get", path: "/api/staff/v1/discount-claims", roles: COUNTER, body: "none", response: "json" }),
+  getDiscountClaim: operation({ method: "get", path: "/api/staff/v1/discount-claims/{claimId}", roles: COUNTER, body: "none", response: "json" }),
+  verifyDiscountClaim: operation({ method: "post", path: "/api/staff/v1/discount-claims/{claimId}/verify", roles: COUNTER, body: "json", response: "json" }),
+  rejectDiscountClaim: operation({ method: "post", path: "/api/staff/v1/discount-claims/{claimId}/reject", roles: COUNTER, body: "json", response: "json" }),
+  listStaffPayments: operation({ method: "get", path: "/api/staff/v1/payments", roles: COUNTER, body: "none", response: "json" }),
+  listStaffTabs: operation({ method: "get", path: "/api/staff/v1/tabs", roles: COUNTER, body: "none", response: "json" }),
+  getStaffTab: operation({ method: "get", path: "/api/staff/v1/tabs/{tabId}", roles: COUNTER, body: "none", response: "json" }),
+  closeTab: operation({ method: "post", path: "/api/staff/v1/tabs/{tabId}/close", roles: COUNTER, body: "json", response: "json" }),
+  moveTab: operation({ method: "post", path: "/api/staff/v1/tabs/{tabId}/move", roles: COUNTER, body: "json", response: "json" }),
+  voidTabShare: operation({ method: "post", path: "/api/staff/v1/tabs/{tabId}/shares/{shareId}/void", roles: COUNTER, body: "json", response: "json" }),
+  refundTabShare: operation({ method: "post", path: "/api/staff/v1/tabs/{tabId}/shares/{shareId}/refunds", roles: COUNTER, body: "json", response: "json" }),
+  getStaffShareReceipt: operation({ method: "get", path: "/api/staff/v1/tabs/{tabId}/shares/{shareId}/receipt", roles: COUNTER, body: "none", response: "json" }),
+  listPromotions: operation({ method: "get", path: "/api/staff/v1/promotions", roles: ADMIN_OR_MANAGER, body: "none", response: "json" }),
   createPromotion: operation({ method: "post", path: "/api/staff/v1/promotions", roles: ADMIN, body: "json", response: "json" }),
-  getPromotion: operation({ method: "get", path: "/api/staff/v1/promotions/{promotionId}", roles: ADMIN, body: "none", response: "json" }),
+  getPromotion: operation({ method: "get", path: "/api/staff/v1/promotions/{promotionId}", roles: ADMIN_OR_MANAGER, body: "none", response: "json" }),
   updatePromotion: operation({ method: "put", path: "/api/staff/v1/promotions/{promotionId}", roles: ADMIN, body: "json", response: "json" }),
   publishPromotion: operation({ method: "post", path: "/api/staff/v1/promotions/{promotionId}/publish", roles: ADMIN, body: "json", response: "json" }),
   pausePromotion: operation({ method: "post", path: "/api/staff/v1/promotions/{promotionId}/pause", roles: ADMIN, body: "json", response: "json" }),
   resumePromotion: operation({ method: "post", path: "/api/staff/v1/promotions/{promotionId}/resume", roles: ADMIN, body: "json", response: "json" }),
   archivePromotion: operation({ method: "post", path: "/api/staff/v1/promotions/{promotionId}/archive", roles: ADMIN, body: "json", response: "json" }),
-  getPromotionAnalytics: operation({ method: "get", path: "/api/staff/v1/promotions/{promotionId}/analytics", roles: ADMIN, body: "none", response: "json" }),
-  listStaff: operation({ method: "get", path: "/api/staff/v1/staff", roles: ADMIN, body: "none", response: "json" }),
+  getPromotionAnalytics: operation({ method: "get", path: "/api/staff/v1/promotions/{promotionId}/analytics", roles: ADMIN_OR_MANAGER, body: "none", response: "json" }),
+  listStaff: operation({ method: "get", path: "/api/staff/v1/staff", roles: ADMIN_OR_MANAGER, body: "none", response: "json" }),
   inviteStaff: operation({ method: "post", path: "/api/staff/v1/staff", roles: ADMIN, body: "json", response: "json" }),
   resendStaffInvitation: operation({ method: "post", path: "/api/staff/v1/staff/{staffId}/invitation", roles: ADMIN, body: "none", response: "json" }),
   setStaffRoles: operation({ method: "put", path: "/api/staff/v1/staff/{staffId}/roles", roles: ADMIN, body: "json", response: "json" }),
   deactivateStaff: operation({ method: "post", path: "/api/staff/v1/staff/{staffId}/deactivate", roles: ADMIN, body: "none", response: "json" }),
   reactivateStaff: operation({ method: "post", path: "/api/staff/v1/staff/{staffId}/reactivate", roles: ADMIN, body: "none", response: "json" }),
   sendStaffPasswordReset: operation({ method: "post", path: "/api/staff/v1/staff/{staffId}/password-reset", roles: ADMIN, body: "none", response: "json" }),
-  getSalesReport: operation({ method: "get", path: "/api/staff/v1/reports/sales", roles: ADMIN, body: "none", response: "json" }),
-  exportSalesReport: operation({ method: "get", path: "/api/staff/v1/reports/sales/export.csv", roles: ADMIN, body: "none", response: "csv" }),
-  getSalesBreakdown: operation({ method: "get", path: "/api/staff/v1/reports/breakdown", roles: ADMIN, body: "none", response: "json" }),
-  exportSalesBreakdown: operation({ method: "get", path: "/api/staff/v1/reports/breakdown/export.csv", roles: ADMIN, body: "none", response: "csv" }),
-  getPaymentReport: operation({ method: "get", path: "/api/staff/v1/reports/payments", roles: ADMIN, body: "none", response: "json" }),
-  exportPaymentReport: operation({ method: "get", path: "/api/staff/v1/reports/payments/export.csv", roles: ADMIN, body: "none", response: "csv" }),
-  getStatutoryReport: operation({ method: "get", path: "/api/staff/v1/reports/statutory-discounts", roles: ADMIN, body: "none", response: "json" }),
-  exportStatutoryReport: operation({ method: "get", path: "/api/staff/v1/reports/statutory-discounts/export.csv", roles: ADMIN, body: "none", response: "csv" }),
-  getRestaurantSettings: operation({ method: "get", path: "/api/staff/v1/settings", roles: ADMIN, body: "none", response: "json" }),
+  getSalesReport: operation({ method: "get", path: "/api/staff/v1/reports/sales", roles: ADMIN_OR_MANAGER, body: "none", response: "json" }),
+  exportSalesReport: operation({ method: "get", path: "/api/staff/v1/reports/sales/export.csv", roles: ADMIN_OR_MANAGER, body: "none", response: "csv" }),
+  getSalesBreakdown: operation({ method: "get", path: "/api/staff/v1/reports/breakdown", roles: ADMIN_OR_MANAGER, body: "none", response: "json" }),
+  exportSalesBreakdown: operation({ method: "get", path: "/api/staff/v1/reports/breakdown/export.csv", roles: ADMIN_OR_MANAGER, body: "none", response: "csv" }),
+  getPaymentReport: operation({ method: "get", path: "/api/staff/v1/reports/payments", roles: ADMIN_OR_MANAGER, body: "none", response: "json" }),
+  exportPaymentReport: operation({ method: "get", path: "/api/staff/v1/reports/payments/export.csv", roles: ADMIN_OR_MANAGER, body: "none", response: "csv" }),
+  getStatutoryReport: operation({ method: "get", path: "/api/staff/v1/reports/statutory-discounts", roles: ADMIN_OR_MANAGER, body: "none", response: "json" }),
+  exportStatutoryReport: operation({ method: "get", path: "/api/staff/v1/reports/statutory-discounts/export.csv", roles: ADMIN_OR_MANAGER, body: "none", response: "csv" }),
+  listAuditEvents: operation({ method: "get", path: "/api/staff/v1/audit-events", roles: ADMIN_OR_MANAGER, body: "none", response: "json" }),
+  requestManagerOverride: operation({ method: "post", path: "/api/staff/v1/overrides", roles: ANY_STAFF, body: "json", response: "json" }),
+  getRestaurantSettings: operation({ method: "get", path: "/api/staff/v1/settings", roles: ADMIN_OR_MANAGER, body: "none", response: "json" }),
   updateRestaurantSettings: operation({ method: "put", path: "/api/staff/v1/settings", roles: ADMIN, body: "json", response: "json" }),
-  pauseOrdering: operation({ method: "post", path: "/api/staff/v1/settings/ordering/pause", roles: ADMIN, body: "json", response: "json" }),
-  resumeOrdering: operation({ method: "post", path: "/api/staff/v1/settings/ordering/resume", roles: ADMIN, body: "none", response: "json" }),
+  pauseOrdering: operation({ method: "post", path: "/api/staff/v1/settings/ordering/pause", roles: ADMIN_OR_MANAGER, body: "json", response: "json" }),
+  resumeOrdering: operation({ method: "post", path: "/api/staff/v1/settings/ordering/resume", roles: ADMIN_OR_MANAGER, body: "none", response: "json" }),
 } as const;
 
 export type StaffOperation = keyof typeof STAFF_OPERATIONS;
@@ -134,6 +144,13 @@ const PROMOTION_OPERATIONS: ReadonlySet<StaffOperation> = new Set([
   "archivePromotion",
   "getPromotionAnalytics",
 ]);
+
+/**
+ * Operations that check credentials carried in their own body. A `401` from one of these is the body's
+ * credentials failing, not the signed-in member's session, so it is relayed as the refusal it is instead of
+ * refreshing and then ending the session: a manager who mistypes their password must not sign the cashier out.
+ */
+const CREDENTIAL_CHECKING_OPERATIONS: ReadonlySet<StaffOperation> = new Set(["requestManagerOverride"]);
 
 export interface ProxyParams {
   /** Values for the `{placeholders}` of the operation's path. The generated client encodes them as single segments. */
@@ -405,7 +422,7 @@ export async function backendProxy(request: Request, allowedOperation: StaffOper
   }
 
   let upstream = await callUpstream(baseUrl, spec, request, params, input, accessToken, requestId, clientIp);
-  if (upstream.kind === "failed" && upstream.error.status === 401) {
+  if (upstream.kind === "failed" && upstream.error.status === 401 && !CREDENTIAL_CHECKING_OPERATIONS.has(allowedOperation)) {
     if (refreshed) {
       withValidSessionRefreshLease(refreshed.lease, () => undefined);
       return unauthorized(requestId);

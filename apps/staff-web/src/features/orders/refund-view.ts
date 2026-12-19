@@ -102,6 +102,10 @@ export const REFUSAL_FALLBACK = "Something went wrong. Refresh and try again.";
 
 export function refusalSentence(code: string | undefined, detail: Detail): string {
   switch (code) {
+    case "override-required":
+      return "A manager has to approve this one.";
+    case "override-invalid":
+      return "That manager approval didn't work. Ask a manager to approve again.";
     case "order-changed":
       return "The order changed. Refresh and try again.";
     case "order-payment-live":

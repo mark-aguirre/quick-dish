@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ACCESS_TOKEN,
   ADMIN_PROFILE,
+  CASHIER_PROFILE,
   KITCHEN_PROFILE,
   NEW_ACCESS_TOKEN,
   NEW_REFRESH_TOKEN,
@@ -64,7 +65,7 @@ function post(body: unknown, cookie: string = sessionCookies(), extra: Record<st
 describe("operation table", () => {
   it("reaches the backend only through staff paths of the generated contract", async () => {
     const entries = Object.entries(proxyModule.STAFF_OPERATIONS);
-    expect(entries).toHaveLength(81);
+    expect(entries).toHaveLength(83);
     for (const [name, operation] of entries) {
       fetchMock.mockReset();
       fetchMock.mockResolvedValue(jsonResponse({}));
@@ -89,30 +90,81 @@ describe("operation table", () => {
       expect(call.url.pathname, name).toMatch(/^\/api\/staff\/v1\/(?!auth\/)/);
     }
   });
-  it("limits catalogue, table, order and payment operations to administrators and the kitchen to both roles", () => {
+  it("admits each operation to the roles its permission reaches", () => {
     const { STAFF_OPERATIONS: operations } = proxyModule;
-    expect(operations.listCategories.roles).toEqual(["ADMIN"]);
-    expect(operations.createTable.roles).toEqual(["ADMIN"]);
-    expect(operations.listStaffOrders.roles).toEqual(["ADMIN"]);
-    expect(operations.listDiscountClaims.roles).toEqual(["ADMIN"]);
-    expect(operations.verifyDiscountClaim.roles).toEqual(["ADMIN"]);
-    expect(operations.listStaffPayments.roles).toEqual(["ADMIN"]);
-    expect(operations.listPromotions.roles).toEqual(["ADMIN"]);
+    // Read at the counter, write on the floor.
+    expect(operations.listCategories.roles).toEqual(["ADMIN", "MANAGER", "CASHIER"]);
+    expect(operations.createTable.roles).toEqual(["ADMIN", "MANAGER"]);
+    expect(operations.regenerateTableToken.roles).toEqual(["ADMIN", "MANAGER"]);
+    // The kitchen reads one order through the order list, so that list is every staff member's.
+    expect(operations.listStaffOrders.roles).toEqual(["ADMIN", "MANAGER", "CASHIER", "KITCHEN"]);
+    expect(operations.listDiscountClaims.roles).toEqual(["ADMIN", "MANAGER", "CASHIER"]);
+    expect(operations.verifyDiscountClaim.roles).toEqual(["ADMIN", "MANAGER", "CASHIER"]);
+    expect(operations.listStaffPayments.roles).toEqual(["ADMIN", "MANAGER", "CASHIER"]);
+    expect(operations.listPromotions.roles).toEqual(["ADMIN", "MANAGER"]);
     expect(operations.publishPromotion.roles).toEqual(["ADMIN"]);
-    expect(operations.listKitchenOrders.roles).toEqual(["ADMIN", "KITCHEN"]);
-    expect(operations.streamKitchenEvents.roles).toEqual(["ADMIN", "KITCHEN"]);
+    expect(operations.listKitchenOrders.roles).toEqual(["ADMIN", "MANAGER", "KITCHEN"]);
+    expect(operations.streamKitchenEvents.roles).toEqual(["ADMIN", "MANAGER", "KITCHEN"]);
+    expect(operations.createKitchenStation.roles).toEqual(["ADMIN", "MANAGER"]);
+    expect(operations.listStaff.roles).toEqual(["ADMIN", "MANAGER"]);
+    expect(operations.setStaffRoles.roles).toEqual(["ADMIN"]);
   });
 
-  it("keeps the restaurant's own settings and its ordering switch to administrators", () => {
+  it("admits the four overridable acts from the counter, so the API can ask for a manager", () => {
+    const { STAFF_OPERATIONS: operations } = proxyModule;
+    for (const name of ["cancelStaffOrder", "createOrderRefund", "voidTabShare", "refundTabShare"] as const) {
+      expect(operations[name].roles, name).toEqual(["ADMIN", "MANAGER", "CASHIER"]);
+    }
+  });
+
+  it("reaches the audit log for the two roles that may read it and the override grant for anyone signed in", () => {
+    const { STAFF_OPERATIONS: operations } = proxyModule;
+    expect(operations.listAuditEvents).toMatchObject({ method: "get", path: "/api/staff/v1/audit-events", roles: ["ADMIN", "MANAGER"], body: "none", response: "json" });
+    expect(operations.requestManagerOverride).toMatchObject({ method: "post", path: "/api/staff/v1/overrides", roles: ["ADMIN", "MANAGER", "CASHIER", "KITCHEN"], body: "json", response: "json" });
+  });
+
+  it("keeps the restaurant's own settings to administrators and its ordering switch to the floor", () => {
     const { STAFF_OPERATIONS: operations } = proxyModule;
     for (const name of ["getRestaurantSettings", "updateRestaurantSettings", "pauseOrdering", "resumeOrdering"] as const) {
-      expect(operations[name].roles, name).toEqual(["ADMIN"]);
       expect(operations[name].response, name).toBe("json");
     }
+    expect(operations.getRestaurantSettings.roles).toEqual(["ADMIN", "MANAGER"]);
+    expect(operations.updateRestaurantSettings.roles).toEqual(["ADMIN"]);
+    expect(operations.pauseOrdering.roles).toEqual(["ADMIN", "MANAGER"]);
     expect(operations.getRestaurantSettings.path).toBe("/api/staff/v1/settings");
     expect(operations.updateRestaurantSettings.method).toBe("put");
     expect(operations.pauseOrdering.path).toBe("/api/staff/v1/settings/ordering/pause");
     expect(operations.resumeOrdering.body).toBe("none");
+  });
+
+  it("lets a cashier reach the backend on each overridable act", async () => {
+    const cashier = sessionCookies(CASHIER_PROFILE);
+    for (const [name, path] of [
+      ["cancelStaffOrder", "/api/staff/v1/orders/o-1/cancel"],
+      ["createOrderRefund", "/api/staff/v1/orders/o-1/refunds"],
+      ["voidTabShare", "/api/staff/v1/tabs/t-1/shares/s-1/void"],
+      ["refundTabShare", "/api/staff/v1/tabs/t-1/shares/s-1/refunds"],
+    ] as const) {
+      fetchMock.mockReset();
+      fetchMock.mockResolvedValueOnce(jsonResponse({}));
+
+      const response = await proxyModule.backendProxy(
+        post({ clientRequestId: "11111111-2222-4333-8444-555555555555" }, cashier, {}, `${STAFF_ORIGIN}/api/anything`),
+        name,
+        { pathParams: { orderId: "o-1", tabId: "t-1", shareId: "s-1" } },
+      );
+
+      expect(response.status, name).toBe(200);
+      expect(upstreamCalls()[0].url.pathname, name).toBe(path);
+    }
+  });
+
+  it("refuses a cook the audit log before the backend is called", async () => {
+    const response = await proxyModule.backendProxy(get(sessionCookies(KITCHEN_PROFILE), {}, `${STAFF_ORIGIN}/api/audit`), "listAuditEvents");
+
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ type: "urn:quickdish:problem:forbidden" });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("throws for an operation that is not in the table", async () => {

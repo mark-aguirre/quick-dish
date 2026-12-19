@@ -5,6 +5,7 @@ import { useState } from "react";
 import { AdminApiError, adminRequestWithStatus } from "../shared/admin-api";
 import { orderRefundSchema } from "../shared/admin-schemas";
 import { AccessibleDialog } from "../shared/AccessibleDialog";
+import { ManagerOverrideDialog } from "../shared/ManagerOverrideDialog";
 import { formatPhp, pesosToCentavos } from "../shared/format";
 import { PROVIDER_MINIMUM_CENTAVOS, REASON_OPTIONS } from "../orders/refund-view";
 import type { OrderActionReason } from "../orders/refund-view";
@@ -25,6 +26,7 @@ interface ShareRefundDialogProps {
 type Phase =
   | { kind: "editing" }
   | { kind: "sending" }
+  | { kind: "override" }
   | { kind: "refused"; message: string }
   | { kind: "done"; headline: string; refund: Refund };
 
@@ -65,10 +67,11 @@ export function ShareRefundDialog({ detail, share, onClose, onSettled }: Readonl
     }
   }
 
-  async function confirm() {
+  async function confirm(managerOverrideToken?: string) {
     if (inFlight || incomplete) return;
     setPhase({ kind: "sending" });
     const body: Record<string, unknown> = { clientRequestId, mode, reasonCode };
+    if (managerOverrideToken) body.managerOverrideToken = managerOverrideToken;
     if (note.trim()) body.note = note.trim();
     if (mode === "AMOUNT") body.amountCentavos = amountCentavos;
     try {
@@ -82,8 +85,24 @@ export function ShareRefundDialog({ detail, share, onClose, onSettled }: Readonl
       setPhase({ kind: "done", headline, refund: data });
       onSettled();
     } catch (error) {
-      setPhase({ kind: "refused", message: shareRefundRefusal(error instanceof AdminApiError ? error.code : undefined) });
+      const code = error instanceof AdminApiError ? error.code : undefined;
+      if (code === "override-required") {
+        setPhase({ kind: "override" });
+        return;
+      }
+      setPhase({ kind: "refused", message: shareRefundRefusal(code) });
     }
+  }
+
+  if (phase.kind === "override") {
+    return (
+      <ManagerOverrideDialog
+        permission="TAB_SHARE_REFUND"
+        action={`Tab ${detail.tabNumber} · ${share.label} · Refund ${formatPhp(stated)}`}
+        onGranted={(token) => void confirm(token)}
+        onClose={() => setPhase({ kind: "editing" })}
+      />
+    );
   }
 
   if (phase.kind === "done") {

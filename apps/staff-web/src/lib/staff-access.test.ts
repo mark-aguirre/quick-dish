@@ -1,19 +1,40 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { canAccessRoute, groupedRoutesFor, homePathFor, routesFor, STAFF_ROUTE_GROUPS, STAFF_ROUTES } from "./staff-access";
+import { STAFF_ROLE_LABELS, STAFF_ROUTE_GROUPS, STAFF_ROUTES, canAccessRoute, groupedRoutesFor, homePathFor, routesFor } from "./staff-access";
+import type { StaffRole, StaffRouteId } from "./staff-access";
 
 describe("staff route access policy", () => {
-  it("shows an administrator Menu, Categories, Tables & QR, Orders, Tabs, Kitchen, Discount claims, Promotions, Payments, Reports, Staff and Settings, in that order", () => {
-    expect(routesFor(["ADMIN"]).map((route) => route.label)).toEqual(["Menu", "Categories", "Tables & QR", "Orders", "Tabs", "Kitchen", "Discount claims", "Promotions", "Payments", "Reports", "Staff", "Settings"]);
-  });
-
-  it("bands an administrator's areas into Setup, Operations, Sales and Administration", () => {
+  it("shows an administrator every area, banded by group", () => {
     expect(groupedRoutesFor(["ADMIN"]).map((group) => [group.label, group.routes.map((route) => route.label)])).toEqual([
       ["Setup", ["Menu", "Categories", "Tables & QR"]],
       ["Operations", ["Orders", "Tabs", "Kitchen"]],
       ["Sales", ["Discount claims", "Promotions", "Payments", "Reports"]],
-      ["Administration", ["Staff", "Settings"]],
+      ["Administration", ["Audit log", "Staff", "Settings"]],
     ]);
+    expect(routesFor(["ADMIN"])).toHaveLength(STAFF_ROUTES.length);
+  });
+
+  it("gives a manager the floor, the menu, the reports and the audit log, but not staff or settings", () => {
+    expect(routesFor(["MANAGER"]).map((route) => route.id)).toEqual([
+      "orders",
+      "tabs",
+      "menu",
+      "categories",
+      "tables",
+      "kitchen",
+      "discounts",
+      "payments",
+      "reports",
+      "audit",
+    ]);
+  });
+
+  it("gives a cashier the counter only", () => {
+    expect(routesFor(["CASHIER"]).map((route) => route.label)).toEqual(["Orders", "Tabs", "Discount claims", "Payments"]);
+  });
+
+  it("shows kitchen staff the Kitchen only", () => {
+    expect(routesFor(["KITCHEN"]).map((route) => route.label)).toEqual(["Kitchen"]);
   });
 
   it("leaves out a band no role of this person can open", () => {
@@ -27,12 +48,9 @@ describe("staff route access policy", () => {
     for (const route of STAFF_ROUTES) expect(groups.has(route.group), `${route.id} names an unknown group`).toBe(true);
   });
 
-  it("shows kitchen staff the Kitchen only", () => {
-    expect(routesFor(["KITCHEN"]).map((route) => route.label)).toEqual(["Kitchen"]);
-  });
-
   it("combines the routes of every role a person holds without duplicates", () => {
     expect(routesFor(["KITCHEN", "ADMIN"])).toHaveLength(STAFF_ROUTES.length);
+    expect(routesFor(["CASHIER", "KITCHEN"]).map((route) => route.id)).toEqual(["orders", "tabs", "kitchen", "discounts", "payments"]);
   });
 
   it("shows nothing to a profile without a recognised role", () => {
@@ -40,26 +58,41 @@ describe("staff route access policy", () => {
     expect(homePathFor([])).toBeNull();
   });
 
-  it("refuses every route except the kitchen to kitchen staff", () => {
-    expect(canAccessRoute(["KITCHEN"], "kitchen")).toBe(true);
-    for (const id of ["menu", "categories", "tables", "orders", "tabs", "discounts", "promotions", "payments", "reports", "staff", "settings"] as const) {
-      expect(canAccessRoute(["KITCHEN"], id)).toBe(false);
-      expect(canAccessRoute(["ADMIN"], id)).toBe(true);
+  it("keeps the audit log, the team screen and settings to the roles that can act on them", () => {
+    const audit = STAFF_ROUTES.find((route) => route.id === "audit");
+
+    expect(audit).toMatchObject({ href: "/audit", label: "Audit log", group: "administration", roles: ["ADMIN", "MANAGER"] });
+    const ids = STAFF_ROUTES.map((route) => route.id);
+    expect(ids.indexOf("audit")).toBeLessThan(ids.indexOf("staff"));
+    for (const id of ["staff", "settings", "promotions"] as const) {
+      expect(STAFF_ROUTES.find((route) => route.id === id)?.roles, id).toEqual(["ADMIN"]);
     }
   });
 
-  it("keeps the team screen for administrators and puts it before Settings", () => {
-    const staff = STAFF_ROUTES.find((route) => route.id === "staff");
-
-    expect(staff).toMatchObject({ href: "/staff", label: "Staff", roles: ["ADMIN"] });
-    const labels = STAFF_ROUTES.map((route) => route.id);
-    expect(labels.indexOf("staff")).toBeLessThan(labels.indexOf("settings"));
-    expect(labels.indexOf("staff")).toBeGreaterThan(labels.indexOf("kitchen"));
+  it("refuses a cashier and a cook every area their role cannot act on", () => {
+    const refusedToCashier: readonly StaffRouteId[] = ["menu", "categories", "tables", "kitchen", "promotions", "reports", "audit", "staff", "settings"];
+    for (const id of refusedToCashier) {
+      expect(canAccessRoute(["CASHIER"], id), id).toBe(false);
+      expect(canAccessRoute(["ADMIN"], id), id).toBe(true);
+    }
+    expect(canAccessRoute(["KITCHEN"], "kitchen")).toBe(true);
+    expect(canAccessRoute(["KITCHEN"], "orders")).toBe(false);
+    expect(canAccessRoute(["MANAGER"], "audit")).toBe(true);
+    expect(canAccessRoute(["MANAGER"], "staff")).toBe(false);
   });
 
-  it("starts each role on its first visible route, which the team screen does not change", () => {
-    expect(homePathFor(["ADMIN"])).toBe("/menu");
+  it("starts the counter on Orders and the kitchen on its board", () => {
+    expect(homePathFor(["ADMIN"])).toBe("/orders");
+    expect(homePathFor(["MANAGER"])).toBe("/orders");
+    expect(homePathFor(["CASHIER"])).toBe("/orders");
     expect(homePathFor(["KITCHEN"])).toBe("/kitchen");
-    expect(homePathFor(["ADMIN", "KITCHEN"])).toBe("/menu");
+    expect(homePathFor(["CASHIER", "KITCHEN"])).toBe("/orders");
+  });
+
+  it("names all four roles the API issues", () => {
+    const roles: readonly StaffRole[] = ["ADMIN", "MANAGER", "CASHIER", "KITCHEN"];
+
+    expect(Object.keys(STAFF_ROLE_LABELS)).toEqual([...roles]);
+    expect(roles.map((role) => STAFF_ROLE_LABELS[role])).toEqual(["Administrator", "Manager", "Cashier", "Kitchen staff"]);
   });
 });

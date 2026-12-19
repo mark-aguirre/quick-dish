@@ -63,10 +63,15 @@ const taxSettingsSchema: z.ZodType<components["schemas"]["TaxSettings"]> = z.obj
 export const orderingModeSchema: z.ZodType<components["schemas"]["OrderingMode"]> = z.enum(["PAY_PER_ORDER", "TABLE_TAB"]);
 export const restaurantSettingsSchema: z.ZodType<components["schemas"]["RestaurantSettings"]> = z.object({ name: z.string(), slug: z.string(), logoImageId: uuid.nullable(), openingHours: z.array(openingHourSchema), timeZone: z.literal("Asia/Manila"), openNow: z.boolean(), paymentMethods: paymentMethodSettingsSchema, ordering: orderingStateSchema, orderingMode: orderingModeSchema, serviceChargeRateBasisPoints: z.number().int().min(0).max(2000), tax: taxSettingsSchema, updatedAt: z.string() });
 
-const staffRoleName = z.enum(["ADMIN", "KITCHEN"]);
+const staffRoleName = z.enum(["ADMIN", "MANAGER", "CASHIER", "KITCHEN"]);
 export const staffMemberSchema: z.ZodType<components["schemas"]["StaffMember"]> = z.object({ id: uuid, email: z.string(), displayName: z.string(), roles: z.array(staffRoleName), status: z.enum(["INVITED", "ACTIVE", "DEACTIVATED"]), inviteExpiresAt: z.string().nullable(), createdAt: z.string(), updatedAt: z.string() });
 // The contract caps a staff page at 100 members, so a larger page is not this API answering.
 export const staffMemberPageSchema: z.ZodType<components["schemas"]["StaffMemberPage"]> = z.object({ items: z.array(staffMemberSchema), ...pageFields, size: z.number().int().min(1).max(100) });
+
+// Manager override. The token is 43 URL-safe Base64 characters and is present only in the 201 that minted the
+// grant; a replayed clientRequestId answers 200 with null, which the dialog reads as "ask again".
+export const overridablePermissionSchema: z.ZodType<components["schemas"]["OverridablePermission"]> = z.enum(["ORDER_CANCEL_PAID", "ORDER_REFUND", "TAB_SHARE_VOID", "TAB_SHARE_REFUND", "PAYMENT_CASH_VOID", "CASH_DRAWER_ADJUST"]);
+export const managerOverrideGrantSchema: z.ZodType<components["schemas"]["ManagerOverrideGrant"]> = z.object({ grantId: uuid, permission: overridablePermissionSchema, grantedByDisplayName: z.string().max(200), expiresAt: z.string(), token: z.string().regex(/^[A-Za-z0-9_-]{43}$/).nullable() });
 
 const claimStatus = z.enum(["PENDING", "VERIFIED", "REJECTED", "CANCELLED"]);
 const claimType = z.enum(["SENIOR_CITIZEN", "PWD"]);

@@ -14,6 +14,8 @@
 @import "../styles/settings.css";
 @import "../styles/staff-team.css";
 @import "../styles/reports.css";
+@import "../styles/audit.css";
+@import "../styles/override.css";
 
 :root {
   color-scheme: light;

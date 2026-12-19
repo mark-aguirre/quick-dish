@@ -1,5 +1,5 @@
 /** Roles the QuickDish API issues to staff (`StaffProfile.roles` in the contract). */
-export type StaffRole = "ADMIN" | "KITCHEN";
+export type StaffRole = "ADMIN" | "MANAGER" | "CASHIER" | "KITCHEN";
 
 /** The non-secret profile the console shows. It is only ever read from the verified session cookie. */
 export interface StaffProfile {
@@ -10,7 +10,7 @@ export interface StaffProfile {
   roles: StaffRole[];
 }
 
-export type StaffRouteId = "menu" | "categories" | "tables" | "orders" | "tabs" | "discounts" | "promotions" | "payments" | "reports" | "kitchen" | "staff" | "settings";
+export type StaffRouteId = "menu" | "categories" | "tables" | "orders" | "tabs" | "discounts" | "promotions" | "payments" | "reports" | "audit" | "kitchen" | "staff" | "settings";
 
 /** The bands the navigation groups its areas into, in the order they appear. */
 export type StaffRouteGroupId = "setup" | "operations" | "sales" | "administration";
@@ -42,22 +42,28 @@ export const STAFF_ROUTE_GROUPS: readonly StaffRouteGroup[] = [
  * cannot drift apart. The backend still enforces its own roles on every call.
  */
 export const STAFF_ROUTES: readonly StaffRoute[] = [
-  { id: "menu", href: "/menu", label: "Menu", group: "setup", roles: ["ADMIN"] },
-  { id: "categories", href: "/categories", label: "Categories", group: "setup", roles: ["ADMIN"] },
-  { id: "tables", href: "/tables", label: "Tables & QR", group: "setup", roles: ["ADMIN"] },
-  { id: "orders", href: "/orders", label: "Orders", group: "operations", roles: ["ADMIN"] },
-  { id: "tabs", href: "/tabs", label: "Tabs", group: "operations", roles: ["ADMIN"] },
-  { id: "kitchen", href: "/kitchen", label: "Kitchen", group: "operations", roles: ["ADMIN", "KITCHEN"] },
-  { id: "discounts", href: "/discounts", label: "Discount claims", group: "sales", roles: ["ADMIN"] },
+  // Declaration order decides where each role lands, so the counter's screen comes first: a cashier and a shift
+  // lead both start on Orders and the kitchen still starts on the board, its only area. A role is listed when it
+  // can do something useful on the screen, not merely read one number on it.
+  { id: "orders", href: "/orders", label: "Orders", group: "operations", roles: ["ADMIN", "MANAGER", "CASHIER"] },
+  { id: "tabs", href: "/tabs", label: "Tabs", group: "operations", roles: ["ADMIN", "MANAGER", "CASHIER"] },
+  { id: "menu", href: "/menu", label: "Menu", group: "setup", roles: ["ADMIN", "MANAGER"] },
+  { id: "categories", href: "/categories", label: "Categories", group: "setup", roles: ["ADMIN", "MANAGER"] },
+  { id: "tables", href: "/tables", label: "Tables & QR", group: "setup", roles: ["ADMIN", "MANAGER"] },
+  { id: "kitchen", href: "/kitchen", label: "Kitchen", group: "operations", roles: ["ADMIN", "MANAGER", "KITCHEN"] },
+  { id: "discounts", href: "/discounts", label: "Discount claims", group: "sales", roles: ["ADMIN", "MANAGER", "CASHIER"] },
   { id: "promotions", href: "/promotions", label: "Promotions", group: "sales", roles: ["ADMIN"] },
-  { id: "payments", href: "/payments", label: "Payments", group: "sales", roles: ["ADMIN"] },
-  { id: "reports", href: "/reports", label: "Reports", group: "sales", roles: ["ADMIN"] },
+  { id: "payments", href: "/payments", label: "Payments", group: "sales", roles: ["ADMIN", "MANAGER", "CASHIER"] },
+  { id: "reports", href: "/reports", label: "Reports", group: "sales", roles: ["ADMIN", "MANAGER"] },
+  { id: "audit", href: "/audit", label: "Audit log", group: "administration", roles: ["ADMIN", "MANAGER"] },
   { id: "staff", href: "/staff", label: "Staff", group: "administration", roles: ["ADMIN"] },
   { id: "settings", href: "/settings", label: "Settings", group: "administration", roles: ["ADMIN"] },
 ];
 
 export const STAFF_ROLE_LABELS: Readonly<Record<StaffRole, string>> = {
   ADMIN: "Administrator",
+  MANAGER: "Manager",
+  CASHIER: "Cashier",
   KITCHEN: "Kitchen staff",
 };
 

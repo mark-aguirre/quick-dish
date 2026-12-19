@@ -44,7 +44,7 @@ describe("protected layout", () => {
     setRequestCookies(sessionCookies(ADMIN_PROFILE));
     render(await ProtectedLayout({ children: <p>Page body</p> }));
     expect(screen.getByRole("banner")).toHaveTextContent("QuickDish");
-    expect(within(screen.getByRole("navigation", { name: "Primary" })).getAllByRole("link")).toHaveLength(12);
+    expect(within(screen.getByRole("navigation", { name: "Primary" })).getAllByRole("link")).toHaveLength(13);
     expect(screen.getByRole("main")).toHaveTextContent("Page body");
   });
 
@@ -81,7 +81,7 @@ describe("protected layout", () => {
 
 describe("home route", () => {
   it.each([
-    ["ADMIN", ADMIN_PROFILE, "/menu"],
+    ["ADMIN", ADMIN_PROFILE, "/orders"],
     ["KITCHEN", KITCHEN_PROFILE, "/kitchen"],
   ])("starts %s on its first route", async (_role, profile, location) => {
     setRequestCookies(sessionCookies(profile));

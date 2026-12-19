@@ -31,7 +31,7 @@ function member(overrides: Partial<StaffMember> = {}): StaffMember {
 
 describe("role labels", () => {
   it("names the two roles in the order the console offers them", () => {
-    expect(ROLE_OPTIONS.map((option) => option.role)).toEqual(["ADMIN", "KITCHEN"]);
+    expect(ROLE_OPTIONS.map((option) => option.role)).toEqual(["ADMIN", "MANAGER", "CASHIER", "KITCHEN"]);
     expect(roleLabels(["ADMIN"])).toEqual(["Administrator"]);
     expect(roleLabels(["KITCHEN"])).toEqual(["Kitchen staff"]);
     expect(roleLabels(["KITCHEN", "ADMIN"])).toEqual(["Administrator", "Kitchen staff"]);

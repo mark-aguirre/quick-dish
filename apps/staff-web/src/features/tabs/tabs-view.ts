@@ -112,6 +112,10 @@ export function refundableShareCentavos(share: Pick<StaffTabShare, "amountDueCen
 /** What staff read when a share refund is refused. Backend wording is never shown. */
 export function shareRefundRefusal(code: string | undefined): string {
   switch (code) {
+    case "override-required":
+      return "A manager has to approve this one.";
+    case "override-invalid":
+      return "That manager approval didn't work. Ask a manager to approve again.";
     case "tab-line-shared":
       return "Those items were split between diners. Refund an amount from one share instead.";
     case "refund-exceeds-refundable":
@@ -137,6 +141,10 @@ export function canVoidShare(share: Pick<StaffTabShare, "status">): boolean {
 /** What staff read when an act on a tab is refused. Backend wording is never shown. */
 export function tabRefusalSentence(code: string | undefined): string {
   switch (code) {
+    case "override-required":
+      return "A manager has to approve this one.";
+    case "override-invalid":
+      return "That manager approval didn't work. Ask a manager to approve again.";
     case "tab-closed":
       return "This tab is already closed. Refresh to see where it stands.";
     case "tab-not-open":
