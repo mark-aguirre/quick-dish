@@ -72,6 +72,7 @@ class PrivacyRetentionJob {
         int changeEvents = 0;
         int contacts = 0;
         int restaurants = 0;
+        int failures = 0;
         UUID lastId = null;
         while (true) {
             List<TenantId> page = retention.tenantsAfter(lastId, properties.tenantPageSize());
@@ -89,20 +90,28 @@ class PrivacyRetentionJob {
                 } catch (RuntimeException e) {
                     // The tenant id and the exception type, and nothing of what the failure was about: a retention
                     // failure must not be the thing that writes personal data into a log.
+                    failures++;
                     LOG.error("A restaurant's retention pass failed restaurantId={} errorType={}", tenant.value(),
                             e.getClass().getSimpleName());
                 }
             }
         }
-        if (claims > 0 || changeEvents > 0 || contacts > 0) {
-            LOG.info("Retention pass complete restaurants={} claimEvidencePurged={} staffChangeEventsDeleted={} "
-                    + "requesterContactsPurged={}", restaurants, claims, changeEvents, contacts);
+        if (claims > 0 || changeEvents > 0 || contacts > 0 || failures > 0) {
+            LOG.info("Retention pass complete restaurants={} failed={} claimEvidencePurged={} "
+                    + "staffChangeEventsDeleted={} requesterContactsPurged={}", restaurants, failures, claims,
+                    changeEvents, contacts);
         }
-        return new Swept(restaurants, claims, changeEvents, contacts);
+        return new Swept(restaurants, claims, changeEvents, contacts, failures);
     }
 
-    /** What one pass destroyed. Counts only: a summary of a destruction names no record. */
-    record Swept(int restaurants, int claims, int changeEvents, int contacts) {
+    /**
+     * What one pass destroyed. Counts only: a summary of a destruction names no record.
+     *
+     * <p>{@code failures} is here because the loop deliberately swallows a bad tenant so the timer survives it,
+     * and without a count a pass in which <em>every</em> restaurant failed is indistinguishable from a pass with
+     * nothing to purge — which is exactly how a program that destroyed nothing can look healthy for a month.
+     */
+    record Swept(int restaurants, int claims, int changeEvents, int contacts, int failures) {
     }
 
     /** The interval this job actually runs on, for a start-up log line and for a test to assert against. */

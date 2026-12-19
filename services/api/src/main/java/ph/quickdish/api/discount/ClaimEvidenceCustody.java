@@ -115,8 +115,8 @@ public class ClaimEvidenceCustody {
                 .query((row, number) -> new ConsentRecord(row.getString("notice_version"),
                         row.getBoolean("acknowledged"),
                         ClaimConsentChannel.valueOf(row.getString("channel")),
-                        row.getObject("given_at", Instant.class), row.getObject("recorded_by", UUID.class),
-                        row.getObject("withdrawn_at", Instant.class)))
+                        instant(row, "given_at"), row.getObject("recorded_by", UUID.class),
+                        instant(row, "withdrawn_at")))
                 .optional();
     }
 
@@ -278,8 +278,13 @@ public class ClaimEvidenceCustody {
         List<ClaimRecord> eligible = jdbc.sql(CLAIM_COLUMNS + """
                  where c.restaurant_id = :tenant
                    and c.evidence_purged_at is null
+                   -- The granted bound is exclusive and the ungranted one is not, deliberately: the first is a
+                   -- fiscal anchor, and a claim submitted exactly at the start of a year belongs to that year
+                   -- rather than the one before it; the second is a plain ninety days from the submission, and
+                   -- PrivacyPolicy.purgeable calls that instant purgeable, which is also the date a refused
+                   -- deletion request is told to come back on.
                    and ((c.status = 'VERIFIED' and c.submitted_at < :grantedBefore)
-                        or (c.status in ('REJECTED', 'CANCELLED') and c.submitted_at < :ungrantedBefore))
+                        or (c.status in ('REJECTED', 'CANCELLED') and c.submitted_at <= :ungrantedBefore))
                  order by c.submitted_at, c.id
                  limit :limit
                 """)
@@ -493,16 +498,26 @@ public class ClaimEvidenceCustody {
                 StatutoryClaimType.valueOf(row.getString("claim_type")),
                 StatutoryClaimStatus.valueOf(row.getString("status")),
                 row.getString("id_type"), row.getString("id_reference_masked"),
-                row.getObject("submitted_at", Instant.class), row.getObject("decided_at", Instant.class),
+                instant(row, "submitted_at"), instant(row, "decided_at"),
                 row.getObject("decided_by", UUID.class), row.getString("rejection_reason"),
-                row.getObject("evidence_purged_at", Instant.class),
-                row.getObject("evidence_corrected_at", Instant.class),
-                row.getObject("evidence_annotated_at", Instant.class),
+                instant(row, "evidence_purged_at"),
+                instant(row, "evidence_corrected_at"),
+                instant(row, "evidence_annotated_at"),
                 row.getString("order_number"), row.getString("document_number"));
     }
 
     private static java.time.OffsetDateTime startOfBusinessDay(LocalDate day) {
         return day.atStartOfDay(ph.quickdish.api.common.time.BusinessZone.ID).toOffsetDateTime();
+    }
+
+    /**
+     * One {@code timestamptz} as an instant, or null. The driver cannot hand back an {@link Instant} directly —
+     * {@code getObject(column, Instant.class)} throws "conversion not supported" at the first row — so every
+     * timestamp in this file is read as an {@code OffsetDateTime} first, which is the house convention.
+     */
+    private static Instant instant(java.sql.ResultSet row, String column) throws java.sql.SQLException {
+        java.time.OffsetDateTime value = row.getObject(column, java.time.OffsetDateTime.class);
+        return value == null ? null : value.toInstant();
     }
 
     private static AuditDetails purgeDetails(ClaimRecord claim, String trigger, UUID requestId) {

@@ -305,24 +305,34 @@ class DataSubjectRequestStore {
                 rs.getString("requester_contact_masked"),
                 ciphertext == null ? null : new EncryptedValue(rs.getInt("requester_contact_key_version"),
                         rs.getBytes("requester_contact_nonce"), ciphertext),
-                rs.getObject("contact_purged_at", Instant.class),
+                instant(rs, "contact_purged_at"),
                 rs.getObject("subject_user_id", UUID.class),
                 rs.getObject("received_by", UUID.class),
-                rs.getObject("received_at", Instant.class),
-                rs.getObject("due_at", Instant.class),
+                instant(rs, "received_at"),
+                instant(rs, "due_at"),
                 enumOrNull(rs.getString("verification_method"), VerificationMethod::valueOf),
                 rs.getObject("verified_by", UUID.class),
-                rs.getObject("verified_at", Instant.class),
+                instant(rs, "verified_at"),
                 enumOrNull(rs.getString("fulfilment_action"), FulfilmentAction::valueOf),
                 rs.getObject("closed_by", UUID.class),
-                rs.getObject("closed_at", Instant.class),
+                instant(rs, "closed_at"),
                 enumOrNull(rs.getString("reason_code"), ReasonCode::valueOf),
-                rs.getObject("eligible_at", Instant.class),
+                instant(rs, "eligible_at"),
                 rs.getString("note"),
                 rs.getObject("client_request_id", UUID.class));
     }
 
     private static <T> T enumOrNull(String stored, java.util.function.Function<String, T> parse) {
         return stored == null ? null : parse.apply(stored);
+    }
+
+    /**
+     * One {@code timestamptz} as an instant, or null. The driver cannot hand back an {@link java.time.Instant}
+     * directly -- {@code getObject(column, Instant.class)} throws "conversion not supported" at the first row --
+     * so every timestamp here is read as an {@code OffsetDateTime} first, which is the house convention.
+     */
+    private static java.time.Instant instant(java.sql.ResultSet row, String column) throws java.sql.SQLException {
+        java.time.OffsetDateTime value = row.getObject(column, java.time.OffsetDateTime.class);
+        return value == null ? null : value.toInstant();
     }
 }

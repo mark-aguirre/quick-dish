@@ -90,7 +90,7 @@ public class StaffRecordCustody {
                 .param("staffId", staffId)
                 .query((row, number) -> new RoleChange(StaffChangeAction.valueOf(row.getString("action")),
                         roles(row.getArray("previous_roles")), roles(row.getArray("new_roles")),
-                        row.getObject("created_at", Instant.class)))
+                        instant(row, "created_at")))
                 .list();
     }
 
@@ -150,5 +150,15 @@ public class StaffRecordCustody {
     /** Null, not an empty list: an invitation records no role sets at all, and saying it recorded none is wrong. */
     private static List<String> roles(java.sql.Array stored) throws java.sql.SQLException {
         return stored == null ? null : List.of((String[]) stored.getArray());
+    }
+
+    /**
+     * One {@code timestamptz} as an instant, or null. The driver cannot hand back an {@link java.time.Instant}
+     * directly -- {@code getObject(column, Instant.class)} throws "conversion not supported" at the first row --
+     * so every timestamp here is read as an {@code OffsetDateTime} first, which is the house convention.
+     */
+    private static java.time.Instant instant(java.sql.ResultSet row, String column) throws java.sql.SQLException {
+        java.time.OffsetDateTime value = row.getObject(column, java.time.OffsetDateTime.class);
+        return value == null ? null : value.toInstant();
     }
 }

@@ -140,8 +140,8 @@ public class AuditQueryService {
                 .param("restaurantId", tenant.value())
                 .param("actorUserId", actorUserId)
                 .query((rs, rowNumber) -> new ActorActivity(AuditCategory.valueOf(rs.getString("category")),
-                        rs.getLong("row_count"), rs.getObject("earliest_at", Instant.class),
-                        rs.getObject("latest_at", Instant.class)))
+                        rs.getLong("row_count"), instant(rs, "earliest_at"),
+                        instant(rs, "latest_at")))
                 .list();
     }
 
@@ -232,5 +232,15 @@ public class AuditQueryService {
 
     private static ApiProblemException invalid(String detail) {
         return new ApiProblemException(HttpStatus.BAD_REQUEST, detail);
+    }
+
+    /**
+     * One {@code timestamptz} as an instant, or null. The driver cannot hand back an {@link java.time.Instant}
+     * directly -- {@code getObject(column, Instant.class)} throws "conversion not supported" at the first row --
+     * so every timestamp here is read as an {@code OffsetDateTime} first, which is the house convention.
+     */
+    private static java.time.Instant instant(java.sql.ResultSet row, String column) throws java.sql.SQLException {
+        java.time.OffsetDateTime value = row.getObject(column, java.time.OffsetDateTime.class);
+        return value == null ? null : value.toInstant();
     }
 }
