@@ -708,8 +708,10 @@ export interface paths {
          *     Returns the restaurant, table, and chair display names, the current `menuVersion`, and only what a customer can order
          *     (available categories, products and options). `menuVersion` changes only when the restaurant's catalog changes,
          *     never when the menu is read, so the PWA can compare it with its cart. The `ETag` is that version plus a short
-         *     digest of the restaurant and table names, so a rename also invalidates caches; send it back as `If-None-Match`
-         *     to get `304`. Product `imageUrl` values belong to the same scene.
+         *     digest of the restaurant and table names and of the published privacy notice, so a rename or a newly published
+         *     notice also invalidates caches; send it back as `If-None-Match` to get `304`. The notice has to be in that
+         *     digest: a diner answered `304` would otherwise keep claiming a discount against a version the restaurant no
+         *     longer publishes, which is not something reloading can fix. Product `imageUrl` values belong to the same scene.
          *
          *     A current token for a chair whose ordering switch is off returns `423` with only public table/chair labels so
          *     the guest can ask staff for help. Every other unusable token gets the same `404`: malformed, never issued,
@@ -2284,17 +2286,24 @@ export interface paths {
          * Read the signed-in restaurant's own settings
          * @description Requires `SETTINGS_READ` (`ADMIN`, `MANAGER`). The restaurant is taken only from the access token. Returns
          *     the display name, the read-only slug, the logo image id, the published opening hours, the payment methods the
-         *     restaurant's PayMongo setup supports and the subset it offers, the accepting-orders switch, and the tax
-         *     identity receipts are printed with. No secret, storage key, credential or provider identifier is ever
-         *     returned. Responses are never cached.
+         *     restaurant's PayMongo setup supports and the subset it offers, the accepting-orders switch, the tax
+         *     identity receipts are printed with, and the privacy program: the retention periods, the Data Protection
+         *     Officer contact, the notice state and the two counters the console shows beside them. No secret, storage
+         *     key, credential or provider identifier is ever returned. Responses are never cached.
          */
         get: operations["getRestaurantSettings"];
         /**
          * Replace the signed-in restaurant's editable settings
-         * @description Requires `SETTINGS_WRITE` (`ADMIN`); the tax block additionally requires `SETTINGS_TAX_WRITE` and the
-         *     PayMongo block `PAYMENT_CREDENTIALS_WRITE`, both `ADMIN` and never overridable. A whole-document replace of
-         *     the editable fields: the name, the logo, the opening hours, the chosen payment methods and the tax
-         *     identity. The accepting-orders switch is deliberately not part of this document, so saving a form that was
+         * @description Requires `SETTINGS_WRITE` (`ADMIN`); the tax block additionally requires `SETTINGS_TAX_WRITE`, the PayMongo
+         *     block `PAYMENT_CREDENTIALS_WRITE` and the privacy block `PRIVACY_WRITE`, all three `ADMIN` and never
+         *     overridable. A whole-document replace of the editable fields: the name, the logo, the opening hours, the
+         *     chosen payment methods, the tax identity and the privacy program.
+         *     `privacy` is the second field this replace does not replace: absent or null leaves the stored retention
+         *     periods, DPO contact and consent cutoff unchanged, so a partial form cannot shorten a retention period by
+         *     omission. A retention period outside its bounds is a `400` carrying
+         *     `urn:quickdish:problem:retention-period-invalid`, naming the field and both bounds; the bounds are enforced
+         *     by the database as well, because a statutory minimum should not be editable by whoever enforces it. A
+         *     `consentRequiredFrom` more than 30 days ahead is refused the same way. The accepting-orders switch is deliberately not part of this document, so saving a form that was
          *     loaded minutes ago can never resume ordering someone else paused; use the pause and resume operations for
          *     that.
          *
@@ -2767,6 +2776,306 @@ export interface paths {
          *     staff member's display name.
          */
         get: operations["listAuditEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/privacy/notice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the privacy notice as diners are shown it
+         * @description Requires `DSR_HANDLE` (`ADMIN`). The notice document rendered with this restaurant's own name, its Data
+         *     Protection Officer block and its claim-evidence retention period in years, so the console previews exactly
+         *     what a diner reads. The text is shipped and versioned in code and an administrator publishes it rather than
+         *     writing it: one document is reviewable by a lawyer where one document per restaurant is not, and the
+         *     version a consent record names can always be reproduced from a build.
+         *     A restaurant that has published nothing still reads a document here, with `publishedVersion` and
+         *     `publishedAt` null and the DPO block absent, because an unpublished notice never stops a Senior Citizen or
+         *     PWD discount being claimed; the console shows that state as a warning instead. Responses are never cached.
+         */
+        get: operations["getPrivacyNotice"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/privacy/notice/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Publish the privacy notice for this restaurant
+         * @description Requires `PRIVACY_WRITE` (`ADMIN`). Records that this restaurant publishes the version this build ships,
+         *     with the publishing administrator and the instant, and makes the notice's `publishedAt` non-null to diners.
+         *     The body is empty: there is nothing to author, so there is nothing to send.
+         *     A Data Protection Officer name and email must be stored in the settings first, because the notice has to
+         *     name who a data subject contacts; without them the answer is `409`
+         *     `urn:quickdish:problem:privacy-notice-unpublished` and nothing is stored. Idempotent: publishing a version
+         *     already published answers `200` with the state as it stands. Publishing moves the public menu's `ETag`, so
+         *     a diner's cached page is revalidated rather than left on the previous version.
+         */
+        post: operations["publishPrivacyNotice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/privacy/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the restaurant's data-subject requests
+         * @description Requires `DSR_HANDLE` (`ADMIN`). One page of the signed-in restaurant's own register, overdue first and
+         *     then by due date, which is the order the queue is worked in. The restaurant is taken only from the access
+         *     token and nothing in the product can search across tenants: a diner who ate at two QuickDish restaurants
+         *     asks each of them.
+         *     The optional `state` and `subjectKind` filters narrow the queue. A row carries the requester's contact
+         *     masked, never in clear, and a request whose contact has been purged under the register's own retention
+         *     period reads with `requesterContactMasked` null and `contactPurgedAt` set, which is the proof the request
+         *     was handled without keeping the person's address for ever. Responses are never cached.
+         */
+        get: operations["listDataSubjectRequests"];
+        put?: never;
+        /**
+         * Record a data-subject request received by staff
+         * @description Requires `DSR_HANDLE` (`ADMIN`). A request is always created on behalf of the requester, by the member who
+         *     received it: QuickDish gives a diner no account, so there is no self-service portal and no way for an
+         *     unauthenticated stranger to ask about somebody else's sensitive data.
+         *     The new row starts in `RECEIVED` with `dueAt` fifteen days after `receivedAt`, which is QuickDish's own
+         *     service level and not a statutory deadline; the Act requires action within a reasonable period, and both
+         *     this register and the runbook say so. `requesterContact` is write-only, stored encrypted, and read back
+         *     only as a mask the server derives; a contact that is neither an email nor a plain phone number is a `400`
+         *     and is never echoed. `subjectUserId` is required when `subjectKind` is `STAFF` and must be a member of
+         *     this restaurant. Repeating a `clientRequestId` answers `200` with the request that key already created.
+         */
+        post: operations["createDataSubjectRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/privacy/requests/{requestId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Read one data-subject request
+         * @description Requires `DSR_HANDLE` (`ADMIN`). The request with its verification, its closure and the claims it has been linked to, each shown by type, masked reference and decision only. Another restaurant's request and an unknown id return the same `404`. Responses are never cached.
+         */
+        get: operations["getDataSubjectRequest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/privacy/requests/{requestId}/identity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record that the requester's identity was verified
+         * @description Requires `DSR_HANDLE` (`ADMIN`). Moves a `RECEIVED` request to `IDENTITY_VERIFIED`, naming how the person
+         *     was identified and by whom. This is the step that makes everything after it lawful, which is why it is a
+         *     state and not a checkbox: answering an access request for somebody who turns out not to be the data
+         *     subject is itself the breach the Act is about.
+         *     Verifying a request in any other state is `409` `urn:quickdish:problem:dsr-state-invalid`. There is no
+         *     unverify: a request answered to the wrong person is a breach to be handled, not a row to be tidied.
+         */
+        post: operations["verifyRequesterIdentity"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/privacy/requests/{requestId}/claims": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Link the claims a diner's request is about
+         * @description Requires `DSR_HANDLE` (`ADMIN`). Binds this request to the statutory claims the requester identified, which
+         *     is how a request about a person becomes a request about records. Every id is resolved inside this
+         *     restaurant before anything is written, and a single unknown id fails the whole call, so a partial link can
+         *     never exist. Links are append-only; a claim linked twice is accepted once.
+         *     Only a `DINER` request can be linked. The response repeats the request with every linked claim, each by
+         *     type, masked reference, decision and evidence state, so the console can show what a fulfilment would cover
+         *     before it is asked for.
+         */
+        post: operations["linkRequestClaims"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/privacy/requests/{requestId}/fulfilment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fulfil a verified data-subject request
+         * @description Requires `DSR_HANDLE` (`ADMIN`); `DINER_ACCESS_PACK` and `STAFF_ACCESS_PACK` additionally require
+         *     `CLAIM_EVIDENCE_READ`, which an `ADMIN` holds, so no new permission exists for them. Fulfilling is never
+         *     automatic: the administrator names the action, and the register records which one closed the request.
+         *     A fulfilment before `IDENTITY_VERIFIED` is `409` `urn:quickdish:problem:dsr-identity-unverified`, and it
+         *     is logged, because it is the attempt this control exists to stop.
+         *     `DINER_EVIDENCE_PURGE` destroys the name and the ID reference of every linked claim and keeps the
+         *     transaction: the type, the masked reference, the decision, the actor and every centavo stay for ever,
+         *     because they are the register a BIR examiner reads. A claim still inside the statutory retention period
+         *     makes the whole call `409` `urn:quickdish:problem:dsr-not-purgeable`, naming the earliest date the
+         *     evidence is destroyed automatically; close the request as `REFUSED` with `STATUTORY_RETENTION` and tell
+         *     the requester that date.
+         *     `DINER_NAME_CORRECTION` re-seals the claimant's name on the named claim. An ID reference is never
+         *     rewritten: `DINER_ID_REFERENCE_ANNOTATION` records the corrected number against the claim instead, because
+         *     the number is the evidence that the discount was lawfully granted, and a wrong number means a wrongly
+         *     granted claim, which is a refund or a void rather than a spelling fix.
+         *     `STAFF_ERASURE` pseudonymises a `DEACTIVATED` member and keeps the row: the email becomes an unreachable
+         *     `.invalid` tombstone, the display name becomes "Former team member", the password is cleared, and every
+         *     audit, shift, movement and claim-decision reference stays intact, because a trail that forgets who acted
+         *     is not a trail. An active member, or the last active administrator, is `409`
+         *     `urn:quickdish:problem:staff-not-erasable`.
+         */
+        post: operations["fulfilDataSubjectRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/privacy/requests/{requestId}/closure": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refuse a request, or record that it was withdrawn
+         * @description Requires `DSR_HANDLE` (`ADMIN`). Closes a `RECEIVED` or `IDENTITY_VERIFIED` request without fulfilling it,
+         *     naming why. A refusal inside the statutory retention period carries `STATUTORY_RETENTION` and
+         *     `eligibleAt`, the date the evidence is destroyed automatically, so a lawful refusal is an answer rather
+         *     than a no; a requester who will not identify themselves is `IDENTITY_UNVERIFIED`, which is the lawful
+         *     outcome and the one a register has to be able to record.
+         *     A withdrawal is stored as the state `WITHDRAWN` and audited as `DSR_REFUSED` with the reason code
+         *     `WITHDRAWN_BY_REQUESTER`, because the audit catalog is frozen and already carries "closed without
+         *     fulfilling"; the register labels the row "Withdrawn", so the console never shows the compromise.
+         *     Closing an already closed request is `409` `urn:quickdish:problem:dsr-state-invalid`: there is no reopen,
+         *     and a new request is a new row.
+         */
+        post: operations["closeDataSubjectRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/privacy/requests/{requestId}/access-pack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Read the access pack answering one verified request
+         * @description Requires `DSR_HANDLE` **and** `CLAIM_EVIDENCE_READ`, both of which an `ADMIN` holds. Everything QuickDish
+         *     holds about the data subject, as one document the restaurant prints with the browser's own print dialog and
+         *     hands over: the product sends a diner nothing, by design.
+         *     This is the only response in the product that carries a decrypted claimant name and a full ID reference, and
+         *     it carries them only for a request whose requester has been verified; an unverified request is `409`
+         *     `urn:quickdish:problem:dsr-identity-unverified`. Every read of the full evidence is recorded in the audit
+         *     trail. A claim whose evidence has already been purged prints its retained fields and the date the name and
+         *     the ID reference were deleted, which is a complete and true answer to an access request.
+         *     A staff pack lists the member's own profile and role history and a count of audit rows by category with the
+         *     date range, never the rows themselves: an audit row names other people's acts as well, and an access
+         *     request is about the requester. The pack is generated per request and never cached.
+         */
+        get: operations["getSubjectAccessPack"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/privacy/claim-search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Find the claims a diner's request is about
+         * @description Requires `DSR_HANDLE` (`ADMIN`). The search a staff member runs with the requester in front of them, so
+         *     the right claims can be linked to their request. Always scoped to the signed-in restaurant.
+         *     `from` and `to` are restaurant-local dates and are required, and the range must not span more than 366
+         *     days, following the reports. `maskedReference` is matched as a suffix against the stored mask, never as a
+         *     free-text search over the whole column, and `claimType` narrows to Senior Citizen or PWD. Results carry the
+         *     mask and never a name or a full ID reference: identifying the right records is done from the card in the
+         *     person's hand, not by reading the evidence on file. Responses are never cached.
+         */
+        get: operations["searchClaimsForRequest"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3973,6 +4282,8 @@ export interface components {
         /** @description The orderable menu behind a scene token. It carries no restaurant or table identifier. */
         PublicMenu: {
             restaurant: components["schemas"]["PublicRestaurant"];
+            /** @description The restaurant's privacy notice, so the diner can read it before giving a name and an ID number for a Senior Citizen or PWD discount, and so a claim can name the version they were shown. It rides here rather than on a route of its own, and it is part of this response's `ETag`. */
+            privacy: components["schemas"]["PublicPrivacyNotice"];
             /** @description Which flow this menu leads into. `PAY_PER_ORDER` renders the checkout the diner already knows; `TABLE_TAB` renders "Send to kitchen" and the table's running bill. It names no setting of the restaurant beyond the one the diner is about to experience. */
             orderingMode: components["schemas"]["OrderingMode"];
             /** @description Whether the prices on this menu carry VAT, so the diner's price breakdown says VAT-inclusive or Non-VAT truthfully. */
@@ -4229,8 +4540,9 @@ export interface components {
             status: components["schemas"]["StatutoryClaimStatus"];
             /** Format: int64 */
             version: number;
-            /** @description The claim holder's name as they gave it, for a caller holding `CLAIM_EVIDENCE_READ` (`ADMIN`, `MANAGER`). Any other caller reads it masked (`Juan D.`), the same way `idReferenceMasked` is masked: a cashier decides a claim by looking at the ID at the counter, not by reading the evidence on file. Every read of the full name is recorded in the audit trail. */
-            customerName: string;
+            /** @description The claim holder's name as they gave it, for a caller holding `CLAIM_EVIDENCE_READ` (`ADMIN`, `MANAGER`). Any other caller reads it masked (`Juan D.`), the same way `idReferenceMasked` is masked: a cashier decides a claim by looking at the ID at the counter, not by reading the evidence on file. Every read of the full name is recorded in the audit trail. Null once the evidence has been purged under the retention policy, which `evidenceState` states outright so no client has to infer it. */
+            customerName: string | null;
+            evidenceState: components["schemas"]["ClaimEvidenceState"];
             idType: string;
             idReferenceMasked: string;
             /** Format: date-time */
@@ -4315,6 +4627,8 @@ export interface components {
         StatutoryClaimType: "SENIOR_CITIZEN" | "PWD";
         StatutoryClaimRequest: {
             type: components["schemas"]["StatutoryClaimType"];
+            /** @description The claimant's acknowledgement of the privacy notice. Optional in the schema and required in behaviour from the restaurant's `consentRequiredFrom` instant, which is what lets a deploy and a cached checkout page finish without a `400` in the middle of a senior citizen's checkout. A staff-entered order sends the same object, and the server records it as a counter attestation naming the cashier, because the order's channel says which it is and the body cannot. */
+            consent?: components["schemas"]["StatutoryClaimConsentRequest"] | null;
             /**
              * @description What the claimant asks the discount selection to do. Absent means `BEST`, the cheaper of the merchant
              *     and statutory options. It sits inside the claim, so a preference without a claim is impossible.
@@ -5375,6 +5689,8 @@ export interface components {
              *     supports. Null or absent follows whatever that setup enables.
              */
             paymentMethods?: components["schemas"]["PaymentMethodName"][] | null;
+            /** @description The privacy program: the three retention periods, the Data Protection Officer contact, the NPC registration number and the consent cutoff. **Omit it, or send null, to leave the stored settings unchanged**, so an older client or a partial form can never shorten a retention period or clear a DPO contact by omission. Changing it requires `PRIVACY_WRITE` (`ADMIN`), which is never overridable. */
+            privacy?: components["schemas"]["PrivacySettingsRequest"] | null;
         };
         PauseOrderingRequest: {
             /**
@@ -5435,6 +5751,8 @@ export interface components {
             ordering: components["schemas"]["OrderingState"];
             /** @description The restaurant's tax identity. Always populated, so a client round-trips it into the replace unchanged; a restaurant that has entered nothing reads VAT_REGISTERED with the rest null. */
             tax: components["schemas"]["TaxSettings"];
+            /** @description The restaurant's privacy program. Always populated: every restaurant has the default retention periods, and a restaurant that has designated no Data Protection Officer and published no notice reads those as null, which is the state the console warns about. */
+            privacy: components["schemas"]["PrivacySettings"];
             /** Format: date-time */
             updatedAt: string;
         };
@@ -5636,6 +5954,411 @@ export interface components {
             /** Format: int64 */
             totalElements: number;
             totalPages: number;
+        };
+        /** @description The restaurant's Data Protection Officer, as the Act and NPC Advisory 2017-01 require it to be published. It is the restaurant's own contact, not QuickDish's: the restaurant is the personal information controller. */
+        PrivacyDpoContact: {
+            name: string;
+            email: string;
+            phone: string | null;
+        };
+        /** @description One section of the notice, as a heading and the paragraphs under it. There is no markup anywhere in it. */
+        PrivacyNoticeSection: {
+            heading: string;
+            paragraphs: string[];
+        };
+        /** @description Which version of the notice this restaurant publishes, and when it said so. */
+        PrivacyNoticeState: {
+            /** @description The version this build renders, which is what a diner is shown and what a consent record names. */
+            noticeVersion: string;
+            /** @description The version the restaurant published, or null when it has published none. */
+            publishedVersion: string | null;
+            /** Format: date-time */
+            publishedAt: string | null;
+            /** Format: uuid */
+            publishedBy: string | null;
+            /** @description Whether a Data Protection Officer name and email are stored. False makes publication a `409`, because a notice that names nobody to contact answers no data subject. */
+            dpoContactPresent: boolean;
+        };
+        PrivacyNoticeDocument: components["schemas"]["PrivacyNoticeState"] & {
+            /** @description The restaurant, which is the personal information controller of everything this notice covers. */
+            controllerName: string;
+            /** @description How long claim evidence is kept, in whole years, rounded from the restaurant's own retention period. The notice states it, so a diner is told the period that actually applies to them. */
+            retentionYears: number;
+            /** @description Null when the restaurant has entered none, in which case the notice tells the diner to ask staff. */
+            dpo: components["schemas"]["PrivacyDpoContact"] | null;
+            sections: components["schemas"]["PrivacyNoticeSection"][];
+        };
+        /** @description The restaurant's privacy notice as a diner is shown it, carried inside the menu rather than on a route of its own: a privacy feature that widened the unauthenticated surface would be self-defeating. It names no restaurant or table identifier, and it is part of the menu's `ETag`, so publishing a notice or changing the DPO block revalidates a cached page instead of leaving the diner on the previous version. */
+        PublicPrivacyNotice: {
+            /** @description The version of the text below. A claim's consent record names the version the diner was actually shown, so this value is sent back with the claim. */
+            noticeVersion: string;
+            /**
+             * Format: date-time
+             * @description When the restaurant published this notice, or null when it has published none. Null never stops a claim: the diner is shown the same text and the consent record states that it was unpublished, because refusing a statutory discount over a button the restaurant has not pressed would deny an entitlement to the exact people this notice is about.
+             */
+            publishedAt: string | null;
+            controllerName: string;
+            retentionYears: number;
+            dpo: components["schemas"]["PrivacyDpoContact"] | null;
+            sections: components["schemas"]["PrivacyNoticeSection"][];
+        };
+        /** @description The claimant's acknowledgement of the privacy notice, collected with the evidence it is about. Required from the restaurant's own consent cutoff (`consentRequiredFrom` in the settings); before that instant a claim with no consent block is accepted, recorded as pre-program and counted, so a deploy or a cached checkout page can never refuse a Senior Citizen or PWD discount at the counter. After it, an absent block or `acknowledged: false` is `400` `urn:quickdish:problem:consent-required`. Neither the channel nor the recording staff member can be named here: a counter attestation is told apart from a diner's own tick by the order's channel, which the server knows and the body cannot claim. */
+        StatutoryClaimConsentRequest: {
+            /** @description The `noticeVersion` the diner was actually shown, taken from the menu payload. It is stored as sent: it is a record of what was displayed, not an assertion the server re-checks, so a version the server no longer renders is logged and kept rather than refused, because a stale cache is not something a diner can fix. */
+            noticeVersion: string;
+            /** @description True only. A false value is the same refusal as an absent consent block. */
+            acknowledged: boolean;
+        };
+        /**
+         * @description What the reader may see of a claim's evidence. `AVAILABLE` means the full name is in this payload, for a caller holding `CLAIM_EVIDENCE_READ`. `MASKED` means it is rendered as an initial, the way `idReferenceMasked` is masked. `PURGED` means the name and the full ID reference were destroyed under the retention policy and `customerName` is null: a state rather than an inference, so no client ever prints a sentinel string onto a document.
+         * @enum {string}
+         */
+        ClaimEvidenceState: "AVAILABLE" | "MASKED" | "PURGED";
+        /** @description The acknowledgement recorded with one claim. It carries no name and no contact. */
+        ClaimConsentRecord: {
+            noticeVersion: string;
+            acknowledged: boolean;
+            channel: components["schemas"]["ClaimConsentChannel"];
+            /**
+             * Format: date-time
+             * @description The server's instant, never a client clock.
+             */
+            givenAt: string;
+            /**
+             * Format: uuid
+             * @description The staff member who took the attestation at the counter, and null for a diner's own tick.
+             */
+            recordedBy: string | null;
+            /** Format: date-time */
+            withdrawnAt: string | null;
+        };
+        /**
+         * @description How the acknowledgement was given. `DINER_DEVICE` is the diner's own tick on their phone. `COUNTER_STAFF` is a cashier attesting that they showed the notice to the person whose card they were already checking, and it always names the cashier. `LEGACY_PRE_CONSENT` is a claim taken before the restaurant's consent cutoff, which is never acknowledged and is counted in the settings so the pre-program history has a size.
+         * @enum {string}
+         */
+        ClaimConsentChannel: "DINER_DEVICE" | "COUNTER_STAFF" | "LEGACY_PRE_CONSENT";
+        /**
+         * @description Why a claim's evidence was destroyed: the retention policy came due, a data subject asked and every statutory period had passed, or consent was withdrawn on a claim that granted no discount.
+         * @enum {string}
+         */
+        EvidencePurgeReason: "RETENTION" | "REQUEST" | "CONSENT_WITHDRAWN";
+        /**
+         * @description Whether the request is about a diner who claimed a statutory discount, or about a member of the team.
+         * @enum {string}
+         */
+        DataSubjectKind: "DINER" | "STAFF";
+        /**
+         * @description What the data subject asked for: to be told what is held, to have it corrected, or to have it deleted. Deletion of claim evidence inside the statutory retention period is lawfully refused with the date it goes automatically.
+         * @enum {string}
+         */
+        DataSubjectRequestKind: "ACCESS" | "CORRECTION" | "DELETION";
+        /**
+         * @description How the request arrived at the restaurant.
+         * @enum {string}
+         */
+        DataSubjectRequestChannel: "IN_PERSON" | "EMAIL" | "PHONE" | "LETTER";
+        /**
+         * @description Where the request is. The last three are terminal and nothing changes a terminal row: a requester who has been answered was answered, and a register whose closed rows can be tidied up afterwards is not a register. A request that comes back is a new row.
+         * @enum {string}
+         */
+        DataSubjectRequestState: "RECEIVED" | "IDENTITY_VERIFIED" | "FULFILLED" | "REFUSED" | "WITHDRAWN";
+        /**
+         * @description How the requester was identified: a card shown at the counter, a card matched against the claim's own evidence, or a staff member signed in to their own account.
+         * @enum {string}
+         */
+        IdentityVerificationMethod: "ID_PRESENTED" | "ID_ON_FILE_MATCHED" | "STAFF_ACCOUNT_AUTHENTICATED";
+        /**
+         * @description Why a request was closed without being fulfilled. `STATUTORY_RETENTION` is the lawful refusal of a deletion the tax law still requires the records for, and it always comes with `eligibleAt`. `WITHDRAWN_BY_REQUESTER` accompanies the `WITHDRAWN` state.
+         * @enum {string}
+         */
+        DataSubjectRequestReasonCode: "STATUTORY_RETENTION" | "IDENTITY_UNVERIFIED" | "WITHDRAWN_BY_REQUESTER" | "NOT_THE_DATA_SUBJECT" | "NO_RECORDS_HELD" | "MANIFESTLY_UNFOUNDED";
+        /**
+         * @description What was done to answer the request. `DINER_ID_REFERENCE_ANNOTATION` records a corrected identification number against the claim instead of rewriting it, because the number is the evidence that the discount was lawfully granted. `STAFF_ERASURE` pseudonymises a deactivated member and keeps every reference to them intact.
+         * @enum {string}
+         */
+        DataSubjectFulfilmentAction: "DINER_ACCESS_PACK" | "DINER_NAME_CORRECTION" | "DINER_ID_REFERENCE_ANNOTATION" | "DINER_EVIDENCE_PURGE" | "STAFF_ACCESS_PACK" | "STAFF_ERASURE";
+        /** @description One request in the register. It carries the requester's contact only as a mask the server derived, and it never carries a claimant name or an ID reference. */
+        DataSubjectRequest: {
+            /** Format: uuid */
+            id: string;
+            subjectKind: components["schemas"]["DataSubjectKind"];
+            requestKind: components["schemas"]["DataSubjectRequestKind"];
+            channel: components["schemas"]["DataSubjectRequestChannel"];
+            state: components["schemas"]["DataSubjectRequestState"];
+            /** @description The name the requester gave. It is not evidence of identity; `verificationMethod` is. */
+            requesterName: string;
+            /** @description The contact as a mask, for example `j***@example.com` or `+63 9** *** **12`. Null once the contact has been destroyed under the register's own retention period. */
+            requesterContactMasked: string | null;
+            /**
+             * Format: date-time
+             * @description When the requester's contact was destroyed. The dates, kind, state and outcome stay, because they are what proves the request was handled.
+             */
+            contactPurgedAt: string | null;
+            /**
+             * Format: uuid
+             * @description The staff member the request is about, and null for a diner's request.
+             */
+            subjectUserId: string | null;
+            /** Format: uuid */
+            receivedBy: string;
+            /** Format: date-time */
+            receivedAt: string;
+            /**
+             * Format: date-time
+             * @description Fifteen days after `receivedAt`. It is QuickDish's own service level, not a statutory deadline: the Act requires action within a reasonable period.
+             */
+            dueAt: string;
+            /** Format: date-time */
+            closedAt: string | null;
+            reasonCode: components["schemas"]["DataSubjectRequestReasonCode"] | null;
+            /**
+             * Format: date-time
+             * @description The date the evidence a refused deletion asked about is destroyed automatically. Present on a `STATUTORY_RETENTION` refusal, which is what turns that refusal into an answer.
+             */
+            eligibleAt: string | null;
+            /** @description True when the request is open and `dueAt` has passed. The queue is worked overdue first. */
+            overdue: boolean;
+        };
+        /** @description One statutory claim a request has been linked to, by mask and decision only. */
+        DsrLinkedClaim: {
+            /** Format: uuid */
+            claimId: string;
+            type: components["schemas"]["StatutoryClaimType"];
+            status: components["schemas"]["StatutoryClaimStatus"];
+            idType: string;
+            idReferenceMasked: string;
+            /** Format: date-time */
+            submittedAt: string;
+            /** Format: date-time */
+            decidedAt: string | null;
+            evidenceState: components["schemas"]["ClaimEvidenceState"];
+            /** Format: date-time */
+            evidencePurgedAt: string | null;
+            /**
+             * Format: date-time
+             * @description When this claim's evidence becomes purgeable, counted from the end of the Manila year it was submitted in. Null once it has been purged. It is the date a lawful refusal of a deletion request names.
+             */
+            evidenceEligibleAt: string | null;
+        };
+        DataSubjectRequestDetail: components["schemas"]["DataSubjectRequest"] & {
+            verificationMethod: components["schemas"]["IdentityVerificationMethod"] | null;
+            /** Format: uuid */
+            verifiedBy: string | null;
+            /** Format: date-time */
+            verifiedAt: string | null;
+            /** Format: uuid */
+            closedBy: string | null;
+            note: string | null;
+            fulfilmentAction: components["schemas"]["DataSubjectFulfilmentAction"] | null;
+            /** @description The claims this request is about. Always empty for a staff request. */
+            linkedClaims: components["schemas"]["DsrLinkedClaim"][];
+        };
+        DataSubjectRequestPage: {
+            items: components["schemas"]["DataSubjectRequest"][];
+            page: number;
+            size: number;
+            /** Format: int64 */
+            totalElements: number;
+            totalPages: number;
+        };
+        /** @description A request as the member who received it records it. The state, the due date, the receiving member and the contact's mask are all decided by the server; none of them can be named here. */
+        CreateDataSubjectRequestRequest: {
+            clientRequestId: components["schemas"]["ClientRequestId"];
+            subjectKind: components["schemas"]["DataSubjectKind"];
+            requestKind: components["schemas"]["DataSubjectRequestKind"];
+            channel: components["schemas"]["DataSubjectRequestChannel"];
+            /** @description Trimmed; control characters are rejected. */
+            requesterName: string;
+            /** @description Where the answer is sent: an email address, or a phone number of 7 to 20 digits optionally led by `+`. Anything else is a `400`. Stored encrypted and read back only as a mask, because a register about personal data creates personal data and gets the same protection as the data it is about. */
+            requesterContact: string;
+            /**
+             * Format: uuid
+             * @description Required when `subjectKind` is `STAFF`, and must be a member of this restaurant.
+             */
+            subjectUserId?: string | null;
+            /** @description What the requester asked for, in the staff member's words. Control characters are rejected. */
+            note?: string | null;
+        };
+        VerifyRequesterIdentityRequest: {
+            verificationMethod: components["schemas"]["IdentityVerificationMethod"];
+            /** @description What was checked, in the verifier's words. Required: "verified" with no account of how is not a verification. */
+            note: string;
+        };
+        LinkRequestClaimsRequest: {
+            /** @description The claims the requester identified. Every id is resolved inside this restaurant before anything is written, and one unknown id fails the whole call. */
+            claimIds: string[];
+        };
+        /** @description What was done to answer the request. The action decides which fields are required. */
+        FulfilDataSubjectRequestRequest: {
+            clientRequestId: components["schemas"]["ClientRequestId"];
+            action: components["schemas"]["DataSubjectFulfilmentAction"];
+            /**
+             * Format: uuid
+             * @description Which linked claim a correction or an annotation applies to. Required for `DINER_NAME_CORRECTION` and `DINER_ID_REFERENCE_ANNOTATION`, and must be a claim this request is linked to.
+             */
+            claimId?: string | null;
+            /** @description The corrected name or identification number, required for a correction or an annotation. Stored encrypted beside the claim; the previous value is never stored in clear, and an annotation never changes the number the counter accepted. */
+            correctedValue?: string | null;
+            note?: string | null;
+        };
+        /** @description Close a request without fulfilling it. `outcome` is the state the request ends in; a withdrawal needs no reason code, because withdrawal is the reason. */
+        CloseDataSubjectRequestRequest: {
+            /** @enum {string} */
+            outcome: "REFUSED" | "WITHDRAWN";
+            /** @description Required when `outcome` is `REFUSED`. */
+            reasonCode?: components["schemas"]["DataSubjectRequestReasonCode"] | null;
+            note?: string | null;
+        };
+        /** @description One claim as an access request is answered about it. This is the only place a stored claimant name and a full identification number are ever returned. */
+        SubjectAccessPackClaim: {
+            /** Format: uuid */
+            claimId: string;
+            type: components["schemas"]["StatutoryClaimType"];
+            status: components["schemas"]["StatutoryClaimStatus"];
+            idType: string;
+            idReferenceMasked: string;
+            /** @description The name as the claimant gave it, decrypted. Null once the evidence has been purged. */
+            customerName: string | null;
+            /** @description The identification number as the claimant gave it, decrypted. Null once the evidence has been purged. */
+            idReference: string | null;
+            evidenceState: components["schemas"]["ClaimEvidenceState"];
+            /**
+             * Format: date-time
+             * @description When the name and the identification number were destroyed under the retention policy. A pack for a purged claim states this date, which is a complete and true answer to an access request.
+             */
+            evidencePurgedAt: string | null;
+            /** Format: date-time */
+            submittedAt: string;
+            /** Format: date-time */
+            decidedAt: string | null;
+            /** Format: uuid */
+            decidedBy: string | null;
+            rejectionReason: string | null;
+            /** @description Null for a claim taken before the restaurant's consent program began. */
+            consent: components["schemas"]["ClaimConsentRecord"] | null;
+            discountCentavos: components["schemas"]["OrderCentavos"];
+            payableCentavos: components["schemas"]["OrderCentavos"];
+            /** @constant */
+            currency: "PHP";
+        };
+        /** @description How many audited acts the member performed, by category and over which window. The rows themselves are not listed: an audit row names other people's acts as well, and an access request is about the requester. */
+        SubjectAccessPackStaffAuditSummary: {
+            category: components["schemas"]["AuditCategory"];
+            /** Format: int64 */
+            rowCount: number;
+            /** Format: date-time */
+            earliestAt: string;
+            /** Format: date-time */
+            latestAt: string;
+        };
+        /** @description The staff member's own record, for a request about a member of the team. */
+        SubjectAccessPackStaff: {
+            /** Format: uuid */
+            staffId: string;
+            displayName: string;
+            email: string;
+            status: components["schemas"]["StaffMemberStatus"];
+            roles: components["schemas"]["StaffRoleNames"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            deactivatedAt: string | null;
+            /** @description Every recorded change to this member's access, oldest first. */
+            roleHistory: components["schemas"]["SubjectAccessPackRoleChange"][];
+            auditSummary: components["schemas"]["SubjectAccessPackStaffAuditSummary"][];
+        };
+        SubjectAccessPackRoleChange: {
+            action: string;
+            previousRoles: components["schemas"]["StaffRoleName"][] | null;
+            newRoles: components["schemas"]["StaffRoleName"][] | null;
+            /** Format: date-time */
+            changedAt: string;
+        };
+        /** @description Everything QuickDish holds about one data subject, rendered for the restaurant to print and hand over. It is the only schema in the product that carries a decrypted claimant name and a full identification number, it is produced only for a request whose requester has been verified, every read of it is audited, and it is never cached or stored. */
+        SubjectAccessPack: {
+            /** Format: uuid */
+            requestId: string;
+            subjectKind: components["schemas"]["DataSubjectKind"];
+            requesterName: string;
+            /** Format: date-time */
+            generatedAt: string;
+            /** @description The retention period in force, so the pack states how long what it lists is kept. */
+            claimEvidenceRetentionDays: number;
+            /** @description The linked claims, decrypted. Empty for a staff request. */
+            claims: components["schemas"]["SubjectAccessPackClaim"][];
+            /** @description Null for a diner's request. */
+            staff: components["schemas"]["SubjectAccessPackStaff"] | null;
+        };
+        /** @description One claim as the link search shows it. It carries no name and no full identification number: the right records are identified from the card in the person's hand. */
+        ClaimSearchResult: {
+            /** Format: uuid */
+            claimId: string;
+            type: components["schemas"]["StatutoryClaimType"];
+            status: components["schemas"]["StatutoryClaimStatus"];
+            idType: string;
+            idReferenceMasked: string;
+            /** Format: date-time */
+            submittedAt: string;
+            evidenceState: components["schemas"]["ClaimEvidenceState"];
+            /** @description The order this claim was made on, and null when it was made on a tab share. */
+            orderNumber: string | null;
+            /** @description The share's document number, and null when the claim was made on an order. */
+            shareDocumentNumber: string | null;
+        };
+        ClaimSearchPage: {
+            items: components["schemas"]["ClaimSearchResult"][];
+            page: number;
+            size: number;
+            /** Format: int64 */
+            totalElements: number;
+            totalPages: number;
+        };
+        /** @description The restaurant's privacy program settings, as a whole document inside the settings replace. Changing it requires `PRIVACY_WRITE`. The three retention periods are bounded by the database as well as by this service, because a statutory minimum should not be enforceable and editable by the same person: a period outside its bounds is a `400` carrying `urn:quickdish:problem:retention-period-invalid`, naming the field and both bounds. */
+        PrivacySettingsRequest: {
+            /** @description How long a granted claim's name and identification number are kept, counted from the end of the Manila year the claim was submitted in. The floor of 1216 days is the shortest period that cannot expire before the assessment window on that taxable year closes; the ceiling is ten years, the longest preservation period Philippine tax regulation asks for. Lowering it can make records purgeable on the next pass, which the console states as a count before the save, because it is a one-way action. */
+            claimEvidenceRetentionDays: number;
+            /** @description How long the record of who changed whose access is kept. */
+            staffChangeRetentionDays: number;
+            /** @description How long a closed request's requester contact is kept. The dates, kind, state and outcome are kept regardless: they are what proves the request was handled. */
+            dsrRecordRetentionDays: number;
+            /** @description The Data Protection Officer this restaurant designated. Null clears it. */
+            dpoName?: string | null;
+            /** @description Lower-cased and trimmed, and it must contain an `@`. Null clears it. */
+            dpoEmail?: string | null;
+            dpoPhone?: string | null;
+            /** @description The restaurant's own National Privacy Commission registration number, if it is required to register. */
+            npcRegistrationNumber?: string | null;
+            /**
+             * Format: date-time
+             * @description From when a statutory claim must carry a privacy-notice acknowledgement. Absent or null leaves it unchanged. It is accepted only up to 30 days in the future, so the gate cannot be parked out of reach.
+             */
+            consentRequiredFrom?: string | null;
+        };
+        /** @description The restaurant's privacy program as it now stands. It carries no requester contact and no claimant name. */
+        PrivacySettings: {
+            claimEvidenceRetentionDays: number;
+            staffChangeRetentionDays: number;
+            dsrRecordRetentionDays: number;
+            dpo: components["schemas"]["PrivacyDpoContact"] | null;
+            npcRegistrationNumber: string | null;
+            /** Format: date-time */
+            consentRequiredFrom: string;
+            /** @description The version this restaurant published, and null when it has published none, which the console shows as a warning. */
+            noticeVersion: string | null;
+            /** Format: date-time */
+            noticePublishedAt: string | null;
+            /**
+             * Format: int64
+             * @description How many claims this restaurant holds with no consent record, which is the size of its pre-program history. Nothing is backfilled: nobody was asked, and recording that they were would be an invention.
+             */
+            claimsWithoutConsentCount: number;
+            /**
+             * Format: int64
+             * @description How many claims have had their evidence destroyed under the retention policy.
+             */
+            claimsWithPurgedEvidenceCount: number;
+            /** @description How long the audit trail is kept, stated rather than configured. No code deletes an audit row: the trail is the first thing an examination reads, and a purge path for it is a deliberate, audited migration rather than a setting. */
+            auditTrailRetention: string;
         };
         /**
          * @description Whether the restaurant is VAT-registered. VAT_REGISTERED means menu prices are VAT-inclusive at the national rate; NON_VAT means they carry no VAT, so a receipt reports the whole sale as non-VAT sales. Every restaurant that existed before tax settings reads VAT_REGISTERED, which is how it was already priced.
@@ -6123,6 +6846,8 @@ export interface components {
         };
         /** @description A Senior or PWD claim made on one share. The evidence fields are the same ones a claimed order submits and are validated the same way; the name and the identifier are encrypted at rest and never returned to a diner's route. */
         TabShareClaimRequest: {
+            /** @description The claimant's acknowledgement of the privacy notice, collected on the diner's own device exactly as it is for a claimed order. Optional in the schema and required in behaviour from the restaurant's `consentRequiredFrom` instant. */
+            consent?: components["schemas"]["StatutoryClaimConsentRequest"] | null;
             /** @description Which share of this plan is claiming. It must be a share the plan has. */
             shareIndex: number;
             type: components["schemas"]["StatutoryClaimType"];
@@ -7672,6 +8397,28 @@ export interface components {
         };
         /** @description No Z-read was taken and nothing was stored, including the Z number, which rolls back with the transaction that allocated it. The problem `type` is `urn:quickdish:problem:staff-unavailable`: the number or the document could not be written. The same request may be repeated with the same `clientRequestId`. */
         ZReadUnavailable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /**
+         * @description Nothing was stored. The problem `type` names which rule refused the act, and it is what a client branches
+         *     on; `detail` is a short sentence meant for a person.
+         *     `urn:quickdish:problem:dsr-state-invalid` means the request is not in a state this act is legal from, and
+         *     the `detail` names the state it is in: it is also the answer to the loser of two administrators closing one
+         *     request at the same moment, which the register settles on its terminal-state rule.
+         *     `dsr-identity-unverified` means a fulfilment was attempted before the requester's identity was verified,
+         *     which is the one control whose failure is itself a breach.
+         *     `dsr-not-purgeable` means a linked claim is still inside the statutory retention period, and the `detail`
+         *     names the earliest date its evidence is destroyed automatically, so the refusal is an answer rather than a
+         *     no. `staff-not-erasable` means the member is still active, or is the restaurant's last administrator.
+         *     `privacy-notice-unpublished` means the notice has no Data Protection Officer contact to publish with.
+         *     `request-key-reused` means the `clientRequestId` has already been used for a different request.
+         */
+        PrivacyConflict: {
             headers: {
                 [name: string]: unknown;
             };
@@ -11374,6 +12121,357 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuditEventPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    getPrivacyNotice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The notice as it renders for this restaurant, published or not. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrivacyNoticeDocument"];
+                };
+            };
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    publishPrivacyNotice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The notice state after publication. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrivacyNoticeState"];
+                };
+            };
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["PrivacyConflict"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    listDataSubjectRequests: {
+        parameters: {
+            query?: {
+                /** @description Only requests in this state. */
+                state?: components["schemas"]["DataSubjectRequestState"];
+                /** @description Only requests about a diner, or only those about a staff member. */
+                subjectKind?: components["schemas"]["DataSubjectKind"];
+                /** @description Zero-based page number. */
+                page?: components["parameters"]["Page"];
+                /** @description Items per page. */
+                size?: components["parameters"]["PageSize"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the register. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataSubjectRequestPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    createDataSubjectRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateDataSubjectRequestRequest"];
+            };
+        };
+        responses: {
+            /** @description A replay of a `clientRequestId` that already created a request. Nothing was created. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataSubjectRequest"];
+                };
+            };
+            /** @description The request as recorded. */
+            201: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataSubjectRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["PrivacyConflict"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    getDataSubjectRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request and what it is linked to. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataSubjectRequestDetail"];
+                };
+            };
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    verifyRequesterIdentity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VerifyRequesterIdentityRequest"];
+            };
+        };
+        responses: {
+            /** @description The request, now verified. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataSubjectRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["PrivacyConflict"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    linkRequestClaims: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LinkRequestClaimsRequest"];
+            };
+        };
+        responses: {
+            /** @description The request and the claims it is now linked to. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataSubjectRequestDetail"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["PrivacyConflict"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    fulfilDataSubjectRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FulfilDataSubjectRequestRequest"];
+            };
+        };
+        responses: {
+            /** @description The request, now fulfilled. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataSubjectRequestDetail"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["PrivacyConflict"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    closeDataSubjectRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CloseDataSubjectRequestRequest"];
+            };
+        };
+        responses: {
+            /** @description The request, now closed. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataSubjectRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["PrivacyConflict"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    getSubjectAccessPack: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The access pack. Never cached and never stored. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubjectAccessPack"];
+                };
+            };
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["PrivacyConflict"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    searchClaimsForRequest: {
+        parameters: {
+            query: {
+                /** @description First day of the report, inclusive (ISO `YYYY-MM-DD`, in the restaurant's local time, Asia/Manila). Required: an unbounded report would be the expensive one by default. */
+                from: components["parameters"]["ReportFrom"];
+                /** @description Last day of the report, inclusive (ISO `YYYY-MM-DD`, in the restaurant's local time, Asia/Manila). Must not be before `from`, and the range must not span more than 366 days. */
+                to: components["parameters"]["ReportTo"];
+                /** @description Only claims of this benefit kind. */
+                claimType?: components["schemas"]["StatutoryClaimType"];
+                /** @description The last characters of the identification number, matched as a suffix of the stored mask. */
+                maskedReference?: string;
+                /** @description Zero-based page number. */
+                page?: components["parameters"]["Page"];
+                /** @description Items per page. */
+                size?: components["parameters"]["PageSize"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of matching claims, masked. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClaimSearchPage"];
                 };
             };
             400: components["responses"]["BadRequest"];
