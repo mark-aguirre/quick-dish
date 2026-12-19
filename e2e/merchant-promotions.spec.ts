@@ -395,7 +395,7 @@ test.describe("merchant promotions", () => {
 
     const started = await checkout(request, tenantA.scene, {
       items: [{ productId: tapa.id, quantity: 1 }],
-      statutoryClaim: { type: "SENIOR_CITIZEN", customerName: "E2E Promo Customer", idType: "TEST_ID", idReference: "TEST-00005678" },
+      statutoryClaim: { type: "SENIOR_CITIZEN", consent: { noticeVersion: "QUICKDISH_PRIVACY_NOTICE_1.0", acknowledged: true }, customerName: "E2E Promo Customer", idType: "TEST_ID", idReference: "TEST-00005678" },
     });
     expect(started.status(), await started.text()).toBe(201);
     const order = await started.json() as {

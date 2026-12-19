@@ -2,9 +2,12 @@
 
 import { useState } from "react";
 import { Button, Money } from "@quickdish/ui";
+import Link from "next/link";
 import { MinusIcon, PlusIcon } from "../../components/icons";
 import { Sheet } from "../../components/Sheet";
+import { consentLabel, consentSummary, privacyNoticePath } from "../../lib/privacy-notice";
 import { newClientRequestId } from "../checkout/checkout-request";
+import type { PublicPrivacyNotice } from "../menu/menu-model";
 import type { CreateSplitRequest } from "./tab-request";
 import { MAX_EVEN_SHARES, MIN_EVEN_SHARES } from "./tab-request";
 import type { Tab } from "./tab-schema";
@@ -13,6 +16,14 @@ import type { SplitMode } from "./tab-view";
 
 interface SplitSheetProps {
   tab: Tab;
+  /** The table this tab belongs to, so the notice opens on this scene's own page. */
+  scene: string;
+  /**
+   * The restaurant's privacy notice. Null only when the menu it travels in could not be read, in which case
+   * no claim is collected here: evidence taken without the notice the diner agreed to is evidence nobody
+   * consented to give, and a staff member can still add the discount at the counter.
+   */
+  privacy: PublicPrivacyNotice | null;
   busy: boolean;
   /** The refusal the diners are reading, written by this app. */
   error?: string | undefined;
@@ -29,7 +40,7 @@ interface SplitSheetProps {
  * counts. A split by seat names nothing: the seats answer the assignment themselves, from the chair each round
  * was ordered from.
  */
-export function SplitSheet({ tab, busy, error, onClose, onCreate }: Readonly<SplitSheetProps>) {
+export function SplitSheet({ tab, scene, privacy, busy, error, onClose, onCreate }: Readonly<SplitSheetProps>) {
   const [mode, setMode] = useState<SplitMode>("EVEN");
   const [shareCount, setShareCount] = useState(2);
   const [shareOf, setShareOf] = useState<Readonly<Record<string, number>>>({});
@@ -38,6 +49,7 @@ export function SplitSheet({ tab, busy, error, onClose, onCreate }: Readonly<Spl
   const [claimShareIndex, setClaimShareIndex] = useState(0);
   const [customerName, setCustomerName] = useState("");
   const [idReference, setIdReference] = useState("");
+  const [acknowledged, setAcknowledged] = useState(false);
 
   const units = liveUnits(tab);
   const seats = seatLabels(tab);
@@ -50,7 +62,7 @@ export function SplitSheet({ tab, busy, error, onClose, onCreate }: Readonly<Spl
   const shares = shareLabels.length;
 
   const itemsReady = mode !== "ITEMS" || assignmentComplete(units, shareOf, shareCount);
-  const claimComplete = !claiming || (customerName.trim() !== "" && idReference.trim() !== "");
+  const claimComplete = !claiming || (customerName.trim() !== "" && idReference.trim() !== "" && acknowledged && privacy !== null);
   const ready = itemsReady && claimComplete && claimShareIndex < shares && tab.amountDueCentavos > 0;
   const unassigned = units.filter((unit) => shareOf[unit.key] === undefined).length;
 
@@ -72,11 +84,12 @@ export function SplitSheet({ tab, busy, error, onClose, onCreate }: Readonly<Spl
       mode,
       ...(mode === "EVEN" ? { shareCount } : {}),
       ...(mode === "ITEMS" ? { assignments: assignmentsFrom(units, shareOf) } : {}),
-      ...(claiming
+      ...(claiming && privacy
         ? {
           statutoryClaim: {
             shareIndex: claimShareIndex,
             type: claimType,
+            consent: { noticeVersion: privacy.noticeVersion, acknowledged: true },
             customerName: customerName.trim(),
             idType: claimType === "SENIOR_CITIZEN" ? "SENIOR_CITIZEN_ID" : "PWD_ID",
             idReference: idReference.trim(),
@@ -198,11 +211,15 @@ export function SplitSheet({ tab, busy, error, onClose, onCreate }: Readonly<Spl
 
       <section className="cm-tab__claim" aria-labelledby="cm-tab-claim-title">
         <h3 id="cm-tab-claim-title" className="cm-tab__section-title">Senior or PWD discount</h3>
+        {privacy === null ? (
+          <p className="cm-tab__hint">Ask a staff member to add a Senior Citizen or PWD discount to a share.</p>
+        ) : (
         <label className="cm-tab__claim-toggle" data-selected={claiming || undefined}>
           <input type="checkbox" checked={claiming} disabled={busy} onChange={(event) => setClaiming(event.target.checked)} />
           <span>One of us claims a Senior Citizen or PWD discount</span>
         </label>
-        {claiming ? (
+        )}
+        {claiming && privacy ? (
           <div className="cm-tab__claim-fields">
             <fieldset className="cm-tab__claim-type">
               <legend>Discount type</legend>
@@ -230,6 +247,21 @@ export function SplitSheet({ tab, busy, error, onClose, onCreate }: Readonly<Spl
               <input id="tab-claim-id" autoComplete="off" autoCapitalize="characters" value={idReference} maxLength={40} disabled={busy} onChange={(event) => setIdReference(event.target.value)} />
             </div>
             <p className="cm-tab__hint">The restaurant checks the ID before this share can be paid. The discount applies to that share only.</p>
+            <div className="cm-consent">
+              <p className="cm-consent__summary">{consentSummary(privacy)}</p>
+              <Link className="cm-link qd-focusable" href={privacyNoticePath(scene)} prefetch={false} target="_blank" rel="noreferrer">Read the privacy notice</Link>
+              <label className="cm-consent__check" htmlFor="tab-claim-consent">
+                <input
+                  id="tab-claim-consent"
+                  type="checkbox"
+                  required
+                  checked={acknowledged}
+                  disabled={busy}
+                  onChange={(event) => setAcknowledged(event.target.checked)}
+                />
+                <span>{consentLabel(privacy)}</span>
+              </label>
+            </div>
           </div>
         ) : null}
       </section>

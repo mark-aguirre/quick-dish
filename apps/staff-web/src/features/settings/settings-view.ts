@@ -9,6 +9,8 @@ export type PaymentMethod = components["schemas"]["PaymentMethodName"];
 export type TaxSettings = components["schemas"]["TaxSettings"];
 export type TaxSettingsRequest = components["schemas"]["TaxSettingsRequest"];
 export type VatRegistration = components["schemas"]["VatRegistration"];
+export type PrivacySettings = components["schemas"]["PrivacySettings"];
+export type PrivacySettingsRequest = components["schemas"]["PrivacySettingsRequest"];
 
 /** The contract's limits, repeated here so the browser can explain a refusal before the server has to. */
 export const MAX_WINDOWS_A_DAY = 2;
@@ -260,6 +262,90 @@ export function permitError(draft: TaxDraft): string | undefined {
   return undefined;
 }
 
+/**
+ * The bounds the database enforces as well as this form. The floor on claim evidence is the shortest period
+ * that cannot expire before the assessment window on that taxable year closes, which is why it is a floor and
+ * not a preference: a settings screen is not where a statutory minimum should be editable.
+ */
+export const MIN_CLAIM_EVIDENCE_RETENTION_DAYS = 1216;
+export const MIN_RETENTION_DAYS = 365;
+export const MAX_RETENTION_DAYS = 3650;
+export const MAX_DPO_NAME_LENGTH = 120;
+export const MAX_DPO_EMAIL_LENGTH = 254;
+export const MAX_DPO_PHONE_LENGTH = 32;
+export const MAX_NPC_NUMBER_LENGTH = 60;
+
+/** The privacy program being edited. Every period is text, as typed; a blank contact field clears it. */
+export interface PrivacyDraft {
+  claimEvidenceRetentionDays: string;
+  staffChangeRetentionDays: string;
+  dsrRecordRetentionDays: string;
+  dpoName: string;
+  dpoEmail: string;
+  dpoPhone: string;
+  npcRegistrationNumber: string;
+}
+
+function retentionError(label: string, value: string, floor: number): string | undefined {
+  const trimmed = value.trim();
+  if (!/^[0-9]{1,5}$/.test(trimmed)) return `Enter the ${label} as a whole number of days.`;
+  const days = Number(trimmed);
+  if (days < floor || days > MAX_RETENTION_DAYS) return `Keep the ${label} between ${floor} and ${MAX_RETENTION_DAYS} days.`;
+  return undefined;
+}
+
+/** The first problem with the privacy program the administrator typed, or undefined when it can be sent. */
+export function privacyError(draft: PrivacyDraft): string | undefined {
+  const periods = retentionError("claim evidence period", draft.claimEvidenceRetentionDays, MIN_CLAIM_EVIDENCE_RETENTION_DAYS)
+    ?? retentionError("staff access history period", draft.staffChangeRetentionDays, MIN_RETENTION_DAYS)
+    ?? retentionError("request record period", draft.dsrRecordRetentionDays, MIN_RETENTION_DAYS);
+  if (periods) return periods;
+  const email = draft.dpoEmail.trim();
+  if (email !== "" && !/^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/.test(email)) return "Enter the Data Protection Officer's email address.";
+  for (const [label, value, limit] of [
+    ["name", draft.dpoName, MAX_DPO_NAME_LENGTH],
+    ["phone number", draft.dpoPhone, MAX_DPO_PHONE_LENGTH],
+    ["NPC registration number", draft.npcRegistrationNumber, MAX_NPC_NUMBER_LENGTH],
+  ] as const) {
+    const trimmed = value.trim();
+    if (trimmed.length > limit) return `Keep the ${label} to ${limit} characters.`;
+    if (controlCharacters(trimmed)) return `The ${label} must not contain control characters.`;
+  }
+  return undefined;
+}
+
+/** The privacy program as the form shows it. */
+export function privacyDraftFromSettings(settings: RestaurantSettings): PrivacyDraft {
+  const privacy = settings.privacy;
+  return {
+    claimEvidenceRetentionDays: String(privacy?.claimEvidenceRetentionDays ?? MIN_CLAIM_EVIDENCE_RETENTION_DAYS),
+    staffChangeRetentionDays: String(privacy?.staffChangeRetentionDays ?? MIN_RETENTION_DAYS),
+    dsrRecordRetentionDays: String(privacy?.dsrRecordRetentionDays ?? MIN_RETENTION_DAYS),
+    dpoName: privacy?.dpo?.name ?? "",
+    dpoEmail: privacy?.dpo?.email ?? "",
+    dpoPhone: privacy?.dpo?.phone ?? "",
+    npcRegistrationNumber: privacy?.npcRegistrationNumber ?? "",
+  };
+}
+
+/**
+ * The privacy half of the whole-document replace. A field left blank is an explicit null, which clears it.
+ * `consentRequiredFrom` is deliberately not sent: the cutoff is set once by the deploy and this form has no
+ * reason to move it, and an absent value leaves it as it stands.
+ */
+export function privacyRequestFromDraft(draft: PrivacyDraft): PrivacySettingsRequest {
+  const cleared = (value: string) => (value.trim() === "" ? null : value.trim());
+  return {
+    claimEvidenceRetentionDays: Number(draft.claimEvidenceRetentionDays.trim()),
+    staffChangeRetentionDays: Number(draft.staffChangeRetentionDays.trim()),
+    dsrRecordRetentionDays: Number(draft.dsrRecordRetentionDays.trim()),
+    dpoName: cleared(draft.dpoName),
+    dpoEmail: draft.dpoEmail.trim() === "" ? null : draft.dpoEmail.trim().toLowerCase(),
+    dpoPhone: cleared(draft.dpoPhone),
+    npcRegistrationNumber: cleared(draft.npcRegistrationNumber),
+  };
+}
+
 export interface SettingsDraft {
   name: string;
   logoImageId: string | null;
@@ -271,6 +357,7 @@ export interface SettingsDraft {
   /** The service charge as the administrator types it: a percentage, or empty for none. */
   serviceChargePercent: string;
   tax: TaxDraft;
+  privacy: PrivacyDraft;
 }
 
 /** The highest service charge an administrator may set, as a percentage. */
@@ -370,6 +457,7 @@ export function draftFromSettings(settings: RestaurantSettings): SettingsDraft {
     paymentMethods: settings.paymentMethods.selected === null ? null : [...settings.paymentMethods.selected],
     serviceChargePercent: serviceChargePercentText(settings.serviceChargeRateBasisPoints ?? 0),
     tax: taxDraftFromSettings(settings),
+    privacy: privacyDraftFromSettings(settings),
   };
 }
 
@@ -385,6 +473,7 @@ export function requestFromDraft(draft: SettingsDraft): RestaurantSettingsReques
     paymentMethods: draft.paymentMethods === null ? null : [...draft.paymentMethods],
     serviceChargeRateBasisPoints: serviceChargeBasisPoints(draft.serviceChargePercent) ?? 0,
     tax: taxRequestFromDraft(draft.tax),
+    privacy: privacyRequestFromDraft(draft.privacy),
   };
 }
 

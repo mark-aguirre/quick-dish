@@ -9,7 +9,7 @@ describe("staff route access policy", () => {
       ["Setup", ["Menu", "Categories", "Tables & QR"]],
       ["Operations", ["New order", "Shift", "Orders", "Tabs", "Kitchen"]],
       ["Sales", ["Discount claims", "Promotions", "Payments", "Reports"]],
-      ["Administration", ["Audit log", "Staff", "Settings"]],
+      ["Administration", ["Audit log", "Privacy", "Staff", "Settings"]],
     ]);
     expect(routesFor(["ADMIN"])).toHaveLength(STAFF_ROUTES.length);
   });
@@ -65,14 +65,15 @@ describe("staff route access policy", () => {
 
     expect(audit).toMatchObject({ href: "/audit", label: "Audit log", group: "administration", roles: ["ADMIN", "MANAGER"] });
     const ids = STAFF_ROUTES.map((route) => route.id);
-    expect(ids.indexOf("audit")).toBeLessThan(ids.indexOf("staff"));
-    for (const id of ["staff", "settings", "promotions"] as const) {
+    expect(ids.indexOf("audit")).toBeLessThan(ids.indexOf("privacy"));
+    expect(ids.indexOf("privacy")).toBeLessThan(ids.indexOf("staff"));
+    for (const id of ["privacy", "staff", "settings", "promotions"] as const) {
       expect(STAFF_ROUTES.find((route) => route.id === id)?.roles, id).toEqual(["ADMIN"]);
     }
   });
 
   it("refuses a cashier and a cook every area their role cannot act on", () => {
-    const refusedToCashier: readonly StaffRouteId[] = ["menu", "categories", "tables", "kitchen", "promotions", "reports", "audit", "staff", "settings"];
+    const refusedToCashier: readonly StaffRouteId[] = ["menu", "categories", "tables", "kitchen", "promotions", "reports", "audit", "privacy", "staff", "settings"];
     for (const id of refusedToCashier) {
       expect(canAccessRoute(["CASHIER"], id), id).toBe(false);
       expect(canAccessRoute(["ADMIN"], id), id).toBe(true);
@@ -80,6 +81,7 @@ describe("staff route access policy", () => {
     expect(canAccessRoute(["KITCHEN"], "kitchen")).toBe(true);
     expect(canAccessRoute(["KITCHEN"], "orders")).toBe(false);
     expect(canAccessRoute(["MANAGER"], "audit")).toBe(true);
+    expect(canAccessRoute(["MANAGER"], "privacy")).toBe(false);
     expect(canAccessRoute(["MANAGER"], "staff")).toBe(false);
   });
 

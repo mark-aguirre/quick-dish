@@ -12,7 +12,7 @@ import type { TenantFixture } from "./fixtures";
  */
 
 const SENIOR_NAME = "E2E Receipt Senior";
-const SENIOR_CLAIM = { type: "SENIOR_CITIZEN", customerName: SENIOR_NAME, idType: "TEST_ID", idReference: "TEST-00004321" } as const;
+const SENIOR_CLAIM = { type: "SENIOR_CITIZEN", consent: { noticeVersion: "QUICKDISH_PRIVACY_NOTICE_1.0", acknowledged: true }, customerName: SENIOR_NAME, idType: "TEST_ID", idReference: "TEST-00004321" } as const;
 
 /** The BIR identity the Non-VAT scenario types into the settings screen. */
 const BIR = {

@@ -49,6 +49,19 @@ const SETTINGS = {
     invoiceSeriesExhausted: false,
     official: true,
   },
+  privacy: {
+    claimEvidenceRetentionDays: 1825,
+    staffChangeRetentionDays: 1095,
+    dsrRecordRetentionDays: 1095,
+    dpo: { name: "Ana Reyes", email: "dpo@casaverde.example", phone: "+63 2 8123 4567" },
+    npcRegistrationNumber: "NPC-2026-000123",
+    consentRequiredFrom: "2026-12-18T03:00:00Z",
+    noticeVersion: "QUICKDISH_PRIVACY_NOTICE_1.0",
+    noticePublishedAt: "2026-12-11T03:00:00Z",
+    claimsWithoutConsentCount: 4,
+    claimsWithPurgedEvidenceCount: 0,
+    auditTrailRetention: "kept for ten years",
+  },
   updatedAt: "2026-12-11T11:42:00Z",
 } as const;
 
@@ -58,7 +71,7 @@ describe("the restaurant settings schema", () => {
 
     expect(parsed).toEqual(SETTINGS);
     expect(Object.keys(parsed).sort()).toEqual([
-      "logoImageId", "name", "openNow", "openingHours", "ordering", "orderingMode", "paymentMethods",
+      "logoImageId", "name", "openNow", "openingHours", "ordering", "orderingMode", "paymentMethods", "privacy",
       "serviceChargeRateBasisPoints", "slug", "tax", "timeZone", "updatedAt",
     ]);
     expect(Object.keys(parsed.ordering).sort()).toEqual(["acceptingOrders", "note", "pausedAt", "updatedAt"]);

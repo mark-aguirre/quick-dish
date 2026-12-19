@@ -119,7 +119,7 @@ Payments track their own states (`CREATING`, `PENDING`, `PAID`, `FAILED`, `EXPIR
 - `packages/api-client`: checked-in generated TypeScript types
 - `packages/ui`: shared accessible UI
 - `infra/caddy`: public TLS and ingress policy
-- `docs/runbooks`: operating procedures, including [rate limiting](docs/runbooks/rate-limiting.md)
+- `docs/runbooks`: operating procedures, including [rate limiting](docs/runbooks/rate-limiting.md), [the Data Privacy Act program](docs/runbooks/data-privacy-program.md) and [data breach response](docs/runbooks/data-breach-response.md)
 
 ## Development
 

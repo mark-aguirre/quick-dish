@@ -38,7 +38,19 @@ const OPEN: RestaurantSettings = {
     invoiceSeriesExhausted: false,
     official: false,
   },
-  updatedAt: "2026-12-11T03:00:00Z",
+  privacy: {
+    claimEvidenceRetentionDays: 1825,
+    staffChangeRetentionDays: 1095,
+    dsrRecordRetentionDays: 1095,
+    dpo: { name: "Ana Reyes", email: "dpo@casaverde.example", phone: null },
+    npcRegistrationNumber: null,
+    consentRequiredFrom: "2026-12-18T03:00:00Z",
+    noticeVersion: "QUICKDISH_PRIVACY_NOTICE_1.0",
+    noticePublishedAt: "2026-12-11T03:00:00Z",
+    claimsWithoutConsentCount: 0,
+    claimsWithPurgedEvidenceCount: 0,
+    auditTrailRetention: "kept for ten years",
+  },  updatedAt: "2026-12-11T03:00:00Z",
 };
 
 const SAVED_TAX = {
@@ -206,6 +218,17 @@ describe("the settings workspace", () => {
       paymentMethods: ["card", "gcash"],
       serviceChargeRateBasisPoints: 0,
       tax: SAVED_TAX,
+      // The privacy program is part of the same whole-document replace, so a save always states it: an omitted
+      // block would be read as "leave it", and the retention periods are the one thing that must not drift.
+      privacy: {
+        claimEvidenceRetentionDays: 1825,
+        staffChangeRetentionDays: 1095,
+        dsrRecordRetentionDays: 1095,
+        dpoName: "Ana Reyes",
+        dpoEmail: "dpo@casaverde.example",
+        dpoPhone: null,
+        npcRegistrationNumber: null,
+      },
     });
     expect(await screen.findByRole("status")).toHaveTextContent("Settings saved.");
   });

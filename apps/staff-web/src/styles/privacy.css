@@ -1,0 +1,218 @@
+/*
+ * The privacy register: the queue of data-subject requests, the intake form, and the steps that answer one.
+ * It follows the audit log's shape, because the two screens are read by the same person for the same kind of
+ * reason: to show what was done and when.
+ */
+.qpv-page,
+.qpv-workspace {
+  width: 100%;
+  max-width: var(--qs-content-max);
+  min-width: 0;
+}
+.qpv-page { gap: 0; }
+.qpv-workspace { display: grid; gap: var(--qd-space-4); }
+.qpv-workspace button,
+.qpv-workspace input,
+.qpv-workspace select,
+.qpv-workspace textarea { font: inherit; box-sizing: border-box; }
+
+.qpv-header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--qd-space-3);
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: var(--qd-space-1) 0 0;
+}
+.qpv-header h1 {
+  margin: 0;
+  color: var(--qd-green);
+  font-size: 2.45rem;
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+.qpv-header p { margin: var(--qd-space-1) 0 0; color: var(--qd-ink); }
+
+.qpv-button {
+  min-height: var(--qd-target-min);
+  padding: 0 var(--qd-space-4);
+  border: 1px solid var(--qd-line);
+  border-radius: 999px;
+  background: var(--qd-surface);
+  color: var(--qd-ink);
+  cursor: pointer;
+}
+.qpv-button--primary {
+  border-color: var(--qd-green);
+  background: var(--qd-green);
+  color: var(--qd-on-green);
+  font-weight: 600;
+}
+.qpv-button--danger {
+  border-color: var(--qd-danger-fg);
+  background: var(--qd-surface);
+  color: var(--qd-danger-fg);
+  font-weight: 600;
+}
+.qpv-button[disabled] {
+  border-color: var(--qd-line);
+  background: var(--qd-disabled-bg);
+  color: var(--qd-disabled-fg);
+  cursor: default;
+}
+
+.qpv-notice {
+  margin: 0;
+  padding: var(--qd-space-3) var(--qd-space-4);
+  border-radius: var(--qd-radius-control);
+}
+.qpv-notice--status { background: var(--qd-success-bg); color: var(--qd-success-fg); }
+.qpv-notice--alert { background: var(--qd-danger-bg); color: var(--qd-danger-fg); }
+
+.qpv-card,
+.qpv-filters,
+.qpv-state,
+.qpv-detail {
+  display: grid;
+  gap: var(--qd-space-3);
+  padding: var(--qd-space-4);
+  border: 1px solid var(--qd-line);
+  border-radius: var(--qd-radius-card);
+  background: var(--qd-surface);
+}
+.qpv-filters { grid-auto-flow: column; justify-content: start; }
+.qpv-state { justify-items: start; margin: 0; color: var(--qd-ink); }
+.qpv-state p { margin: 0; }
+
+.qpv-card__head h2,
+.qpv-card__head h3 { margin: 0; color: var(--qd-green); font-size: 1.15rem; }
+.qpv-card__head p { margin: var(--qd-space-1) 0 0; color: var(--qd-muted); }
+
+.qpv-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  gap: var(--qd-space-3);
+}
+.qpv-field {
+  display: grid;
+  gap: var(--qd-space-1);
+  min-width: 0;
+  color: var(--qd-muted);
+  font-size: 0.85rem;
+}
+.qpv-field input,
+.qpv-field select,
+.qpv-field textarea {
+  min-height: var(--qd-target-min);
+  padding: var(--qd-space-2) var(--qd-space-3);
+  border: 1px solid var(--qd-border-control);
+  border-radius: var(--qd-radius-control);
+  background: var(--qd-surface);
+  color: var(--qd-ink);
+}
+.qpv-field textarea { min-height: 4rem; resize: vertical; }
+.qpv-field small { color: var(--qd-muted); font-size: 0.78rem; }
+
+.qpv-hint { margin: 0; color: var(--qd-muted); font-size: 0.85rem; }
+.qpv-empty { margin: 0; color: var(--qd-muted); }
+.qpv-error {
+  margin: 0;
+  padding: var(--qd-space-2) var(--qd-space-3);
+  border-radius: var(--qd-radius-control);
+  background: var(--qd-danger-bg);
+  color: var(--qd-danger-fg);
+}
+
+.qpv-actions { display: flex; flex-wrap: wrap; gap: var(--qd-space-2); }
+.qpv-refuse {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--qd-space-3);
+  align-items: end;
+  padding-top: var(--qd-space-3);
+  border-top: 1px solid var(--qd-line);
+}
+
+.qpv-results { display: grid; gap: var(--qd-space-2); margin: 0; padding: 0; list-style: none; }
+.qpv-result {
+  display: grid;
+  grid-template-columns: 1.25rem minmax(0, 1fr);
+  gap: var(--qd-space-3);
+  align-items: center;
+  min-height: var(--qd-target-min);
+  padding: var(--qd-space-2) var(--qd-space-3);
+  border: 1px solid var(--qd-line);
+  border-radius: var(--qd-radius-control);
+  cursor: pointer;
+}
+.qpv-result small { display: block; color: var(--qd-muted); font-size: 0.8rem; }
+
+.qpv-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--qd-line);
+  border-radius: var(--qd-radius-card);
+  background: var(--qd-surface);
+}
+.qpv-table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
+.qpv-table th,
+.qpv-table td {
+  padding: var(--qd-space-3);
+  border-bottom: 1px solid var(--qd-line);
+  color: var(--qd-ink);
+  text-align: start;
+  vertical-align: top;
+  font-weight: 400;
+}
+.qpv-table thead th { color: var(--qd-green); font-weight: 600; white-space: nowrap; }
+.qpv-table tbody tr:last-child th,
+.qpv-table tbody tr:last-child td { border-bottom: none; }
+.qpv-table tbody tr[data-overdue="true"] td,
+.qpv-table tbody tr[data-overdue="true"] th { background: var(--qd-warning-bg); }
+.qpv-table small { display: block; color: var(--qd-muted); font-size: 0.8rem; }
+.qpv-table__when { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.qpv-row {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  min-height: var(--qd-target-min);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--qd-ink);
+  text-align: start;
+  cursor: pointer;
+}
+.qpv-row[aria-pressed="true"] strong { color: var(--qd-green); }
+.qpv-row small { display: block; color: var(--qd-muted); font-size: 0.8rem; }
+
+.qpv-pagination { display: flex; align-items: center; gap: var(--qd-space-3); }
+
+.qpv-detail__head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--qd-space-3);
+  align-items: flex-start;
+  justify-content: space-between;
+}
+.qpv-detail__head h2 { margin: 0; color: var(--qd-green); font-size: 1.35rem; }
+.qpv-detail__head p { margin: var(--qd-space-1) 0 0; color: var(--qd-muted); }
+.qpv-detail__note { margin: 0; overflow-wrap: anywhere; }
+.qpv-detail__closed {
+  margin: 0;
+  padding: var(--qd-space-3);
+  border-radius: var(--qd-radius-control);
+  background: var(--qd-neutral-bg);
+  color: var(--qd-neutral-fg);
+}
+
+.qpv-help {
+  display: flex;
+  align-items: center;
+  gap: var(--qd-space-2);
+  padding: var(--qd-space-3);
+  border: 1px dashed var(--qd-line);
+  border-radius: var(--qd-radius-control);
+  color: var(--qd-muted);
+}
+.qpv-help svg { flex: 0 0 auto; inline-size: 1.15rem; block-size: 1.15rem; }

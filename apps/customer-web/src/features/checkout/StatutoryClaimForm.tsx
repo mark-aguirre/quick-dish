@@ -1,15 +1,22 @@
 "use client";
 
+import Link from "next/link";
 import { useId, useState } from "react";
 import { Button } from "@quickdish/ui";
 import { IdentificationIcon, InformationIcon } from "../../components/icons";
 import { Sheet } from "../../components/Sheet";
+import { consentLabel, consentSummary, privacyNoticePath } from "../../lib/privacy-notice";
+import type { PublicPrivacyNotice } from "../menu/menu-model";
 import type { StatutoryComparison } from "../promotions/promotion-schema";
 import { DEFAULT_DISCOUNT_PREFERENCE, type DiscountPreference, type StatutoryClaimInput } from "./checkout-request";
 import { DiscountChoice } from "./DiscountChoice";
 
 interface StatutoryClaimFormProps {
   chairLabel: string;
+  /** The table this claim is made at, so the notice opens on this scene's own page. */
+  scene: string;
+  /** The notice the diner is shown here, and whose version the consent record names. */
+  privacy: PublicPrivacyNotice;
   value: StatutoryClaimInput | null;
   /**
    * What each of the two lawful options would cost this cart, once the server has priced the claim type
@@ -24,16 +31,19 @@ interface StatutoryClaimFormProps {
 const defaultIdType = (type: StatutoryClaimInput["type"]) => type === "SENIOR_CITIZEN" ? "NCSC" : "PWD_ID";
 
 function isComplete(claim: StatutoryClaimInput | null): claim is StatutoryClaimInput {
-  return claim !== null && [claim.customerName, claim.idReference]
+  // The acknowledgement is part of a complete claim, not a step after it: evidence this form collected without
+  // it is evidence nobody agreed to give.
+  return claim !== null && claim.consent?.acknowledged === true && [claim.customerName, claim.idReference]
     .every((value) => value.trim().length > 0 && !/[\u0000-\u001f\u007f]/.test(value));
 }
 
 /** Collects one chair-scoped Senior Citizen or PWD claim without retaining unfinished evidence. */
-export function StatutoryClaimForm({ chairLabel, value, comparison = null, merchantDealApplies = false, onChange }: Readonly<StatutoryClaimFormProps>) {
+export function StatutoryClaimForm({ chairLabel, scene, privacy, value, comparison = null, merchantDealApplies = false, onChange }: Readonly<StatutoryClaimFormProps>) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<StatutoryClaimInput | null>(null);
   const titleId = useId();
   const dialogId = useId();
+  const consentId = useId();
   const selectedType = draft?.type;
   const idLabel = selectedType === "SENIOR_CITIZEN" ? "Senior Citizen ID number" : "PWD ID number";
 
@@ -52,6 +62,9 @@ export function StatutoryClaimForm({ chairLabel, value, comparison = null, merch
       type,
       // A diner who has not chosen asks for the better of the two, which is what BEST means.
       preference: current?.preference ?? DEFAULT_DISCOUNT_PREFERENCE,
+      // The version travels with the draft from the moment the form opens, so the record names the notice this
+      // page actually displayed rather than whatever the server renders by the time the claim arrives.
+      consent: current?.consent ?? { noticeVersion: privacy.noticeVersion, acknowledged: false },
       customerName: current?.customerName ?? "",
       idType: defaultIdType(type),
       idReference: current?.idReference ?? "",
@@ -60,6 +73,10 @@ export function StatutoryClaimForm({ chairLabel, value, comparison = null, merch
 
   function update(patch: Partial<Pick<StatutoryClaimInput, "customerName" | "idReference">>) {
     setDraft((current) => current ? { ...current, ...patch } : current);
+  }
+
+  function acknowledge(acknowledged: boolean) {
+    setDraft((current) => current ? { ...current, consent: { noticeVersion: privacy.noticeVersion, acknowledged } } : current);
   }
 
   function choose(preference: DiscountPreference) {
@@ -134,6 +151,20 @@ export function StatutoryClaimForm({ chairLabel, value, comparison = null, merch
                   <label htmlFor="claim-id-reference">{idLabel}</label>
                   <input id="claim-id-reference" required maxLength={100} autoComplete="off" placeholder="Enter ID number" value={draft.idReference} onChange={(event) => update({ idReference: event.target.value })} />
                   <p className="cm-claim__helper">Your restaurant may ask to see your valid ID. Enter the number only. Do not upload an ID image.</p>
+                </div>
+                <div className="cm-consent">
+                  <p className="cm-consent__summary">{consentSummary(privacy)}</p>
+                  <Link className="cm-link qd-focusable" href={privacyNoticePath(scene)} prefetch={false} target="_blank" rel="noreferrer">Read the privacy notice</Link>
+                  <label className="cm-consent__check" htmlFor={consentId}>
+                    <input
+                      id={consentId}
+                      type="checkbox"
+                      required
+                      checked={draft.consent?.acknowledged === true}
+                      onChange={(event) => acknowledge(event.target.checked)}
+                    />
+                    <span>{consentLabel(privacy)}</span>
+                  </label>
                 </div>
                 {value ? <Button variant="secondary" className="cm-claim__remove" onClick={remove}>Remove discount</Button> : null}
               </div>

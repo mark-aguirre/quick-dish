@@ -30,6 +30,7 @@ const claim = (overrides: Partial<Selection> | null = {}): Detail => ({
   status: "PENDING",
   version: 0,
   customerName: "Juan Dela Cruz",
+  evidenceState: "AVAILABLE",
   idType: "NCSC",
   idReferenceMasked: "••••5678",
   submittedAt: "2026-11-30T04:00:00Z",

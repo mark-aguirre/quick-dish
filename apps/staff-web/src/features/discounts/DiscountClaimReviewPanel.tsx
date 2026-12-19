@@ -1,6 +1,6 @@
 import type { components } from "@quickdish/api-client";
 import { Money } from "@quickdish/ui";
-import { claimPreferenceLabel, claimTypeLabel, selectedOptionLabel, selectionReasonLabel } from "./discount-view";
+import { claimPreferenceLabel, claimTypeLabel, claimantLabel, selectedOptionLabel, selectionReasonLabel } from "./discount-view";
 
 type Detail = components["schemas"]["DiscountClaimDetail"];
 
@@ -14,7 +14,7 @@ export function DiscountClaimReviewPanel({ claim, busy, onBack, onVerify, onReje
   const label = claimTypeLabel(claim.type);
   return <section className="qd-discounts__review" role="region" aria-label="Claim review">
     <button type="button" className="qd-discounts__back qd-focusable" onClick={onBack}>Back to claims</button>
-    <header><div><p className="qd-discounts__eyebrow">{label} · {claim.idReferenceMasked}</p><h2>{claim.customerName}</h2><p>{claim.tableNumber}{claim.chairNumber ? ` · ${claim.chairNumber}` : ""} · Order {claim.orderNumber}</p></div></header>
+    <header><div><p className="qd-discounts__eyebrow">{label} · {claim.idReferenceMasked}</p><h2>{claimantLabel(claim)}</h2><p>{claim.tableNumber}{claim.chairNumber ? ` · ${claim.chairNumber}` : ""} · Order {claim.orderNumber}</p></div></header>
     <section aria-labelledby="claim-items"><h3 id="claim-items">Eligible order items</h3><ul>{claim.items.map((item, index) => <li key={`${item.name}:${index}`}><span>{item.quantity} × {item.name}</span><Money centavos={item.lineTotalCentavos} /></li>)}</ul></section>
     <section aria-labelledby="claim-calc"><h3 id="claim-calc">Calculation</h3><dl className="qd-discounts__calculation">
       <div><dt>Gross</dt><dd><Money centavos={claim.calculation.grossCentavos} /></dd></div>

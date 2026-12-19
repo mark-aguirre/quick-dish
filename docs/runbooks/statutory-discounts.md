@@ -54,7 +54,8 @@ The selection rule has its own version, `QUICKDISH_DISCOUNT_SELECTION_1.0`, and 
 - [ ] Review every menu product's tax treatment and statutory eligibility.
 - [ ] Give claim-review access only to staff with the `ADMIN` role.
 - [ ] Configure the existing QuickDish credential master-key ring.
-- [ ] Obtain written accounting and legal approval for the formula, rounding, accepted IDs, receipt wording, and retention period.
+- [ ] Obtain written accounting and legal approval for the formula, rounding, accepted IDs, and receipt wording.
+- [ ] Complete the retention and privacy sign-off in [the Data Privacy Act program runbook](data-privacy-program.md): the claim evidence period, its floor, the published notice and the DPO contact.
 
 ## Configuration
 
@@ -207,7 +208,8 @@ The PostgreSQL and browser tests are authoritative. Static checks are necessary 
 - On a claim the restaurant deal wins, the staff claim-review calculation block still lists Eligible amount, VAT exemption and the benefit discount as `₱0.00`, because the three statutory values are zero by construction when the merchant option is selected. The customer breakdown omits those rows; applying the same suppression to the reviewer's screen is an accepted follow-on, not a defect in the stored amounts. Read the Discount comparison block below them for what verifying will grant.
 - Refund and void reversal workflows are not included.
 - QuickDish does not validate IDs against a government registry.
-- The production retention period for encrypted claim evidence requires legal approval.
+- Claim evidence now has a default retention period of five years, a floor of 1216 days the settings screen cannot go below, and a sweep that destroys the name and the identification number in place while keeping the benefit kind, the masked reference, the decision and every amount for ever. What remains is the named accounting and legal signature on that period; see [the Data Privacy Act program runbook](data-privacy-program.md).
+- A reviewer reading a claim whose evidence has already been destroyed sees **Name deleted** in place of the claimant's name. The benefit kind, the masked reference, the decision and the amounts are unchanged, because they are the BIR register.
 
 ## References
 
@@ -221,6 +223,8 @@ The PostgreSQL and browser tests are authoritative. Static checks are necessary 
 - `docs/superpowers/plans/2026-12-05-discount-compliance-selection.md`
 - `services/api/src/main/resources/db/migration/V23__discount_selection.sql`
 - Merchant interaction: [the merchant promotions runbook](merchant-promotions.md)
+- Privacy notice, consent, retention and data-subject requests: [the Data Privacy Act program runbook](data-privacy-program.md)
+- A breach of claim evidence: [the data breach response runbook](data-breach-response.md)
 
 ## Change History
 
@@ -229,3 +233,4 @@ The PostgreSQL and browser tests are authoritative. Static checks are necessary 
 | 2026-11-30 | 1.0 | QuickDish team | Initial statutory-discount launch runbook |
 | 2026-12-05 | 2.0 | QuickDish team | The selection rule replaces promotion-then-statutory stacking: both candidates recorded, superseded capacity, the reward and bundle split, the 30-minute review window, the authoritative-reader table, and the API-before-frontend deploy order |
 | 2026-12-06 | 2.1 | QuickDish team | The diner's discount preference ships with the same release: what each **Customer preference** value means for the reviewer, and what the choice is bounded by |
+| 2026-12-12 | 2.2 | QuickDish team | Claim evidence retention has a default, a floor and a sweep; the open retention item moves to the Data Privacy Act program runbook, and a purged claim reads **Name deleted** in review |

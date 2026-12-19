@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 import { MAX_CHECKOUT_LINES, buildCheckoutRequest, checkoutFingerprint, newClientRequestId } from "./checkout-request";
 import { CLIENT_REQUEST_ID, EGG_OPTION_ID, LARGE_OPTION_ID, RICE_ID, SISIG_ID, SISIG_IMAGE_URL, cartItems } from "./checkout.fixture";
 
+/** Every claim carries the acknowledgement of the notice the diner was shown; a claim without one is not one. */
+const CONSENT = { noticeVersion: "QUICKDISH_PRIVACY_NOTICE_1.0", acknowledged: true } as const;
+
+
 describe("buildCheckoutRequest", () => {
   it("sends only ids, quantities, notes and modifier option ids", () => {
     const request = buildCheckoutRequest(cartItems(), CLIENT_REQUEST_ID);
@@ -22,9 +26,9 @@ describe("buildCheckoutRequest", () => {
   });
 
   it("adds only normalized statutory claim evidence when selected", () => {
-    const claim = { type: "PWD" as const, preference: "BEST" as const, customerName: "  Maria Santos  ", idType: " PWD_ID ", idReference: " PWD-12345678 " };
+    const claim = { type: "PWD" as const, preference: "BEST" as const, consent: CONSENT, customerName: "  Maria Santos  ", idType: " PWD_ID ", idReference: " PWD-12345678 " };
     const request = buildCheckoutRequest(cartItems(), CLIENT_REQUEST_ID, claim);
-    expect(request.statutoryClaim).toEqual({ type: "PWD", preference: "BEST", customerName: "Maria Santos", idType: "PWD_ID", idReference: "PWD-12345678" });
+    expect(request.statutoryClaim).toEqual({ type: "PWD", preference: "BEST", consent: CONSENT, customerName: "Maria Santos", idType: "PWD_ID", idReference: "PWD-12345678" });
     expect(JSON.stringify(request)).not.toMatch(/discountCentavos|vatExempt|amountCentavos|totalCentavos/);
   });
 
@@ -51,8 +55,8 @@ describe("checkoutFingerprint", () => {
 
   it("changes when statutory claim evidence changes", () => {
     const items = cartItems();
-    const senior = { type: "SENIOR_CITIZEN" as const, preference: "BEST" as const, customerName: "Juan", idType: "NCSC", idReference: "1234" };
-    const pwd = { type: "PWD" as const, preference: "BEST" as const, customerName: "Juan", idType: "PWD_ID", idReference: "1234" };
+    const senior = { type: "SENIOR_CITIZEN" as const, preference: "BEST" as const, consent: CONSENT, customerName: "Juan", idType: "NCSC", idReference: "1234" };
+    const pwd = { type: "PWD" as const, preference: "BEST" as const, consent: CONSENT, customerName: "Juan", idType: "PWD_ID", idReference: "1234" };
     expect(checkoutFingerprint(items, senior)).not.toBe(checkoutFingerprint(items));
     expect(checkoutFingerprint(items, senior)).not.toBe(checkoutFingerprint(items, pwd));
   });

@@ -10,7 +10,7 @@ export interface StaffProfile {
   roles: StaffRole[];
 }
 
-export type StaffRouteId = "order-entry" | "shift" | "menu" | "categories" | "tables" | "orders" | "tabs" | "discounts" | "promotions" | "payments" | "reports" | "audit" | "kitchen" | "staff" | "settings";
+export type StaffRouteId = "order-entry" | "shift" | "menu" | "categories" | "tables" | "orders" | "tabs" | "discounts" | "promotions" | "payments" | "reports" | "audit" | "privacy" | "kitchen" | "staff" | "settings";
 
 /** The bands the navigation groups its areas into, in the order they appear. */
 export type StaffRouteGroupId = "setup" | "operations" | "sales" | "administration";
@@ -62,6 +62,9 @@ export const STAFF_ROUTES: readonly StaffRoute[] = [
   { id: "payments", href: "/payments", label: "Payments", group: "sales", roles: ["ADMIN", "MANAGER", "CASHIER"] },
   { id: "reports", href: "/reports", label: "Reports", group: "sales", roles: ["ADMIN", "MANAGER"] },
   { id: "audit", href: "/audit", label: "Audit log", group: "administration", roles: ["ADMIN", "MANAGER"] },
+  // Data-subject requests are answered by the person who can also erase a team member and read a claim's
+  // evidence, which is the administrator and nobody else.
+  { id: "privacy", href: "/privacy", label: "Privacy", group: "administration", roles: ["ADMIN"] },
   { id: "staff", href: "/staff", label: "Staff", group: "administration", roles: ["ADMIN"] },
   { id: "settings", href: "/settings", label: "Settings", group: "administration", roles: ["ADMIN"] },
 ];

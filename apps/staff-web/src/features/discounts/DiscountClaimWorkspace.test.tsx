@@ -6,7 +6,7 @@ const fetchMock = vi.fn<typeof fetch>();
 const summary = {
   id: "11111111-1111-4111-8111-111111111111", orderId: "22222222-2222-4222-8222-222222222222",
   orderNumber: "20261130-0001", tableNumber: "Table 7", chairNumber: "Chair 01", type: "PWD", status: "PENDING",
-  version: 0, customerName: "Maria Santos", idType: "PWD_ID", idReferenceMasked: "••••5678",
+  version: 0, customerName: "Maria Santos", evidenceState: "MASKED", idType: "PWD_ID", idReferenceMasked: "••••5678",
   submittedAt: "2026-11-30T04:00:00Z", payableCentavos: 80000, currency: "PHP",
 };
 /** The provisional comparison a reviewer sees before deciding: the statutory benefit leaves less to pay. */

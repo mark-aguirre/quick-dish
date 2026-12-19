@@ -20,9 +20,20 @@ export type DiscountPreference = StatutoryClaimInput["preference"];
 export const DEFAULT_DISCOUNT_PREFERENCE: DiscountPreference = "BEST";
 
 const evidence = (max: number) => z.string().trim().min(1).max(max).refine((value) => !/[\u0000-\u001f\u007f]/.test(value));
+/**
+ * The acknowledgement of the privacy notice, collected with the evidence it is about. The version is the one
+ * the diner's own page displayed, sent back as it was shown: it is a record of what they read, not an
+ * assertion the server re-checks. `acknowledged` can only be true, because a false tick is the same refusal as
+ * no tick at all.
+ */
+const consentSchema = z.strictObject({
+  noticeVersion: z.string().min(1).max(40).regex(/^[A-Z0-9_.]+$/),
+  acknowledged: z.literal(true),
+});
 const statutoryClaimSchema = z.strictObject({
   type: z.enum(["SENIOR_CITIZEN", "PWD"]),
   preference: z.enum(["BEST", "STATUTORY", "MERCHANT"]),
+  consent: consentSchema,
   customerName: evidence(120),
   idType: evidence(40),
   idReference: evidence(100),

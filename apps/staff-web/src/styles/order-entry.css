@@ -339,6 +339,31 @@
   gap: 8px;
   justify-content: flex-end;
 }
+/* The counter attestation: the cashier says they showed the notice to the person whose card they are checking. */
+.qoe-consent {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  min-height: 44px;
+  margin: 0 0 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--qd-line);
+  border-radius: 12px;
+  background: var(--qd-mint);
+  cursor: pointer;
+}
+.qoe-consent input {
+  inline-size: 1.15rem;
+  block-size: 1.15rem;
+  margin: 2px 0 0;
+  accent-color: var(--qd-green);
+}
+.qoe-consent__hint {
+  margin: 0 0 14px;
+  color: var(--qd-muted);
+  font-size: 0.82rem;
+}
 
 /* The cash tender, shared by the counter screen, the Orders list and the Tabs screen. */
 .qct-dialog {

@@ -11,7 +11,8 @@ import { DEFAULT_ORDERING_PAUSED_MESSAGE } from "../../lib/ordering-paused";
 import { useCart } from "../cart/CartProvider";
 import { bundleItems } from "../cart/cart-reducer";
 import type { CartBundle } from "../cart/cart-reducer";
-import type { OrderingNotice } from "../menu/menu-model";
+import { privacyNoticePath } from "../../lib/privacy-notice";
+import type { OrderingNotice, PublicPrivacyNotice } from "../menu/menu-model";
 import { PromoCodeField } from "../promotions/PromoCodeField";
 import { merchantDealApplies } from "../promotions/promotion-schema";
 import { useCartQuote } from "../promotions/use-cart-quote";
@@ -41,6 +42,8 @@ interface CheckoutSummaryProps {
   orderingMode?: OrderingMode;
   /** Whether the restaurant takes new orders, and what to show the diner when it does not. */
   ordering?: OrderingNotice;
+  /** The restaurant's privacy notice, as the menu payload carries it. */
+  privacy: PublicPrivacyNotice;
   policy: CheckoutPolicy;
   /** Opens the hosted checkout; tests replace it. */
   navigate?: (url: string) => void;
@@ -56,7 +59,7 @@ function bundleLineCount(bundles: readonly CartBundle[]): number {
 }
 
 /** The diner’s final review before QuickDish creates an order or opens PayMongo. */
-export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel, chairLabel, orderingMode = "PAY_PER_ORDER", ordering = ACCEPTING_ORDERS, policy, navigate }: CheckoutSummaryProps) {
+export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel, chairLabel, orderingMode = "PAY_PER_ORDER", ordering = ACCEPTING_ORDERS, privacy, policy, navigate }: CheckoutSummaryProps) {
   const cart = useCart();
   const router = useRouter();
   const paused = !ordering.acceptingOrders;
@@ -79,8 +82,9 @@ export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel
   }, () => "") || undefined;
   const empty = cart.items.length === 0 && cart.bundles.length === 0;
   const tooMany = cart.items.length + bundleLineCount(cart.bundles) > MAX_CHECKOUT_LINES;
-  const claimValid = statutoryClaim === null || [statutoryClaim.customerName, statutoryClaim.idType, statutoryClaim.idReference]
-    .every((value) => value.trim().length > 0 && !/[\u0000-\u001f\u007f]/.test(value));
+  const claimValid = statutoryClaim === null || (statutoryClaim.consent?.acknowledged === true
+    && [statutoryClaim.customerName, statutoryClaim.idType, statutoryClaim.idReference]
+      .every((value) => value.trim().length > 0 && !/[\u0000-\u001f\u007f]/.test(value)));
   const busy = phase.kind === "starting";
   const sendingRound = round.phase.kind === "sending";
   const restoredPending = phase.kind === "idle" ? restoredPendingOrderId : undefined;
@@ -189,11 +193,11 @@ export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel
                 {tabMode ? (
                   <p className="cm-co__recheck">Add a Senior or PWD discount when your table splits the bill.</p>
                 ) : (
-                  <StatutoryClaimForm chairLabel={chairLabel} value={statutoryClaim} comparison={statutoryComparison} merchantDealApplies={dealApplies} onChange={setStatutoryClaim} />
+                  <StatutoryClaimForm chairLabel={chairLabel} scene={scene} privacy={privacy} value={statutoryClaim} comparison={statutoryComparison} merchantDealApplies={dealApplies} onChange={setStatutoryClaim} />
                 )}
               </>
             )}
-            {!claimValid ? <p className="cm-notice-card cm-notice-card--danger" role="alert">Enter the customer name and identification details to request this discount.</p> : null}
+            {!claimValid ? <p className="cm-notice-card cm-notice-card--danger" role="alert">Enter the customer name and identification details, and agree to the privacy notice, to request this discount.</p> : null}
             <PaymentSummary
               quoteState={quoteState}
               fallbackSubtotalCentavos={cart.totalCentavos}
@@ -206,6 +210,17 @@ export function CheckoutSummary({ scene, menuVersion, restaurantName, tableLabel
               onRetry={quote.retry}
             />
             <p className="cm-co__recheck"><InformationIcon aria-hidden="true" /> <span>{tabMode ? "Prices and offers are rechecked before the kitchen starts." : "Prices and offers are rechecked before payment."}</span></p>
+            {/*
+              The honest thing to say here is that ordering itself collects nothing about the diner: the only
+              personal data in QuickDish is the evidence of a Senior or PWD claim, which the claim sheet asks
+              for and explains in its own words.
+            */}
+            <p className="cm-co__recheck cm-co__privacy">
+              <span>
+                Ordering stores no personal details about you. A Senior Citizen or PWD discount needs your name and ID number.{" "}
+                <Link className="cm-link qd-focusable" href={privacyNoticePath(scene)} prefetch={false}>Privacy notice</Link>
+              </span>
+            </p>
           </>
         )}
         {restoredPending ? (

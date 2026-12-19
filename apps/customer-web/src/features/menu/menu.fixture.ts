@@ -1,4 +1,4 @@
-import type { PublicMenu, PublicPromotion } from "./menu-model";
+import type { PublicMenu, PublicPrivacyNotice, PublicPromotion } from "./menu-model";
 
 export const SCENE = "Ab1_-".repeat(6) + "Ab";
 
@@ -25,8 +25,22 @@ export const deal: PublicPromotion = {
   bundle: null,
 };
 
+/** The notice as the menu payload carries it: published, with a DPO block and this restaurant's own period. */
+export const privacyNotice: PublicPrivacyNotice = {
+  noticeVersion: "QUICKDISH_PRIVACY_NOTICE_1.0",
+  publishedAt: "2026-12-01T02:00:00Z",
+  controllerName: "Mang Tomas Grill",
+  retentionYears: 5,
+  dpo: { name: "Ana Reyes", email: "dpo@mangtomas.example", phone: "+63 2 8123 4567" },
+  sections: [
+    { heading: "What we collect", paragraphs: ["Your full name and the number on your Senior Citizen or PWD card, and only when you claim that discount."] },
+    { heading: "How long we keep it", paragraphs: ["Five years from the end of the year you ordered in, because the BIR can ask us to show the discount was granted lawfully."] },
+  ],
+};
+
 export const menu: PublicMenu = {
   restaurant: { name: "Mang Tomas Grill", slug: "mang-tomas-grill", logoUrl: null },
+  privacy: privacyNotice,
   orderingMode: "PAY_PER_ORDER",
   tax: { vatRegistered: true },
   table: { label: "Table 12" },

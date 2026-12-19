@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { CartProvider } from "../cart/CartProvider";
 import { cartStorageKey, loadCart, saveCart } from "../cart/cart-storage";
 import type { OrderingNotice } from "../menu/menu-model";
+import { privacyNotice } from "../menu/menu.fixture";
 import { CheckoutSummary } from "./CheckoutSummary";
 import { orderRecordKey, parseOrderRecord } from "./checkout-storage";
 import { CHECKOUT_URL, LOCAL_TOTAL, MENU_VERSION, ORDER_ID, SCENE, SISIG_IMAGE_URL, bffProblem, bffQuote, bffStarted, cartItems, selectionFixture } from "./checkout.fixture";
@@ -22,7 +23,7 @@ function renderCheckout(items = cartItems(), { strict = false, ordering }: { str
   const navigate = vi.fn();
   const tree = (
     <CartProvider scene={SCENE} menuVersion={MENU_VERSION}>
-      <CheckoutSummary scene={SCENE} menuVersion={MENU_VERSION} restaurantName="Mang Tomas Grill" tableLabel="Table 12" chairLabel="Chair 03" ordering={ordering} policy={POLICY} navigate={navigate} />
+      <CheckoutSummary scene={SCENE} menuVersion={MENU_VERSION} restaurantName="Mang Tomas Grill" tableLabel="Table 12" chairLabel="Chair 03" ordering={ordering} privacy={privacyNotice} policy={POLICY} navigate={navigate} />
     </CartProvider>
   );
   const view = render(strict ? <StrictMode>{tree}</StrictMode> : tree);
@@ -64,6 +65,7 @@ async function submitPwdClaim() {
   fireEvent.click(screen.getByRole("radio", { name: "PWD" }));
   fireEvent.change(screen.getByLabelText("Full name on ID"), { target: { value: "Maria Santos" } });
   fireEvent.change(screen.getByLabelText("PWD ID number"), { target: { value: "PWD-12345678" } });
+  fireEvent.click(screen.getByRole("checkbox", { name: /agree to Mang Tomas Grill using my name/ }));
   fireEvent.click(screen.getByRole("button", { name: "Add discount" }));
   await tap(screen.getByRole("button", { name: /submit for verification/i }));
 }
@@ -115,6 +117,7 @@ describe("CheckoutSummary", () => {
     fireEvent.click(screen.getByRole("radio", { name: "PWD" }));
     fireEvent.change(screen.getByLabelText("Full name on ID"), { target: { value: "  Maria Santos  " } });
     fireEvent.change(screen.getByLabelText("PWD ID number"), { target: { value: " PWD-12345678 " } });
+    fireEvent.click(screen.getByRole("checkbox", { name: /agree to Mang Tomas Grill using my name/ }));
     fireEvent.click(screen.getByRole("button", { name: "Add discount" }));
     await tap(screen.getByRole("button", { name: /submit for verification/i }));
 
@@ -126,7 +129,14 @@ describe("CheckoutSummary", () => {
     expect(screen.getByRole("link", { name: /view verification status/i })).toHaveAttribute("href", `/order/${ORDER_ID}`);
     expect(navigate).not.toHaveBeenCalled();
     const sent = bodyOf(fetchMock) as ReturnType<typeof bodyOf> & { statutoryClaim: Record<string, string> };
-    expect(sent.statutoryClaim).toEqual({ type: "PWD", preference: "BEST", customerName: "Maria Santos", idType: "PWD_ID", idReference: "PWD-12345678" });
+    expect(sent.statutoryClaim).toEqual({
+      type: "PWD",
+      preference: "BEST",
+      consent: { noticeVersion: "QUICKDISH_PRIVACY_NOTICE_1.0", acknowledged: true },
+      customerName: "Maria Santos",
+      idType: "PWD_ID",
+      idReference: "PWD-12345678",
+    });
     expect(JSON.stringify(sent)).not.toMatch(/discountCentavos|vatExemptCentavos|amountCentavos/);
     const stored = loadOrderRecord(window.sessionStorage, ORDER_ID);
     expect(stored?.request.statutoryClaim).toBeUndefined();
@@ -460,6 +470,7 @@ describe("CheckoutSummary", () => {
       fireEvent.click(screen.getByRole("radio", { name: "Senior Citizen" }));
       fireEvent.change(screen.getByLabelText("Full name on ID"), { target: { value: "Maria Santos" } });
       fireEvent.change(screen.getByLabelText("Senior Citizen ID number"), { target: { value: "NCSC-12345678" } });
+      fireEvent.click(screen.getByRole("checkbox", { name: /agree to Mang Tomas Grill using my name/ }));
       await tap(screen.getByRole("button", { name: "Add discount" }));
     }
 
@@ -540,6 +551,7 @@ describe("CheckoutSummary", () => {
       fireEvent.click(screen.getByRole("radio", { name: "Senior Citizen" }));
       fireEvent.change(screen.getByLabelText("Full name on ID"), { target: { value: "Maria Santos" } });
       fireEvent.change(screen.getByLabelText("Senior Citizen ID number"), { target: { value: "NCSC-12345678" } });
+      fireEvent.click(screen.getByRole("checkbox", { name: /agree to Mang Tomas Grill using my name/ }));
       await tap(screen.getByRole("button", { name: "Add discount" }));
 
       await waitFor(() => expect(document.querySelector(".cm-payment__compare")).toHaveTextContent("With your Senior Citizen discount you pay ₱357.14."));

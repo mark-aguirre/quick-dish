@@ -8,6 +8,16 @@ export function claimStatusLabel(status: "PENDING" | "VERIFIED" | "REJECTED" | "
   return { PENDING: "Pending review", VERIFIED: "Verified", REJECTED: "Rejected", CANCELLED: "Cancelled" }[status];
 }
 
+/**
+ * Who the claim names, as this console may read it. A purged claim has no name to show, so the screen says the
+ * evidence was deleted under the retention policy rather than printing a blank or a sentinel: the claim's type,
+ * masked reference and decision are still the record a BIR examiner reads.
+ */
+export function claimantLabel(claim: Pick<components["schemas"]["DiscountClaimSummary"], "customerName" | "evidenceState">): string {
+  if (claim.evidenceState === "PURGED" || claim.customerName === null) return "Name deleted";
+  return claim.customerName;
+}
+
 type DiscountSelection = NonNullable<components["schemas"]["DiscountCalculation"]["selection"]>;
 
 /** Which of the two alternatives the order was priced with. They are never granted together. */

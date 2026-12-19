@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { TabScreen } from "../../../../../features/tab/TabScreen";
 import { tabIdSchema } from "../../../../../features/tab/tab-schema";
-import { sceneSchema } from "../../../../../lib/customer-api";
+import { fetchPublicMenu, sceneSchema } from "../../../../../lib/customer-api";
 
 export const dynamic = "force-dynamic";
 
@@ -20,5 +20,9 @@ interface TabPageProps {
 export default async function TabPage({ params }: TabPageProps) {
   const { scene, tabId } = await params;
   if (!sceneSchema.safeParse(scene).success || !tabIdSchema.safeParse(tabId).success) notFound();
-  return <TabScreen scene={scene} tabId={tabId.toLowerCase()} />;
+  // A share is claimed on this screen, so the notice the claimant acknowledges is read here. The tab itself
+  // never depends on it: a menu this page could not read leaves the bill payable and sends the discount to the
+  // counter instead of refusing it.
+  const menu = await fetchPublicMenu(scene);
+  return <TabScreen scene={scene} tabId={tabId.toLowerCase()} privacy={menu.kind === "menu" ? menu.menu.privacy : null} />;
 }

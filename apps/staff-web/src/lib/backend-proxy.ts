@@ -141,6 +141,20 @@ export const STAFF_OPERATIONS = {
   getStatutoryReport: operation({ method: "get", path: "/api/staff/v1/reports/statutory-discounts", roles: ADMIN_OR_MANAGER, body: "none", response: "json" }),
   exportStatutoryReport: operation({ method: "get", path: "/api/staff/v1/reports/statutory-discounts/export.csv", roles: ADMIN_OR_MANAGER, body: "none", response: "csv" }),
   listAuditEvents: operation({ method: "get", path: "/api/staff/v1/audit-events", roles: ADMIN_OR_MANAGER, body: "none", response: "json" }),
+  // The privacy register and the notice. Every one of these is the administrator's: DSR_HANDLE and
+  // PRIVACY_WRITE are ADMIN-only permissions, and the access pack is the one document in the product that
+  // carries a decrypted name, so no wider role reaches any of it through this console.
+  getPrivacyNotice: operation({ method: "get", path: "/api/staff/v1/privacy/notice", roles: ADMIN, body: "none", response: "json" }),
+  publishPrivacyNotice: operation({ method: "post", path: "/api/staff/v1/privacy/notice/publish", roles: ADMIN, body: "none", response: "json" }),
+  listDataSubjectRequests: operation({ method: "get", path: "/api/staff/v1/privacy/requests", roles: ADMIN, body: "none", response: "json" }),
+  createDataSubjectRequest: operation({ method: "post", path: "/api/staff/v1/privacy/requests", roles: ADMIN, body: "json", response: "json" }),
+  getDataSubjectRequest: operation({ method: "get", path: "/api/staff/v1/privacy/requests/{requestId}", roles: ADMIN, body: "none", response: "json" }),
+  verifyRequesterIdentity: operation({ method: "post", path: "/api/staff/v1/privacy/requests/{requestId}/identity", roles: ADMIN, body: "json", response: "json" }),
+  linkRequestClaims: operation({ method: "post", path: "/api/staff/v1/privacy/requests/{requestId}/claims", roles: ADMIN, body: "json", response: "json" }),
+  fulfilDataSubjectRequest: operation({ method: "post", path: "/api/staff/v1/privacy/requests/{requestId}/fulfilment", roles: ADMIN, body: "json", response: "json" }),
+  closeDataSubjectRequest: operation({ method: "post", path: "/api/staff/v1/privacy/requests/{requestId}/closure", roles: ADMIN, body: "json", response: "json" }),
+  getSubjectAccessPack: operation({ method: "get", path: "/api/staff/v1/privacy/requests/{requestId}/access-pack", roles: ADMIN, body: "none", response: "json" }),
+  searchClaimsForRequest: operation({ method: "get", path: "/api/staff/v1/privacy/claim-search", roles: ADMIN, body: "none", response: "json" }),
   requestManagerOverride: operation({ method: "post", path: "/api/staff/v1/overrides", roles: ANY_STAFF, body: "json", response: "json" }),
   getRestaurantSettings: operation({ method: "get", path: "/api/staff/v1/settings", roles: ADMIN_OR_MANAGER, body: "none", response: "json" }),
   updateRestaurantSettings: operation({ method: "put", path: "/api/staff/v1/settings", roles: ADMIN, body: "json", response: "json" }),

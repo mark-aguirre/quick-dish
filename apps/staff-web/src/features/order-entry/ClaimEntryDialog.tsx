@@ -3,6 +3,7 @@
 import type { components } from "@quickdish/api-client";
 import { X } from "lucide-react";
 import { useState } from "react";
+import { PRIVACY_NOTICE_VERSION } from "../../lib/privacy-notice";
 import { AccessibleDialog } from "../shared/AccessibleDialog";
 
 export type StatutoryClaim = components["schemas"]["StatutoryClaimRequest"];
@@ -18,7 +19,11 @@ interface ClaimEntryDialogProps {
 const ID_TYPES: Readonly<Record<StatutoryClaim["type"], string>> = { SENIOR_CITIZEN: "NCSC", PWD: "PWD_ID" };
 
 function complete(claim: StatutoryClaim): boolean {
-  return [claim.customerName, claim.idReference].every((value) => value.trim().length > 0 && !/[\u0000-\u001f\u007f]/.test(value));
+  // The attestation is part of a complete claim: evidence collected without showing the customer the notice is
+  // evidence nobody agreed to give. The server decides that this is a counter attestation, from the order's own
+  // channel, and records the cashier against it; the body cannot claim to be anything.
+  return claim.consent?.acknowledged === true
+    && [claim.customerName, claim.idReference].every((value) => value.trim().length > 0 && !/[\u0000-\u001f\u007f]/.test(value));
 }
 
 /**
@@ -37,6 +42,7 @@ export function ClaimEntryDialog({ value, onSave, onClose }: Readonly<ClaimEntry
       type,
       // A cashier who was not asked for a preference asks for the cheaper of the two, which is what BEST means.
       preference: current?.preference ?? "BEST",
+      consent: current?.consent ?? { noticeVersion: PRIVACY_NOTICE_VERSION, acknowledged: false },
       customerName: current?.customerName ?? "",
       idType: ID_TYPES[type],
       idReference: current?.idReference ?? "",
@@ -79,6 +85,21 @@ export function ClaimEntryDialog({ value, onSave, onClose }: Readonly<ClaimEntry
               <input type="text" maxLength={100} autoComplete="off" value={draft.idReference} onChange={(event) => setDraft({ ...draft, idReference: event.target.value })} />
               <small>Enter the number only. Never photograph or upload the card.</small>
             </label>
+            <label className="qoe-consent">
+              <input
+                type="checkbox"
+                checked={draft.consent?.acknowledged === true}
+                onChange={(event) => setDraft({ ...draft, consent: { noticeVersion: PRIVACY_NOTICE_VERSION, acknowledged: event.target.checked } })}
+              />
+              <span>
+                I showed the customer the privacy notice and they agreed to {draft.type === "SENIOR_CITIZEN" ? "the Senior Citizen" : "the PWD"} discount
+                being applied with their name and ID number.
+              </span>
+            </label>
+            <p className="qoe-consent__hint">
+              The notice is on the diner&apos;s own ordering page under <strong>Privacy notice</strong>, and a printed copy
+              is in your Data Privacy Act program runbook.
+            </p>
           </>
         ) : null}
 

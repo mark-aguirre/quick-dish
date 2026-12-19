@@ -82,7 +82,11 @@ JSON logs with request ids, Prometheus metrics (private), readiness covering dat
 
 ## Runbooks
 
-`docs/runbooks/`: deployment, self-hosted Ubuntu deployment, backup and restore, tenant onboarding, PayMongo webhooks, PayMongo credentials, email delivery, rate limiting, merchant promotions, statutory discounts, seeding demo data, local development, mobile testing.
+`docs/runbooks/`: deployment, self-hosted Ubuntu deployment, backup and restore, tenant onboarding, PayMongo webhooks, PayMongo credentials, email delivery, rate limiting, merchant promotions, statutory discounts, the Data Privacy Act program, data breach response, seeding demo data, local development, mobile testing.
+
+## Data privacy
+
+The restaurant is the personal information controller of everything QuickDish collects about a person; whoever hosts QuickDish is its processor. The only personal data a diner gives is the name and government identification number on a Senior Citizen or PWD card, which RA 10173 treats as sensitive personal information: it is encrypted with a claim-bound key, collected only behind a privacy notice the diner acknowledges, destroyed in place once its retention period expires, and answerable through the data-subject request register at **Privacy** in the console. The transaction itself is never deleted. See [the Data Privacy Act program runbook](../runbooks/data-privacy-program.md) and, for an incident, [the data breach response runbook](../runbooks/data-breach-response.md).
 
 ## Onboarding a restaurant
 

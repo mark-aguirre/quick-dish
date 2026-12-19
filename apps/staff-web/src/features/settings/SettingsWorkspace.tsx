@@ -3,10 +3,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { AdminApiError, adminRequest } from "../shared/admin-api";
 import { orderingStateSchema, restaurantSettingsSchema } from "../shared/admin-schemas";
+import { privacyNoticeStateSchema } from "../privacy/privacy-schema";
 import { OpeningHoursEditor } from "./OpeningHoursEditor";
 import { OrderingModeCard } from "./OrderingModeCard";
 import { OrderingSwitchCard } from "./OrderingSwitchCard";
 import { PaymentMethodsCard } from "./PaymentMethodsCard";
+import { PrivacyCard } from "./PrivacyCard";
 import { RestaurantProfileCard } from "./RestaurantProfileCard";
 import { ServiceChargeCard } from "./ServiceChargeCard";
 import { StationsCard } from "./StationsCard";
@@ -19,9 +21,11 @@ import {
   normalizeNote,
   requestFromDraft,
   selectedMethods,
+  privacyError,
   serviceChargeError,
   taxError,
   type PaymentMethod,
+  type PrivacyDraft,
   type RestaurantSettings,
   type SettingsDraft,
   type TaxDraft,
@@ -32,6 +36,8 @@ type Notice = { tone: "status" | "alert"; text: string };
 /** What the administrator reads when a save is refused. Backend wording is never shown. */
 function saveFailureMessage(error: unknown): string {
   if (error instanceof AdminApiError) {
+    // A period outside its bounds is refused by the database as well as by this form, so it has a code of its own.
+    if (error.code === "retention-period-invalid") return "A retention period is outside the range the law allows. Check the highlighted field.";
     if (error.status === 400) return "Check the highlighted details and try again.";
     if (error.status === 403) return "Your account can't change these settings.";
     // The one 409 that is not a stale form: a table is mid-dinner, and switching the payment model under it
@@ -53,6 +59,7 @@ export function SettingsWorkspace() {
   const [note, setNote] = useState("");
   const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
   const [busy, setBusy] = useState(false);
+  const [publishing, setPublishing] = useState(false);
   const [notice, setNotice] = useState<Notice>();
 
   const apply = useCallback((loaded: RestaurantSettings) => {
@@ -89,6 +96,7 @@ export function SettingsWorkspace() {
       ?? hoursError(draft.hours)
       ?? serviceChargeError(draft.serviceChargePercent)
       ?? taxError(draft.tax)
+      ?? privacyError(draft.privacy)
       ?? (draft.paymentMethods !== null && draft.paymentMethods.length === 0 ? "Choose at least one payment method." : undefined);
     if (invalid) { setNotice({ tone: "alert", text: invalid }); return; }
     setBusy(true);
@@ -117,6 +125,32 @@ export function SettingsWorkspace() {
       setNotice({ tone: "alert", text: action === "pause" ? "We couldn't pause ordering. Try again." : "We couldn't resume ordering. Try again." });
     } finally {
       setBusy(false);
+    }
+  }
+
+  /**
+   * Publishing the notice is its own operation, like the ordering switch: it records who published which
+   * version, and a form loaded minutes ago must not publish by being saved.
+   */
+  async function publishNotice() {
+    if (publishing) return;
+    setPublishing(true);
+    try {
+      const published = await adminRequest("/api/privacy/notice/publish", privacyNoticeStateSchema, { method: "POST" });
+      setSettings((current) => (current && current.privacy
+        ? { ...current, privacy: { ...current.privacy, noticeVersion: published.publishedVersion, noticePublishedAt: published.publishedAt } }
+        : current));
+      setNotice({ tone: "status", text: "Your privacy notice is published. Diners see it at checkout." });
+    } catch (error) {
+      const unpublishable = error instanceof AdminApiError && error.code === "privacy-notice-unpublished";
+      setNotice({
+        tone: "alert",
+        text: unpublishable
+          ? "Add a Data Protection Officer name and email, save, then publish."
+          : "We couldn't publish the notice. Try again.",
+      });
+    } finally {
+      setPublishing(false);
     }
   }
 
@@ -183,6 +217,14 @@ export function SettingsWorkspace() {
             seriesExhausted={settings.tax?.invoiceSeriesExhausted ?? false}
             busy={busy}
             onChange={(tax: TaxDraft) => updateDraft({ tax })}
+          />
+          <PrivacyCard
+            privacy={draft.privacy}
+            state={settings.privacy}
+            busy={busy}
+            publishing={publishing}
+            onChange={(privacy: PrivacyDraft) => updateDraft({ privacy })}
+            onPublish={() => void publishNotice()}
           />
         </div>
       )}

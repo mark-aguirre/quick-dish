@@ -11,6 +11,7 @@ export type PublicCategory = components["schemas"]["PublicCategory"];
 export type PublicProduct = components["schemas"]["PublicProduct"];
 export type PublicModifierGroup = components["schemas"]["PublicModifierGroup"];
 export type PublicPromotion = components["schemas"]["PublicPromotion"];
+export type PublicPrivacyNotice = components["schemas"]["PublicPrivacyNotice"];
 
 /** Chosen option ids, keyed by modifier group id. */
 export type Selection = Readonly<Record<string, readonly string[]>>;

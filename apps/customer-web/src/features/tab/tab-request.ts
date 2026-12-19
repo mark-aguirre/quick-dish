@@ -21,10 +21,21 @@ const assignmentSchema = z.strictObject({
   shareIndex: z.number().int().min(0).max(MAX_EVEN_SHARES - 1),
 });
 
+/**
+ * The claimant's acknowledgement of the privacy notice, in the same shape the checkout body carries it. A
+ * share is claimed on the diner's own device, so the tick is theirs and the version is the one their page
+ * displayed.
+ */
+const consentSchema = z.strictObject({
+  noticeVersion: z.string().min(1).max(40).regex(/^[A-Z0-9_.]+$/),
+  acknowledged: z.literal(true),
+});
+
 const claimSchema = z.strictObject({
   shareIndex: z.number().int().min(0).max(MAX_EVEN_SHARES - 1),
   type: z.enum(["SENIOR_CITIZEN", "PWD"]),
   preference: z.enum(["BEST", "STATUTORY", "MERCHANT"]).optional(),
+  consent: consentSchema,
   customerName: evidence(120),
   idType: evidence(40),
   idReference: evidence(40),

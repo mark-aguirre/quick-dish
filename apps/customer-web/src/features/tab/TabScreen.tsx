@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Button, Money } from "@quickdish/ui";
+import type { PublicPrivacyNotice } from "../menu/menu-model";
 import { POLL_FAST_MS } from "../order/order-model";
 import { ShareCard } from "./ShareCard";
 import { SplitSheet } from "./SplitSheet";
@@ -15,6 +16,8 @@ import { canCancelSplit, isSettled, outstandingCentavos } from "./tab-view";
 interface TabScreenProps {
   scene: string;
   tabId: string;
+  /** The restaurant's privacy notice, or null when the menu it travels in could not be read. */
+  privacy?: PublicPrivacyNotice | null;
   /** Opens the hosted checkout for a share; tests replace it. */
   navigate?: (url: string) => void;
 }
@@ -26,7 +29,7 @@ type LoadState = { kind: "loading" } | { kind: "ready"; tab: Tab } | { kind: "no
  * order-status cadence rather than opening a stream of its own. Every amount on it is the server's; nothing
  * here recomputes a share.
  */
-export function TabScreen({ scene, tabId, navigate }: Readonly<TabScreenProps>) {
+export function TabScreen({ scene, tabId, privacy = null, navigate }: Readonly<TabScreenProps>) {
   const [state, setState] = useState<LoadState>({ kind: "loading" });
   const [splitting, setSplitting] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -159,7 +162,7 @@ export function TabScreen({ scene, tabId, navigate }: Readonly<TabScreenProps>) 
       ) : null}
 
       {splitting ? (
-        <SplitSheet tab={tab} busy={busy} error={notice} onClose={() => setSplitting(false)} onCreate={createSplit} />
+        <SplitSheet tab={tab} scene={scene} privacy={privacy} busy={busy} error={notice} onClose={() => setSplitting(false)} onCreate={createSplit} />
       ) : null}
     </main>
   );

@@ -18,6 +18,8 @@
 @import "../styles/staff-team.css";
 @import "../styles/reports.css";
 @import "../styles/audit.css";
+@import "../styles/privacy.css";
+@import "../styles/privacy-print.css";
 @import "../styles/override.css";
 
 :root {

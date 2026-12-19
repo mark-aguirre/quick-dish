@@ -11,7 +11,7 @@ import { apiUrl, customerUrl, e2eSecret, fixture, staffUrl } from "./fixtures";
  * The restaurant this spec switches into tab mode is put back in afterAll, because the specs that follow share
  * it. Playwright runs this suite with one worker, so the switch is never live for another spec.
  */
-const SENIOR_CLAIM = { type: "SENIOR_CITIZEN", customerName: "E2E Tab Senior", idType: "TEST_ID", idReference: "TEST-00009876" } as const;
+const SENIOR_CLAIM = { type: "SENIOR_CITIZEN", consent: { noticeVersion: "QUICKDISH_PRIVACY_NOTICE_1.0", acknowledged: true }, customerName: "E2E Tab Senior", idType: "TEST_ID", idReference: "TEST-00009876" } as const;
 
 interface Settings {
   name: string;

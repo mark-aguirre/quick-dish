@@ -2,7 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { apiUrl, customerUrl, fixture, staffUrl } from "./fixtures";
 
-const claimEvidence = { customerName: "E2E Test Customer", idType: "TEST_ID", idReference: "TEST-00001234" };
+const claimEvidence = { consent: { noticeVersion: "QUICKDISH_PRIVACY_NOTICE_1.0", acknowledged: true }, customerName: "E2E Test Customer", idType: "TEST_ID", idReference: "TEST-00001234" };
 
 /** One automatic percentage campaign, published and then archived by the test that needs it. */
 async function publishDeal(api: import("@playwright/test").APIRequestContext, token: string, name: string, basisPoints: number) {
@@ -149,6 +149,7 @@ test("the checkout panel explains which benefit applied on a promoted claimed or
     await page.getByRole("radio", { name: "Senior Citizen" }).check();
     await page.getByLabel("Full name on ID").fill("E2E Panel Customer");
     await page.getByLabel("Senior Citizen ID number").fill("TEST-00009876");
+    await page.getByRole("checkbox", { name: /agree to .* using my name and ID number/ }).check();
     await page.getByRole("button", { name: "Add discount" }).click();
     await page.getByRole("button", { name: /Submit for verification/ }).click();
 
@@ -208,6 +209,7 @@ test("a diner chooses the statutory discount over a cheaper-looking deal", async
     await page.getByRole("radio", { name: "Senior Citizen" }).check();
     await page.getByLabel("Full name on ID").fill("E2E Choosing Customer");
     await page.getByLabel("Senior Citizen ID number").fill("TEST-00005678");
+    await page.getByRole("checkbox", { name: /agree to .* using my name and ID number/ }).check();
     await page.getByRole("button", { name: "Add discount" }).click();
 
     // Both options are priced before any order exists, which is what makes the choice informed.

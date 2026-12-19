@@ -1,0 +1,67 @@
+/*
+ * The subject access pack, on screen and on paper. Print and "save as PDF" are the browser's own dialog, so
+ * these rules are the whole feature, exactly as they are for the receipt and the register reads. The pack is
+ * the one document in the product that carries a decrypted name, it is produced per request and never stored,
+ * and it is handed over rather than sent.
+ */
+.qpv-pack { display: grid; gap: var(--qd-space-4); justify-items: center; }
+.qpv-pack__bar { display: flex; flex-wrap: wrap; gap: var(--qd-space-2); width: min(100%, 720px); }
+
+.qpv-doc {
+  width: min(100%, 720px);
+  padding: var(--qd-space-4);
+  border: 1px solid var(--qd-line);
+  border-radius: var(--qd-radius-card);
+  background: var(--qd-surface);
+  color: var(--qd-ink);
+}
+.qpv-doc__head { text-align: center; }
+.qpv-doc__head h2 { margin: 0; font-size: 1.35rem; }
+.qpv-doc__head p { margin: 2px 0 0; }
+.qpv-doc__meta { color: var(--qd-muted); font-size: 0.85rem; }
+
+.qpv-doc__section { margin-top: var(--qd-space-4); }
+.qpv-doc__section h3 {
+  margin: 0 0 var(--qd-space-2);
+  font-size: 0.9375rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.qpv-doc__section h4 { margin: var(--qd-space-3) 0 var(--qd-space-1); font-size: 0.875rem; }
+.qpv-doc__block {
+  margin-top: var(--qd-space-3);
+  padding-top: var(--qd-space-3);
+  border-top: 1px solid var(--qd-line);
+}
+.qpv-doc dl { display: grid; gap: 4px; margin: 0; }
+.qpv-doc dl > div { display: flex; gap: var(--qd-space-2); justify-content: space-between; }
+.qpv-doc dt { color: var(--qd-muted); }
+.qpv-doc dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+.qpv-doc__note { margin: var(--qd-space-2) 0 0; font-size: 0.8125rem; }
+.qpv-doc__list { margin: 0; padding-left: var(--qd-space-4); font-size: 0.875rem; }
+
+@media print {
+  /* The pack prints alone: the console around it does not come out with it. */
+  body:has(.qpv-pack) .qs-shell__nav,
+  body:has(.qpv-pack) .qs-shell__header,
+  .qpv-pack__bar {
+    display: none !important;
+  }
+  .qpv-doc {
+    width: auto;
+    max-width: none;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: #fff;
+    color: #000;
+    font-size: 10pt;
+  }
+  .qpv-doc__block,
+  .qpv-doc__section,
+  .qpv-doc dl > div {
+    break-inside: avoid;
+  }
+  .qpv-doc dt { color: #000; }
+  .qpv-doc__meta { color: #000; }
+}

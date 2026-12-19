@@ -32,6 +32,7 @@ Product knowledge summarizes the following sources. If a page here disagrees wit
 | Staff management | `docs/staff-management-summary.md` |
 | Restaurant settings | `docs/restaurant-settings-design.md` |
 | Philippine discount rules | `docs/discounts-conpliance.md`, `docs/runbooks/statutory-discounts.md` |
+| Data privacy | `docs/runbooks/data-privacy-program.md`, `docs/runbooks/data-breach-response.md` |
 | Promotions | `docs/runbooks/merchant-promotions.md` |
 | Operations | `docs/runbooks/` |
 | API contract | `contracts/openapi/quickdish.yaml` |

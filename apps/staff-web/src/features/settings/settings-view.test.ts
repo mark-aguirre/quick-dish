@@ -63,7 +63,19 @@ const SETTINGS: RestaurantSettings = {
     invoiceSeriesExhausted: false,
     official: false,
   },
-  updatedAt: "2026-12-11T03:00:00Z",
+  privacy: {
+    claimEvidenceRetentionDays: 1825,
+    staffChangeRetentionDays: 1095,
+    dsrRecordRetentionDays: 1095,
+    dpo: { name: "Ana Reyes", email: "dpo@casaverde.example", phone: null },
+    npcRegistrationNumber: null,
+    consentRequiredFrom: "2026-12-18T03:00:00Z",
+    noticeVersion: "QUICKDISH_PRIVACY_NOTICE_1.0",
+    noticePublishedAt: "2026-12-11T03:00:00Z",
+    claimsWithoutConsentCount: 0,
+    claimsWithPurgedEvidenceCount: 0,
+    auditTrailRetention: "kept for ten years",
+  },  updatedAt: "2026-12-11T03:00:00Z",
 };
 
 function day(dayOfWeek: number, windows: Array<[string, string]>): DayDraft {
@@ -287,7 +299,7 @@ describe("the document a save sends", () => {
     const request = requestFromDraft({ ...draftFromSettings(SETTINGS), name: "  Casa Verde Kitchen  " });
 
     expect(Object.keys(request).sort()).toEqual([
-      "logoImageId", "name", "openingHours", "orderingMode", "paymentMethods", "serviceChargeRateBasisPoints", "tax",
+      "logoImageId", "name", "openingHours", "orderingMode", "paymentMethods", "privacy", "serviceChargeRateBasisPoints", "tax",
     ]);
     expect(request.name).toBe("Casa Verde Kitchen");
     expect(request.logoImageId).toBe(SETTINGS.logoImageId);
