@@ -29,7 +29,9 @@ import ph.quickdish.api.identity.StaffDirectoryViews.StaffMemberView;
  */
 @RestController
 @RequestMapping("/api/staff/v1/staff")
-@PreAuthorize("hasRole('ADMIN')")
+// Writing access is the owner's alone, and it is the class default so a method added later fails closed. Reading
+// the team is the shift lead's too, which the two read methods below say for themselves.
+@PreAuthorize("hasAuthority('PERM_STAFF_WRITE')")
 class StaffDirectoryController {
 
     private final StaffDirectoryService staff;
@@ -39,12 +41,14 @@ class StaffDirectoryController {
     }
 
     @GetMapping
+    @PreAuthorize("hasAuthority('PERM_STAFF_READ')")
     ResponseEntity<StaffMemberPageView> list(@RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer size) {
         return noStore(staff.list(page, size));
     }
 
     @GetMapping("/{staffId}")
+    @PreAuthorize("hasAuthority('PERM_STAFF_READ')")
     ResponseEntity<StaffMemberView> get(@PathVariable UUID staffId) {
         return noStore(staff.get(staffId));
     }

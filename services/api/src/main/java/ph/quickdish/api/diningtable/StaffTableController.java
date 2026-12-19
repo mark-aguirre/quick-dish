@@ -36,7 +36,9 @@ import ph.quickdish.api.diningtable.TableViews.TableView;
 /** HTTP transport for tenant-scoped table and chair administration. */
 @RestController
 @RequestMapping("/api/staff/v1/tables")
-@PreAuthorize("hasRole('ADMIN')")
+// Every method below names its own permission; this is the class default, so a method added later fails closed on
+// the narrowest of them rather than inheriting a role name the matrix no longer uses.
+@PreAuthorize("hasAuthority('PERM_TABLE_TOKEN_REGENERATE')")
 class StaffTableController {
 
     private static final String TABLES = "/api/staff/v1/tables/";

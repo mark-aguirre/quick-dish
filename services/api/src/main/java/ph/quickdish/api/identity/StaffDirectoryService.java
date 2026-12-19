@@ -51,7 +51,9 @@ import ph.quickdish.api.tenant.RestaurantDirectory;
  * kitchen streams after the commit.
  */
 @Service
-@PreAuthorize("hasRole('ADMIN')")
+// Changing anyone's access is the owner's alone (D5): a manager who could grant roles could grant themselves
+// ADMIN. It is the class default so a method added later fails closed; the two reads say otherwise for themselves.
+@PreAuthorize("hasAuthority('PERM_STAFF_WRITE')")
 public class StaffDirectoryService {
 
     static final int MAX_PAGE_SIZE = 100;
@@ -114,6 +116,7 @@ public class StaffDirectoryService {
      * @throws ApiProblemException 400 when the page or size is outside its bounds
      */
     @Transactional(readOnly = true)
+    @PreAuthorize("hasAuthority('PERM_STAFF_READ')")
     public StaffMemberPageView list(Integer page, Integer size) {
         TenantId tenant = TenantContext.requireTenantId();
         int pageNumber = page == null ? 0 : page;
@@ -135,6 +138,7 @@ public class StaffDirectoryService {
 
     /** @throws ApiProblemException 404 when the restaurant has no such member */
     @Transactional(readOnly = true)
+    @PreAuthorize("hasAuthority('PERM_STAFF_READ')")
     public StaffMemberView get(UUID staffId) {
         TenantId tenant = TenantContext.requireTenantId();
         StaffUser member = require(tenant, staffId);

@@ -37,10 +37,13 @@ class OverrideThrottle {
     static final int MAX_FAILURES = 5;
     static final Duration WINDOW = Duration.ofMinutes(15);
     private static final int DEFAULT_MAX_KEYS = 10_000;
+    /** How often the map is swept for keys whose failures have all left the window, as for sign-in. */
+    private static final Duration PURGE_INTERVAL = Duration.ofMinutes(1);
 
     private final Clock clock;
     private final int maxKeys;
     private final Map<String, Deque<Instant>> failures = new HashMap<>();
+    private Instant lastPurge;
 
     @Autowired
     OverrideThrottle(Clock clock) {
@@ -50,6 +53,7 @@ class OverrideThrottle {
     OverrideThrottle(Clock clock, int maxKeys) {
         this.clock = clock;
         this.maxKeys = maxKeys;
+        this.lastPurge = clock.instant();
     }
 
     /** A digest of the restaurant and the normalized manager email, so attacker text costs fixed memory. */
@@ -82,6 +86,7 @@ class OverrideThrottle {
 
     synchronized void recordFailure(String key) {
         Instant now = clock.instant();
+        purgeExpiredIfDue(now);
         Deque<Instant> recent = failures.get(key);
         if (recent == null) {
             if (failures.size() >= maxKeys && !makeRoom(now)) {
@@ -109,6 +114,18 @@ class OverrideThrottle {
         while (!recent.isEmpty() && !recent.peekFirst().plus(WINDOW).isAfter(now)) {
             recent.removeFirst();
         }
+    }
+
+    /** Drops keys whose failures have all left the window, so a quiet restaurant's map empties itself. */
+    private void purgeExpiredIfDue(Instant now) {
+        if (Duration.between(lastPurge, now).compareTo(PURGE_INTERVAL) < 0) {
+            return;
+        }
+        lastPurge = now;
+        failures.values().removeIf(recent -> {
+            dropExpired(recent, now);
+            return recent.isEmpty();
+        });
     }
 
     /** Frees one slot by evicting the quietest key that is not blocked; false when every key is blocked. */

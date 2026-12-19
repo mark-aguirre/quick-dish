@@ -16,7 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 import ph.quickdish.api.common.tenant.TenantContext;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.identity.CurrentStaff;
-import ph.quickdish.api.identity.StaffRole;
+import ph.quickdish.api.identity.StaffPermission;
 import ph.quickdish.api.ordering.StaffOrderViews.Item;
 import ph.quickdish.api.ordering.StaffOrderViews.LastAction;
 import ph.quickdish.api.ordering.StaffOrderViews.OrderDetail;
@@ -36,8 +36,9 @@ import ph.quickdish.api.receipt.OrderReceiptQuery;
  * the allowlisted {@code status} and order-date range, and always sorted newest first with the id as tie-breaker, so a
  * page never repeats or skips a row while nothing changes.
  *
- * <p>Refund money is for administrators alone. A kitchen token can reach these operations, so the omission is made
- * here rather than trusted to the console: a kitchen caller receives no refund totals, no refund list and no action
+ * <p>Refund money is for a caller who holds {@code PAYMENT_READ}. A kitchen token can reach these operations, so
+ * the omission is made here rather than trusted to the console: a kitchen caller receives no refund totals, no
+ * refund list and no action
  * trail, while the cancelled and refundable quantities per line stay, because the kitchen has to know which units
  * not to make. The refunds arrive from the payment side with the provider's identifier already masked.
  *
@@ -143,7 +144,7 @@ public class StaffOrderService {
                         rs.getObject("updated_at", OffsetDateTime.class).toInstant(),
                         instant(rs, "cancelled_at")))
                 .list();
-        Map<UUID, Totals> totals = forAdministrator()
+        Map<UUID, Totals> totals = maySeeMoney()
                 ? refunds.totalsForOrders(tenant, rows.stream().map(Row::id).toList())
                 : Map.of();
         List<OrderSummary> summaries = rows.stream()
@@ -153,12 +154,12 @@ public class StaffOrderService {
     }
 
     private OrderSummary summary(Row row, Totals totals) {
-        boolean administrator = forAdministrator();
+        boolean seesMoney = maySeeMoney();
         return new OrderSummary(row.id(), row.orderNumber(), row.tableNumber(), row.chairNumber(), row.channel(),
                 row.status(),
                 row.version(), row.totalCentavos(), CURRENCY, row.createdAt(), row.updatedAt(), row.cancelledAt(),
-                administrator ? state(totals) : null,
-                administrator ? refunded(totals) : null);
+                seesMoney ? state(totals) : null,
+                seesMoney ? refunded(totals) : null);
     }
 
     private static String normalize(String query) {
@@ -203,21 +204,21 @@ public class StaffOrderService {
                 .map(PublicOrderView.TimelineEntry::at)
                 .reduce((first, second) -> second)
                 .orElse(null);
-        boolean administrator = forAdministrator();
-        Totals totals = administrator ? refunds.totalsForOrder(tenant, orderId) : null;
-        List<OrderRefundViews.Refund> history = administrator ? refunds.refundsForOrder(tenant, orderId) : List.of();
+        boolean seesMoney = maySeeMoney();
+        Totals totals = seesMoney ? refunds.totalsForOrder(tenant, orderId) : null;
+        List<OrderRefundViews.Refund> history = seesMoney ? refunds.refundsForOrder(tenant, orderId) : List.of();
         return new OrderDetail(order.getId(), order.getOrderNumber(), order.getTableLabel(), order.getChairLabel(),
                 order.getChannel(), order.getStatus(),
                 order.getVersion(),
                 Math.addExact(order.getTotalCentavos(), order.getServiceChargeCentavos()),
                 order.getServiceChargeCentavos(), CURRENCY, order.getCreatedAt(), order.getUpdatedAt(),
                 lines, entries, cancelledAt, receipts.receiptNumber(tenant, orderId), history,
-                administrator ? state(totals) : null,
-                administrator ? refunded(totals) : null,
-                administrator ? totals.refundableCentavos() : null,
-                administrator ? totals.refundPendingCentavos() : null,
-                administrator ? totals.refundsUnavailable() : null,
-                administrator ? lastAction(tenant, orderId) : null);
+                seesMoney ? state(totals) : null,
+                seesMoney ? refunded(totals) : null,
+                seesMoney ? totals.refundableCentavos() : null,
+                seesMoney ? totals.refundPendingCentavos() : null,
+                seesMoney ? totals.refundsUnavailable() : null,
+                seesMoney ? lastAction(tenant, orderId) : null);
     }
 
     /** The newest act on this order, with the staff member who did it named by display name. */
@@ -237,8 +238,13 @@ public class StaffOrderService {
                 .orElse("");
     }
 
-    private static boolean forAdministrator() {
-        return CurrentStaff.current().hasRole(StaffRole.ADMIN);
+    /**
+     * Whether this caller may see the money on an order. The contract states it as "omitted for a {@code KITCHEN}
+     * caller", and the permission that says so is {@code PAYMENT_READ}: the owner, the shift lead and the counter
+     * hold it, and the board does not.
+     */
+    private static boolean maySeeMoney() {
+        return CurrentStaff.current().holds(StaffPermission.PAYMENT_READ);
     }
 
     /** An order whose payment the list query found no row for has nothing refunded, which is still an answer. */

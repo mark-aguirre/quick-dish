@@ -63,4 +63,12 @@ public record CurrentStaff(UUID userId, TenantId restaurantId, Set<StaffRole> ro
     public boolean hasRole(StaffRole role) {
         return roles.contains(role);
     }
+
+    /**
+     * Whether this member holds the permission outright, from the one matrix. A service that shapes a payload by
+     * what the caller may see asks this rather than naming a role, so widening a role never leaves a field behind.
+     */
+    public boolean holds(StaffPermission permission) {
+        return StaffPermissions.holds(roles, permission);
+    }
 }
