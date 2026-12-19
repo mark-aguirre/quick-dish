@@ -76,6 +76,23 @@ info:
     change rather than taking money twice, and giving cash back out of the drawer needs `PAYMENT_CASH_VOID` rather
     than `ORDER_REFUND`.
 
+    **The shift, the drawer and the business day.** Physical cash belongs to a shift: a member with `SHIFT_OPEN`
+    declares an opening float, and from then until the drawer is counted every cash tender, cash refund and
+    paid-in or paid-out carries that shift. A cash write with no open shift is `409
+    urn:quickdish:problem:shift-not-open`; a provider payment or provider refund never needs one, so a webhook
+    settles at any hour. Closing a shift submits a counted total and always succeeds: the server computes the
+    expected amount itself, records the difference, and a variance beyond tolerance leaves the shift closed and
+    unapproved until a manager approves it with `approveShiftVariance`. The count is blind, so the expected figure
+    is in the close response and in no read the console makes beforehand.
+
+    An **X-read** (`takeXRead`) is a shift's own document: it allocates no number, stores nothing, locks nothing and
+    may be taken any number of times. A **Z-read** (`takeZRead`) closes the business day: it is numbered per
+    restaurant, stored, immutable, and covers the window from the previous Z-read's cutoff to this one, so every
+    settled peso belongs to exactly one of them. Taking one locks that business date — no shift may be opened for
+    it or any earlier date afterwards — and leaves the provider rail running, so money that settles later is carried
+    into the next Z-read. Both documents print the restaurant's own permit details and the standing notice that
+    QuickDish itself is not BIR-accredited.
+
     **Rate limiting.** The server sheds load in five categories, each with its own per-window budget and its own
     key: `public-read` (600 requests per minute, safe reads under `/api/public/**`), `public-write` (300 per minute,
     every other method under `/api/public/**`), `auth` (20 per minute, `/api/staff/v1/auth/**`), `staff` (300 per
@@ -183,6 +200,30 @@ tags:
       the receipts it covers. Successful refunds are subtracted on the day of the original sale, not the day they
       settled. There is no provider fee, settlement or payout data anywhere in QuickDish, so no report states any;
       service charge does not exist yet either.
+  - name: Shift
+    description: >-
+      The cash drawer and the trading day: opening a shift with a float, paid-in and paid-out drawer movements, the
+      blind cash count that closes it, a manager's approval of a variance, the X-read of one shift and the numbered,
+      immutable Z-read that closes a business date. `SHIFT_OPEN`, `SHIFT_CLOSE` and `CASH_COUNT_SUBMIT` are held by
+      `ADMIN`, `MANAGER` and `CASHIER`; `CASH_DRAWER_ADJUST` is a cashier's only under a manager override;
+      `CASH_VARIANCE_APPROVE` and `SHIFT_READ_Z` are `ADMIN` and `MANAGER` only, because a cashier closes a drawer
+      and a manager closes a day. Kitchen staff have no access, not even read.
+
+      Deliberate refusals carry a stable problem `type` a client branches on instead of reading prose:
+      `urn:quickdish:problem:shift-already-open` (409, this restaurant already has an open shift),
+      `shift-not-open` (409, the act needs an open shift, including a cash tender or a cash refund),
+      `shift-open` (409, a Z-read needs every shift closed first),
+      `shift-not-closable` (409, the shift is already closed),
+      `variance-not-pending` (409, there is no variance to approve, or it is approved already),
+      `business-day-locked` (409, a Z-read has already closed this date or a later one),
+      `business-date-invalid` (400, the date is neither today nor yesterday, or it was left out in the small hours
+      when there is no safe default),
+      `cash-count-invalid` (400, a float, count or movement amount outside its bound), and
+      `invoice-series-locked` (400, the series start or end cannot move once a receipt has been issued).
+
+      Neither read document carries a diner name, an ID reference, a token or an unmasked provider reference, and
+      no request body states a sales figure, a VAT amount, an expected drawer or a variance: the server computes
+      all four.
   - name: Audit
     description: >-
       The restaurant's own trail of sensitive acts: who changed the menu, who refunded money, who changed the
@@ -4463,6 +4504,398 @@ paths:
         '401': { $ref: '#/components/responses/InvalidCredentials' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+  /api/staff/v1/shifts:
+    get:
+      tags: [Shift]
+      operationId: listShifts
+      summary: List the restaurant's shifts
+      description: >-
+        Requires `SHIFT_READ_X` (`ADMIN`, `MANAGER`, `CASHIER`). One page of the signed-in restaurant's own shifts,
+        newest first by the moment each was opened. The optional `from` and `to` narrow it by business date. Every
+        closed shift states its count, its expected amount and their difference, so an unapproved variance is
+        visible without opening each one.
+      security:
+        - StaffBearer: []
+      parameters:
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: One page of shifts.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ShiftPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    post:
+      tags: [Shift]
+      operationId: openShift
+      summary: Open a shift with a declared opening float
+      description: |
+        Requires `SHIFT_OPEN` (`ADMIN`, `MANAGER`, `CASHIER`). Opens the restaurant's one drawer and records who
+        opened it, when, and the float they counted into it. From this moment a cash tender, a cash refund and a
+        drawer movement are possible; until a shift is open each of them is `409 shift-not-open`.
+
+        A restaurant has at most one open shift, which the database enforces, so a second open is `409
+        shift-already-open` naming who opened the live one and when. A date a Z-read has already closed can never
+        be opened again: that is `409 business-day-locked`, and the restaurant waits for the Manila date to advance.
+        Repeating the same `clientRequestId` answers `200` with the shift it already opened.
+      security:
+        - StaffBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OpenShiftRequest' }
+      responses:
+        '200':
+          description: A replay of the same `clientRequestId`. The shift it already opened, unchanged.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ShiftView' }
+        '201':
+          description: The shift is open and the drawer holds the declared float.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ShiftView' }
+        '400': { $ref: '#/components/responses/CashCountInvalid' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/ShiftConflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/staff/v1/shifts/current:
+    get:
+      tags: [Shift]
+      operationId: getCurrentShift
+      summary: Read the open shift and its live drawer
+      description: >-
+        Requires `SHIFT_READ_X` (`ADMIN`, `MANAGER`, `CASHIER`). The open shift with the figures the counter screen
+        shows while it trades: the float, cash taken, cash returned, paid-in and paid-out, and the movements
+        recorded so far. It writes nothing, allocates no number and may be polled. It deliberately does **not**
+        carry the expected drawer total: the count is blind, and that figure appears only in the close response.
+        `204` means no shift is open, which is the normal state before the first float of the day.
+      security:
+        - StaffBearer: []
+      responses:
+        '200':
+          description: The open shift.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CurrentShiftView' }
+        '204':
+          description: No shift is open for this restaurant. No body.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/staff/v1/shifts/{shiftId}:
+    parameters:
+      - $ref: '#/components/parameters/ShiftId'
+    get:
+      tags: [Shift]
+      operationId: getShift
+      summary: Read one shift
+      description: >-
+        Requires `SHIFT_READ_X` (`ADMIN`, `MANAGER`, `CASHIER`). One shift of the signed-in restaurant, open or
+        closed, with its drawer movements. A shift of another restaurant looks exactly like one that does not exist.
+      security:
+        - StaffBearer: []
+      responses:
+        '200':
+          description: The shift.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ShiftView' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/ShiftNotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/staff/v1/shifts/{shiftId}/close:
+    parameters:
+      - $ref: '#/components/parameters/ShiftId'
+    post:
+      tags: [Shift]
+      operationId: closeShift
+      summary: Count the drawer and close the shift
+      description: |
+        Requires `SHIFT_CLOSE` and `CASH_COUNT_SUBMIT` (`ADMIN`, `MANAGER`, `CASHIER`). The body carries what was
+        counted out of the drawer and nothing else: the server computes the expected total from the float, the cash
+        taken, the cash returned and the drawer movements, and records the difference.
+
+        A close always succeeds and always records the count. A variance beyond the PHP 20.00 tolerance does not
+        refuse it: the shift is closed with `withinTolerance: false` and `varianceApproved: false`, is reported as
+        unapproved, and a manager approves the recorded fact afterwards with `approveShiftVariance`. The drawer
+        holds what it holds, and a refused close would leave a shift open while the money is already in a bag.
+
+        The response is the first place the expected figure appears, which is what makes the count blind.
+        Repeating the same `clientRequestId` answers `200` with the close it already recorded.
+      security:
+        - StaffBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CloseShiftRequest' }
+      responses:
+        '200':
+          description: >-
+            The shift is closed and the count is recorded, including a variance beyond tolerance. A replay of the
+            same `clientRequestId` answers with the stored close, unchanged.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ShiftCloseView' }
+        '400': { $ref: '#/components/responses/CashCountInvalid' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/ShiftNotFound' }
+        '409': { $ref: '#/components/responses/ShiftConflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/staff/v1/shifts/{shiftId}/cash-movements:
+    parameters:
+      - $ref: '#/components/parameters/ShiftId'
+    post:
+      tags: [Shift]
+      operationId: recordCashMovement
+      summary: Record a paid-in or paid-out against the open drawer
+      description: |
+        Requires `CASH_DRAWER_ADJUST` (`ADMIN`, `MANAGER`; a `CASHIER` only under a manager override, so a cashier
+        sends the request without a token, receives `403 override-required` and repeats it with the
+        `managerOverrideToken` a manager granted).
+
+        Money into the drawer is `PAID_IN`, money out of it is `PAID_OUT`, and each names one of six reasons:
+        `BANK_DEPOSIT`, `PETTY_CASH`, `SUPPLIER_PAYMENT`, `FLOAT_TOP_UP`, `CORRECTION` or `OTHER`, with a note
+        required for `OTHER`. The movement must name the restaurant's open shift; any other shift, including one
+        closed a minute ago, is `409 shift-not-open`. A recorded movement is part of the drawer record and can
+        never be changed or removed afterwards; a mistake is corrected by the opposite movement with the reason
+        `CORRECTION`. Repeating the same `clientRequestId` answers `200` with the movement it already recorded.
+      security:
+        - StaffBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CashMovementRequest' }
+      responses:
+        '200':
+          description: A replay of the same `clientRequestId`. The movement it already recorded, unchanged.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CashMovementView' }
+        '201':
+          description: The movement is recorded against the open drawer.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CashMovementView' }
+        '400': { $ref: '#/components/responses/CashCountInvalid' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/OverridableForbidden' }
+        '404': { $ref: '#/components/responses/ShiftNotFound' }
+        '409': { $ref: '#/components/responses/ShiftConflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/staff/v1/shifts/{shiftId}/variance-approval:
+    parameters:
+      - $ref: '#/components/parameters/ShiftId'
+    post:
+      tags: [Shift]
+      operationId: approveShiftVariance
+      summary: Approve a closed shift's over or short
+      description: >-
+        Requires `CASH_VARIANCE_APPROVE` (`ADMIN`, `MANAGER`, never under an override). Approval is a manager's
+        review of a figure that is already recorded, not a gate on recording it: the shift is already closed and
+        its variance already stored. A shift with no variance, a variance within tolerance and one already
+        approved all answer `409 variance-not-pending`, and an open shift answers `409 shift-not-closable`.
+      security:
+        - StaffBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ApproveVarianceRequest' }
+      responses:
+        '200':
+          description: The variance is approved and the shift names the manager who approved it.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ShiftView' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/ShiftNotFound' }
+        '409': { $ref: '#/components/responses/ShiftConflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/staff/v1/shifts/{shiftId}/x-reads:
+    parameters:
+      - $ref: '#/components/parameters/ShiftId'
+    post:
+      tags: [Shift]
+      operationId: takeXRead
+      summary: Take an X-read of one shift
+      description: >-
+        Requires `SHIFT_READ_X` (`ADMIN`, `MANAGER`, `CASHIER`). The shift's own document, over the window from when
+        it was opened to now, or to when it was closed. It allocates no number, stores no document and locks
+        nothing, so it may be taken as often as anyone wants and taking it again for a closed shift is how a manager
+        reviews last night. It is a `POST` because the act of taking it is recorded in the audit trail, which a
+        prefetch or a double render must not do. The sales figures come from the time window and the drawer figures
+        from the shift itself, so a shift that spans midnight reports one continuous drawer.
+      security:
+        - StaffBearer: []
+      responses:
+        '201':
+          description: The document. Nothing was stored; no `Location` header, because an X-read has no URL of its own.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RegisterReadView' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/ShiftNotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/staff/v1/z-reads:
+    get:
+      tags: [Shift]
+      operationId: listZReads
+      summary: List the restaurant's Z-reads
+      description: >-
+        Requires `SHIFT_READ_Z` (`ADMIN`, `MANAGER`). One page of stored Z-reads, newest business date first. Each
+        row is the document as it was taken; none of them can ever change.
+      security:
+        - StaffBearer: []
+      parameters:
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: One page of Z-reads.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ZReadPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    post:
+      tags: [Shift]
+      operationId: takeZRead
+      summary: Take the Z-read that closes a business date
+      description: |
+        Requires `SHIFT_READ_Z` (`ADMIN`, `MANAGER`): a cashier closes a drawer and a manager closes a day. Every
+        shift must be closed first, otherwise it is `409 shift-open` naming the one that is open.
+
+        The window runs from the previous Z-read's cutoff to this one's, and the first Z-read of a restaurant starts
+        at its earliest payment, so consecutive documents meet with no gap and no overlap and every settled peso
+        belongs to exactly one of them. Before it computes anything, the read issues any receipt the window is still
+        missing, for orders and for tab shares alike, because the VAT block is summed from frozen receipts and never
+        recomputed; whatever cannot be issued is reported as `unreceiptedSaleCount` rather than hidden.
+
+        `businessDate` is the date this read closes, in `Asia/Manila`, and it may be today or yesterday. It defaults
+        to today, except between midnight and 04:00, when there is no safe default: a read taken at 02:10 usually
+        means the night that just ended, and silently taking today would lock a trading day that has not happened
+        yet. In those hours an absent `businessDate` is `400 business-date-invalid` naming both acceptable dates.
+        Whichever is named, no shift can be opened for that date or any earlier one afterwards, and a second Z-read
+        for it is `409 business-day-locked`.
+
+        Webhooks keep settling after the cutoff and what they settle is carried into the next Z-read. Repeating the
+        same `clientRequestId` answers `200` with the stored document and takes no second read.
+      security:
+        - StaffBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ZReadRequest' }
+      responses:
+        '200':
+          description: A replay of the same `clientRequestId`. The stored document, unchanged.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ZReadView' }
+        '201':
+          description: |
+            The Z-read is stored, numbered and immutable, and the business date is locked. Read it again at any
+            time with `getZRead`.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+            Location:
+              description: The stored document's own URL.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ZReadView' }
+        '400': { $ref: '#/components/responses/BusinessDateInvalid' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/ZReadConflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ZReadUnavailable' }
+  /api/staff/v1/z-reads/{zReadId}:
+    parameters:
+      - $ref: '#/components/parameters/ZReadId'
+    get:
+      tags: [Shift]
+      operationId: getZRead
+      summary: Read one stored Z-read
+      description: >-
+        Requires `SHIFT_READ_Z` (`ADMIN`, `MANAGER`). The document exactly as it was taken, for ever. A Z-read of
+        another restaurant looks exactly like one that does not exist.
+      security:
+        - StaffBearer: []
+      responses:
+        '200':
+          description: The stored document.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ZReadView' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/ZReadNotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
 components:
   securitySchemes:
     OperatorKey:
@@ -4648,6 +5081,22 @@ components:
       schema:
         type: string
         pattern: '^[A-Za-z0-9_-]{32}$'
+    ShiftId:
+      name: shiftId
+      in: path
+      required: true
+      description: A shift of the signed-in restaurant. Another restaurant's id looks exactly like one that does not exist.
+      schema:
+        type: string
+        format: uuid
+    ZReadId:
+      name: zReadId
+      in: path
+      required: true
+      description: A stored Z-read of the signed-in restaurant. Another restaurant's id looks exactly like one that does not exist.
+      schema:
+        type: string
+        format: uuid
     OptionalTabToken:
       name: X-Tab-Token
       in: header
@@ -5193,6 +5642,87 @@ components:
         resubmit with `BEST` or `STATUTORY`.
 
         No claim holder's name and nothing from the payment provider ever appears in the body.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    ShiftNotFound:
+      description: >-
+        The restaurant has no shift with this id. A shift of another restaurant and an id that does not exist get
+        this same response, so nothing is revealed about which applied.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    ZReadNotFound:
+      description: >-
+        The restaurant has no Z-read with this id. A Z-read of another restaurant and an id that does not exist get
+        this same response, so nothing is revealed about which applied.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    CashCountInvalid:
+      description: |
+        Nothing was stored. The problem `type` is `urn:quickdish:problem:cash-count-invalid` when an amount is the
+        problem: an opening float outside 0 to 100,000,000 centavos, a counted total outside 0 to 1,000,000,000, or
+        a movement amount outside 1 to 100,000,000. The `detail` names the bound that was crossed and never the
+        drawer's contents. A malformed body, a missing field, an amount that is not a whole number of centavos, an
+        unknown `kind` or `reasonCode`, a note with a control character, a note missing for the reason `OTHER` and a
+        `clientRequestId` that is not a canonical lowercase UUID answer the ordinary validation problem for this
+        status instead.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    ShiftConflict:
+      description: |
+        Nothing was stored. The problem `type` names which rule refused the act, and it is what a client branches
+        on; `detail` is a short sentence meant for a person.
+
+        `urn:quickdish:problem:shift-already-open` means this restaurant already has an open shift, and it names
+        who opened it and when; there is one drawer, so there is one shift. `shift-not-open` means the act needs an
+        open shift: a drawer movement against a shift that is not the open one, including one closed a minute ago,
+        and every cash tender or cash refund taken with no shift at all. `shift-not-closable` means the shift is
+        already closed, or a variance approval was asked for an open one; read it instead.
+        `variance-not-pending` means there is no variance to approve or it is approved already.
+        `business-day-locked` means a Z-read has already closed this date or a later one, so no shift can be opened
+        for it; the restaurant waits for the Manila date to advance. `request-key-reused` means the
+        `clientRequestId` has already been used for a different request.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    BusinessDateInvalid:
+      description: |
+        No Z-read was taken and nothing was stored. The problem `type` is
+        `urn:quickdish:problem:business-date-invalid`: `businessDate` is neither today nor yesterday in
+        `Asia/Manila`, it is not later than the last Z-read's date, or it was left out between midnight and 04:00,
+        when there is no safe default and the `detail` names both acceptable dates. A malformed body and a
+        `clientRequestId` that is not a canonical lowercase UUID answer the ordinary validation problem for this
+        status instead.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    ZReadConflict:
+      description: |
+        No Z-read was taken and nothing was stored. The problem `type` names which rule refused it.
+
+        `urn:quickdish:problem:shift-open` means a shift is still open and the `detail` names it: count the drawer
+        and close it first. `business-day-locked` means a Z-read already covers this business date or a later one,
+        and the `detail` names the date and its Z number; it is also the answer to the loser of two reads taken at
+        the same moment, which the database settles on the one-per-date key. `request-key-reused` means the
+        `clientRequestId` has already been used for a different request.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    ZReadUnavailable:
+      description: >-
+        No Z-read was taken and nothing was stored, including the Z number, which rolls back with the transaction
+        that allocated it. The problem `type` is `urn:quickdish:problem:staff-unavailable`: the number or the
+        document could not be written. The same request may be repeated with the same `clientRequestId`.
       content:
         application/problem+json:
           schema:
@@ -9437,12 +9967,67 @@ components:
           type: [string, 'null']
           maxLength: 300
           description: The authorized invoice-series information to print verbatim, as free text. Null clears it.
+        birPermitNumber:
+          type: [string, 'null']
+          maxLength: 60
+          description: >-
+            The permit number as the BIR issued it, printed verbatim on every receipt and frozen onto each one.
+            Entering it heads later receipts "Official receipt"; it does not make QuickDish itself accredited.
+        birPermitIssuedOn:
+          type: [string, 'null']
+          format: date
+        birPermitValidUntil:
+          type: [string, 'null']
+          format: date
+          description: Must not be before `birPermitIssuedOn`.
+        birMin:
+          type: [string, 'null']
+          maxLength: 40
+          description: The machine identification number, printed verbatim.
+        birSerialNumber:
+          type: [string, 'null']
+          maxLength: 40
+          description: The POS serial number, printed verbatim.
+        birAccreditationNumber:
+          type: [string, 'null']
+          maxLength: 60
+          description: The restaurant's own accreditation number, printed verbatim. It is the restaurant's, not this product's.
+        invoiceSeriesPrefix:
+          type: [string, 'null']
+          pattern: '^[A-Z0-9-]{1,8}$'
+          description: >-
+            One to eight characters of A-Z, 0-9 and `-`, printed before the ten-digit sequence. Editable at any
+            time: it is frozen onto each receipt as it is issued, so a later change never restates a document
+            already handed over.
+        invoiceSeriesStart:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9999999999
+          default: 1
+          description: >-
+            The first number of the restaurant's authorized series, applied as an offset to the gap-free counter.
+            Bounded so that eight prefix characters plus the rendered number always fit the stored receipt number.
+            It cannot be changed once the restaurant has issued its first receipt: moving it would mint a number
+            already printed, which is `400 invoice-series-locked`.
+        invoiceSeriesEnd:
+          type: [integer, 'null']
+          format: int64
+          minimum: 1
+          maximum: 9999999999
+          description: >-
+            The last number of the authorized series, or null for a series with no stated end. Not below
+            `invoiceSeriesStart`, and immutable once the first receipt is issued. Reaching it never blocks a sale:
+            the receipt is issued anyway and the series is reported as exhausted.
     TaxSettings:
       type: object
       description: |
         The restaurant's tax identity as it now stands. `tin` is rendered `NNN-NNN-NNN` or `NNN-NNN-NNN-NNN`, which
         is a presentation of the digits stored. It carries no secret and no restaurant id.
-      required: [vatRegistration, registeredName, tin, businessAddress, branchCode, birPermit, invoiceSeries, official]
+      required: [vatRegistration, registeredName, tin, businessAddress, branchCode, birPermit, invoiceSeries,
+                 birPermitNumber, birPermitIssuedOn, birPermitValidUntil, birMin, birSerialNumber,
+                 birAccreditationNumber, invoiceSeriesPrefix, invoiceSeriesStart, invoiceSeriesEnd,
+                 invoiceSeriesLocked, invoiceSeriesExhausted, official]
       properties:
         vatRegistration:
           $ref: '#/components/schemas/VatRegistration'
@@ -9461,11 +10046,46 @@ components:
           type: [string, 'null']
         invoiceSeries:
           type: [string, 'null']
+        birPermitNumber:
+          type: [string, 'null']
+        birPermitIssuedOn:
+          type: [string, 'null']
+          format: date
+        birPermitValidUntil:
+          type: [string, 'null']
+          format: date
+        birMin:
+          type: [string, 'null']
+        birSerialNumber:
+          type: [string, 'null']
+        birAccreditationNumber:
+          type: [string, 'null']
+        invoiceSeriesPrefix:
+          type: [string, 'null']
+        invoiceSeriesStart:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9999999999
+          description: Always populated; a restaurant that has entered no series reads 1, which prints the counter unchanged.
+        invoiceSeriesEnd:
+          type: [integer, 'null']
+          format: int64
+        invoiceSeriesLocked:
+          type: boolean
+          description: >-
+            True once the restaurant has issued its first receipt, after which the start and the end cannot move.
+            The prefix stays editable, and every change to it is recorded in the audit trail.
+        invoiceSeriesExhausted:
+          type: boolean
+          description: >-
+            True once the last issued number has passed `invoiceSeriesEnd`. It never blocks a sale: the number is
+            issued anyway, and this flag is what tells the restaurant to apply for the next series.
         official:
           type: boolean
           description: >-
-            True only once permit information is entered. False heads every receipt "System-generated receipt". It
-            never claims BIR accreditation of the format itself.
+            True once permit information is entered, as a permit number or as the legacy free text. False heads
+            every receipt "System-generated receipt". It never claims BIR accreditation of the format itself.
     PublicTax:
       type: object
       additionalProperties: false
@@ -9487,11 +10107,14 @@ components:
       properties:
         receiptNumber:
           type: string
-          pattern: '^[0-9]{10,}$'
+          maxLength: 20
+          pattern: '^([A-Z0-9-]{1,8})?[0-9]{10,}$'
           description: >-
-            The per-restaurant sequence, zero-padded to ten digits. It carries no invented series prefix: the real
-            series belongs to the restaurant's own BIR permit, which is printed beside it when it entered one.
-          examples: ['0000000001']
+            The restaurant's own series prefix, when it has entered one, followed by the per-restaurant sequence
+            offset by the series start and zero-padded to ten digits. The prefix and the offset come from the
+            restaurant's BIR permit; QuickDish invents neither. Both are frozen on the receipt, so the number here
+            is the number that was printed.
+          examples: ['0000000001', 'OR-0000000001']
         issuedAt:
           type: string
           format: date-time
@@ -9544,7 +10167,9 @@ components:
       type: object
       additionalProperties: false
       description: The legal identity frozen on the receipt, so a later settings edit never rewrites a receipt already handed over.
-      required: [registeredName, tradeName, tin, businessAddress, branchCode, birPermit, invoiceSeries, vatRegistration]
+      required: [registeredName, tradeName, tin, businessAddress, branchCode, birPermit, invoiceSeries,
+                 birPermitNumber, birMin, birSerialNumber, birAccreditationNumber, birPermitValidUntil,
+                 invoiceSeriesPrefix, vatRegistration]
       properties:
         registeredName:
           type: string
@@ -9563,6 +10188,27 @@ components:
           type: [string, 'null']
         invoiceSeries:
           type: [string, 'null']
+        birPermitNumber:
+          type: [string, 'null']
+          description: The permit number as it stood when this receipt was issued. Null for one issued before the restaurant entered it.
+        birMin:
+          type: [string, 'null']
+          description: The machine identification number frozen at issue.
+        birSerialNumber:
+          type: [string, 'null']
+          description: The POS serial number frozen at issue.
+        birAccreditationNumber:
+          type: [string, 'null']
+          description: The restaurant's own accreditation number frozen at issue. It is never this product's.
+        birPermitValidUntil:
+          type: [string, 'null']
+          format: date
+        invoiceSeriesPrefix:
+          type: [string, 'null']
+          description: >-
+            The series prefix this receipt's number was printed with, frozen at issue. Null for a receipt numbered
+            before the restaurant entered one, which is why two receipts a prefix change apart read differently and
+            neither is restated.
         vatRegistration:
           $ref: '#/components/schemas/VatRegistration'
     ReceiptOrder:
@@ -10700,3 +11346,524 @@ components:
           maxItems: 366
           items: { $ref: '#/components/schemas/StatutoryDay' }
         currency: { type: string, const: PHP }
+    ShiftStatus:
+      type: string
+      enum: [OPEN, CLOSED]
+      description: >-
+        OPEN: the drawer is trading and cash may be taken against it. CLOSED: it has been counted, and its count,
+        expected amount and variance are recorded for ever. There is no reopen; a correction is a drawer movement.
+    ShiftActor:
+      type: object
+      additionalProperties: false
+      description: >-
+        A staff member named on a shift or a read, by the name the console shows. No email, no role and no other
+        account detail.
+      required: [id, displayName]
+      properties:
+        id: { type: string, format: uuid }
+        displayName: { type: string, maxLength: 120 }
+    OpenShiftRequest:
+      type: object
+      additionalProperties: false
+      description: The float counted into the drawer, and nothing else. The business date is the server's, in Asia/Manila.
+      required: [clientRequestId, openingFloatCentavos]
+      properties:
+        clientRequestId:
+          $ref: '#/components/schemas/ClientRequestId'
+          description: The console's own key for this one open, so a lost response does not open a second shift.
+        openingFloatCentavos:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 100000000
+          description: >-
+            What the drawer starts with, in whole centavos. Zero is a drawer that starts empty, which is a real
+            answer rather than a missing one.
+    CloseShiftRequest:
+      type: object
+      additionalProperties: false
+      description: >-
+        The counted drawer total, and an optional note. It names no expected amount and no variance: the server
+        computes both, which is what makes the count a count.
+      required: [clientRequestId, countedCentavos]
+      properties:
+        clientRequestId:
+          $ref: '#/components/schemas/ClientRequestId'
+          description: The console's own key for this one close. Repeating it answers 200 with the close it already recorded.
+        countedCentavos:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 1000000000
+          description: What was counted out of the drawer, in whole centavos.
+        note:
+          type: [string, 'null']
+          maxLength: 280
+          description: What the person closing wants on the record, such as where a short was last seen. Trimmed; no control characters.
+    ApproveVarianceRequest:
+      type: object
+      additionalProperties: false
+      description: A manager's acknowledgement of a recorded over or short. It cannot change the figure, only approve it.
+      required: [clientRequestId]
+      properties:
+        clientRequestId:
+          $ref: '#/components/schemas/ClientRequestId'
+        note:
+          type: [string, 'null']
+          maxLength: 280
+          description: The manager's own note on the variance. Trimmed; no control characters.
+    CashMovementKind:
+      type: string
+      enum: [PAID_IN, PAID_OUT]
+      description: PAID_IN is money put into the drawer; PAID_OUT is money taken out of it.
+    CashMovementReason:
+      type: string
+      enum: [BANK_DEPOSIT, PETTY_CASH, SUPPLIER_PAYMENT, FLOAT_TOP_UP, CORRECTION, OTHER]
+      description: >-
+        Why the money moved. The list is fixed, so a drawer record can be read a year later without parsing prose.
+        OTHER requires a note; CORRECTION is how a mistaken movement is reversed, since a movement is append-only.
+    CashMovementRequest:
+      type: object
+      additionalProperties: false
+      description: One movement of physical cash into or out of the open drawer.
+      required: [clientRequestId, kind, amountCentavos, reasonCode]
+      properties:
+        clientRequestId:
+          $ref: '#/components/schemas/ClientRequestId'
+        kind:
+          $ref: '#/components/schemas/CashMovementKind'
+        amountCentavos:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 100000000
+          description: How much moved, in whole centavos. Always positive; `kind` carries the direction.
+        reasonCode:
+          $ref: '#/components/schemas/CashMovementReason'
+        note:
+          type: [string, 'null']
+          maxLength: 280
+          description: Required when `reasonCode` is `OTHER`, optional otherwise. Trimmed; no control characters.
+        managerOverrideToken:
+          $ref: '#/components/schemas/ManagerOverrideToken'
+          description: >-
+            Sent only by a member who holds `CASH_DRAWER_ADJUST` through an override. A member who holds it
+            outright sends none and is never prompted.
+    ZReadRequest:
+      type: object
+      additionalProperties: false
+      description: >-
+        The request that closes a business date. It states no figure of any kind: every amount on the document is
+        computed by the server from stored rows.
+      required: [clientRequestId]
+      properties:
+        clientRequestId:
+          $ref: '#/components/schemas/ClientRequestId'
+          description: >-
+            The console's own key for this one read. Repeating it answers 200 with the stored document rather than
+            numbering a second one.
+        businessDate:
+          type: [string, 'null']
+          format: date
+          description: >-
+            The date this read closes, in Asia/Manila. Today or yesterday only, and later than the last Z-read's
+            date. Absent means today, except between midnight and 04:00, when there is no default and an absent
+            field is `400 business-date-invalid` naming both acceptable dates: a read taken at 02:10 usually means
+            the night that just ended, and the date it names is locked afterwards.
+    CashMovementView:
+      type: object
+      additionalProperties: false
+      description: One recorded drawer movement. It can never be changed or removed; a mistake is reversed by its opposite.
+      required: [id, kind, amountCentavos, reasonCode, note, actor, approvedBy, recordedAt, currency]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { $ref: '#/components/schemas/CashMovementKind' }
+        amountCentavos: { type: integer, format: int64, minimum: 1 }
+        reasonCode: { $ref: '#/components/schemas/CashMovementReason' }
+        note: { type: [string, 'null'], maxLength: 280 }
+        actor:
+          $ref: '#/components/schemas/ShiftActor'
+          description: The member who recorded the movement, which is the cashier even when a manager approved it.
+        approvedBy:
+          oneOf:
+            - $ref: '#/components/schemas/ShiftActor'
+            - type: 'null'
+          description: The manager whose override authorised it, or null when the actor held the permission outright.
+        recordedAt: { type: string, format: date-time }
+        currency: { type: string, const: PHP }
+    LiveDrawer:
+      type: object
+      additionalProperties: false
+      description: >-
+        What has moved through the drawer so far, as a cashier can see it while trading. It carries no expected
+        total and no variance: the count is blind, and those two figures appear only once a count is submitted.
+      required: [openingFloatCentavos, cashSalesCentavos, cashSaleCount, cashRefundedCentavos, paidInCentavos,
+                 paidOutCentavos]
+      properties:
+        openingFloatCentavos: { type: integer, format: int64, minimum: 0, description: What was counted into the drawer when the shift opened. }
+        cashSalesCentavos: { type: integer, format: int64, minimum: 0, description: Cash taken at the counter against this shift. Change given back is not in it. }
+        cashSaleCount: { type: integer, format: int64, minimum: 0 }
+        cashRefundedCentavos: { type: integer, format: int64, minimum: 0, description: Cash handed back out of this drawer as refunds and paid cancels. }
+        paidInCentavos: { type: integer, format: int64, minimum: 0 }
+        paidOutCentavos: { type: integer, format: int64, minimum: 0 }
+    DrawerBlock:
+      allOf:
+        - $ref: '#/components/schemas/LiveDrawer'
+        - type: object
+          description: >-
+            The drawer as a read or a close states it: the same movements, plus what the server expected, what was
+            counted and the difference. `expectedCentavos` is the float plus cash sales less cash refunds plus
+            paid-in less paid-out, which is the one arithmetic every figure here reconciles against.
+          required: [expectedCentavos, countedCentavos, varianceCentavos, withinTolerance, varianceApproved,
+                     toleranceCentavos, shiftCount, unattributedCashCount, unattributedCashCentavos]
+          properties:
+            expectedCentavos: { type: integer, format: int64, description: What the drawer should hold. Signed, because refunds and paid-outs can exceed what came in. }
+            countedCentavos:
+              type: [integer, 'null']
+              format: int64
+              minimum: 0
+              description: What was counted, or null while the shift is still open and nobody has counted it.
+            varianceCentavos:
+              type: [integer, 'null']
+              format: int64
+              description: '`countedCentavos - expectedCentavos`: positive is over, negative is short, zero is exact. Null until counted.'
+            withinTolerance:
+              type: [boolean, 'null']
+              description: Whether the variance is within `toleranceCentavos` either way. Null until counted.
+            varianceApproved:
+              type: boolean
+              description: >-
+                True when no approval is needed or a manager has approved it. False is a recorded variance still
+                waiting for a manager, which every later read repeats until it is approved.
+            toleranceCentavos:
+              type: integer
+              format: int64
+              minimum: 0
+              description: The variance a close may carry without a manager's approval. The same figure for every restaurant.
+            shiftCount:
+              type: integer
+              minimum: 0
+              description: >-
+                Shifts this block covers, which is one for an X-read and the closed shifts of the window for a
+                Z-read.
+            unattributedCashCount:
+              type: integer
+              format: int64
+              minimum: 0
+              description: >-
+                Cash payments and cash refunds in the window that carry no shift at all. Zero on a healthy
+                restaurant: every cash write made since this feature was deployed names its shift. Anything above
+                zero is money the variance cannot explain and is reported rather than absorbed.
+            unattributedCashCentavos: { type: integer, format: int64, minimum: 0 }
+    ShiftView:
+      type: object
+      additionalProperties: false
+      description: >-
+        One shift and its drawer record. An open shift carries no count, no expected amount and no variance,
+        because none of them exists yet.
+      required: [id, businessDate, status, openedBy, openedAt, openingFloatCentavos, closedBy, closedAt,
+                 countedCentavos, expectedCentavos, varianceCentavos, withinTolerance, varianceApproved,
+                 varianceApprovedBy, varianceApprovedAt, closeNote, movements, currency]
+      properties:
+        id: { type: string, format: uuid }
+        businessDate:
+          type: string
+          format: date
+          description: The Asia/Manila date the shift was opened on. A shift that trades past midnight keeps it.
+        status: { $ref: '#/components/schemas/ShiftStatus' }
+        openedBy: { $ref: '#/components/schemas/ShiftActor' }
+        openedAt: { type: string, format: date-time }
+        openingFloatCentavos: { type: integer, format: int64, minimum: 0 }
+        closedBy:
+          oneOf:
+            - $ref: '#/components/schemas/ShiftActor'
+            - type: 'null'
+        closedAt: { type: [string, 'null'], format: date-time }
+        countedCentavos: { type: [integer, 'null'], format: int64, minimum: 0 }
+        expectedCentavos:
+          type: [integer, 'null']
+          format: int64
+          description: What the drawer should have held, computed by the server at the close. Null while the shift is open, which is what keeps the count blind.
+        varianceCentavos: { type: [integer, 'null'], format: int64 }
+        withinTolerance: { type: [boolean, 'null'] }
+        varianceApproved: { type: boolean }
+        varianceApprovedBy:
+          oneOf:
+            - $ref: '#/components/schemas/ShiftActor'
+            - type: 'null'
+        varianceApprovedAt: { type: [string, 'null'], format: date-time }
+        closeNote: { type: [string, 'null'], maxLength: 280 }
+        movements:
+          type: array
+          maxItems: 200
+          description: This shift's drawer movements, oldest first.
+          items: { $ref: '#/components/schemas/CashMovementView' }
+        currency: { type: string, const: PHP }
+    ShiftCloseView:
+      allOf:
+        - $ref: '#/components/schemas/ShiftView'
+        - type: object
+          description: >-
+            The closed shift with the drawer arithmetic spelled out. This is the first response that states the
+            expected total, which is the whole point of a blind count.
+          required: [drawer]
+          properties:
+            drawer: { $ref: '#/components/schemas/DrawerBlock' }
+    CurrentShiftView:
+      type: object
+      additionalProperties: false
+      description: >-
+        The open shift as the counter screen shows it. It carries the movements so far and no expected total, so a
+        cashier counting the drawer has nothing to type against.
+      required: [shift, drawer]
+      properties:
+        shift: { $ref: '#/components/schemas/ShiftView' }
+        drawer: { $ref: '#/components/schemas/LiveDrawer' }
+    ShiftPage:
+      type: object
+      required: [items, page, size, totalElements, totalPages]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ShiftView' }
+        page: { type: integer, minimum: 0 }
+        size: { type: integer, minimum: 1, maximum: 100 }
+        totalElements: { type: integer, minimum: 0 }
+        totalPages: { type: integer, minimum: 0 }
+    RegisterReadKind:
+      type: string
+      enum: [X, Z]
+      description: >-
+        X: a shift's own document, taken any number of times and stored nowhere. Z: the numbered, stored, immutable
+        document that closes a business date.
+    ReadWindow:
+      type: object
+      additionalProperties: false
+      description: >-
+        The instants the document covers, half-open: a sale settled exactly at `cutoffAt` belongs to the next read.
+        Two consecutive Z-reads meet here with no gap and no overlap.
+      required: [startAt, cutoffAt, timeZone]
+      properties:
+        startAt: { type: string, format: date-time }
+        cutoffAt: { type: string, format: date-time }
+        timeZone: { type: string, const: Asia/Manila }
+    ReadSales:
+      type: object
+      additionalProperties: false
+      description: |
+        Three sales figures, not one. `receiptedSalesCentavos` is the sum of the window's frozen receipt totals and
+        is never negative; `refundedCentavos` is what settled back in the window and is never negative;
+        `netSalesCentavos` is their difference and may be negative, which a quiet morning after a busy night really
+        does produce. A refund is counted in the window its money moved in, not the window of the sale it reverses,
+        so these figures differ from `/reports/sales` for the same dates whenever a refund crosses a window.
+      required: [saleCount, grossCentavos, serviceChargeCentavos, receiptedSalesCentavos, refundedCentavos,
+                 netSalesCentavos]
+      properties:
+        saleCount: { type: integer, format: int64, minimum: 0, description: Payments that settled in the window, counting a split bill once per share. }
+        grossCentavos: { type: integer, format: int64, minimum: 0, description: Menu value of everything sold, before any discount. }
+        serviceChargeCentavos: { type: integer, format: int64, minimum: 0, description: Service charge collected. It is reported inside the VATable class, not beside it. }
+        receiptedSalesCentavos: { type: integer, format: int64, minimum: 0 }
+        refundedCentavos: { type: integer, format: int64, minimum: 0 }
+        netSalesCentavos: { type: integer, format: int64, description: '`receiptedSalesCentavos - refundedCentavos`. Negative when the window refunded more than it sold.' }
+    ReadDiscounts:
+      type: object
+      additionalProperties: false
+      description: What was taken off the menu value, split into the restaurant's own promotions and the statutory benefit the law requires.
+      required: [merchantDiscountCentavos, statutoryDiscountCentavos, seniorDiscountCentavos, pwdDiscountCentavos]
+      properties:
+        merchantDiscountCentavos: { type: integer, format: int64, minimum: 0 }
+        statutoryDiscountCentavos: { type: integer, format: int64, minimum: 0, description: The sum of the two below. }
+        seniorDiscountCentavos: { type: integer, format: int64, minimum: 0 }
+        pwdDiscountCentavos: { type: integer, format: int64, minimum: 0 }
+    ReadVat:
+      type: object
+      additionalProperties: false
+      description: >-
+        The five classes, summed from the frozen receipts of the window's sales and never recomputed here, so a
+        read can never disagree with a receipt in a diner's hand. A non-VAT restaurant reports its whole sale as
+        non-VAT sales and zero in the other four.
+      required: [vatableSalesCentavos, vatAmountCentavos, vatExemptSalesCentavos, zeroRatedSalesCentavos,
+                 nonVatSalesCentavos]
+      properties:
+        vatableSalesCentavos: { type: integer, format: int64, minimum: 0 }
+        vatAmountCentavos: { type: integer, format: int64, minimum: 0 }
+        vatExemptSalesCentavos: { type: integer, format: int64, minimum: 0 }
+        zeroRatedSalesCentavos: { type: integer, format: int64, minimum: 0 }
+        nonVatSalesCentavos: { type: integer, format: int64, minimum: 0 }
+    ReadTenderRow:
+      type: object
+      additionalProperties: false
+      description: What arrived on one rail, in the window.
+      required: [method, count, amountCentavos]
+      properties:
+        method: { $ref: '#/components/schemas/SettledPaymentMethodName' }
+        count: { type: integer, format: int64, minimum: 0 }
+        amountCentavos: { type: integer, format: int64, minimum: 0 }
+    ReadTenders:
+      type: object
+      additionalProperties: false
+      description: >-
+        Sales per tender, with the split a drawer count cares about: cash is what should be in the drawer, and
+        everything else reached a payment provider instead.
+      required: [rows, cashCentavos, providerCentavos]
+      properties:
+        rows:
+          type: array
+          maxItems: 5
+          description: One row per rail (cash, card, gcash, paymaya, qrph), present with zeros when nothing arrived on it.
+          items: { $ref: '#/components/schemas/ReadTenderRow' }
+        cashCentavos: { type: integer, format: int64, minimum: 0 }
+        providerCentavos: { type: integer, format: int64, minimum: 0 }
+    ReadChannels:
+      type: object
+      additionalProperties: false
+      description: Where the window's sales came from, by the channel frozen on each order.
+      required: [dineInQrCentavos, dineInStaffCentavos, takeoutCentavos]
+      properties:
+        dineInQrCentavos: { type: integer, format: int64, minimum: 0, description: A diner ordering from a chair's QR code. }
+        dineInStaffCentavos: { type: integer, format: int64, minimum: 0, description: An order a staff member entered for a table. }
+        takeoutCentavos: { type: integer, format: int64, minimum: 0, description: Food carried out, sold at the Counter service point. }
+    ReadRefunds:
+      type: object
+      additionalProperties: false
+      description: >-
+        What went back in the window, whenever the sale it reverses was made. A refund after a Z-read is lawful and
+        lands in the window its money moved in.
+      required: [refundCount, refundedCentavos, priorPeriodRefundedCentavos]
+      properties:
+        refundCount: { type: integer, format: int64, minimum: 0 }
+        refundedCentavos: { type: integer, format: int64, minimum: 0 }
+        priorPeriodRefundedCentavos:
+          type: integer
+          format: int64
+          minimum: 0
+          description: >-
+            The part of it reversing a sale settled before this window opened. It is named rather than footnoted,
+            because it is what lets an owner reconcile a read whose refunds exceed its sales.
+    ReadVoids:
+      type: object
+      additionalProperties: false
+      description: Staff acts that unmade a sale in the window, as the order's own staff-action record holds them.
+      required: [voidCount]
+      properties:
+        voidCount: { type: integer, format: int64, minimum: 0, description: Voided shares and paid cancels, counted by when the act was performed. }
+    ReadReceipts:
+      type: object
+      additionalProperties: false
+      description: >-
+        The invoice numbers the window issued. The first and the last are the numbers as they were printed, prefix
+        included; the document states them and the count and does not claim they are contiguous, because a number
+        is allocated in issue order.
+      required: [receiptCount, firstSequenceNumber, lastSequenceNumber, firstReceiptNumber, lastReceiptNumber,
+                 unreceiptedSaleCount, unreceiptedSalesCentavos]
+      properties:
+        receiptCount: { type: integer, format: int64, minimum: 0 }
+        firstSequenceNumber: { type: [integer, 'null'], format: int64, minimum: 1, description: Null exactly when the window issued none. }
+        lastSequenceNumber: { type: [integer, 'null'], format: int64, minimum: 1 }
+        firstReceiptNumber: { type: [string, 'null'], maxLength: 20 }
+        lastReceiptNumber: { type: [string, 'null'], maxLength: 20 }
+        unreceiptedSaleCount:
+          type: integer
+          format: int64
+          minimum: 0
+          description: >-
+            Settled sales in the window with no receipt, which a Z-read tries to issue before it computes anything.
+            Normally zero; anything above it is in the sales figures and in none of the VAT classes, which is why
+            it is stated on the document instead of hidden.
+        unreceiptedSalesCentavos: { type: integer, format: int64, minimum: 0 }
+    ReadOpenTabs:
+      type: object
+      additionalProperties: false
+      description: >-
+        A memo, not revenue: tables still eating at closing time. Their money has not arrived, so none of it is in
+        any figure above.
+      required: [openTabCount, unsettledCentavos]
+      properties:
+        openTabCount: { type: integer, format: int64, minimum: 0 }
+        unsettledCentavos: { type: integer, format: int64, minimum: 0 }
+    RegisterReadView:
+      type: object
+      additionalProperties: false
+      description: >-
+        The register document both reads render: an X-read and a Z-read carry the same blocks, computed by the same
+        query over different windows, so the two can never disagree about what a figure means. It carries no
+        restaurant id, no diner name, no ID reference, no token and no unmasked provider reference, and every
+        amount is integer PHP centavos.
+      required: [kind, window, sales, discounts, vat, tenders, channels, refunds, voids, drawer, receipts,
+                 openTabs, notice, currency]
+      properties:
+        kind: { $ref: '#/components/schemas/RegisterReadKind' }
+        shiftId:
+          type: [string, 'null']
+          format: uuid
+          description: The shift an X-read covers. Null on a Z-read, which covers a window rather than a drawer.
+        window: { $ref: '#/components/schemas/ReadWindow' }
+        sales: { $ref: '#/components/schemas/ReadSales' }
+        discounts: { $ref: '#/components/schemas/ReadDiscounts' }
+        vat: { $ref: '#/components/schemas/ReadVat' }
+        tenders: { $ref: '#/components/schemas/ReadTenders' }
+        channels: { $ref: '#/components/schemas/ReadChannels' }
+        refunds: { $ref: '#/components/schemas/ReadRefunds' }
+        voids: { $ref: '#/components/schemas/ReadVoids' }
+        drawer: { $ref: '#/components/schemas/DrawerBlock' }
+        receipts: { $ref: '#/components/schemas/ReadReceipts' }
+        openTabs: { $ref: '#/components/schemas/ReadOpenTabs' }
+        takenBy: { $ref: '#/components/schemas/ShiftActor' }
+        takenAt: { type: string, format: date-time }
+        notice:
+          type: string
+          minLength: 1
+          description: >-
+            The fixed sentence printed on every copy, stating that QuickDish itself is not BIR-accredited. It is
+            printed on these documents too, because a page headed Z-READ is the one most likely to be filed.
+        currency: { type: string, const: PHP }
+    ZReadGrandTotal:
+      type: object
+      additionalProperties: false
+      description: >-
+        The accumulated totals a register prints: this read's figures added to every earlier read's, which is what
+        makes a Z number and a grand total checkable against each other.
+      required: [grossCentavos, netCentavos]
+      properties:
+        grossCentavos: { type: integer, format: int64, minimum: 0 }
+        netCentavos: { type: integer, format: int64, description: Signed, because a window's net sales can be negative. }
+    ZReadView:
+      allOf:
+        - $ref: '#/components/schemas/RegisterReadView'
+        - type: object
+          description: >-
+            The stored Z-read: the shared document plus its number, the business date it locked, the accumulated
+            grand total and the restaurant's legal identity as it stood when the read was taken. None of it can
+            ever change.
+          required: [zReadId, zNumber, businessDate, takenBy, takenAt, grandTotal, restaurant, official]
+          properties:
+            zReadId: { type: string, format: uuid }
+            zNumber:
+              type: integer
+              format: int64
+              minimum: 1
+              description: The restaurant's own Z-read number, gap-free and allocated once. It is also the reset counter a register prints.
+            businessDate:
+              type: string
+              format: date
+              description: The Asia/Manila date this read closed. No shift can be opened for it or any earlier date afterwards.
+            takenBy: { $ref: '#/components/schemas/ShiftActor' }
+            takenAt: { type: string, format: date-time }
+            grandTotal: { $ref: '#/components/schemas/ZReadGrandTotal' }
+            restaurant: { $ref: '#/components/schemas/ReceiptRestaurant' }
+            official:
+              type: boolean
+              description: >-
+                True once the restaurant has entered its permit details, exactly as on a receipt. It says nothing
+                about this product's own accreditation, which `notice` states plainly.
+    ZReadPage:
+      type: object
+      required: [items, page, size, totalElements, totalPages]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ZReadView' }
+        page: { type: integer, minimum: 0 }
+        size: { type: integer, minimum: 1, maximum: 100 }
+        totalElements: { type: integer, minimum: 0 }
+        totalPages: { type: integer, minimum: 0 }
