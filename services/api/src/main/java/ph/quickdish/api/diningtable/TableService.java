@@ -2,6 +2,7 @@ package ph.quickdish.api.diningtable;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
@@ -15,6 +16,9 @@ import org.springframework.data.domain.Sort;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import ph.quickdish.api.audit.AuditDetails;
+import ph.quickdish.api.audit.AuditEvent;
+import ph.quickdish.api.audit.AuditTrail;
 import ph.quickdish.api.common.crypto.EncryptedValue;
 import ph.quickdish.api.common.tenant.TenantContext;
 import ph.quickdish.api.common.tenant.TenantId;
@@ -29,7 +33,6 @@ import ph.quickdish.api.diningtable.TableViews.TableView;
 
 /** Administrator table use cases. Chairs own ordering identities; table changes never rotate chair QR codes. */
 @Service
-@PreAuthorize("hasRole('ADMIN')")
 public class TableService {
 
     private static final Logger LOG = LoggerFactory.getLogger(TableService.class);
@@ -41,25 +44,32 @@ public class TableService {
     private final DiningChairRepository chairs;
     private final SceneTokenService scenes;
     private final CustomerLinks links;
+    private final AuditTrail audit;
     private final Clock clock;
 
     TableService(DiningTableRepository tables, DiningChairRepository chairs, SceneTokenService scenes,
-            CustomerLinks links, Clock clock) {
+            CustomerLinks links, AuditTrail audit, Clock clock) {
         this.tables = tables;
         this.chairs = chairs;
         this.scenes = scenes;
         this.links = links;
+        this.audit = audit;
         this.clock = clock;
     }
 
+    @PreAuthorize("hasAuthority('PERM_TABLE_READ')")
     @Transactional(readOnly = true)
     public TablePage list(int page, int size) {
         TenantId tenant = TenantContext.requireTenantId();
-        Page<DiningTable> result = tables.findByRestaurantId(tenant.value(), PageRequest.of(page, size, ORDER));
+        // Tables of the dining room only. The counter service point is where takeout is sold, not a table anyone
+        // seats a party at: it has no chairs and no QR code, so listing it would offer an empty QR download.
+        Page<DiningTable> result = tables.findByRestaurantIdAndKind(tenant.value(), TableKind.TABLE,
+                PageRequest.of(page, size, ORDER));
         return new TablePage(result.getContent().stream().map(table -> toView(table, tenant)).toList(), page, size,
                 result.getTotalElements(), result.getTotalPages());
     }
 
+    @PreAuthorize("hasAuthority('PERM_TABLE_WRITE')")
     @Transactional
     public TableView create(CreateTableRequest request) {
         TenantId tenant = TenantContext.requireTenantId();
@@ -82,10 +92,13 @@ public class TableService {
             chairs.saveAndFlush(DiningChair.create(tenant, chairId, tableId, labels.get(position), position, true,
                     null, token, sealed, now, expiresAt));
         }
+        audit.record(AuditEvent.TABLE_CREATED, tableId, table.getLabel(),
+                AuditDetails.of(AuditEvent.TABLE_CREATED).number("chairCount", labels.size()).build());
         LOG.info("Created dining table chairs={}", labels.size());
         return toView(table, tenant);
     }
 
+    @PreAuthorize("hasAuthority('PERM_TABLE_WRITE')")
     @Transactional
     public TableView update(UUID id, UpdateTableRequest request) {
         TenantId tenant = TenantContext.requireTenantId();
@@ -93,6 +106,7 @@ public class TableService {
             throw TableRules.invalid("Provide label, active or both.");
         }
         DiningTable table = find(tenant, id);
+        List<String> changed = new ArrayList<>(2);
         if (request.label() != null) {
             String label = TableRules.label(request.label());
             if (!label.equals(table.getLabel())) {
@@ -100,16 +114,24 @@ public class TableService {
                     throw labelTaken();
                 }
                 table.rename(label);
+                changed.add("label");
             }
         }
         if (request.active() != null && request.active() != table.isActive()) {
             table.setActive(request.active());
+            changed.add("active");
             LOG.info("Dining table {}", request.active() ? "activated" : "deactivated");
+        }
+        // A write that changes nothing records nothing: the trail answers what moved, not what was submitted.
+        if (!changed.isEmpty()) {
+            audit.record(AuditEvent.TABLE_UPDATED, table.getId(), table.getLabel(),
+                    AuditDetails.of(AuditEvent.TABLE_UPDATED).names("changedFields", changed).build());
         }
         return toView(save(table), tenant);
     }
 
     /** Compatibility route for older staff clients: rotates the first chair only. */
+    @PreAuthorize("hasAuthority('PERM_TABLE_TOKEN_REGENERATE')")
     @Transactional
     public TableView regenerateToken(UUID id, RegenerateTokenRequest request) {
         TenantId tenant = TenantContext.requireTenantId();
@@ -120,11 +142,13 @@ public class TableService {
         SceneToken token = scenes.issue();
         chair.replaceToken(token, scenes.seal(token, tenant, chair.getId()), now, expiresAt);
         chairs.saveAndFlush(chair);
+        audit.record(AuditEvent.TABLE_TOKEN_REGENERATED, table.getId(), table.getLabel(), AuditDetails.NONE);
         LOG.info("Regenerated first chair token through compatibility table route");
         return toView(table, tenant);
     }
 
     /** Compatibility QR route for older staff clients: returns the first chair's labeled QR. */
+    @PreAuthorize("hasAuthority('PERM_TABLE_READ')")
     @Transactional(readOnly = true)
     public QrDownload qr(UUID id) {
         TenantId tenant = TenantContext.requireTenantId();
@@ -135,6 +159,7 @@ public class TableService {
                 QrSvg.render(links.sceneUrl(scene), table.getLabel(), chair.getLabel()));
     }
 
+    @PreAuthorize("hasAuthority('PERM_TABLE_READ')")
     @Transactional(readOnly = true)
     public String sceneForLocalE2e(UUID id) {
         TenantId tenant = TenantContext.requireTenantId();
@@ -144,6 +169,7 @@ public class TableService {
     }
 
     /** Requires every promotion table target to belong to the signed-in restaurant. */
+    @PreAuthorize("hasAuthority('PERM_TABLE_READ')")
     @Transactional(readOnly = true)
     public void requirePromotionTargets(Collection<UUID> tableIds) {
         TenantId tenant = TenantContext.requireTenantId();
@@ -164,8 +190,10 @@ public class TableService {
                 tableId, tenant.value());
     }
 
+    /** The counter service point answers the same 404 another restaurant's table does: it is not a table. */
     private DiningTable find(TenantId tenant, UUID id) {
         return tables.findByIdAndRestaurantId(Objects.requireNonNull(id, "id"), tenant.value())
+                .filter(table -> table.getKind() == TableKind.TABLE)
                 .orElseThrow(TableRules::notFound);
     }
 

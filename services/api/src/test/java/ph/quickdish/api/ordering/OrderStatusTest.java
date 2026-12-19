@@ -69,7 +69,8 @@ class OrderStatusTest {
         Instant now = Instant.parse("2026-03-23T02:00:00Z");
         for (OrderStatus from : OrderStatus.values()) {
             for (OrderStatus to : OrderStatus.values()) {
-                Order order = Order.pending(new TenantId(UUID.randomUUID()), UUID.randomUUID(), UUID.randomUUID(),
+                Order order = Order.pending(new TenantId(UUID.randomUUID()), UUID.randomUUID(),
+                        OrderChannel.DINE_IN_QR, null, UUID.randomUUID(),
                         "Table 1", UUID.randomUUID(), "Chair 01", "Casa", "20260323-0001",
                         now.atZone(java.time.ZoneOffset.UTC).toLocalDate(), 1000, 0,
                         UUID.randomUUID(), new byte[32], new byte[32],

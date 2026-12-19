@@ -14,11 +14,17 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import ph.quickdish.api.audit.AuditDetails;
+import ph.quickdish.api.audit.AuditEvent;
+import ph.quickdish.api.audit.AuditTrail;
 import ph.quickdish.api.catalog.ProductImageService;
 import ph.quickdish.api.common.tenant.TenantContext;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.common.web.ApiProblemException;
 import ph.quickdish.api.discount.ServiceCharge;
+import ph.quickdish.api.identity.CurrentStaff;
+import ph.quickdish.api.identity.StaffPermission;
+import ph.quickdish.api.identity.StaffPermissions;
 import ph.quickdish.api.tab.TabQuery;
 import ph.quickdish.api.tab.TabRules;
 import ph.quickdish.api.tenant.RestaurantSettingsRequests.OpeningHourRequest;
@@ -41,7 +47,6 @@ import ph.quickdish.api.tenant.RestaurantSettingsViews.TaxSettingsView;
  * paused. Pausing and resuming are their own idempotent operations.
  */
 @Service
-@PreAuthorize("hasRole('ADMIN')")
 public class RestaurantSettingsService {
 
     private static final Logger LOG = LoggerFactory.getLogger(RestaurantSettingsService.class);
@@ -65,22 +70,26 @@ public class RestaurantSettingsService {
     private final PaymentCredentialService credentials;
     private final ProductImageService images;
     private final TabQuery tabs;
+    private final AuditTrail audit;
     private final Clock clock;
     private final String configuredPaymentEnvironment;
 
     RestaurantSettingsService(RestaurantRepository restaurants, OpeningHourRepository openingHours,
-            PaymentCredentialService credentials, ProductImageService images, TabQuery tabs, Clock clock,
+            PaymentCredentialService credentials, ProductImageService images, TabQuery tabs, AuditTrail audit,
+            Clock clock,
             @Value("${quickdish.payment.environment:}") String configuredPaymentEnvironment) {
         this.restaurants = restaurants;
         this.openingHours = openingHours;
         this.credentials = credentials;
         this.images = images;
         this.tabs = tabs;
+        this.audit = audit;
         this.clock = clock;
         this.configuredPaymentEnvironment = configuredPaymentEnvironment;
     }
 
     /** @throws ApiProblemException 404 when the tenant row is gone while its access token is still valid */
+    @PreAuthorize("hasAuthority('PERM_SETTINGS_READ')")
     @Transactional(readOnly = true)
     public SettingsView read() {
         TenantId tenant = TenantContext.requireTenantId();
@@ -96,6 +105,7 @@ public class RestaurantSettingsService {
      *         open, or a tax identity that fails its format rules ({@code tax-settings-invalid}); 404 when the
      *         tenant row is gone; 409 when the logo image was released while the save ran
      */
+    @PreAuthorize("hasAuthority('PERM_SETTINGS_WRITE')")
     @Transactional
     public SettingsView replace(SettingsRequest request) {
         Objects.requireNonNull(request, "request");
@@ -120,7 +130,18 @@ public class RestaurantSettingsService {
             throw invalid(e.getMessage());
         }
         VatRegistration previousRegistration = restaurant.getVatRegistration();
-        restaurant.replaceTaxSettings(taxSettings(request.tax()));
+        TaxSettings previousTax = restaurant.taxSettings();
+        TaxSettings nextTax = taxSettings(request.tax());
+        // The tax identity is what every receipt in the restaurant is printed under, so it is its own permission
+        // inside this one body and can never be reached by a manager override. It is checked only when the block
+        // actually changes, so a save that leaves it alone needs nothing extra.
+        boolean taxChanged = !nextTax.equals(previousTax);
+        if (taxChanged && !StaffPermissions.holds(CurrentStaff.current().roles(),
+                StaffPermission.SETTINGS_TAX_WRITE)) {
+            LOG.info("Settings save refused: the tax identity may only be changed by an administrator");
+            throw new ApiProblemException(HttpStatus.FORBIDDEN, "Your account can't change the tax identity.");
+        }
+        restaurant.replaceTaxSettings(nextTax);
 
         openingHours.deleteByRestaurantId(tenant.value());
         for (OpeningHours.Window window : windows) {
@@ -143,6 +164,19 @@ public class RestaurantSettingsService {
             LOG.info("VAT registration changed from={} to={}", previousRegistration,
                     restaurant.getVatRegistration());
         }
+        // Section names, never values: a settings row says the service charge changed, and the settings screen
+        // says what to. The tax identity gets its own row, because it is the one block with its own permission.
+        audit.record(AuditEvent.SETTINGS_UPDATED, tenant.value(), restaurant.getName(),
+                AuditDetails.of(AuditEvent.SETTINGS_UPDATED)
+                        .names("changedSections", List.of("profile", "openingHours", "paymentMethods",
+                                "serviceCharge"))
+                        .build());
+        if (taxChanged) {
+            audit.record(AuditEvent.TAX_IDENTITY_UPDATED, tenant.value(), restaurant.getName(),
+                    AuditDetails.of(AuditEvent.TAX_IDENTITY_UPDATED)
+                            .names("changedFields", AuditDetails.changedFieldNames(previousTax, nextTax))
+                            .build());
+        }
         return view(restaurant, windows);
     }
 
@@ -153,6 +187,7 @@ public class RestaurantSettingsService {
      * @throws ApiProblemException 400 when the note is too long or contains control characters; 404 when the tenant
      *         row is gone
      */
+    @PreAuthorize("hasAuthority('PERM_ORDERING_PAUSE')")
     @Transactional
     public OrderingStateView pause(String note) {
         TenantId tenant = TenantContext.requireTenantId();
@@ -160,6 +195,7 @@ public class RestaurantSettingsService {
         String message = normalizedNote(note);
         restaurant.pauseOrdering(message, clock.instant());
         OrderingState state = restaurants.saveAndFlush(restaurant).orderingState();
+        audit.record(AuditEvent.ORDERING_PAUSED, tenant.value(), restaurant.getName(), AuditDetails.NONE);
         LOG.info("Ordering paused noteLength={}", message == null ? 0 : message.length());
         return OrderingStateView.of(state);
     }
@@ -169,6 +205,7 @@ public class RestaurantSettingsService {
      *
      * @throws ApiProblemException 404 when the tenant row is gone
      */
+    @PreAuthorize("hasAuthority('PERM_ORDERING_PAUSE')")
     @Transactional
     public OrderingStateView resume() {
         TenantId tenant = TenantContext.requireTenantId();
@@ -176,6 +213,7 @@ public class RestaurantSettingsService {
         Instant pausedAt = restaurant.getOrderingPausedAt();
         restaurant.resumeOrdering();
         OrderingState state = restaurants.saveAndFlush(restaurant).orderingState();
+        audit.record(AuditEvent.ORDERING_RESUMED, tenant.value(), restaurant.getName(), AuditDetails.NONE);
         LOG.info("Ordering resumed pausedForSeconds={}",
                 pausedAt == null ? 0 : Duration.between(pausedAt, clock.instant()).toSeconds());
         return OrderingStateView.of(state);

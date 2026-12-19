@@ -7,6 +7,9 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import ph.quickdish.api.audit.AuditDetails;
+import ph.quickdish.api.audit.AuditEvent;
+import ph.quickdish.api.audit.AuditTrail;
 import ph.quickdish.api.common.tenant.TenantId;
 
 /**
@@ -22,9 +25,11 @@ import ph.quickdish.api.common.tenant.TenantId;
 public class TabActions {
 
     private final TabStaffActionRepository actions;
+    private final AuditTrail audit;
 
-    TabActions(TabStaffActionRepository actions) {
+    TabActions(TabStaffActionRepository actions, AuditTrail audit) {
         this.actions = actions;
+        this.audit = audit;
     }
 
     /** The act a caller key already wrote, so a repeated refund request is a replay rather than a second refund. */
@@ -38,13 +43,21 @@ public class TabActions {
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public UUID recordRefund(TenantId tenant, UUID tabId, UUID shareId, String reasonCode, String note,
-            UUID actorId, UUID refundId, UUID clientRequestId, Instant at) {
+            UUID actorId, UUID refundId, UUID clientRequestId, Instant at, long amountCentavos,
+            UUID overrideGrantId) {
         Objects.requireNonNull(tenant, "tenant");
         Objects.requireNonNull(tabId, "tabId");
         Objects.requireNonNull(shareId, "shareId");
-        return actions.saveAndFlush(TabStaffAction.record(tenant, tabId, shareId,
+        UUID id = actions.saveAndFlush(TabStaffAction.record(tenant, tabId, shareId,
                 TabStaffAction.Action.REFUND_SHARE, reasonCode, note, actorId, refundId, clientRequestId, at))
                 .getId();
+        audit.record(AuditEvent.TAB_SHARE_REFUNDED, shareId, null,
+                AuditDetails.of(AuditEvent.TAB_SHARE_REFUNDED)
+                        .text("reasonCode", reasonCode)
+                        .centavos("amountCentavos", amountCentavos)
+                        .build(),
+                clientRequestId, overrideGrantId);
+        return id;
     }
 
     /**

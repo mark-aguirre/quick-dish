@@ -30,7 +30,6 @@ import ph.quickdish.api.promotion.PromotionViews.PromotionView;
 /** HTTP transport for ADMIN promotion lifecycle management. */
 @RestController
 @RequestMapping("/api/staff/v1/promotions")
-@PreAuthorize("hasRole('ADMIN')")
 class StaffPromotionController {
 
     private static final String PROMOTIONS = "/api/staff/v1/promotions/";
@@ -43,6 +42,7 @@ class StaffPromotionController {
         this.analytics = analytics;
     }
 
+    @PreAuthorize("hasAuthority('PERM_PROMOTION_READ')")
     @GetMapping
     PromotionPage list(
             @RequestParam(required = false) PromotionStatus status,
@@ -53,6 +53,7 @@ class StaffPromotionController {
         return promotions.list(status, type, activation, page, size);
     }
 
+    @PreAuthorize("hasAuthority('PERM_PROMOTION_WRITE')")
     @PostMapping
     ResponseEntity<PromotionView> create(@Valid @RequestBody CreatePromotionRequest request) {
         PromotionView created = promotions.create(request);
@@ -60,41 +61,48 @@ class StaffPromotionController {
                 .cacheControl(CacheControl.noStore()).body(created);
     }
 
+    @PreAuthorize("hasAuthority('PERM_PROMOTION_READ')")
     @GetMapping("/{promotionId}")
     ResponseEntity<PromotionView> get(@PathVariable UUID promotionId) {
         return noStore(promotions.get(promotionId));
     }
 
+    @PreAuthorize("hasAuthority('PERM_PROMOTION_WRITE')")
     @PutMapping("/{promotionId}")
     ResponseEntity<PromotionView> update(@PathVariable UUID promotionId,
             @Valid @RequestBody UpdatePromotionRequest request) {
         return noStore(promotions.update(promotionId, request));
     }
 
+    @PreAuthorize("hasAuthority('PERM_PROMOTION_WRITE')")
     @PostMapping("/{promotionId}/publish")
     ResponseEntity<PromotionView> publish(@PathVariable UUID promotionId,
             @Valid @RequestBody PromotionVersionRequest request) {
         return noStore(promotions.publish(promotionId, request.expectedVersion()));
     }
 
+    @PreAuthorize("hasAuthority('PERM_PROMOTION_WRITE')")
     @PostMapping("/{promotionId}/pause")
     ResponseEntity<PromotionView> pause(@PathVariable UUID promotionId,
             @Valid @RequestBody PromotionVersionRequest request) {
         return noStore(promotions.pause(promotionId, request.expectedVersion()));
     }
 
+    @PreAuthorize("hasAuthority('PERM_PROMOTION_WRITE')")
     @PostMapping("/{promotionId}/resume")
     ResponseEntity<PromotionView> resume(@PathVariable UUID promotionId,
             @Valid @RequestBody PromotionVersionRequest request) {
         return noStore(promotions.resume(promotionId, request.expectedVersion()));
     }
 
+    @PreAuthorize("hasAuthority('PERM_PROMOTION_WRITE')")
     @PostMapping("/{promotionId}/archive")
     ResponseEntity<PromotionView> archive(@PathVariable UUID promotionId,
             @Valid @RequestBody PromotionVersionRequest request) {
         return noStore(promotions.archive(promotionId, request.expectedVersion()));
     }
 
+    @PreAuthorize("hasAuthority('PERM_PROMOTION_READ')")
     @GetMapping("/{promotionId}/analytics")
     ResponseEntity<PromotionAnalyticsView> analytics(@PathVariable UUID promotionId,
             @RequestParam(required = false) LocalDate from,

@@ -13,12 +13,12 @@ import tools.jackson.databind.ValueDeserializer;
  * ({@code 1-1-1-1-1}) and, for other lengths, Base64. An idempotency key must have exactly one spelling, so those
  * forms are refused. Only a JSON string is accepted: numbers, booleans, arrays and objects are not coerced.
  */
-final class CanonicalUuidDeserializer extends ValueDeserializer<UUID> {
+public final class CanonicalUuidDeserializer extends ValueDeserializer<UUID> {
     private static final Pattern CANONICAL =
             Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
 
     /** Required by Jackson to instantiate the deserializer named in {@code @JsonDeserialize(using = ...)}. */
-    CanonicalUuidDeserializer() {
+    public CanonicalUuidDeserializer() {
     }
 
     /** The one parse used by the JSON reader; {@code null} means the text is not a canonical UUID. */

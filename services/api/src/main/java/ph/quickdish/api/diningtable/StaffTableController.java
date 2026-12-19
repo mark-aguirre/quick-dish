@@ -50,6 +50,7 @@ class StaffTableController {
         this.chairs = chairs;
     }
 
+    @PreAuthorize("hasAuthority('PERM_TABLE_READ')")
     @GetMapping
     TablePage list(
             @RequestParam(defaultValue = "0") @Min(0) int page,
@@ -58,6 +59,7 @@ class StaffTableController {
         return tables.list(page, size);
     }
 
+    @PreAuthorize("hasAuthority('PERM_TABLE_WRITE')")
     @PostMapping
     ResponseEntity<TableView> create(@Valid @RequestBody CreateTableRequest request) {
         TableView created = tables.create(request);
@@ -65,16 +67,19 @@ class StaffTableController {
                 .body(created);
     }
 
+    @PreAuthorize("hasAuthority('PERM_TABLE_WRITE')")
     @PatchMapping("/{tableId}")
     TableView update(@PathVariable UUID tableId, @Valid @RequestBody UpdateTableRequest request) {
         return tables.update(tableId, request);
     }
 
+    @PreAuthorize("hasAuthority('PERM_TABLE_READ')")
     @GetMapping("/{tableId}/chairs")
     List<ChairView> listChairs(@PathVariable UUID tableId) {
         return chairs.list(tableId);
     }
 
+    @PreAuthorize("hasAuthority('PERM_TABLE_WRITE')")
     @PostMapping("/{tableId}/chairs")
     ResponseEntity<ChairView> addChair(@PathVariable UUID tableId, @Valid @RequestBody AddChairRequest request) {
         ChairView created = chairs.add(tableId, request);
@@ -82,24 +87,28 @@ class StaffTableController {
                 .cacheControl(CacheControl.noStore()).body(created);
     }
 
+    @PreAuthorize("hasAuthority('PERM_TABLE_WRITE')")
     @PatchMapping("/{tableId}/chairs/{chairId}")
     ChairView updateChair(@PathVariable UUID tableId, @PathVariable UUID chairId,
             @Valid @RequestBody UpdateChairRequest request) {
         return chairs.update(tableId, chairId, request);
     }
 
+    @PreAuthorize("hasAuthority('PERM_TABLE_WRITE')")
     @PostMapping("/{tableId}/chairs/reorder")
     List<ChairView> reorderChairs(@PathVariable UUID tableId,
             @Valid @RequestBody ReorderChairsRequest request) {
         return chairs.reorder(tableId, request);
     }
 
+    @PreAuthorize("hasAuthority('PERM_TABLE_WRITE')")
     @PostMapping("/{tableId}/chairs/archive")
     List<ChairView> archiveChairs(@PathVariable UUID tableId,
             @Valid @RequestBody ArchiveChairsRequest request) {
         return chairs.archive(tableId, request);
     }
 
+    @PreAuthorize("hasAuthority('PERM_TABLE_TOKEN_REGENERATE')")
     @PostMapping("/{tableId}/chairs/{chairId}/regenerate-token")
     ResponseEntity<ChairView> regenerateChairToken(@PathVariable UUID tableId, @PathVariable UUID chairId,
             @Valid @RequestBody(required = false) RegenerateTokenRequest request) {
@@ -107,22 +116,26 @@ class StaffTableController {
                 .body(chairs.regenerateToken(tableId, chairId, request));
     }
 
+    @PreAuthorize("hasAuthority('PERM_TABLE_READ')")
     @GetMapping("/{tableId}/chairs/{chairId}/qr.svg")
     ResponseEntity<String> downloadChairQr(@PathVariable UUID tableId, @PathVariable UUID chairId) {
         return qrResponse(chairs.qr(tableId, chairId));
     }
 
+    @PreAuthorize("hasAuthority('PERM_TABLE_READ')")
     @GetMapping("/{tableId}/chairs/{chairId}/ordering-link")
     ResponseEntity<OrderingLink> chairOrderingLink(@PathVariable UUID tableId, @PathVariable UUID chairId) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(chairs.orderingLink(tableId, chairId));
     }
 
+    @PreAuthorize("hasAuthority('PERM_TABLE_TOKEN_REGENERATE')")
     @PostMapping("/{tableId}/regenerate-token")
     ResponseEntity<TableView> regenerateToken(@PathVariable UUID tableId,
             @Valid @RequestBody(required = false) RegenerateTokenRequest request) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(tables.regenerateToken(tableId, request));
     }
 
+    @PreAuthorize("hasAuthority('PERM_TABLE_READ')")
     @GetMapping("/{tableId}/qr.svg")
     ResponseEntity<String> downloadQr(@PathVariable UUID tableId) {
         return qrResponse(tables.qr(tableId));

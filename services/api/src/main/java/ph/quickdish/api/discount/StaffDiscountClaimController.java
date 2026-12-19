@@ -17,10 +17,13 @@ import ph.quickdish.api.discount.DiscountClaimRequests.VerifyRequest;
 import ph.quickdish.api.discount.DiscountClaimViews.ClaimDetail;
 import ph.quickdish.api.discount.DiscountClaimViews.ClaimPage;
 
-/** ADMIN-only review endpoints for one restaurant's statutory claims. */
+/**
+ * Review endpoints for one restaurant's statutory claims. Reading the queue and deciding a claim are counter work,
+ * because the cashier is the person who inspects the identification; the name on it is masked unless the caller
+ * also holds {@code CLAIM_EVIDENCE_READ}.
+ */
 @RestController
 @RequestMapping("/api/staff/v1/discount-claims")
-@PreAuthorize("hasRole('ADMIN')")
 class StaffDiscountClaimController {
 
     private final StaffDiscountClaimService service;
@@ -29,6 +32,7 @@ class StaffDiscountClaimController {
         this.service = service;
     }
 
+    @PreAuthorize("hasAuthority('PERM_DISCOUNT_CLAIM_READ')")
     @GetMapping
     ResponseEntity<ClaimPage> list(
             @RequestParam(defaultValue = "PENDING") StatutoryClaimStatus status,
@@ -37,17 +41,20 @@ class StaffDiscountClaimController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.list(status, page, size));
     }
 
+    @PreAuthorize("hasAuthority('PERM_DISCOUNT_CLAIM_READ')")
     @GetMapping("/{claimId}")
     ResponseEntity<ClaimDetail> get(@PathVariable UUID claimId) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.get(claimId));
     }
 
+    @PreAuthorize("hasAuthority('PERM_DISCOUNT_CLAIM_DECIDE')")
     @PostMapping("/{claimId}/verify")
     ResponseEntity<ClaimDetail> verify(@PathVariable UUID claimId, @Valid @RequestBody VerifyRequest request) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .body(service.verify(claimId, request.expectedVersion()));
     }
 
+    @PreAuthorize("hasAuthority('PERM_DISCOUNT_CLAIM_DECIDE')")
     @PostMapping("/{claimId}/reject")
     ResponseEntity<ClaimDetail> reject(@PathVariable UUID claimId, @Valid @RequestBody RejectRequest request) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())

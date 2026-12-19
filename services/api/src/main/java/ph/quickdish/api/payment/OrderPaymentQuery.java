@@ -42,16 +42,14 @@ public class OrderPaymentQuery {
         Objects.requireNonNull(tenant, "tenant");
         Objects.requireNonNull(shareId, "shareId");
         return jdbc.sql("""
-                select p.payment_method, p.paid_at, p.provider_payment_id
+                select p.payment_method, p.paid_at, p.provider_payment_id, p.tendered_centavos, p.change_centavos
                   from payments p
                  where p.restaurant_id = :tenant and p.tab_share_id = :shareId
                    and %s
                 """.formatted(PAID_PREDICATE))
                 .param("tenant", tenant.value())
                 .param("shareId", shareId)
-                .query((rs, row) -> new PaidPayment(rs.getString("payment_method"),
-                        rs.getObject("paid_at", OffsetDateTime.class).toInstant(),
-                        ProviderIds.mask(rs.getString("provider_payment_id"))))
+                .query((rs, row) -> paidPayment(rs))
                 .optional();
     }
 
@@ -61,30 +59,50 @@ public class OrderPaymentQuery {
         Objects.requireNonNull(tenant, "tenant");
         Objects.requireNonNull(orderId, "orderId");
         return jdbc.sql("""
-                select p.payment_method, p.paid_at, p.provider_payment_id
+                select p.payment_method, p.paid_at, p.provider_payment_id, p.tendered_centavos, p.change_centavos
                   from payments p
                  where p.restaurant_id = :tenant and p.order_id = :orderId
                    and %s
                 """.formatted(PAID_PREDICATE))
                 .param("tenant", tenant.value())
                 .param("orderId", orderId)
-                .query((rs, row) -> new PaidPayment(rs.getString("payment_method"),
-                        rs.getObject("paid_at", OffsetDateTime.class).toInstant(),
-                        ProviderIds.mask(rs.getString("provider_payment_id"))))
+                .query((rs, row) -> paidPayment(rs))
                 .optional();
+    }
+
+    /**
+     * One row of the one query that answers "did money arrive". The tender and the change are read here rather
+     * than by a second query, because both receipt document builders print them from this answer.
+     */
+    private static PaidPayment paidPayment(java.sql.ResultSet rs) throws java.sql.SQLException {
+        return new PaidPayment(rs.getString("payment_method"),
+                rs.getObject("paid_at", OffsetDateTime.class).toInstant(),
+                ProviderIds.mask(rs.getString("provider_payment_id")),
+                rs.getObject("tendered_centavos", Long.class),
+                rs.getObject("change_centavos", Long.class));
     }
 
     /**
      * One order's settled payment.
      *
-     * @param method the canonical method name the paid event carried, or null when it named none
+     * @param method the canonical method name the paid event carried, or {@code cash} for a tender taken at the
+     *        counter, or null when the provider named none
      * @param settledAt when the payment was confirmed, which a paid row always has
      * @param maskedProviderId the provider's own reference, masked, or null when the paid event carried none
+     * @param tenderedCentavos what the customer handed over, for a cash payment; null for a provider payment
+     * @param changeCentavos what was given back, for a cash payment; null for a provider payment. Zero is a tender
+     *        with no change, which is not the same answer as null
      */
-    public record PaidPayment(String method, Instant settledAt, String maskedProviderId) {
+    public record PaidPayment(String method, Instant settledAt, String maskedProviderId, Long tenderedCentavos,
+            Long changeCentavos) {
 
         public PaidPayment {
             Objects.requireNonNull(settledAt, "settledAt");
+        }
+
+        /** A payment that reached a provider, which has no tender and no change of its own. */
+        public PaidPayment(String method, Instant settledAt, String maskedProviderId) {
+            this(method, settledAt, maskedProviderId, null, null);
         }
     }
 }

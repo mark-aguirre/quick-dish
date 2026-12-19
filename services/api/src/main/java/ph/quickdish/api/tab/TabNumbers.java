@@ -68,4 +68,9 @@ class TabNumbers {
         String plan = planOrdinal <= 1 ? "" : String.valueOf(planOrdinal);
         return tabNumber + "-" + plan + "S" + (shareIndex + 1);
     }
+
+    /** How a tab is named in a trail a person reads, which is the number the diners and the console see. */
+    static String label(int tabNumber) {
+        return "Tab " + tabNumber;
+    }
 }

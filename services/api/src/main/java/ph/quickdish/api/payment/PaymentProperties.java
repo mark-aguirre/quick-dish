@@ -40,7 +40,9 @@ public record PaymentProperties(
     static final Set<String> FAKE_REFUND_OUTCOMES = Set.of("succeeded", "pending", "rejected");
 
     public PaymentProperties {
-        if (environment == null) {
+        // NONE is cash, which belongs to no credential set and is never something a deployment can be configured
+        // to charge with: refusing it here is what keeps "the active environment" meaning TEST or LIVE.
+        if (environment == null || environment == PaymentEnvironment.NONE) {
             throw new IllegalArgumentException("quickdish.payment.environment is required and must be TEST or LIVE");
         }
         Objects.requireNonNull(paymongo, "paymongo");

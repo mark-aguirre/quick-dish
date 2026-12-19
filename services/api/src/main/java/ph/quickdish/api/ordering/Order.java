@@ -38,6 +38,18 @@ class Order implements TenantScoped {
     private UUID publicId;
 
     /**
+     * Where the order came from, fixed at creation like the table and tab columns beside it. The database checks
+     * that a staff channel names an author and that {@code DINE_IN_QR} names none.
+     */
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, updatable = false, length = 16)
+    private OrderChannel channel;
+
+    /** The staff member who entered the order, or null for a diner's own order. */
+    @Column(name = "created_by_staff_id", updatable = false)
+    private UUID createdByStaffId;
+
+    /**
      * The table as the diner saw it. It is a snapshot taken at placement and is rewritten in exactly one case: a
      * tab that moves to another table takes its live rounds with it, because otherwise the kitchen board and the
      * printed ticket would keep naming the old table and the cook would deliver the food to the wrong one.
@@ -140,18 +152,33 @@ class Order implements TenantScoped {
         this.restaurantId = restaurantId;
     }
 
-    /** A new payment-pending order; every value has already been validated and priced. */
-    static Order pending(TenantId tenantId, UUID id, UUID tableId, String tableLabel, UUID chairId,
-            String chairLabel, String restaurantName, String orderNumber, LocalDate orderDate, long totalCentavos,
-            int serviceChargeRateBp, UUID clientRequestId, byte[] requestFingerprint, byte[] accessTokenHash,
-            EncryptedValue sealedAccessToken, Instant now) {
+    /**
+     * A new payment-pending order; every value has already been validated and priced.
+     *
+     * @param channel where the order came from, which decides whether it names an author and whether it has a chair
+     * @param createdByStaffId the staff member who entered it, required for a staff channel and forbidden for
+     *        {@code DINE_IN_QR}
+     */
+    static Order pending(TenantId tenantId, UUID id, OrderChannel channel, UUID createdByStaffId, UUID tableId,
+            String tableLabel, UUID chairId, String chairLabel, String restaurantName, String orderNumber,
+            LocalDate orderDate, long totalCentavos, int serviceChargeRateBp, UUID clientRequestId,
+            byte[] requestFingerprint, byte[] accessTokenHash, EncryptedValue sealedAccessToken, Instant now) {
+        Objects.requireNonNull(channel, "channel");
+        if (channel.isStaffEntered() == (createdByStaffId == null)) {
+            throw new IllegalArgumentException("A staff-entered order names its author, and only one does");
+        }
         Order order = new Order(tenantId.value());
         order.id = id;
         order.publicId = UUID.randomUUID();
+        order.channel = channel;
+        order.createdByStaffId = createdByStaffId;
         order.tableId = tableId;
         order.tableLabel = tableLabel;
-        order.chairId = Objects.requireNonNull(chairId, "chairId");
-        order.chairLabel = Objects.requireNonNull(chairLabel, "chairLabel");
+        // A staff-entered order has no chair: the cashier names a table, or the counter. Both columns are nullable
+        // for the legacy table orders that predate chairs, so nothing downstream changes.
+        order.chairId = channel.isStaffEntered() ? chairId : Objects.requireNonNull(chairId, "chairId");
+        order.chairLabel = channel.isStaffEntered() ? chairLabel
+                : Objects.requireNonNull(chairLabel, "chairLabel");
         order.restaurantName = restaurantName;
         order.orderNumber = orderNumber;
         order.orderDate = orderDate;
@@ -185,9 +212,9 @@ class Order implements TenantScoped {
             UUID chairId, String chairLabel, String restaurantName, String orderNumber, LocalDate orderDate,
             long totalCentavos, UUID clientRequestId, byte[] requestFingerprint, byte[] accessTokenHash,
             EncryptedValue sealedAccessToken, Instant now) {
-        Order order = pending(tenantId, id, tableId, tableLabel, chairId, chairLabel, restaurantName, orderNumber,
-                orderDate, totalCentavos, 0, clientRequestId, requestFingerprint, accessTokenHash,
-                sealedAccessToken, now);
+        Order order = pending(tenantId, id, OrderChannel.DINE_IN_QR, null, tableId, tableLabel, chairId,
+                chairLabel, restaurantName, orderNumber, orderDate, totalCentavos, 0, clientRequestId,
+                requestFingerprint, accessTokenHash, sealedAccessToken, now);
         order.status = OrderStatus.NEW;
         order.tabId = Objects.requireNonNull(tabId, "tabId");
         order.tabRoundSequence = roundSequence;
@@ -278,6 +305,15 @@ class Order implements TenantScoped {
 
     UUID getPublicId() {
         return publicId;
+    }
+
+    OrderChannel getChannel() {
+        return channel;
+    }
+
+    /** The staff member who entered the order, or null for a diner's own order. */
+    UUID getCreatedByStaffId() {
+        return createdByStaffId;
     }
 
     UUID getTableId() {

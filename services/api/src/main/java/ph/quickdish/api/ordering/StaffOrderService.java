@@ -52,7 +52,7 @@ public class StaffOrderService {
 
     private static final String CURRENCY = "PHP";
     private static final String SUMMARY_COLUMNS = """
-            select o.id, o.order_number, o.table_label, o.chair_label, o.status, o.version,
+            select o.id, o.order_number, o.table_label, o.chair_label, o.channel, o.status, o.version,
                    o.total_centavos + o.service_charge_centavos as total_centavos, o.created_at,
                    o.updated_at,
                    (select max(e.occurred_at) from order_status_events e
@@ -136,6 +136,7 @@ public class StaffOrderService {
                 .param("limit", size).param("offset", (long) page * size)
                 .query((rs, n) -> new Row(rs.getObject("id", UUID.class), rs.getString("order_number"),
                         rs.getString("table_label"), rs.getString("chair_label"),
+                        OrderChannel.valueOf(rs.getString("channel")),
                         OrderStatus.valueOf(rs.getString("status")),
                         rs.getLong("version"), rs.getLong("total_centavos"),
                         rs.getObject("created_at", OffsetDateTime.class).toInstant(),
@@ -153,7 +154,8 @@ public class StaffOrderService {
 
     private OrderSummary summary(Row row, Totals totals) {
         boolean administrator = forAdministrator();
-        return new OrderSummary(row.id(), row.orderNumber(), row.tableNumber(), row.chairNumber(), row.status(),
+        return new OrderSummary(row.id(), row.orderNumber(), row.tableNumber(), row.chairNumber(), row.channel(),
+                row.status(),
                 row.version(), row.totalCentavos(), CURRENCY, row.createdAt(), row.updatedAt(), row.cancelledAt(),
                 administrator ? state(totals) : null,
                 administrator ? refunded(totals) : null);
@@ -205,7 +207,7 @@ public class StaffOrderService {
         Totals totals = administrator ? refunds.totalsForOrder(tenant, orderId) : null;
         List<OrderRefundViews.Refund> history = administrator ? refunds.refundsForOrder(tenant, orderId) : List.of();
         return new OrderDetail(order.getId(), order.getOrderNumber(), order.getTableLabel(), order.getChairLabel(),
-                order.getStatus(),
+                order.getChannel(), order.getStatus(),
                 order.getVersion(),
                 Math.addExact(order.getTotalCentavos(), order.getServiceChargeCentavos()),
                 order.getServiceChargeCentavos(), CURRENCY, order.getCreatedAt(), order.getUpdatedAt(),
@@ -253,7 +255,8 @@ public class StaffOrderService {
         return value == null ? null : value.toInstant();
     }
 
-    private record Row(UUID id, String orderNumber, String tableNumber, String chairNumber, OrderStatus status,
-            long version, long totalCentavos, Instant createdAt, Instant updatedAt, Instant cancelledAt) {
+    private record Row(UUID id, String orderNumber, String tableNumber, String chairNumber, OrderChannel channel,
+            OrderStatus status, long version, long totalCentavos, Instant createdAt, Instant updatedAt,
+            Instant cancelledAt) {
     }
 }

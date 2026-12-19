@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.time.Instant;
 import org.springframework.http.HttpStatus;
 import ph.quickdish.api.common.web.ApiProblemException;
+import ph.quickdish.api.common.web.ServiceUnavailableException;
 
 /**
  * The business limits of dining tables. They are also stated in the request annotations and in the database
@@ -15,6 +16,7 @@ final class TableRules {
     static final int LABEL_MAX = 40;
     static final int MAX_PAGE_SIZE = 100;
     static final int DEFAULT_PAGE_SIZE = 50;
+    private static final long SERVICE_POINT_RETRY_AFTER_SECONDS = 60;
     /** A token may be set to expire at most this long from now; longer is almost certainly a typing error. */
     static final Duration MAX_TOKEN_LIFETIME = Duration.ofDays(730);
 
@@ -59,5 +61,16 @@ final class TableRules {
 
     static ApiProblemException conflict(String message) {
         return new ApiProblemException(HttpStatus.CONFLICT, message);
+    }
+
+    /**
+     * The counter service point a takeout sale is sold at could not be labelled, because the restaurant has named
+     * its own tables after the counter. An operator's case rather than a staff member's, so the detail names what
+     * an administrator has to change.
+     */
+    static ServiceUnavailableException servicePointUnavailable() {
+        return new ServiceUnavailableException(
+                "Takeout cannot be sold right now. Ask an administrator to rename the tables named after the "
+                        + "counter.", SERVICE_POINT_RETRY_AFTER_SECONDS, "staff-unavailable");
     }
 }

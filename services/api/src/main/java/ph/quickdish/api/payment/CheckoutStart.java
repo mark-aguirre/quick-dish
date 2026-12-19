@@ -70,7 +70,12 @@ public record CheckoutStart(
             long nonEligibleCentavos, long payableCentavos, int serviceChargeRateBasisPoints,
             long serviceChargeCentavos, long amountDueCentavos, RecordedDiscountSelection selection) {
 
-        static Calculation from(StatutoryCalculation value, RecordedDiscountSelection selection,
+        /**
+         * The one place this amount block is assembled. The staff order-entry answer reuses it rather than
+         * restating thirteen fields: a counter order of a cart is priced exactly as a QR order of it, so the two
+         * responses must not be able to describe that pricing differently.
+         */
+        public static Calculation from(StatutoryCalculation value, RecordedDiscountSelection selection,
                 int rateBasisPoints) {
             long serviceCharge = ServiceCharge.on(value.payableCentavos(), rateBasisPoints);
             return new Calculation(value.grossCentavos(), value.merchantDiscountCentavos(),

@@ -20,7 +20,7 @@ import ph.quickdish.api.ordering.OrderActionReason;
  *        lines, each line named once
  */
 public record RefundRequestCommand(UUID clientRequestId, long expectedVersion, OrderActionReason reasonCode,
-        String note, RefundMode mode, Long amountCentavos, List<Line> lines) {
+        String note, RefundMode mode, Long amountCentavos, List<Line> lines, String managerOverrideToken) {
 
     /** The most lines one refund may name, which is also the most lines an order may have. */
     public static final int MAX_LINES = 50;
@@ -41,6 +41,13 @@ public record RefundRequestCommand(UUID clientRequestId, long expectedVersion, O
         note = RefundNotes.validated(note, reasonCode);
         requireAmount(mode, amountCentavos);
         lines = requireLines(mode, lines);
+        managerOverrideToken = RefundNotes.validatedOverrideToken(managerOverrideToken);
+    }
+
+    /** A refund by a member who holds the act outright, so no manager approval rides along. */
+    public RefundRequestCommand(UUID clientRequestId, long expectedVersion, OrderActionReason reasonCode,
+            String note, RefundMode mode, Long amountCentavos, List<Line> lines) {
+        this(clientRequestId, expectedVersion, reasonCode, note, mode, amountCentavos, lines, null);
     }
 
     /**

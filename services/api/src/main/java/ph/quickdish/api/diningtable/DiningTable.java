@@ -2,6 +2,8 @@ package ph.quickdish.api.diningtable;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.PostLoad;
 import jakarta.persistence.PostPersist;
@@ -39,6 +41,11 @@ class DiningTable implements TenantScoped, Persistable<UUID> {
     @Column(nullable = false, length = TableRules.LABEL_MAX)
     private String label;
 
+    /** A table of the dining room or the restaurant's one counter service point; fixed when the row is created. */
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, updatable = false, length = 12)
+    private TableKind kind;
+
     @Column(nullable = false)
     private boolean active;
 
@@ -69,24 +76,34 @@ class DiningTable implements TenantScoped, Persistable<UUID> {
     protected DiningTable() {
     }
 
-    private DiningTable(UUID id, UUID restaurantId, String label) {
+    private DiningTable(UUID id, UUID restaurantId, String label, TableKind kind) {
         this.id = id;
         this.restaurantId = restaurantId;
         this.label = label;
+        this.kind = kind;
         this.active = true;
     }
 
     /** Creates an active table. Chair records own all guest-ordering tokens. */
     static DiningTable create(TenantId tenantId, UUID id, String label) {
         return new DiningTable(Objects.requireNonNull(id, "id"),
-                Objects.requireNonNull(tenantId, "tenantId").value(), label);
+                Objects.requireNonNull(tenantId, "tenantId").value(), label, TableKind.TABLE);
+    }
+
+    /**
+     * Creates the restaurant's one counter service point: active, with no chairs and no scene token, so no QR code
+     * for it can exist and the scene resolver can never reach it. A partial unique index allows one per restaurant.
+     */
+    static DiningTable counter(TenantId tenantId, UUID id, String label) {
+        return new DiningTable(Objects.requireNonNull(id, "id"),
+                Objects.requireNonNull(tenantId, "tenantId").value(), label, TableKind.COUNTER);
     }
 
     /** Legacy constructor retained while the table-token migration remains readable in one release. */
     static DiningTable create(TenantId tenantId, UUID id, String label, SceneToken token, EncryptedValue sealed,
             Instant issuedAt, Instant expiresAt) {
         DiningTable table = new DiningTable(Objects.requireNonNull(id, "id"),
-                Objects.requireNonNull(tenantId, "tenantId").value(), label);
+                Objects.requireNonNull(tenantId, "tenantId").value(), label, TableKind.TABLE);
         table.replaceToken(token, sealed, issuedAt, expiresAt);
         return table;
     }
@@ -144,6 +161,10 @@ class DiningTable implements TenantScoped, Persistable<UUID> {
 
     String getLabel() {
         return label;
+    }
+
+    TableKind getKind() {
+        return kind;
     }
 
     boolean isActive() {

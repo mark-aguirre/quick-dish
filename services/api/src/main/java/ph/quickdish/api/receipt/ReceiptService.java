@@ -7,7 +7,12 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import ph.quickdish.api.audit.AuditDetails;
+import ph.quickdish.api.audit.AuditEvent;
+import ph.quickdish.api.audit.AuditTrail;
 import ph.quickdish.api.common.observability.QuickDishMetrics;
 import ph.quickdish.api.common.tenant.TenantContext;
 import ph.quickdish.api.common.tenant.TenantId;
@@ -47,11 +52,12 @@ public class ReceiptService {
     private final OrderPaymentQuery payments;
     private final PublicOrderService orders;
     private final QuickDishMetrics metrics;
+    private final AuditTrail audit;
     private final Clock clock;
 
     ReceiptService(ReceiptRepository receipts, ReceiptIssuer issuer, ReceiptDocuments documents,
             ReceiptPrintRepository prints, ReceiptQuery query, OrderPaymentQuery payments,
-            PublicOrderService orders, QuickDishMetrics metrics, Clock clock) {
+            PublicOrderService orders, QuickDishMetrics metrics, AuditTrail audit, Clock clock) {
         this.receipts = receipts;
         this.issuer = issuer;
         this.documents = documents;
@@ -60,6 +66,7 @@ public class ReceiptService {
         this.payments = payments;
         this.orders = orders;
         this.metrics = metrics;
+        this.audit = audit;
         this.clock = clock;
     }
 
@@ -83,6 +90,7 @@ public class ReceiptService {
      * @throws ApiProblemException 404 when the order is unknown or belongs to another restaurant; 409 when it was
      *         never paid
      */
+    @PreAuthorize("hasAuthority('PERM_RECEIPT_READ')")
     public StaffReceiptView forStaff(UUID orderId) {
         TenantId tenant = TenantContext.requireTenantId();
         requireOrder(tenant, orderId);
@@ -97,6 +105,8 @@ public class ReceiptService {
      * @throws ApiProblemException 404 when the order is unknown or belongs to another restaurant; 409 when it was
      *         never paid
      */
+    @PreAuthorize("hasAuthority('PERM_RECEIPT_REPRINT')")
+    @Transactional
     public PrintView recordPrint(UUID orderId) {
         TenantId tenant = TenantContext.requireTenantId();
         requireOrder(tenant, orderId);
@@ -111,6 +121,11 @@ public class ReceiptService {
                 query.staffDisplayName(tenant, staff.userId()), reprint,
                 clock.instant().truncatedTo(ChronoUnit.MICROS)));
         metrics.receiptPrinted();
+        audit.record(AuditEvent.RECEIPT_REPRINTED, receipt.getId(), receipt.getReceiptNumber(),
+                AuditDetails.of(AuditEvent.RECEIPT_REPRINTED)
+                        .text("receiptNumber", receipt.getReceiptNumber())
+                        .flag("reprint", reprint)
+                        .build());
         LOG.info("Receipt print recorded order={} reprint={}", orderId, reprint);
         return PrintView.of(print);
     }
@@ -133,6 +148,7 @@ public class ReceiptService {
      *
      * @throws ApiProblemException 404 when this restaurant has no such share; 409 when it was never paid
      */
+    @PreAuthorize("hasAuthority('PERM_RECEIPT_READ')")
     public StaffReceiptView forStaffShare(UUID shareId) {
         TenantId tenant = TenantContext.requireTenantId();
         requireShare(tenant, shareId);

@@ -22,6 +22,9 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import ph.quickdish.api.audit.AuditDetails;
+import ph.quickdish.api.audit.AuditEvent;
+import ph.quickdish.api.audit.AuditTrail;
 import ph.quickdish.api.catalog.CatalogService;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.common.web.ApiProblemException;
@@ -59,7 +62,6 @@ import ph.quickdish.api.promotion.PromotionViews.PromotionView;
 
 /** ADMIN-only promotion draft, publication, and lifecycle use cases. */
 @Service
-@PreAuthorize("hasRole('ADMIN')")
 public class PromotionService {
 
     private static final int MAX_PAGE_SIZE = 100;
@@ -70,17 +72,20 @@ public class PromotionService {
     private final CatalogService catalog;
     private final TableService tables;
     private final PromotionReservationService reservations;
+    private final AuditTrail audit;
     private final Clock clock;
 
     PromotionService(JdbcClient jdbc, CatalogService catalog, TableService tables,
-            PromotionReservationService reservations, Clock clock) {
+            PromotionReservationService reservations, AuditTrail audit, Clock clock) {
         this.jdbc = jdbc;
         this.catalog = catalog;
         this.tables = tables;
         this.reservations = reservations;
+        this.audit = audit;
         this.clock = clock;
     }
 
+    @PreAuthorize("hasAuthority('PERM_PROMOTION_READ')")
     @Transactional(readOnly = true)
     public PromotionPage list(PromotionStatus status, PromotionType type, ActivationMode activation,
             int page, int size) {
@@ -107,11 +112,13 @@ public class PromotionService {
         return new PromotionPage(List.copyOf(matching.subList(from, to)), page, size, matching.size(), totalPages);
     }
 
+    @PreAuthorize("hasAuthority('PERM_PROMOTION_READ')")
     @Transactional(readOnly = true)
     public PromotionView get(UUID promotionId) {
         return view(CurrentStaff.current().restaurantId().value(), promotionId);
     }
 
+    @PreAuthorize("hasAuthority('PERM_PROMOTION_WRITE')")
     @Transactional
     public PromotionView create(CreatePromotionRequest request) {
         UUID tenant = CurrentStaff.current().restaurantId().value();
@@ -137,9 +144,12 @@ public class PromotionService {
                 .param("tenant", tenant)
                 .param("id", promotionId)
                 .update();
+        audit.record(AuditEvent.PROMOTION_CREATED, promotionId, draft.name(),
+                AuditDetails.of(AuditEvent.PROMOTION_CREATED).text("promotionType", draft.type().name()).build());
         return view(tenant, promotionId);
     }
 
+    @PreAuthorize("hasAuthority('PERM_PROMOTION_WRITE')")
     @Transactional
     public PromotionView update(UUID promotionId, UpdatePromotionRequest request) {
         UUID tenant = CurrentStaff.current().restaurantId().value();
@@ -176,9 +186,16 @@ public class PromotionService {
         if (changed != 1) {
             throw stale();
         }
+        // The revision number, not the fields: a promotion's terms live in a revision row, and naming the number
+        // is what lets an auditor read the exact terms this edit produced rather than a list of column names.
+        audit.record(AuditEvent.PROMOTION_UPDATED, promotionId, draft.name(),
+                AuditDetails.of(AuditEvent.PROMOTION_UPDATED)
+                        .names("changedFields", List.of("revision" + revision))
+                        .build());
         return view(tenant, promotionId);
     }
 
+    @PreAuthorize("hasAuthority('PERM_PROMOTION_WRITE')")
     @Transactional
     public PromotionView publish(UUID promotionId, long expectedVersion) {
         UUID tenant = CurrentStaff.current().restaurantId().value();
@@ -208,9 +225,11 @@ public class PromotionService {
         } catch (DataIntegrityViolationException exception) {
             throw translateIntegrity(exception);
         }
+        audit.record(AuditEvent.PROMOTION_PUBLISHED, promotionId, null, AuditDetails.NONE);
         return view(tenant, promotionId);
     }
 
+    @PreAuthorize("hasAuthority('PERM_PROMOTION_WRITE')")
     @Transactional
     public PromotionView pause(UUID promotionId, long expectedVersion) {
         UUID tenant = CurrentStaff.current().restaurantId().value();
@@ -222,9 +241,11 @@ public class PromotionService {
         Instant now = clock.instant();
         deactivateCodes(tenant, promotionId, now);
         updateLifecycle(tenant, promotionId, state.version(), "PAUSED", state.publishedRevision(), now);
+        audit.record(AuditEvent.PROMOTION_PAUSED, promotionId, null, AuditDetails.NONE);
         return view(tenant, promotionId);
     }
 
+    @PreAuthorize("hasAuthority('PERM_PROMOTION_WRITE')")
     @Transactional
     public PromotionView resume(UUID promotionId, long expectedVersion) {
         UUID tenant = CurrentStaff.current().restaurantId().value();
@@ -241,9 +262,11 @@ public class PromotionService {
         } catch (DataIntegrityViolationException exception) {
             throw translateIntegrity(exception);
         }
+        audit.record(AuditEvent.PROMOTION_RESUMED, promotionId, null, AuditDetails.NONE);
         return view(tenant, promotionId);
     }
 
+    @PreAuthorize("hasAuthority('PERM_PROMOTION_WRITE')")
     @Transactional
     public PromotionView archive(UUID promotionId, long expectedVersion) {
         UUID tenant = CurrentStaff.current().restaurantId().value();
@@ -255,6 +278,7 @@ public class PromotionService {
         Instant now = clock.instant();
         deactivateCodes(tenant, promotionId, now);
         updateLifecycle(tenant, promotionId, state.version(), "ARCHIVED", state.publishedRevision(), now);
+        audit.record(AuditEvent.PROMOTION_ARCHIVED, promotionId, null, AuditDetails.NONE);
         return view(tenant, promotionId);
     }
 

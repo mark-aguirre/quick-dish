@@ -15,6 +15,8 @@ import java.util.UUID;
  * @param tableNumber the table's label as the customer saw it when ordering
  * @param roundLabel which round of a table's tab this ticket is, such as {@code Round 2}, and null for an ordinary
  *        order. A cook reads it beside the table and chair labels so a repeat visit is visible on the ticket
+ * @param channel where the order came from. A {@code TAKEOUT} ticket is packed rather than plated, which is why
+ *        the board and the printed ticket show it; it changes nothing about the two-tap workflow
  * @param status where the order is in the kitchen workflow
  * @param version optimistic-lock version of the order
  * @param totalCentavos what was paid
@@ -29,6 +31,7 @@ public record KitchenOrderView(
         String tableNumber,
         String chairNumber,
         String roundLabel,
+        OrderChannel channel,
         OrderStatus status,
         long version,
         long totalCentavos,

@@ -161,8 +161,9 @@ public class CheckoutService {
         TableResolution table = command.table();
         UUID key = requireClientRequestId(command.clientRequestId());
         TenantId tenant = table.tenantId();
+        OrderChannel channel = command.channel();
         byte[] fingerprint = fingerprint(table.tableId(), table.chairId(), command.items(),
-                command.statutoryClaim(), command.promoCode(), command.bundles());
+                command.statutoryClaim(), command.promoCode(), command.bundles(), channel);
 
         lockRequestKey(tenant, key);
         Optional<Order> earlier = orders.findByRestaurantIdAndClientRequestId(tenant.value(), key);
@@ -170,9 +171,21 @@ public class CheckoutService {
             return replay(earlier.get(), fingerprint);
         }
 
-        OrderableTable current = tables.lockForOrder(table)
+        // A staff-entered order names a table (or the counter) and no chair, so it takes the chairless lock: the
+        // same shared lock on the restaurant and the table, reading the same pause switch, ordering mode and
+        // service-charge rate, with no chair to resolve.
+        OrderableTable current = (channel.isStaffEntered()
+                ? tables.lockForOrder(tenant, table.tableId())
+                : tables.lockForOrder(table))
                 .orElseThrow(OrderRules::tableUnavailable);
-        if (current.orderingMode() == OrderingMode.TABLE_TAB) {
+        if (current.orderingMode() == OrderingMode.TABLE_TAB && channel == OrderChannel.DINE_IN_STAFF) {
+            // A dine-in order of its own beside an open tab is the case below, refused for a cashier in the words
+            // a cashier can act on: the round path is where a table's food goes at a tab restaurant. Takeout is
+            // never part of a table's bill, so it is accepted in either ordering mode.
+            LOG.info("Staff order refused: this restaurant runs table tabs");
+            throw OrderRules.staffOrderNotAvailable();
+        }
+        if (current.orderingMode() == OrderingMode.TABLE_TAB && channel == OrderChannel.DINE_IN_QR) {
             // A chair checkout and a tab do not coexist on one table: this order would carry its own payment and
             // its own receipt beside a bill whose amount due knows nothing about either, which is exactly the
             // money the no-overpayment rule could then not state. The mode is read from the restaurant row
@@ -211,9 +224,12 @@ public class CheckoutService {
         String token = OrderTokens.generate(random);
 
         // The rate comes from the restaurant row lockForOrder already share-locked, and is snapshotted onto the
-        // order: a rate changed after this point never moves this diner's bill.
-        int serviceChargeRate = current.serviceChargeRateBasisPoints();
-        Order order = orders.saveAndFlush(Order.pending(tenant, orderId, current.tableId(), current.tableLabel(),
+        // order: a rate changed after this point never moves this diner's bill. A takeout sale snapshots zero
+        // whatever the restaurant charges, because the charge pays for table service nobody performed, and this is
+        // the one place the rate is written.
+        int serviceChargeRate = channel.carriesServiceCharge() ? current.serviceChargeRateBasisPoints() : 0;
+        Order order = orders.saveAndFlush(Order.pending(tenant, orderId, channel, command.createdByStaffId(),
+                current.tableId(), current.tableLabel(),
                 current.chairId(), current.chairLabel(), current.restaurantName(), orderNumber, day,
                 priced.totalCentavos(), serviceChargeRate, key, fingerprint, OrderTokens.hash(token),
                 sealer.seal(token, tenant, orderId), now));
@@ -253,9 +269,10 @@ public class CheckoutService {
         // The same pure function the calculation path wrote the order's own column with, from the same two
         // inputs, so the response and the stored row agree by construction rather than by a second read.
         long serviceCharge = ServiceCharge.on(payable, serviceChargeRate);
-        LOG.info("Pending order created orderNumber={} lines={} rewardLines={} merchantDiscountCentavos={} "
-                        + "promotions={} codeOutcome={} totalCentavos={} serviceChargeCentavos={} claimStatus={}",
-                orderNumber, priced.lines().size(), applied.rewardLines().size(),
+        LOG.info("Pending order created orderNumber={} channel={} lines={} rewardLines={} "
+                        + "merchantDiscountCentavos={} promotions={} codeOutcome={} totalCentavos={} "
+                        + "serviceChargeCentavos={} claimStatus={}",
+                orderNumber, channel, priced.lines().size(), applied.rewardLines().size(),
                 applied.merchantDiscountCentavos(), applied.promotions().size(), applied.codeOutcome(), payable,
                 serviceCharge, currentCalculation.claimStatus());
         return new PendingCheckout(order.getId(), tenant, order.getPublicId(), orderNumber, order.getStatus(),
@@ -485,11 +502,29 @@ public class CheckoutService {
     static byte[] fingerprint(UUID tableId, UUID chairId, CheckoutItems items,
             StartCheckoutCommand.StatutoryClaim claim, String normalizedPromoCode,
             List<BundleSelection> bundles) {
+        return fingerprint(tableId, chairId, items, claim, normalizedPromoCode, bundles, OrderChannel.DINE_IN_QR);
+    }
+
+    /**
+     * The same digest with the channel on it. A staff-entered order has no chair and its channel is part of what
+     * was asked for, so the same key with another channel is a different request. A diner's order writes exactly
+     * the bytes it always did: its chair is never null and its channel adds nothing.
+     *
+     * @param items the lines the diner chose themselves, or null when their whole order is bundles
+     */
+    static byte[] fingerprint(UUID tableId, UUID chairId, CheckoutItems items,
+            StartCheckoutCommand.StatutoryClaim claim, String normalizedPromoCode,
+            List<BundleSelection> bundles, OrderChannel channel) {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try (DataOutputStream out = new DataOutputStream(bytes)) {
             out.writeUTF(claim == null ? FINGERPRINT_VERSION_REGULAR : FINGERPRINT_VERSION_CLAIM);
             out.writeUTF(tableId.toString());
-            out.writeUTF(Objects.requireNonNull(chairId, "chairId").toString());
+            if (channel.isStaffEntered()) {
+                out.writeUTF("");
+                out.writeUTF(channel.name());
+            } else {
+                out.writeUTF(Objects.requireNonNull(chairId, "chairId").toString());
+            }
             List<Line> chosen = items == null ? List.of() : items.lines();
             out.writeInt(chosen.size());
             for (Line line : chosen) {

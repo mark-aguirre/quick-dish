@@ -42,6 +42,8 @@ import ph.quickdish.api.tenant.PaymentEnvironment;
 public class PaymentExpiryService {
 
     private static final Logger LOG = LoggerFactory.getLogger(PaymentExpiryService.class);
+    /** Money taken at the counter, which reached no provider: it has no session and no environment of its own. */
+    static final String CASH_PROVIDER = "CASH";
 
     /** What became of one order's unpaid checkout. */
     public enum Outcome {
@@ -187,6 +189,113 @@ public class PaymentExpiryService {
         };
     }
 
+    /**
+     * Closes an order's live hosted checkout so cash can be taken for it at the counter, and nothing else: unlike
+     * {@link Closure#ABANDONED} it writes no {@code PAYMENT_FAILED}, restores no stock, releases no promotion hold
+     * and cancels no claim. The order stays {@code AWAITING_PAYMENT} and payable, which is the whole point — the
+     * cashier is about to settle it.
+     *
+     * <p>It is the only safe way to take cash for an order whose session is live: the session is expired at
+     * PayMongo first, and only a confirmed {@code EXPIRED} continues, so the order can never be paid twice. A
+     * provider that reports the session paid answers {@link Outcome#PAID} and one that will not answer is
+     * {@link Outcome#ONGOING}; neither changes anything.
+     *
+     * <p>Must be called without a transaction: it opens its own around the provider call.
+     */
+    public Outcome closeForCounterSettlement(TenantId tenant, UUID orderId) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(orderId, "orderId");
+        Unpaid unpaid = transaction.execute(status -> inspect(tenant, orderId));
+        return switch (Objects.requireNonNull(unpaid, "unpaid")) {
+            case Unpaid.Paid ignored -> Outcome.PAID;
+            case Unpaid.Live ignored -> Outcome.ONGOING;
+            case Unpaid.NoSession ignored -> {
+                expirePaymentOfOrder(tenant, orderId);
+                yield Outcome.CLOSED;
+            }
+            case Unpaid.Session session -> {
+                HostedCheckoutExpiry expiry = closeSessionAtProvider(tenant, orderId, session);
+                yield switch (expiry) {
+                    case EXPIRED -> {
+                        expirePaymentOfOrder(tenant, orderId);
+                        yield Outcome.CLOSED;
+                    }
+                    case PAID -> Outcome.PAID;
+                    case ONGOING -> Outcome.ONGOING;
+                };
+            }
+        };
+    }
+
+    /**
+     * The same closure for one share of a tab, and for the same reason. It deliberately does <strong>not</strong>
+     * void the share: {@code enforce_tab_share_transition} makes {@code PAID} unreachable from {@code VOID}, so
+     * voiding a share to take cash for it would make it permanently unpayable. The share is left exactly as it is
+     * — {@code PLANNED} or {@code PAYING}, both of which are payable, and the cash tender moves it to
+     * {@code PAID} — and the split plan and the share's own calculation are untouched.
+     *
+     * <p>Must be called without a transaction: it opens its own around the provider call.
+     */
+    public Outcome closeShareForCounterSettlement(TenantId tenant, UUID shareId) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(shareId, "shareId");
+        Unpaid unpaid = transaction.execute(status -> inspectShare(tenant, shareId));
+        return switch (Objects.requireNonNull(unpaid, "unpaid")) {
+            case Unpaid.Paid ignored -> Outcome.PAID;
+            case Unpaid.Live ignored -> Outcome.ONGOING;
+            case Unpaid.NoSession ignored -> {
+                expirePaymentOfShare(tenant, shareId);
+                yield Outcome.CLOSED;
+            }
+            case Unpaid.Session session -> {
+                HostedCheckoutExpiry expiry = closeSessionAtProvider(tenant, shareId, session);
+                yield switch (expiry) {
+                    case EXPIRED -> {
+                        expirePaymentOfShare(tenant, shareId);
+                        yield Outcome.CLOSED;
+                    }
+                    case PAID -> Outcome.PAID;
+                    case ONGOING -> Outcome.ONGOING;
+                };
+            }
+        };
+    }
+
+    /** Asks the provider to expire one session, with no transaction open. A refusal reads as still ongoing. */
+    private HostedCheckoutExpiry closeSessionAtProvider(TenantId tenant, UUID subjectId, Unpaid.Session session) {
+        try {
+            return gateway.expireHostedCheckout(new ExpireHostedCheckoutCommand(tenant, session.environment(),
+                    subjectId, session.providerSessionId()));
+        } catch (PaymentGatewayException e) {
+            LOG.warn("A checkout could not be closed for counter settlement kind={} code={}", e.kind(),
+                    e.failureCode());
+            return HostedCheckoutExpiry.ONGOING;
+        }
+    }
+
+    /** The only write of a counter closure: the payment row expires, and the subject is left payable. */
+    private void expirePaymentOfOrder(TenantId tenant, UUID orderId) {
+        transaction.executeWithoutResult(status -> {
+            Instant now = clock.instant();
+            payments.lockByRestaurantIdAndOrderId(tenant.value(), orderId)
+                    .filter(payment -> payment.getStatus() == PaymentStatus.CREATING
+                            || payment.getStatus() == PaymentStatus.PENDING)
+                    .ifPresent(payment -> payment.markExpired(now));
+            LOG.info("An order's checkout was closed for counter settlement");
+        });
+    }
+
+    private void expirePaymentOfShare(TenantId tenant, UUID shareId) {
+        transaction.executeWithoutResult(status -> {
+            Instant now = clock.instant();
+            payments.lockByRestaurantIdAndTabShareId(tenant.value(), shareId)
+                    .filter(payment -> payment.getStatus() == PaymentStatus.CREATING
+                            || payment.getStatus() == PaymentStatus.PENDING)
+                    .ifPresent(payment -> payment.markExpired(now));
+            LOG.info("A share's checkout was closed for counter settlement");
+        });
+    }
+
     private Unpaid inspectShare(TenantId tenant, UUID shareId) {
         Payment payment = payments.lockByRestaurantIdAndTabShareId(tenant.value(), shareId).orElse(null);
         return payment == null ? new Unpaid.NoSession() : inspectPayment(payment);
@@ -245,7 +354,9 @@ public class PaymentExpiryService {
 
     /** The same reading whichever subject the payment names, because the question is about the session. */
     private Unpaid inspectPayment(Payment payment) {
-        if (payment.getEnvironment() != properties.environment()) {
+        // Cash belongs to no credential set, so the environment comparison says nothing about it: a cash row is
+        // PAID and is read as such below, whichever environment the deployment is configured for.
+        if (!CASH_PROVIDER.equals(payment.getProvider()) && payment.getEnvironment() != properties.environment()) {
             // Stored before the deployment switched between TEST and LIVE: not this deployment's to close.
             return new Unpaid.Live();
         }

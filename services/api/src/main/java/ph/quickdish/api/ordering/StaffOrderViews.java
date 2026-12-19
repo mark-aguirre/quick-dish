@@ -35,13 +35,15 @@ public final class StaffOrderViews {
      * @param currency always {@code PHP}
      * @param createdAt when the order was placed
      * @param updatedAt when the order last changed
+     * @param channel where the order came from, which every caller receives, a kitchen one included: a takeout
+     *        sale is packed rather than plated
      * @param cancelledAt when the restaurant cancelled the order, or null for one it did not cancel
      * @param refundState where the order stands between nothing refunded and fully refunded; omitted for a
      *        kitchen caller
      * @param refundedCentavos what has already gone back to the diner; omitted for a kitchen caller
      */
     public record OrderSummary(UUID id, String orderNumber, String tableNumber, String chairNumber,
-            OrderStatus status, long version,
+            OrderChannel channel, OrderStatus status, long version,
             long totalCentavos, String currency, Instant createdAt, Instant updatedAt, Instant cancelledAt,
             @JsonInclude(JsonInclude.Include.NON_NULL) RefundState refundState,
             @JsonInclude(JsonInclude.Include.NON_NULL) Long refundedCentavos) {
@@ -66,7 +68,7 @@ public final class StaffOrderViews {
      *        of it does
      */
     public record OrderDetail(UUID id, String orderNumber, String tableNumber, String chairNumber,
-            OrderStatus status, long version,
+            OrderChannel channel, OrderStatus status, long version,
             long totalCentavos, long serviceChargeCentavos, String currency, Instant createdAt, Instant updatedAt,
             List<Item> items, List<PublicOrderView.TimelineEntry> timeline, Instant cancelledAt,
             String receiptNumber,

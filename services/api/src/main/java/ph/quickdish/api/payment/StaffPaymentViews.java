@@ -22,6 +22,9 @@ public final class StaffPaymentViews {
      * @param refundableCentavos what is still refundable, counting this product's own refunds. A payment noted as
      *        refunded outside QuickDish overstates it, which is what the reconciliation code says
      * @param refundCount how many refunds this payment has, of any status
+     * @param tenderedCentavos what the customer handed over, for a cash payment; null for a provider payment
+     * @param changeCentavos what was given back, for a cash payment; null for a provider payment
+     * @param collectedBy the staff member who took the cash, for a cash payment; null for a provider payment
      */
     public record PaymentView(UUID id, UUID orderId, String orderNumber, String tableNumber, String chairNumber,
             String restaurantName,
@@ -29,7 +32,14 @@ public final class StaffPaymentViews {
             String currency, String paymentMethod, String providerSessionId, String providerPaymentId, Instant paidAt,
             String reconciliationCode, String lastFailureCode, Instant createdAt, Instant updatedAt,
             RefundState refundState, long refundedCentavos, long refundPendingCentavos, long refundableCentavos,
-            long refundCount) {
+            long refundCount, Long tenderedCentavos, Long changeCentavos, CashCollector collectedBy) {
+    }
+
+    /**
+     * The staff member who took money at the counter, by the name the console shows. No email, no role and no
+     * other account detail: the question a payments screen answers is who opened the drawer, not who they are.
+     */
+    public record CashCollector(UUID id, String displayName) {
     }
 
     /**

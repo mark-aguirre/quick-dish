@@ -20,6 +20,9 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import ph.quickdish.api.audit.AuditDetails;
+import ph.quickdish.api.audit.AuditEvent;
+import ph.quickdish.api.audit.AuditTrail;
 import ph.quickdish.api.catalog.CatalogMapper.GroupNode;
 import ph.quickdish.api.catalog.CatalogRequests.CategoryRequest;
 import ph.quickdish.api.catalog.CatalogRequests.ProductRequest;
@@ -39,14 +42,16 @@ import ph.quickdish.api.kitchen.StationQuery;
 /**
  * Staff catalog use cases (categories, products, modifiers) and the customer-facing published menu.
  *
- * <p>Every staff use case requires the {@code ADMIN} role and works only on the restaurant bound in
+ * <p>Reading the catalog is {@code CATALOG_READ}, editing it is {@code CATALOG_WRITE}, and taking an item off the
+ * menu for the night is {@code CATALOG_AVAILABILITY_WRITE}: the last is the floor's decision, not a menu edit, so a
+ * role may hold it without being able to change a price. Every use case works only on the restaurant bound in
  * {@link TenantContext}; there is no parameter that selects another restaurant. Every mutation is one
  * transaction: it first takes the restaurant's menu-version lock ({@link MenuVersions#lock}), validates, applies the
- * change, and, only if something really changed, raises the menu version as its last step. A rejected, failed or
- * no-op request therefore never changes the version, and a failure after the increment rolls it back.
+ * change, records what it did in the audit trail, and, only if something really changed, raises the menu version as
+ * its last step. A rejected, failed or no-op request therefore never changes the version and leaves no audit row,
+ * and a failure after the increment rolls both back.
  */
 @Service
-@PreAuthorize("hasRole('ADMIN')")
 public class CatalogService {
     private static final Sort DISPLAY_ORDER = Sort.by("displayPosition", "createdAt", "id");
     private static final int MOST_ORDERED_LIMIT = 5;
@@ -59,10 +64,11 @@ public class CatalogService {
     private final MenuVersions menuVersions;
     private final ProductPopularityRepository popularity;
     private final StationQuery stations;
+    private final AuditTrail audit;
 
     CatalogService(CategoryRepository categories, ProductRepository products, ModifierGroupRepository groups,
             ModifierOptionRepository options, ProductImageService images, MenuVersions menuVersions,
-            ProductPopularityRepository popularity, StationQuery stations) {
+            ProductPopularityRepository popularity, StationQuery stations, AuditTrail audit) {
         this.categories = categories;
         this.products = products;
         this.groups = groups;
@@ -71,10 +77,12 @@ public class CatalogService {
         this.menuVersions = menuVersions;
         this.popularity = popularity;
         this.stations = stations;
+        this.audit = audit;
     }
 
     // ------------------------------------------------------------------------------------ categories
 
+    @PreAuthorize("hasAuthority('PERM_CATALOG_READ')")
     @Transactional(readOnly = true)
     public PageView<CategoryView> listCategories(int page, int size) {
         TenantId tenant = TenantContext.requireTenantId();
@@ -85,12 +93,14 @@ public class CatalogService {
                 .toList(), page, size, result.getTotalElements(), result.getTotalPages());
     }
 
+    @PreAuthorize("hasAuthority('PERM_CATALOG_READ')")
     @Transactional(readOnly = true)
     public CategoryView getCategory(UUID id) {
         TenantId tenant = TenantContext.requireTenantId();
         return view(tenant, findCategory(tenant, id));
     }
 
+    @PreAuthorize("hasAuthority('PERM_CATALOG_WRITE')")
     @Transactional
     public CategoryView createCategory(CategoryRequest request) {
         TenantId tenant = TenantContext.requireTenantId();
@@ -99,6 +109,7 @@ public class CatalogService {
         String stationName = requireStation(tenant, request.stationId());
         Category category = categories.save(
                 Category.create(tenant, name, request.position(), request.available(), request.stationId()));
+        audit.record(AuditEvent.MENU_CATEGORY_CREATED, category.getId(), category.getName(), AuditDetails.NONE);
         menuVersions.bump(tenant);
         return CatalogMapper.toView(category, stationName);
     }
@@ -107,6 +118,7 @@ public class CatalogService {
      * Replaces the category's fields with the request. It is not a patch: a {@code stationId} the request does not
      * name is cleared, so a write that means to keep the station must send it.
      */
+    @PreAuthorize("hasAuthority('PERM_CATALOG_WRITE')")
     @Transactional
     public CategoryView updateCategory(UUID id, CategoryRequest request) {
         TenantId tenant = TenantContext.requireTenantId();
@@ -118,11 +130,16 @@ public class CatalogService {
         category.update(name, request.position(), request.available(), request.stationId());
         CategoryView after = CatalogMapper.toView(category, stationName);
         if (!after.equals(before)) {
+            audit.record(AuditEvent.MENU_CATEGORY_UPDATED, category.getId(), category.getName(),
+                    AuditDetails.of(AuditEvent.MENU_CATEGORY_UPDATED)
+                            .names("changedFields", AuditDetails.changedFieldNames(before, after))
+                            .build());
             menuVersions.bump(tenant);
         }
         return after;
     }
 
+    @PreAuthorize("hasAuthority('PERM_CATALOG_WRITE')")
     @Transactional
     public void deleteCategory(UUID id) {
         TenantId tenant = TenantContext.requireTenantId();
@@ -132,11 +149,13 @@ public class CatalogService {
             throw CatalogRules.conflict("The category still has products. Move or delete them first.");
         }
         category.softDelete();
+        audit.record(AuditEvent.MENU_CATEGORY_DELETED, category.getId(), category.getName(), AuditDetails.NONE);
         menuVersions.bump(tenant);
     }
 
     // ------------------------------------------------------------------------------------- products
 
+    @PreAuthorize("hasAuthority('PERM_CATALOG_READ')")
     @Transactional(readOnly = true)
     public PageView<ProductView> listProducts(UUID categoryId, int page, int size) {
         TenantId tenant = TenantContext.requireTenantId();
@@ -151,12 +170,14 @@ public class CatalogService {
         return new PageView<>(items, page, size, result.getTotalElements(), result.getTotalPages());
     }
 
+    @PreAuthorize("hasAuthority('PERM_CATALOG_READ')")
     @Transactional(readOnly = true)
     public ProductView getProduct(UUID id) {
         TenantId tenant = TenantContext.requireTenantId();
         return view(tenant, findProduct(tenant, id));
     }
 
+    @PreAuthorize("hasAuthority('PERM_CATALOG_WRITE')")
     @Transactional
     public ProductView createProduct(ProductRequest request) {
         TenantId tenant = TenantContext.requireTenantId();
@@ -172,6 +193,10 @@ public class CatalogService {
                 draft.lowStockThreshold(), draft.imageId(),
                 draft.chefRecommended() ? CatalogTime.today() : null));
         List<GroupNode> nodes = syncModifiers(tenant, product, draft.groups());
+        audit.record(AuditEvent.MENU_ITEM_CREATED, product.getId(), product.getName(),
+                AuditDetails.of(AuditEvent.MENU_ITEM_CREATED)
+                        .centavos("priceCentavos", product.getPriceCentavos())
+                        .build());
         menuVersions.bump(tenant);
         return CatalogMapper.toView(product, nodes);
     }
@@ -180,6 +205,7 @@ public class CatalogService {
      * Replaces the product's fields and modifier groups with the request. Existing groups and options are matched by
      * id and keep it; ones not listed are soft-deleted. A replaced image is released after the transaction commits.
      */
+    @PreAuthorize("hasAuthority('PERM_CATALOG_WRITE')")
     @Transactional
     public ProductView updateProduct(UUID id, ProductRequest request) {
         TenantId tenant = TenantContext.requireTenantId();
@@ -205,6 +231,19 @@ public class CatalogService {
         if (after.equals(before)) {
             return after;
         }
+        audit.record(AuditEvent.MENU_ITEM_UPDATED, product.getId(), product.getName(),
+                AuditDetails.of(AuditEvent.MENU_ITEM_UPDATED)
+                        .names("changedFields", AuditDetails.changedFieldNames(before, after))
+                        .build());
+        // Beside the update, and only when the price really moved: a price is the one field an owner, an auditor
+        // and a diner all ask about by itself, and "it changed" is not the answer any of them needs.
+        if (before.priceCentavos() != after.priceCentavos()) {
+            audit.record(AuditEvent.MENU_PRICE_CHANGED, product.getId(), product.getName(),
+                    AuditDetails.of(AuditEvent.MENU_PRICE_CHANGED)
+                            .centavos("previousCentavos", before.priceCentavos())
+                            .centavos("newCentavos", after.priceCentavos())
+                            .build());
+        }
         if (imageChanged) {
             products.saveAndFlush(product);
             if (previousImage != null) {
@@ -215,12 +254,18 @@ public class CatalogService {
         return after;
     }
 
+    @PreAuthorize("hasAuthority('PERM_CATALOG_AVAILABILITY_WRITE')")
     @Transactional
     public ProductView setAvailability(UUID id, boolean available) {
         TenantId tenant = TenantContext.requireTenantId();
         menuVersions.lock(tenant);
         Product product = findProduct(tenant, id);
         if (product.isAvailable() != available) {
+            audit.record(AuditEvent.MENU_AVAILABILITY_CHANGED, product.getId(), product.getName(),
+                    AuditDetails.of(AuditEvent.MENU_AVAILABILITY_CHANGED)
+                            .flag("previousAvailability", product.isAvailable())
+                            .flag("newAvailability", available)
+                            .build());
             product.setAvailable(available);
             menuVersions.bump(tenant);
         }
@@ -235,6 +280,7 @@ public class CatalogService {
      * @throws ph.quickdish.api.common.web.ApiProblemException {@code 404} when the restaurant has no such product,
      *         {@code 409} when the product does not track stock or the result would pass the ceiling
      */
+    @PreAuthorize("hasAuthority('PERM_CATALOG_AVAILABILITY_WRITE')")
     @Transactional
     public ProductView restock(UUID id, int addQuantity) {
         TenantId tenant = TenantContext.requireTenantId();
@@ -253,10 +299,15 @@ public class CatalogService {
                     .formatted(CatalogRules.MAX_STOCK));
         }
         product.restock(addQuantity);
+        audit.record(AuditEvent.MENU_STOCK_RESTOCKED, product.getId(), product.getName(),
+                AuditDetails.of(AuditEvent.MENU_STOCK_RESTOCKED)
+                        .number("stockQuantity", product.getStockQuantity())
+                        .build());
         menuVersions.bump(tenant);
         return view(tenant, product);
     }
 
+    @PreAuthorize("hasAuthority('PERM_CATALOG_WRITE')")
     @Transactional
     public void deleteProduct(UUID id) {
         TenantId tenant = TenantContext.requireTenantId();
@@ -268,6 +319,7 @@ public class CatalogService {
             node.group().softDelete();
         });
         product.softDelete();
+        audit.record(AuditEvent.MENU_ITEM_DELETED, product.getId(), product.getName(), AuditDetails.NONE);
         products.saveAndFlush(product);
         if (previousImage != null) {
             images.release(tenant, previousImage);
@@ -365,6 +417,7 @@ public class CatalogService {
      * such a bundle impossible to publish. Ownership of the references is checked separately through
      * {@link #requirePromotionTargets(Collection, Collection)}.
      */
+    @PreAuthorize("hasAuthority('PERM_CATALOG_READ')")
     @Transactional(readOnly = true)
     public List<Long> promotionBundleGroupPrices(Collection<UUID> productIds, Collection<UUID> categoryIds) {
         TenantId tenant = TenantContext.requireTenantId();
@@ -382,6 +435,7 @@ public class CatalogService {
     }
 
     /** Requires every promotion product/category target to belong to the signed-in restaurant. */
+    @PreAuthorize("hasAuthority('PERM_CATALOG_READ')")
     @Transactional(readOnly = true)
     public void requirePromotionTargets(Collection<UUID> productIds, Collection<UUID> categoryIds) {
         TenantId tenant = TenantContext.requireTenantId();
@@ -399,6 +453,7 @@ public class CatalogService {
      * diner choosing anything: a product with a required choice such as a size cannot be added to an order on
      * their behalf. A foreign or unknown product is the same not-found as any other promotion target.
      */
+    @PreAuthorize("hasAuthority('PERM_CATALOG_READ')")
     @Transactional(readOnly = true)
     public void requirePromotionRewardProduct(UUID productId) {
         TenantId tenant = TenantContext.requireTenantId();

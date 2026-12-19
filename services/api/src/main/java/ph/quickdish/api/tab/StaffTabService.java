@@ -13,10 +13,15 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import ph.quickdish.api.audit.AuditDetails;
+import ph.quickdish.api.audit.AuditEvent;
+import ph.quickdish.api.audit.AuditTrail;
 import ph.quickdish.api.common.tenant.TenantContext;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.diningtable.TableDirectory;
 import ph.quickdish.api.identity.CurrentStaff;
+import ph.quickdish.api.identity.OverrideService;
+import ph.quickdish.api.identity.StaffPermission;
 import ph.quickdish.api.ordering.OrderAmendment;
 import ph.quickdish.api.payment.OrderRefundQuery;
 import ph.quickdish.api.payment.PaymentExpiryService;
@@ -44,7 +49,6 @@ import ph.quickdish.api.tab.TabRequests.VoidShareRequest;
  * then reads the committed state rather than racing it.
  */
 @Service
-@PreAuthorize("hasRole('ADMIN')")
 public class StaffTabService {
 
     private static final Logger LOG = LoggerFactory.getLogger(StaffTabService.class);
@@ -62,13 +66,16 @@ public class StaffTabService {
     private final OrderRefundQuery refunds;
     private final ReceiptService receipts;
     private final TableDirectory tables;
+    private final OverrideService overrides;
+    private final AuditTrail audit;
     private final TransactionTemplate transaction;
     private final Clock clock;
 
     StaffTabService(TabRepository tabs, TabSplitRepository splits, TabShareRepository shares,
             TabStaffActionRepository actions, TabStore store, TabShareViews shareViews, TabSplitService plans,
             OrderAmendment orders, PaymentExpiryService expiry, OrderRefundQuery refunds, ReceiptService receipts,
-            TableDirectory tables, PlatformTransactionManager transactionManager, Clock clock) {
+            TableDirectory tables, OverrideService overrides, AuditTrail audit,
+            PlatformTransactionManager transactionManager, Clock clock) {
         this.tabs = tabs;
         this.splits = splits;
         this.shares = shares;
@@ -81,11 +88,14 @@ public class StaffTabService {
         this.refunds = refunds;
         this.receipts = receipts;
         this.tables = tables;
+        this.overrides = overrides;
+        this.audit = audit;
         this.transaction = new TransactionTemplate(transactionManager);
         this.clock = clock;
     }
 
     /** One page of tabs, newest first. An absent status filter lists the open and settling ones. */
+    @PreAuthorize("hasAuthority('PERM_TAB_READ')")
     public TabViews.StaffTabPage list(TabStatus status, int page, int size) {
         TenantId tenant = TenantContext.requireTenantId();
         long total = store.countTabs(tenant, status);
@@ -97,6 +107,7 @@ public class StaffTabService {
     }
 
     /** One tab with its rounds, its shares and the refunds recorded against each paid one. */
+    @PreAuthorize("hasAuthority('PERM_TAB_READ')")
     public TabViews.StaffTabDetail read(UUID tabId) {
         TenantId tenant = TenantContext.requireTenantId();
         return transaction.execute(status -> detail(tenant, tabId));
@@ -110,6 +121,7 @@ public class StaffTabService {
      * @throws ph.quickdish.api.common.web.ApiProblemException {@code 404} when this restaurant has no such share,
      *         or it belongs to another tab
      */
+    @PreAuthorize("hasAuthority('PERM_TAB_READ')")
     public void requireShareOfTab(UUID tabId, UUID shareId) {
         TenantId tenant = TenantContext.requireTenantId();
         shares.findByRestaurantIdAndId(tenant.value(), shareId)
@@ -129,6 +141,7 @@ public class StaffTabService {
      * @throws ph.quickdish.api.common.web.ApiProblemException {@code 404} for a tab this restaurant does not have,
      *         {@code 409} when the caller's key already named a different act
      */
+    @PreAuthorize("hasAuthority('PERM_TAB_CLOSE')")
     public TabViews.StaffTabDetail close(UUID tabId, CloseTabRequest request) {
         Objects.requireNonNull(request, "request");
         TenantId tenant = TenantContext.requireTenantId();
@@ -169,6 +182,12 @@ public class StaffTabService {
             actions.saveAndFlush(TabStaffAction.record(tenant, tabId, null, TabStaffAction.Action.CLOSE_TAB,
                     request.reason().name(), request.note(), actor, null, request.clientRequestId(),
                     clock.instant()));
+            audit.record(AuditEvent.TAB_CLOSED, tabId, TabNumbers.label(tab.getTabNumber()),
+                    AuditDetails.of(AuditEvent.TAB_CLOSED)
+                            .text("reasonCode", request.reason().name())
+                            .centavos("unsettledCentavos", unpaid)
+                            .build(),
+                    request.clientRequestId(), null);
             LOG.info("Tab closed tabNumber={} reason={} sharesVoided={} unpaidCentavos={}", tab.getTabNumber(),
                     request.reason(), voided, unpaid);
             return detail(tenant, tabId);
@@ -183,6 +202,7 @@ public class StaffTabService {
      * @throws ph.quickdish.api.common.web.ApiProblemException {@code 404} for a tab or table this restaurant does
      *         not have, {@code 409} when the target already has a bill of its own or the key named a different act
      */
+    @PreAuthorize("hasAuthority('PERM_TAB_MOVE')")
     public TabViews.StaffTabDetail move(UUID tabId, MoveTabRequest request) {
         Objects.requireNonNull(request, "request");
         TenantId tenant = TenantContext.requireTenantId();
@@ -207,11 +227,18 @@ public class StaffTabService {
                         });
             }
             Instant now = clock.instant();
+            String movedFrom = tab.getTableLabel();
             tab.moveTo(target.id(), target.label(), now);
             tabs.saveAndFlush(tab);
             int moved = orders.moveTabRounds(tenant, tabId, target.id(), target.label(), now);
             actions.saveAndFlush(TabStaffAction.record(tenant, tabId, null, TabStaffAction.Action.MOVE_TAB, null,
                     null, actor, null, request.clientRequestId(), now));
+            audit.record(AuditEvent.TAB_MOVED, tabId, TabNumbers.label(tab.getTabNumber()),
+                    AuditDetails.of(AuditEvent.TAB_MOVED)
+                            .text("fromTableLabel", movedFrom)
+                            .text("toTableLabel", target.label())
+                            .build(),
+                    request.clientRequestId(), null);
             LOG.info("Tab moved tabNumber={} roundsMoved={}", tab.getTabNumber(), moved);
             return detail(tenant, tabId);
         });
@@ -224,10 +251,15 @@ public class StaffTabService {
      * @throws ph.quickdish.api.common.web.ApiProblemException {@code 404} for a share this tab does not have,
      *         {@code 409} when the share is already paid or the key named a different act
      */
+    @PreAuthorize("hasAnyAuthority('PERM_TAB_SHARE_VOID', 'PERM_TAB_SHARE_VOID_VIA_OVERRIDE')")
     public TabViews.StaffTabDetail voidShare(UUID tabId, UUID shareId, VoidShareRequest request) {
         Objects.requireNonNull(request, "request");
         TenantId tenant = TenantContext.requireTenantId();
         UUID actor = CurrentStaff.current().userId();
+        // Refused before the hosted session is expired, so a cashier who needs a manager is told to fetch one
+        // rather than having a diner's checkout closed on the way to a 403. The grant itself is spent in the
+        // transaction that performs the void, so a rolled-back void leaves it spendable.
+        overrides.requireReachable(StaffPermission.TAB_SHARE_VOID, request.managerOverrideToken());
         boolean paying = Boolean.TRUE.equals(transaction.execute(status -> {
             Optional<TabStaffAction> replayed = replay(tenant, request.clientRequestId(), tabId);
             if (replayed.isPresent()) {
@@ -249,6 +281,8 @@ public class StaffTabService {
                 requireSameVoid(replayed.get(), shareId);
                 return detail(tenant, tabId);
             }
+            UUID grantId = overrides.require(StaffPermission.TAB_SHARE_VOID, request.managerOverrideToken())
+                    .orElse(null);
             TabShare share = shares.lockByRestaurantIdAndId(tenant.value(), shareId)
                     .filter(candidate -> candidate.getTabId().equals(tabId))
                     .orElseThrow(TabRules::notFound);
@@ -263,6 +297,12 @@ public class StaffTabService {
             actions.saveAndFlush(TabStaffAction.record(tenant, tabId, shareId,
                     TabStaffAction.Action.VOID_SHARE, request.reasonCode().name(), request.note(), actor, null,
                     request.clientRequestId(), now));
+            audit.record(AuditEvent.TAB_SHARE_VOIDED, shareId, null,
+                    AuditDetails.of(AuditEvent.TAB_SHARE_VOIDED)
+                            .text("reasonCode", request.reasonCode().name())
+                            .centavos("amountCentavos", share.getAmountDueCentavos())
+                            .build(),
+                    request.clientRequestId(), grantId);
             LOG.info("Tab share voided shareIndex={} reason={}", share.getShareIndex(), request.reasonCode());
             return detail(tenant, tabId);
         });

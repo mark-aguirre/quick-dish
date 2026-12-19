@@ -29,7 +29,7 @@ import ph.quickdish.api.common.web.ApiProblemException;
  */
 @RestController
 @RequestMapping("/api/staff/v1/product-images")
-@PreAuthorize("hasRole('ADMIN')")
+@PreAuthorize("hasAuthority('PERM_CATALOG_WRITE')")
 class ProductImageController {
     private final ProductImageService images;
 
@@ -43,6 +43,7 @@ class ProductImageController {
         return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore()).body(created);
     }
 
+    @PreAuthorize("hasAuthority('PERM_CATALOG_READ')")
     @GetMapping("/{imageId}")
     ResponseEntity<InputStreamResource> image(@PathVariable String imageId) {
         PublicImage image = parse(imageId)

@@ -5,6 +5,7 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.util.List;
 import java.util.UUID;
@@ -80,6 +81,7 @@ public final class TabRequests {
     public record VoidShareRequest(
             @NotNull UUID clientRequestId,
             @NotNull OrderActionReason reasonCode,
-            @Size(min = 1, max = 500) String note) {
+            @Size(min = 1, max = 500) String note,
+            @Pattern(regexp = "[A-Za-z0-9_-]{43}") String managerOverrideToken) {
     }
 }

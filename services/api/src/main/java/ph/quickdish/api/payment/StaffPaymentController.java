@@ -21,7 +21,7 @@ import ph.quickdish.api.payment.StaffPaymentViews.PaymentPage;
  */
 @RestController
 @RequestMapping("/api/staff/v1/payments")
-@PreAuthorize("hasRole('ADMIN')")
+@PreAuthorize("hasAuthority('PERM_PAYMENT_READ')")
 class StaffPaymentController {
 
     private final StaffPaymentService payments;

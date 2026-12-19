@@ -22,13 +22,20 @@ import org.springframework.security.web.SecurityFilterChain;
 import ph.quickdish.api.common.observability.QuickDishMetrics;
 import ph.quickdish.api.common.web.RateLimitFilter;
 import ph.quickdish.api.common.web.RateLimitProperties;
+import ph.quickdish.api.identity.StaffPermission;
+import ph.quickdish.api.identity.StaffPermissions;
 
 /**
  * Stateless API security. Staff requests carry {@code Authorization: Bearer <access token>}, verified
  * by {@link JwtService}; there are no sessions, cookies, form login or CSRF state (the browser never
  * talks to this API directly, only the Next.js BFF does). Everything is denied unless a rule below
- * allows it, so a new endpoint is private by default. Role checks belong on each endpoint or service
- * method ({@code @PreAuthorize("hasRole('ADMIN')")}); {@code ADMIN} does not imply {@code KITCHEN}.
+ * allows it, so a new endpoint is private by default.
+ *
+ * <p>Access is decided by permission, not by role: {@link StaffPermissions} is the one matrix, this chain and
+ * every {@code @PreAuthorize} name a {@code PERM_*} authority, and no role implies another. An act a role may
+ * perform only with a manager standing there is admitted here as {@code PERM_X_VIA_OVERRIDE} so the service can
+ * answer {@code override-required} and the console can prompt; a rule that refused the request in the filter chain
+ * could never open that dialog.
  *
  * <p>Failures in the chain are rendered by {@link ProblemAuthenticationHandlers}; failures raised by
  * method security inside controllers are rendered by {@code ApiProblemHandler}. Neither can become a 500.
@@ -41,7 +48,6 @@ import ph.quickdish.api.common.web.RateLimitProperties;
 @EnableMethodSecurity
 @EnableConfigurationProperties(RateLimitProperties.class)
 class SecurityConfiguration {
-    private static final String ROLE_PREFIX = "ROLE_";
 
     @Bean
     Clock clock() {
@@ -121,44 +127,133 @@ class SecurityConfiguration {
                         // before it stores anything, and answers every unverifiable request with one 401.
                         .requestMatchers(HttpMethod.POST, "/api/webhooks/paymongo/test",
                                 "/api/webhooks/paymongo/live").permitAll()
-                        // Promotion lifecycle management is restricted to restaurant administrators.
-                        .requestMatchers("/api/staff/v1/promotions/**").hasRole("ADMIN")
-                        // Table and QR management is for restaurant administrators; the controller and service repeat the check.
-                        .requestMatchers("/api/staff/v1/tables/**").hasRole("ADMIN")
-                        // Staff catalog management is for restaurant administrators; the controllers and services repeat the check.
+                        // Every staff rule below names a permission, never a role. Order is load-bearing: the
+                        // first matching rule wins, so each method- or sub-path-specific rule stands above the
+                        // prefix rule it narrows, and a specific matcher placed after a broader one would be dead
+                        // configuration that silently widens access.
+                        //
+                        // Asking a manager to authorise one act is open to any signed-in member: the service
+                        // judges the manager's credentials, status and permissions, and a cashier who could not
+                        // reach this route could never be approved for anything.
+                        .requestMatchers(HttpMethod.POST, "/api/staff/v1/overrides").authenticated()
+                        .requestMatchers(HttpMethod.GET, "/api/staff/v1/audit-events")
+                        .hasAuthority(perm(StaffPermission.AUDIT_READ))
+                        // Promotions: the owner writes them, the shift lead reads them.
+                        .requestMatchers(HttpMethod.GET, "/api/staff/v1/promotions/**")
+                        .hasAuthority(perm(StaffPermission.PROMOTION_READ))
+                        .requestMatchers("/api/staff/v1/promotions/**")
+                        .hasAuthority(perm(StaffPermission.PROMOTION_WRITE))
+                        // Regenerating a table's or chair's QR token invalidates every printed code at that seat,
+                        // so it is its own permission above the table rules it narrows.
+                        .requestMatchers(HttpMethod.POST, "/api/staff/v1/tables/*/regenerate-token",
+                                "/api/staff/v1/tables/*/chairs/*/regenerate-token")
+                        .hasAuthority(perm(StaffPermission.TABLE_TOKEN_REGENERATE))
+                        .requestMatchers(HttpMethod.GET, "/api/staff/v1/tables/**")
+                        .hasAuthority(perm(StaffPermission.TABLE_READ))
+                        .requestMatchers("/api/staff/v1/tables/**").hasAuthority(perm(StaffPermission.TABLE_WRITE))
+                        // Taking an item off the menu for the night is the counter-and-floor decision the kitchen
+                        // phones in; it is not a menu edit, so it sits above the catalog rules.
+                        .requestMatchers(HttpMethod.PATCH, "/api/staff/v1/products/*/availability")
+                        .hasAuthority(perm(StaffPermission.CATALOG_AVAILABILITY_WRITE))
+                        .requestMatchers(HttpMethod.POST, "/api/staff/v1/products/*/availability",
+                                "/api/staff/v1/products/*/restock")
+                        .hasAuthority(perm(StaffPermission.CATALOG_AVAILABILITY_WRITE))
+                        .requestMatchers(HttpMethod.GET, "/api/staff/v1/categories/**",
+                                "/api/staff/v1/products/**", "/api/staff/v1/product-images/**")
+                        .hasAuthority(perm(StaffPermission.CATALOG_READ))
                         .requestMatchers("/api/staff/v1/categories/**", "/api/staff/v1/products/**",
-                                "/api/staff/v1/product-images/**").hasRole("ADMIN")
-                        // Cancelling an order and refunding its payment move money, which is financial
-                        // administration. These two matchers must stay ABOVE the orders rule below: the first
-                        // matching rule wins, so a more specific matcher placed after a broader one is dead
-                        // configuration that would silently grant kitchen staff the right to refund.
-                        .requestMatchers(HttpMethod.POST, "/api/staff/v1/orders/*/cancel",
-                                "/api/staff/v1/orders/*/refunds").hasRole("ADMIN")
-                        // A receipt carries the restaurant's tax identity and the claim holder's name, which is
-                        // the same class of data. Administrators only, and these two matchers must also stay
-                        // ABOVE the orders rule below for the same reason the two above it must.
-                        .requestMatchers(HttpMethod.GET, "/api/staff/v1/orders/*/receipt").hasRole("ADMIN")
+                                "/api/staff/v1/product-images/**")
+                        .hasAuthority(perm(StaffPermission.CATALOG_WRITE))
+                        // Cancelling an order and refunding its payment move money. No matcher can read an
+                        // order's payment state, so the cancel rule admits either cancel permission and the
+                        // override form of the paid one, and RefundService decides which the order actually
+                        // needs. The refund rule admits the override form for the same reason: without it the
+                        // filter chain would refuse a cashier before the service could answer override-required,
+                        // and the manager prompt could never open.
+                        // Both also admit the cash-void authorities, because giving cash back out of the drawer
+                        // is its own permission and no matcher can read a payment's provider: RefundService
+                        // decides which the payment in hand actually needs.
+                        .requestMatchers(HttpMethod.POST, "/api/staff/v1/orders/*/cancel")
+                        .hasAnyAuthority(perm(StaffPermission.ORDER_CANCEL_UNPAID),
+                                perm(StaffPermission.ORDER_CANCEL_PAID),
+                                viaOverride(StaffPermission.ORDER_CANCEL_PAID),
+                                perm(StaffPermission.PAYMENT_CASH_VOID),
+                                viaOverride(StaffPermission.PAYMENT_CASH_VOID))
+                        .requestMatchers(HttpMethod.POST, "/api/staff/v1/orders/*/refunds")
+                        .hasAnyAuthority(perm(StaffPermission.ORDER_REFUND),
+                                viaOverride(StaffPermission.ORDER_REFUND),
+                                perm(StaffPermission.PAYMENT_CASH_VOID),
+                                viaOverride(StaffPermission.PAYMENT_CASH_VOID))
+                        // Entering an order at the counter and taking cash for one are the two halves of a
+                        // counter sale, and each is its own permission above the order-read rule they narrow.
+                        .requestMatchers(HttpMethod.POST, "/api/staff/v1/orders")
+                        .hasAuthority(perm(StaffPermission.ORDER_CREATE))
+                        .requestMatchers(HttpMethod.POST, "/api/staff/v1/orders/*/cash-payment")
+                        .hasAuthority(perm(StaffPermission.PAYMENT_CASH_COLLECT))
+                        // A receipt carries the restaurant's tax identity and the claim holder's name; reprinting
+                        // one is the act an auditor asks about, so it is a permission of its own.
+                        .requestMatchers(HttpMethod.GET, "/api/staff/v1/orders/*/receipt")
+                        .hasAuthority(perm(StaffPermission.RECEIPT_READ))
                         .requestMatchers(HttpMethod.POST, "/api/staff/v1/orders/*/receipt/prints")
-                        .hasRole("ADMIN")
-                        // The kitchen board, its transitions and live stream, and the staff order list and detail, are for
-                        // kitchen staff and administrators; the controllers and services repeat the check.
-                        .requestMatchers("/api/staff/v1/kitchen/**", "/api/staff/v1/orders/**")
-                        .hasAnyRole("ADMIN", "KITCHEN")
-                        // A tab is the table's bill: closing it, moving it, voiding or refunding a share, and the
-                        // staff copy of a share's receipt, which carries the restaurant's tax identity and the
-                        // claim holder's name. Administrators only; the controller repeats the check, which is
-                        // what guards the share receipt, the one route with no service-level check behind it.
-                        .requestMatchers("/api/staff/v1/tabs/**").hasRole("ADMIN")
-                        // Statutory claim evidence and decisions are financial administration for restaurant admins.
-                        .requestMatchers("/api/staff/v1/discount-claims/**").hasRole("ADMIN")
-                        // The staff payment list is for restaurant administrators; the controller and service repeat the check.
-                        .requestMatchers("/api/staff/v1/payments/**").hasRole("ADMIN")
-                        // A restaurant's own settings include its payment configuration, so they are financial
-                        // administration for restaurant admins; the controller and service repeat the check.
-                        .requestMatchers("/api/staff/v1/settings/**").hasRole("ADMIN")
-                        // A restaurant's own team: who may open what, and whose access is removed. Administrators
-                        // only; the controller and service repeat the check.
-                        .requestMatchers("/api/staff/v1/staff/**").hasRole("ADMIN")
+                        .hasAuthority(perm(StaffPermission.RECEIPT_REPRINT))
+                        // The board, its transitions and its live stream. Stations are read by anyone who works
+                        // the board and written by the people who lay the kitchen out.
+                        .requestMatchers(HttpMethod.POST, "/api/staff/v1/kitchen/stations/**")
+                        .hasAuthority(perm(StaffPermission.KITCHEN_STATION_WRITE))
+                        .requestMatchers(HttpMethod.PUT, "/api/staff/v1/kitchen/stations/**")
+                        .hasAuthority(perm(StaffPermission.KITCHEN_STATION_WRITE))
+                        .requestMatchers(HttpMethod.DELETE, "/api/staff/v1/kitchen/stations/**")
+                        .hasAuthority(perm(StaffPermission.KITCHEN_STATION_WRITE))
+                        .requestMatchers("/api/staff/v1/kitchen/**")
+                        .hasAuthority(perm(StaffPermission.KITCHEN_BOARD))
+                        .requestMatchers("/api/staff/v1/orders/**").hasAuthority(perm(StaffPermission.ORDER_READ))
+                        // A tab is the table's bill. Voiding or refunding a share unmakes money, so both admit
+                        // the override form; closing and moving are counter work.
+                        .requestMatchers(HttpMethod.POST, "/api/staff/v1/tabs/*/shares/*/void")
+                        .hasAnyAuthority(perm(StaffPermission.TAB_SHARE_VOID),
+                                viaOverride(StaffPermission.TAB_SHARE_VOID))
+                        .requestMatchers(HttpMethod.POST, "/api/staff/v1/tabs/*/shares/*/refunds")
+                        .hasAnyAuthority(perm(StaffPermission.TAB_SHARE_REFUND),
+                                viaOverride(StaffPermission.TAB_SHARE_REFUND),
+                                perm(StaffPermission.PAYMENT_CASH_VOID),
+                                viaOverride(StaffPermission.PAYMENT_CASH_VOID))
+                        .requestMatchers(HttpMethod.POST, "/api/staff/v1/tabs/*/shares/*/cash-payment")
+                        .hasAuthority(perm(StaffPermission.PAYMENT_CASH_COLLECT))
+                        .requestMatchers(HttpMethod.GET, "/api/staff/v1/tabs/*/shares/*/receipt")
+                        .hasAuthority(perm(StaffPermission.RECEIPT_READ))
+                        .requestMatchers(HttpMethod.POST, "/api/staff/v1/tabs/*/close")
+                        .hasAuthority(perm(StaffPermission.TAB_CLOSE))
+                        .requestMatchers(HttpMethod.POST, "/api/staff/v1/tabs/*/move")
+                        .hasAuthority(perm(StaffPermission.TAB_MOVE))
+                        .requestMatchers("/api/staff/v1/tabs/**").hasAuthority(perm(StaffPermission.TAB_READ))
+                        // The cashier inspects the ID at the counter, so the decision is counter work; the
+                        // decrypted holder name behind it is not, and the service masks it instead.
+                        .requestMatchers(HttpMethod.POST, "/api/staff/v1/discount-claims/*/verify",
+                                "/api/staff/v1/discount-claims/*/reject")
+                        .hasAuthority(perm(StaffPermission.DISCOUNT_CLAIM_DECIDE))
+                        .requestMatchers("/api/staff/v1/discount-claims/**")
+                        .hasAuthority(perm(StaffPermission.DISCOUNT_CLAIM_READ))
+                        .requestMatchers("/api/staff/v1/payments/**")
+                        .hasAuthority(perm(StaffPermission.PAYMENT_READ))
+                        // Pausing ordering is a floor decision; everything else under settings is the owner's,
+                        // and the tax identity and the payment credentials are checked again inside the body.
+                        .requestMatchers(HttpMethod.POST, "/api/staff/v1/settings/ordering/pause",
+                                "/api/staff/v1/settings/ordering/resume")
+                        .hasAuthority(perm(StaffPermission.ORDERING_PAUSE))
+                        .requestMatchers(HttpMethod.GET, "/api/staff/v1/settings/**")
+                        .hasAuthority(perm(StaffPermission.SETTINGS_READ))
+                        .requestMatchers("/api/staff/v1/settings/**")
+                        .hasAuthority(perm(StaffPermission.SETTINGS_WRITE))
+                        // An export leaves the building, so it is a permission of its own above the report reads.
+                        .requestMatchers(HttpMethod.GET, "/api/staff/v1/reports/*/export.csv")
+                        .hasAuthority(perm(StaffPermission.REPORT_EXPORT))
+                        .requestMatchers("/api/staff/v1/reports/**")
+                        .hasAuthority(perm(StaffPermission.REPORT_READ))
+                        // A restaurant's own team. Only an administrator changes access: a manager who could
+                        // grant roles could grant themselves ADMIN, and the override layer would be decoration.
+                        .requestMatchers(HttpMethod.GET, "/api/staff/v1/staff/**")
+                        .hasAuthority(perm(StaffPermission.STAFF_READ))
+                        .requestMatchers("/api/staff/v1/staff/**").hasAuthority(perm(StaffPermission.STAFF_WRITE))
                         .anyRequest().authenticated();
                 })
                 .oauth2ResourceServer(resource -> resource
@@ -176,17 +271,35 @@ class SecurityConfiguration {
         return http.build();
     }
 
-    /** Maps the signed {@code roles} claim to {@code ROLE_*} authorities; nothing else grants access. */
+    /** Maps the signed {@code roles} claim to authorities; nothing else grants access. */
     private static JwtAuthenticationConverter authenticationConverter() {
         JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
         converter.setJwtGrantedAuthoritiesConverter(SecurityConfiguration::authorities);
         return converter;
     }
 
+    /**
+     * Derives the request's authorities from the signed {@code roles} claim, in two families from the one matrix:
+     * {@code ROLE_X} for each role, because {@link StaffAccountStateFilter} and {@code CurrentStaff} compare
+     * roles; {@code PERM_Y} for every permission those roles hold outright; and {@code PERM_Y_VIA_OVERRIDE} for
+     * every permission they may exercise only under a manager's grant. Both permission families come from
+     * {@link StaffPermissions}, so they can never disagree, and a change to the matrix takes effect on deploy
+     * without reissuing a single token.
+     */
     private static Collection<GrantedAuthority> authorities(Jwt jwt) {
         List<String> roles = jwt.getClaimAsStringList(JwtService.CLAIM_ROLES);
         return roles == null
                 ? List.of()
-                : roles.stream().<GrantedAuthority>map(role -> new SimpleGrantedAuthority(ROLE_PREFIX + role)).toList();
+                : StaffPermissions.authoritiesFor(roles).stream()
+                        .<GrantedAuthority>map(SimpleGrantedAuthority::new)
+                        .toList();
+    }
+
+    private static String perm(StaffPermission permission) {
+        return permission.authority();
+    }
+
+    private static String viaOverride(StaffPermission permission) {
+        return permission.overrideAuthority();
     }
 }

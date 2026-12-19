@@ -1,5 +1,6 @@
 package ph.quickdish.api.kitchen;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -9,6 +10,9 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import ph.quickdish.api.audit.AuditDetails;
+import ph.quickdish.api.audit.AuditEvent;
+import ph.quickdish.api.audit.AuditTrail;
 import ph.quickdish.api.catalog.CategoryStationAssignments;
 import ph.quickdish.api.common.tenant.TenantContext;
 import ph.quickdish.api.common.tenant.TenantId;
@@ -26,7 +30,7 @@ import ph.quickdish.api.kitchen.KitchenStationViews.StationView;
  * {@link CategoryStationAssignments}, so no category is ever left naming a station that is gone.
  */
 @Service
-@PreAuthorize("hasAnyRole('ADMIN', 'KITCHEN')")
+@PreAuthorize("hasAuthority('PERM_KITCHEN_BOARD')")
 public class KitchenStationService {
 
     private static final Logger LOG = LoggerFactory.getLogger(KitchenStationService.class);
@@ -34,10 +38,13 @@ public class KitchenStationService {
 
     private final KitchenStationRepository stations;
     private final CategoryStationAssignments assignments;
+    private final AuditTrail audit;
 
-    KitchenStationService(KitchenStationRepository stations, CategoryStationAssignments assignments) {
+    KitchenStationService(KitchenStationRepository stations, CategoryStationAssignments assignments,
+            AuditTrail audit) {
         this.stations = stations;
         this.assignments = assignments;
+        this.audit = audit;
     }
 
     /** The signed-in restaurant's live stations, in display order. */
@@ -59,7 +66,7 @@ public class KitchenStationService {
      *         limits, {@code 409} when a live station already holds the name or the restaurant is already at its
      *         twelve
      */
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAuthority('PERM_KITCHEN_STATION_WRITE')")
     @Transactional
     public StationView create(KitchenStationRequest request) {
         TenantId tenant = TenantContext.requireTenantId();
@@ -72,7 +79,9 @@ public class KitchenStationService {
         if (stations.existsByRestaurantIdAndNameIgnoreCaseAndDeletedAtIsNull(tenant.value(), name)) {
             throw KitchenStationRules.nameTaken();
         }
-        return toView(save(KitchenStation.create(tenant, name, position)));
+        KitchenStation created = save(KitchenStation.create(tenant, name, position));
+        audit.record(AuditEvent.KITCHEN_STATION_CREATED, created.getId(), created.getName(), AuditDetails.NONE);
+        return toView(created);
     }
 
     /**
@@ -82,7 +91,7 @@ public class KitchenStationService {
      *         limits, {@code 404} for a station the restaurant does not have, {@code 409} when another live
      *         station already holds the name
      */
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAuthority('PERM_KITCHEN_STATION_WRITE')")
     @Transactional
     public StationView update(UUID id, KitchenStationRequest request) {
         TenantId tenant = TenantContext.requireTenantId();
@@ -92,7 +101,18 @@ public class KitchenStationService {
         if (stations.existsByRestaurantIdAndNameIgnoreCaseAndDeletedAtIsNullAndIdNot(tenant.value(), name, id)) {
             throw KitchenStationRules.nameTaken();
         }
+        List<String> changed = new ArrayList<>(2);
+        if (!name.equals(station.getName())) {
+            changed.add("name");
+        }
+        if (position != station.getDisplayPosition()) {
+            changed.add("displayPosition");
+        }
         station.update(name, position);
+        if (!changed.isEmpty()) {
+            audit.record(AuditEvent.KITCHEN_STATION_UPDATED, station.getId(), name,
+                    AuditDetails.of(AuditEvent.KITCHEN_STATION_UPDATED).names("changedFields", changed).build());
+        }
         return toView(save(station));
     }
 
@@ -102,13 +122,14 @@ public class KitchenStationService {
      * @throws ph.quickdish.api.common.web.ApiProblemException {@code 404} for a station the restaurant does not
      *         have
      */
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAuthority('PERM_KITCHEN_STATION_WRITE')")
     @Transactional
     public void delete(UUID id) {
         TenantId tenant = TenantContext.requireTenantId();
         KitchenStation station = find(tenant, id);
         int returned = assignments.clearStation(tenant, station.getId());
         station.softDelete();
+        audit.record(AuditEvent.KITCHEN_STATION_DELETED, station.getId(), station.getName(), AuditDetails.NONE);
         stations.saveAndFlush(station);
         LOG.info("Removed a kitchen station categoriesReturnedToDefault={}", returned);
     }

@@ -66,8 +66,15 @@ public final class ReceiptViews {
             OrderStatus status, Instant cancelledAt) {
     }
 
-    /** How the sale was settled. Any BIR report sorts by {@code settledAt}, never by the receipt number. */
-    public record PaymentView(String method, Instant settledAt, String maskedProviderId) {
+    /**
+     * How the sale was settled. Any BIR report sorts by {@code settledAt}, never by the receipt number.
+     *
+     * @param tenderedCentavos what the customer handed over, for a cash sale; null for a provider payment
+     * @param changeCentavos what was given back, for a cash sale; null for a provider payment. Zero is a tender
+     *        with no change, not a missing figure, which is why the pair is nullable rather than zero-defaulted
+     */
+    public record PaymentView(String method, Instant settledAt, String maskedProviderId, Long tenderedCentavos,
+            Long changeCentavos) {
     }
 
     /**

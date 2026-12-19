@@ -24,7 +24,6 @@ import ph.quickdish.api.receipt.ReceiptViews.StaffReceiptView;
  */
 @RestController
 @RequestMapping("/api/staff/v1/orders")
-@PreAuthorize("hasRole('ADMIN')")
 class StaffReceiptController {
 
     private final ReceiptService receipts;
@@ -33,11 +32,13 @@ class StaffReceiptController {
         this.receipts = receipts;
     }
 
+    @PreAuthorize("hasAuthority('PERM_RECEIPT_READ')")
     @GetMapping("/{orderId}/receipt")
     ResponseEntity<StaffReceiptView> receipt(@PathVariable UUID orderId) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(receipts.forStaff(orderId));
     }
 
+    @PreAuthorize("hasAuthority('PERM_RECEIPT_REPRINT')")
     @PostMapping("/{orderId}/receipt/prints")
     ResponseEntity<PrintView> recordPrint(@PathVariable UUID orderId) {
         // No Location header: a print has no URL of its own, and the receipt's own GET lists them.

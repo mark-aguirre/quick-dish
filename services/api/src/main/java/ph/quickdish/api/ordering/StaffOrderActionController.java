@@ -37,7 +37,6 @@ import tools.jackson.databind.annotation.JsonDeserialize;
  */
 @RestController
 @RequestMapping("/api/staff/v1/orders")
-@PreAuthorize("hasRole('ADMIN')")
 class StaffOrderActionController {
 
     private final RefundService refunds;
@@ -48,22 +47,26 @@ class StaffOrderActionController {
         this.orders = orders;
     }
 
+    @PreAuthorize("hasAnyAuthority('PERM_ORDER_CANCEL_UNPAID', 'PERM_ORDER_CANCEL_PAID',"
+            + " 'PERM_ORDER_CANCEL_PAID_VIA_OVERRIDE')")
     @PostMapping("/{orderId}/cancel")
     ResponseEntity<OrderDetail> cancel(@PathVariable UUID orderId, @Valid @RequestBody CancelRequest request) {
         RefundOutcome.Disposition disposition = refunds.cancelOrder(orderId,
                 new CancelOrderCommand(request.clientRequestId(), request.expectedVersion(), request.reasonCode(),
-                        request.note()));
+                        request.note(), request.managerOverrideToken()));
         HttpStatus status = disposition == RefundOutcome.Disposition.ACCEPTED ? HttpStatus.ACCEPTED : HttpStatus.OK;
         return noStore(status, orders.get(orderId));
     }
 
+    @PreAuthorize("hasAnyAuthority('PERM_ORDER_REFUND', 'PERM_ORDER_REFUND_VIA_OVERRIDE')")
     @PostMapping("/{orderId}/refunds")
     ResponseEntity<OrderRefundViews.Refund> refund(@PathVariable UUID orderId,
             @Valid @RequestBody RefundBody request) {
         RefundOutcome outcome = refunds.createRefund(orderId, new RefundRequestCommand(request.clientRequestId(),
                 request.expectedVersion(), request.reasonCode(), request.note(), request.mode(),
                 request.amountCentavos(), request.lines() == null ? List.of()
-                        : request.lines().stream().map(LineBody::toCommand).toList()));
+                        : request.lines().stream().map(LineBody::toCommand).toList(),
+                request.managerOverrideToken()));
         return noStore(switch (outcome.disposition()) {
             case REPLAYED -> HttpStatus.OK;
             case DECIDED -> HttpStatus.CREATED;
@@ -73,13 +76,13 @@ class StaffOrderActionController {
 
     /** Cancel this order. No amount can be named: a paid order is refunded in full. */
     record CancelRequest(@JsonDeserialize(using = CanonicalUuidDeserializer.class) UUID clientRequestId,
-            long expectedVersion, OrderActionReason reasonCode, String note) {
+            long expectedVersion, OrderActionReason reasonCode, String note, String managerOverrideToken) {
     }
 
     /** Refund a paid order. Which of the two optional fields is required is decided by {@code mode}. */
     record RefundBody(@JsonDeserialize(using = CanonicalUuidDeserializer.class) UUID clientRequestId,
             long expectedVersion, OrderActionReason reasonCode, String note, RefundMode mode, Long amountCentavos,
-            List<LineBody> lines) {
+            List<LineBody> lines, String managerOverrideToken) {
     }
 
     /** Whole units of one of the order's own lines. */

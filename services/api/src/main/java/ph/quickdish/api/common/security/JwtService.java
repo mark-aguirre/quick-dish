@@ -54,7 +54,10 @@ public class JwtService {
     private static final int MIN_DISTINCT_BYTES = 16;
     private static final String ENV_NAME = "QUICKDISH_JWT_SECRET";
     private static final Duration CLOCK_SKEW = Duration.ofSeconds(5);
-    private static final List<String> ALLOWED_ROLES = List.of("ADMIN", "KITCHEN");
+    // The decoder refuses a token carrying an unknown role name, so this list has to grow in the same change as
+    // the StaffRole enum and the staff_users.roles check constraint: otherwise a MANAGER would be minted and then
+    // refused on their next request.
+    private static final List<String> ALLOWED_ROLES = List.of("ADMIN", "MANAGER", "CASHIER", "KITCHEN");
 
     private final Clock clock;
     private final String issuer;

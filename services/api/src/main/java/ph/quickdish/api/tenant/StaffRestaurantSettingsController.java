@@ -23,7 +23,6 @@ import ph.quickdish.api.tenant.RestaurantSettingsViews.SettingsView;
  */
 @RestController
 @RequestMapping("/api/staff/v1/settings")
-@PreAuthorize("hasRole('ADMIN')")
 class StaffRestaurantSettingsController {
 
     private final RestaurantSettingsService settings;
@@ -32,22 +31,26 @@ class StaffRestaurantSettingsController {
         this.settings = settings;
     }
 
+    @PreAuthorize("hasAuthority('PERM_SETTINGS_READ')")
     @GetMapping
     ResponseEntity<SettingsView> read() {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(settings.read());
     }
 
+    @PreAuthorize("hasAuthority('PERM_SETTINGS_WRITE')")
     @PutMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
     ResponseEntity<SettingsView> replace(@Valid @RequestBody SettingsRequest request) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(settings.replace(request));
     }
 
+    @PreAuthorize("hasAuthority('PERM_ORDERING_PAUSE')")
     @PostMapping("/ordering/pause")
     ResponseEntity<OrderingStateView> pause(@Valid @RequestBody(required = false) PauseRequest request) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .body(settings.pause(request == null ? null : request.note()));
     }
 
+    @PreAuthorize("hasAuthority('PERM_ORDERING_PAUSE')")
     @PostMapping("/ordering/resume")
     ResponseEntity<OrderingStateView> resume() {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(settings.resume());

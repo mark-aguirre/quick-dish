@@ -176,6 +176,15 @@ class RefundStore {
         move(tenant, paymentId, 0, 0, now);
     }
 
+    /**
+     * Cash left the drawer inside this transaction, so its amount becomes refunded at once and is never pending:
+     * there is no provider to wait for, and {@code refund_pending_centavos} counts what is on its way back.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    void recordCashRefund(TenantId tenant, UUID paymentId, long amountCentavos, Instant now) {
+        move(tenant, paymentId, amountCentavos, 0, now);
+    }
+
     private static OffsetDateTime utc(Instant instant) {
         return instant == null ? null : OffsetDateTime.ofInstant(instant, ZoneOffset.UTC);
     }

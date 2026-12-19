@@ -12,6 +12,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.tenant.PaymentEnvironment;
@@ -77,7 +78,11 @@ class PaymentStore {
         jdbc.sql("insert into payments (id, restaurant_id, order_id, calculation_snapshot_id, provider, environment, status, amount_centavos, "
                         + "created_at, updated_at) "
                         + "values (:id, :restaurantId, :orderId, :snapshotId, :provider, :environment, 'CREATING', :amount, "
-                        + ":now, :now) on conflict (restaurant_id, order_id) where order_id is not null do nothing")
+                        + ":now, :now) on conflict (restaurant_id, order_id) "
+                        // The conflict target names the settleable index's whole predicate, status included: an
+                        // EXPIRED attempt is not a conflict, which is what lets an order that failed at the
+                        // provider be paid at all.
+                        + "where order_id is not null and status in ('CREATING', 'PENDING', 'PAID') do nothing")
                 .param("id", UUID.randomUUID())
                 .param("restaurantId", tenant.value())
                 .param("orderId", orderId)
@@ -134,7 +139,8 @@ class PaymentStore {
                         environment, status, amount_centavos, created_at, updated_at)
                 values (:id, :restaurantId, :tabId, :shareId, :snapshotId, :provider, :environment, 'CREATING',
                         :amount, :now, :now)
-                on conflict (restaurant_id, tab_share_id) where tab_share_id is not null do nothing
+                on conflict (restaurant_id, tab_share_id)
+                where tab_share_id is not null and status in ('CREATING', 'PENDING', 'PAID') do nothing
                 """)
                 .param("id", UUID.randomUUID())
                 .param("restaurantId", tenant.value())
@@ -213,6 +219,85 @@ class PaymentStore {
             LOG.warn("A second hosted checkout session was discarded status={}", payment.getStatus());
         }
         return new Claim.Existing(payment.session());
+    }
+
+    /**
+     * Writes one cash payment: it is paid the moment it is written, because the money is already in the drawer.
+     *
+     * <p>There is no {@code CREATING}, no lease and no session, so the insert is the whole of it. The database
+     * checks the shape — a cash row is {@code PAID}, carries no provider identity, and its change follows from its
+     * tender — and the settleable unique index is what makes two cashiers taking cash for one subject a race only
+     * one of them can win.
+     *
+     * <p>It must run inside the caller's transaction: the payment, the order or share it releases and the audit
+     * row commit together or not at all.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    void insertCashPayment(CashPayment payment) {
+        jdbc.sql("""
+                insert into payments (id, restaurant_id, order_id, tab_id, tab_share_id,
+                        calculation_snapshot_id, provider, environment, status, amount_centavos, currency,
+                        payment_method, paid_at, tendered_centavos, change_centavos, collected_by,
+                        client_request_id, created_at, updated_at)
+                values (:id, :restaurantId, :orderId, :tabId, :shareId, :snapshotId, 'CASH', 'NONE', 'PAID',
+                        :amount, :currency, 'cash', :now, :tendered, :change, :collectedBy, :clientRequestId,
+                        :now, :now)
+                """)
+                .param("id", payment.paymentId())
+                .param("restaurantId", payment.tenant().value())
+                .param("orderId", payment.orderId())
+                .param("tabId", payment.tabId())
+                .param("shareId", payment.shareId())
+                .param("snapshotId", payment.calculationSnapshotId())
+                .param("amount", payment.amountCentavos())
+                .param("currency", payment.currency())
+                .param("tendered", payment.tenderedCentavos())
+                .param("change", payment.changeCentavos())
+                .param("collectedBy", payment.collectedBy())
+                .param("clientRequestId", payment.clientRequestId())
+                .param("now", OffsetDateTime.ofInstant(payment.paidAt(), ZoneOffset.UTC))
+                .update();
+        LOG.info("Cash payment recorded amountCentavos={} changeCentavos={}", payment.amountCentavos(),
+                payment.changeCentavos());
+    }
+
+    /**
+     * The tender this request key already took, if any. It is read before anything else a cash tender does, so a
+     * double-tapped Confirm answers with the money it already took rather than reaching the settleable unique
+     * index, which would read as "somebody else already took this money".
+     */
+    @Transactional(readOnly = true)
+    Optional<CollectedCash> findCashPaymentByRequestKey(TenantId tenant, UUID clientRequestId) {
+        return jdbc.sql("""
+                select id, order_id, tab_share_id, amount_centavos, tendered_centavos, change_centavos, paid_at
+                  from payments
+                 where restaurant_id = :restaurantId and client_request_id = :clientRequestId
+                """)
+                .param("restaurantId", tenant.value())
+                .param("clientRequestId", clientRequestId)
+                .query((rs, row) -> new CollectedCash(rs.getObject("id", UUID.class),
+                        rs.getObject("order_id", UUID.class), rs.getObject("tab_share_id", UUID.class),
+                        rs.getLong("amount_centavos"), rs.getLong("tendered_centavos"),
+                        rs.getLong("change_centavos"),
+                        rs.getObject("paid_at", OffsetDateTime.class).toInstant()))
+                .optional();
+    }
+
+    /**
+     * One cash payment to write. Exactly one subject is named: an order, or a tab and one of its shares.
+     *
+     * @param calculationSnapshotId the frozen calculation this tender settles
+     * @param collectedBy the staff member who took the money
+     * @param clientRequestId the key this tender was taken under, which is what a replay is answered from
+     */
+    record CashPayment(UUID paymentId, TenantId tenant, UUID orderId, UUID tabId, UUID shareId,
+            UUID calculationSnapshotId, long amountCentavos, String currency, long tenderedCentavos,
+            long changeCentavos, UUID collectedBy, UUID clientRequestId, Instant paidAt) {
+    }
+
+    /** A tender that was already taken, as the replay branch reads it back. */
+    record CollectedCash(UUID paymentId, UUID orderId, UUID shareId, long amountCentavos, long tenderedCentavos,
+            long changeCentavos, Instant paidAt) {
     }
 
     /** Gives the reservation back after a failed attempt and records why, as a short code. */

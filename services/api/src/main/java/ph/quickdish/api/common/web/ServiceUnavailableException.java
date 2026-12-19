@@ -11,10 +11,26 @@ import org.springframework.http.HttpHeaders;
 public class ServiceUnavailableException extends RuntimeException {
 
     private final long retryAfterSeconds;
+    private final String problemCode;
 
     public ServiceUnavailableException(String clientMessage, long retryAfterSeconds) {
+        this(clientMessage, retryAfterSeconds, null);
+    }
+
+    /**
+     * @param problemCode the stable slug of this failure, or null to use the status slug. One {@code 503} with
+     *        more than one deliberate meaning needs it for the same reason a {@code 409} does: the code is what a
+     *        client branches on
+     */
+    public ServiceUnavailableException(String clientMessage, long retryAfterSeconds, String problemCode) {
         super(clientMessage, null, false, false);
         this.retryAfterSeconds = Math.max(1, retryAfterSeconds);
+        this.problemCode = problemCode;
+    }
+
+    /** The stable slug of this failure, or null when the status slug names it well enough. */
+    public String problemCode() {
+        return problemCode;
     }
 
     public HttpHeaders responseHeaders() {

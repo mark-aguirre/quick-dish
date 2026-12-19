@@ -17,7 +17,7 @@ import ph.quickdish.api.ordering.OrderActionReason;
  *        explanation there is, and never shown to the diner
  */
 public record CancelOrderCommand(UUID clientRequestId, long expectedVersion, OrderActionReason reasonCode,
-        String note) {
+        String note, String managerOverrideToken) {
 
     public CancelOrderCommand {
         Objects.requireNonNull(clientRequestId, "clientRequestId");
@@ -28,5 +28,12 @@ public record CancelOrderCommand(UUID clientRequestId, long expectedVersion, Ord
             throw RefundRules.invalid("reasonCode is required.");
         }
         note = RefundNotes.validated(note, reasonCode);
+        managerOverrideToken = RefundNotes.validatedOverrideToken(managerOverrideToken);
+    }
+
+    /** A cancel by a member who holds the act outright, so no manager approval rides along. */
+    public CancelOrderCommand(UUID clientRequestId, long expectedVersion, OrderActionReason reasonCode,
+            String note) {
+        this(clientRequestId, expectedVersion, reasonCode, note, null);
     }
 }

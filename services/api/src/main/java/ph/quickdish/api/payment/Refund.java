@@ -197,6 +197,41 @@ class Refund implements TenantScoped {
         return refund;
     }
 
+    /**
+     * Cash handed back out of the drawer. The money leaves inside the request, so the row is written
+     * {@code SUCCEEDED} with its settlement time already on it: a {@code REQUESTED} row would be a lie the
+     * reconciliation pass would then chase for ever, and the unsettled-refund index is partial on the waiting
+     * states, so that pass never sees this row at all. It carries no provider refund id, no claim link and no
+     * lease, which the database also checks.
+     */
+    static Refund settledCash(TenantId tenant, UUID orderId, UUID paymentId, UUID resultingSnapshotId,
+            RefundMode kind, long amountCentavos, long grossCentavos, long merchantDiscountCentavos,
+            long vatExemptCentavos, long statutoryDiscountCentavos, long serviceChargeCentavos, String currency,
+            OrderActionReason reasonCode, UUID actorId, UUID clientRequestId, String provider,
+            PaymentEnvironment environment, String providerReason, Instant now) {
+        Refund refund = base(tenant, orderId, paymentId, resultingSnapshotId, kind, amountCentavos, grossCentavos,
+                merchantDiscountCentavos, vatExemptCentavos, statutoryDiscountCentavos, serviceChargeCentavos,
+                currency, reasonCode, actorId, clientRequestId, provider, environment, providerReason, now);
+        refund.status = RefundStatus.SUCCEEDED;
+        refund.settledAt = now;
+        return refund;
+    }
+
+    /** The same drawer refund against one share of a tab. */
+    static Refund settledCashForShare(TenantId tenant, UUID shareId, UUID roundId, UUID paymentId,
+            UUID resultingSnapshotId, RefundMode kind, long amountCentavos, long grossCentavos,
+            long merchantDiscountCentavos, long vatExemptCentavos, long statutoryDiscountCentavos,
+            long serviceChargeCentavos, String currency, OrderActionReason reasonCode, UUID actorId,
+            UUID clientRequestId, String provider, PaymentEnvironment environment, String providerReason,
+            Instant now) {
+        Refund refund = settledCash(tenant, roundId, paymentId, resultingSnapshotId, kind, amountCentavos,
+                grossCentavos, merchantDiscountCentavos, vatExemptCentavos, statutoryDiscountCentavos,
+                serviceChargeCentavos, currency, reasonCode, actorId, clientRequestId, provider, environment,
+                providerReason, now);
+        refund.tabShareId = Objects.requireNonNull(shareId, "shareId");
+        return refund;
+    }
+
     /** A share refund of nothing, which is a void: it is settled on the spot and never reaches the provider. */
     static Refund settledVoidForShare(TenantId tenant, UUID shareId, UUID roundId, UUID paymentId,
             UUID resultingSnapshotId, RefundMode kind, long grossCentavos, long merchantDiscountCentavos, long vatExemptCentavos,

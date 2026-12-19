@@ -38,7 +38,6 @@ import ph.quickdish.api.tab.TabRequests.VoidShareRequest;
  */
 @RestController
 @RequestMapping("/api/staff/v1/tabs")
-@PreAuthorize("hasRole('ADMIN')")
 class StaffTabController {
 
     private static final int MAX_PAGE_SIZE = 100;
@@ -54,6 +53,7 @@ class StaffTabController {
     }
 
     /** One page of tabs, newest first. An absent status lists the open and settling ones. */
+    @PreAuthorize("hasAuthority('PERM_TAB_READ')")
     @GetMapping
     ResponseEntity<TabViews.StaffTabPage> list(
             @RequestParam(name = "page", defaultValue = "0") int page,
@@ -65,23 +65,27 @@ class StaffTabController {
         return noStore(tabs.list(status, page, size));
     }
 
+    @PreAuthorize("hasAuthority('PERM_TAB_READ')")
     @GetMapping("/{tabId}")
     ResponseEntity<TabViews.StaffTabDetail> read(@PathVariable UUID tabId) {
         return noStore(tabs.read(tabId));
     }
 
+    @PreAuthorize("hasAuthority('PERM_TAB_CLOSE')")
     @PostMapping(path = "/{tabId}/close", consumes = MediaType.APPLICATION_JSON_VALUE)
     ResponseEntity<TabViews.StaffTabDetail> close(@PathVariable UUID tabId,
             @Valid @RequestBody CloseTabRequest request) {
         return noStore(tabs.close(tabId, request));
     }
 
+    @PreAuthorize("hasAuthority('PERM_TAB_MOVE')")
     @PostMapping(path = "/{tabId}/move", consumes = MediaType.APPLICATION_JSON_VALUE)
     ResponseEntity<TabViews.StaffTabDetail> move(@PathVariable UUID tabId,
             @Valid @RequestBody MoveTabRequest request) {
         return noStore(tabs.move(tabId, request));
     }
 
+    @PreAuthorize("hasAnyAuthority('PERM_TAB_SHARE_VOID', 'PERM_TAB_SHARE_VOID_VIA_OVERRIDE')")
     @PostMapping(path = "/{tabId}/shares/{shareId}/void", consumes = MediaType.APPLICATION_JSON_VALUE)
     ResponseEntity<TabViews.StaffTabDetail> voidShare(@PathVariable UUID tabId, @PathVariable UUID shareId,
             @Valid @RequestBody VoidShareRequest request) {
@@ -93,6 +97,7 @@ class StaffTabController {
      * key, {@code 201} when the provider decided, and {@code 202} when no decision has been heard yet and the
      * refund stands as requested for the reconciliation pass to finish.
      */
+    @PreAuthorize("hasAnyAuthority('PERM_TAB_SHARE_REFUND', 'PERM_TAB_SHARE_REFUND_VIA_OVERRIDE')")
     @PostMapping(path = "/{tabId}/shares/{shareId}/refunds", consumes = MediaType.APPLICATION_JSON_VALUE)
     ResponseEntity<OrderRefundViews.Refund> refundShare(@PathVariable UUID tabId, @PathVariable UUID shareId,
             @Valid @RequestBody RefundBody request) {
@@ -100,7 +105,8 @@ class StaffTabController {
                 new RefundRequestCommand(request.clientRequestId(), request.expectedVersion(),
                         request.reasonCode(), request.note(), request.mode(), request.amountCentavos(),
                         request.lines() == null ? java.util.List.of()
-                                : request.lines().stream().map(LineBody::toCommand).toList()));
+                                : request.lines().stream().map(LineBody::toCommand).toList(),
+                        request.managerOverrideToken()));
         HttpStatus status = switch (outcome.disposition()) {
             case REPLAYED -> HttpStatus.OK;
             case DECIDED -> HttpStatus.CREATED;
@@ -114,6 +120,7 @@ class StaffTabController {
      * enforced rather than decorative: a share paired with another of the restaurant's tabs answers the same
      * {@code 404} an unknown share answers, as the diner's route already does.
      */
+    @PreAuthorize("hasAuthority('PERM_RECEIPT_READ')")
     @GetMapping("/{tabId}/shares/{shareId}/receipt")
     ResponseEntity<StaffReceiptView> shareReceipt(@PathVariable UUID tabId, @PathVariable UUID shareId) {
         tabs.requireShareOfTab(tabId, shareId);
@@ -125,7 +132,7 @@ class StaffTabController {
      * share rather than from an order.
      */
     record RefundBody(UUID clientRequestId, long expectedVersion, OrderActionReason reasonCode, String note,
-            RefundMode mode, Long amountCentavos, java.util.List<LineBody> lines) {
+            RefundMode mode, Long amountCentavos, java.util.List<LineBody> lines, String managerOverrideToken) {
     }
 
     record LineBody(UUID orderItemId, int quantity) {

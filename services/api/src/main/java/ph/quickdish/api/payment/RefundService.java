@@ -18,6 +18,9 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import ph.quickdish.api.audit.AuditDetails;
+import ph.quickdish.api.audit.AuditEvent;
+import ph.quickdish.api.audit.AuditTrail;
 import ph.quickdish.api.common.observability.QuickDishMetrics;
 import ph.quickdish.api.common.tenant.TenantContext;
 import ph.quickdish.api.common.tenant.TenantId;
@@ -38,6 +41,8 @@ import ph.quickdish.api.payment.RefundOutcome.Disposition;
 import ph.quickdish.api.payment.RefundStore.Counters;
 import ph.quickdish.api.payment.RefundStore.SoldLine;
 import ph.quickdish.api.promotion.PromotionReservationService;
+import ph.quickdish.api.identity.OverrideService;
+import ph.quickdish.api.identity.StaffPermission;
 import ph.quickdish.api.tab.TabActions;
 import ph.quickdish.api.tab.TabPaymentRelease;
 import ph.quickdish.api.tab.TabQuery;
@@ -64,9 +69,15 @@ import ph.quickdish.api.tab.TabShareStatus;
  * the remaining refundable amount stays owed and visible rather than refused or waived. Tying the two together
  * would mean a restaurant that has run out of a dish cannot stop the cook for as long as the money leg is
  * impossible, which for a refund already in flight can be days.
+ *
+ * <p>Who may do either is two questions, not one. The endpoint rule admits the attempt, including from a member who
+ * may only act under a manager's approval; this service then requires the permission the act really needs, which
+ * for a cancel depends on whether the order carries a settled payment — something no path matcher can read. A
+ * member holding only the override form and sending no token gets {@code override-required}, which is what tells
+ * the console to ask a manager; a token that does not stand up gets {@code override-invalid} and a refusal row that
+ * survives the rollback.
  */
 @Service
-@PreAuthorize("hasRole('ADMIN')")
 public class RefundService {
 
     /** The reconciliation note that says a payment was refunded outside this product. */
@@ -74,6 +85,8 @@ public class RefundService {
 
     private static final Logger LOG = LoggerFactory.getLogger(RefundService.class);
     private static final String CURRENCY = "PHP";
+    /** Money that was taken at the counter and is handed back out of the drawer rather than through a provider. */
+    private static final String CASH_PROVIDER = "CASH";
     private static final String PROVIDER_FAILED = "PROVIDER_FAILED";
     private static final int FAILURE_CODE_MAX = 40;
     private static final long RETRY_AFTER_SECONDS = 300;
@@ -95,6 +108,8 @@ public class RefundService {
     private final TabActions tabActions;
     private final TabPaymentRelease tabRelease;
     private final QuickDishMetrics metrics;
+    private final OverrideService overrides;
+    private final AuditTrail audit;
     private final TransactionTemplate transaction;
     private final Clock clock;
 
@@ -103,7 +118,8 @@ public class RefundService {
             RefundProperties properties, RefundPolicy policy, PaymentExpiryService expiry, OrderAmendment orders,
             StatutoryDiscountService calculations, PromotionReservationService reservations, TabQuery tabs,
             TabActions tabActions, TabPaymentRelease tabRelease, QuickDishMetrics metrics,
-            PlatformTransactionManager transactionManager, Clock clock) {
+            OverrideService overrides, AuditTrail audit, PlatformTransactionManager transactionManager,
+            Clock clock) {
         this.tabs = tabs;
         this.tabActions = tabActions;
         this.tabRelease = tabRelease;
@@ -121,6 +137,8 @@ public class RefundService {
         this.calculations = calculations;
         this.reservations = reservations;
         this.metrics = metrics;
+        this.overrides = overrides;
+        this.audit = audit;
         this.transaction = new TransactionTemplate(transactionManager);
         this.clock = clock;
     }
@@ -138,6 +156,9 @@ public class RefundService {
      *         have, {@code 409} for the refusals a cancel can reach, {@code 429} when the per-restaurant cap is
      *         exhausted
      */
+    @PreAuthorize("hasAnyAuthority('PERM_ORDER_CANCEL_UNPAID', 'PERM_ORDER_CANCEL_PAID',"
+            + " 'PERM_ORDER_CANCEL_PAID_VIA_OVERRIDE', 'PERM_PAYMENT_CASH_VOID',"
+            + " 'PERM_PAYMENT_CASH_VOID_VIA_OVERRIDE')")
     public Disposition cancelOrder(UUID orderId, CancelOrderCommand command) {
         Objects.requireNonNull(orderId, "orderId");
         Objects.requireNonNull(command, "command");
@@ -146,8 +167,8 @@ public class RefundService {
         Plan plan = transaction.execute(status -> planCancel(tenant, orderId, command));
         return switch (Objects.requireNonNull(plan, "plan")) {
             case Plan.Replayed replayed -> replayed.disposition();
-            case Plan.Unpaid ignored -> cancelUnpaid(tenant, orderId, command, actor);
-            case Plan.Paid ignored -> cancelPaid(tenant, orderId, command, actor);
+            case Plan.Unpaid unpaid -> cancelUnpaid(tenant, orderId, command, actor);
+            case Plan.Paid paid -> cancelPaid(tenant, orderId, command, actor, paid.overrideGrantId());
         };
     }
 
@@ -168,11 +189,40 @@ public class RefundService {
             // its reservations are redeemed and only a reversal gives that capacity back; an order that never
             // reached the kitchen has nothing redeemed, so the unpaid flow, which releases live holds, is right.
             return orders.lockedState(tenant, orderId).status() == OrderStatus.AWAITING_PAYMENT
-                    ? new Plan.Unpaid() : new Plan.Paid();
+                    ? unpaidPlan(command) : paidPlan(command, null);
         }
         // Rule 4 routes a cancel by the payment row, not by its status: an order whose session may still be open
         // has one to close, and closing it is the whole point of the unpaid flow.
-        return payment.get().getStatus() == PaymentStatus.PAID ? new Plan.Paid() : new Plan.Unpaid();
+        return payment.get().getStatus() == PaymentStatus.PAID ? paidPlan(command, payment.get())
+                : unpaidPlan(command);
+    }
+
+    /**
+     * Cancelling an order nobody paid for takes money from nobody, so the counter holds it outright and no
+     * manager is involved. The check still runs: the matcher admits three authorities and only this knows which
+     * of them the order in hand actually calls for.
+     */
+    private Plan unpaidPlan(CancelOrderCommand command) {
+        overrides.require(StaffPermission.ORDER_CANCEL_UNPAID, command.managerOverrideToken());
+        return new Plan.Unpaid(null);
+    }
+
+    /**
+     * Cancelling a paid order sends money back, which is the act a manager has to stand behind. Which permission
+     * it needs is decided from the payment being reversed: opening the drawer is its own sensitive act, with no
+     * provider trail behind it, so cash needs {@code PAYMENT_CASH_VOID} rather than {@code ORDER_CANCEL_PAID}.
+     * Both are {@code Y/Y/O/-} for the four roles, so no role's experience changes today, and phase 3's drawer
+     * report can name every movement of physical cash.
+     */
+    private Plan paidPlan(CancelOrderCommand command, Payment payment) {
+        StaffPermission permission = isCash(payment) ? StaffPermission.PAYMENT_CASH_VOID
+                : StaffPermission.ORDER_CANCEL_PAID;
+        return new Plan.Paid(overrides.require(permission, command.managerOverrideToken()).orElse(null));
+    }
+
+    /** Money taken at the counter, which reached no provider: the one fact both cash branches turn on. */
+    private static boolean isCash(Payment payment) {
+        return payment != null && CASH_PROVIDER.equals(payment.getProvider());
     }
 
     /** The unpaid cancel is the expiry service's three steps: nothing is closed until the provider confirms it. */
@@ -192,7 +242,8 @@ public class RefundService {
      * The paid cancel: one decision, two effects, in one transaction plus the provider call. When a money gate
      * says no the same transaction does everything except the money, and the answer says what is still owed.
      */
-    private Disposition cancelPaid(TenantId tenant, UUID orderId, CancelOrderCommand command, UUID actor) {
+    private Disposition cancelPaid(TenantId tenant, UUID orderId, CancelOrderCommand command, UUID actor,
+            UUID overrideGrantId) {
         Written written = transaction.execute(status -> {
             Instant now = clock.instant();
             Payment payment = payments.lockByRestaurantIdAndOrderId(tenant.value(), orderId).orElse(null);
@@ -223,7 +274,8 @@ public class RefundService {
             reservations.reverse(tenant, orderId, now);
             orders.recordAction(tenant, orderId, new StaffActionRecord(OrderAction.CANCEL_PAID,
                     command.reasonCode(), command.note(), actor, refund == null ? null : refund.getId(),
-                    command.clientRequestId(), now));
+                    command.clientRequestId(), now,
+                    refund == null ? 0 : refund.getAmountCentavos(), overrideGrantId));
             return Written.committed(leg, refund,
                     providerCall(tenant, payment, order, refund, command.reasonCode()));
         });
@@ -258,6 +310,8 @@ public class RefundService {
      * @throws ph.quickdish.api.common.web.ApiProblemException {@code 404} for an order this restaurant does not
      *         have, {@code 409} for every refusal of the eligibility list, {@code 429} when either cap is exhausted
      */
+    @PreAuthorize("hasAnyAuthority('PERM_ORDER_REFUND', 'PERM_ORDER_REFUND_VIA_OVERRIDE',"
+            + " 'PERM_PAYMENT_CASH_VOID', 'PERM_PAYMENT_CASH_VOID_VIA_OVERRIDE')")
     public RefundOutcome createRefund(UUID orderId, RefundRequestCommand command) {
         Objects.requireNonNull(orderId, "orderId");
         Objects.requireNonNull(command, "command");
@@ -270,6 +324,14 @@ public class RefundService {
             if (replay.isPresent()) {
                 return Written.replayedRefund(replay.get());
             }
+            // Before the version is judged and before anything moves: a member who needs a manager should be told
+            // to fetch one, not told that the order changed. Which permission the act needs is read from the
+            // payment being reversed, never from the request: giving cash back out of the drawer is its own
+            // sensitive act, and no route matcher can read a payment's provider.
+            UUID grantId = overrides.require(
+                            isCash(payment) ? StaffPermission.PAYMENT_CASH_VOID : StaffPermission.ORDER_REFUND,
+                            command.managerOverrideToken())
+                    .orElse(null);
             LockedOrder order = orders.lockedState(tenant, orderId);
             requireVersion(order, command.expectedVersion());
             long refundable = payment == null ? 0 : store.counters(tenant, payment.getId()).refundableCentavos();
@@ -305,7 +367,8 @@ public class RefundService {
                         .toList(), now);
             }
             orders.recordAction(tenant, orderId, new StaffActionRecord(action(command.mode()), command.reasonCode(),
-                    command.note(), actor, refund.getId(), command.clientRequestId(), now));
+                    command.note(), actor, refund.getId(), command.clientRequestId(), now,
+                    refund.getAmountCentavos(), grantId));
             return Written.committed(leg, refund,
                     providerCall(tenant, payment, order, refund, command.reasonCode()));
         });
@@ -332,6 +395,8 @@ public class RefundService {
      *         have, {@code 409} for every refusal of the eligibility list and for a line refund whose units are
      *         spread over more than one share, {@code 429} when the per-restaurant cap is exhausted
      */
+    @PreAuthorize("hasAnyAuthority('PERM_TAB_SHARE_REFUND', 'PERM_TAB_SHARE_REFUND_VIA_OVERRIDE',"
+            + " 'PERM_PAYMENT_CASH_VOID', 'PERM_PAYMENT_CASH_VOID_VIA_OVERRIDE')")
     public RefundOutcome createShareRefund(UUID tabId, UUID shareId, RefundRequestCommand command) {
         Objects.requireNonNull(tabId, "tabId");
         Objects.requireNonNull(shareId, "shareId");
@@ -347,6 +412,11 @@ public class RefundService {
             if (replay.isPresent()) {
                 return Written.replayedRefund(replay.get());
             }
+            UUID grantId = overrides.require(
+                            isCash(payment) ? StaffPermission.PAYMENT_CASH_VOID
+                                    : StaffPermission.TAB_SHARE_REFUND,
+                            command.managerOverrideToken())
+                    .orElse(null);
             TabShareFacts share = tabs.findShare(tenant, shareId)
                     .filter(facts -> facts.tabId().equals(tabId))
                     .orElseThrow(TabRules::notFound);
@@ -369,7 +439,7 @@ public class RefundService {
             Refund refund = writeShare(tenant, shareId, roundId, payment, command.mode(),
                     requestable.refund(), command.reasonCode(), actor, command.clientRequestId(), now);
             tabActions.recordRefund(tenant, tabId, shareId, command.reasonCode().name(), command.note(), actor,
-                    refund.getId(), command.clientRequestId(), now);
+                    refund.getId(), command.clientRequestId(), now, refund.getAmountCentavos(), grantId);
             if (command.mode() == RefundMode.LINES) {
                 // The units leave the round's ticket exactly as they do on the order path, which is what stops
                 // the cook making them and gives a tracked product's stock back.
@@ -461,8 +531,12 @@ public class RefundService {
         if (payment.getStatus() != PaymentStatus.PAID) {
             throw RefundRules.orderNotPaid();
         }
-        if (payment.getProviderPaymentId() == null || EXTERNAL_REFUND.equals(payment.getReconciliationCode())
-                || payment.getEnvironment() != paymentProperties.environment()) {
+        boolean cash = isCash(payment);
+        // A cash payment has no provider identity and belongs to no credential set, both of which are true by
+        // design rather than by fault, so neither refusal applies to it. A card payment's two refusals stand.
+        if (EXTERNAL_REFUND.equals(payment.getReconciliationCode())
+                || (!cash && (payment.getProviderPaymentId() == null
+                        || payment.getEnvironment() != paymentProperties.environment()))) {
             LOG.error("A paid share cannot be refunded here paymentReference={}", share.paymentReference());
             throw RefundRules.refundUnavailable();
         }
@@ -486,7 +560,7 @@ public class RefundService {
         if (amountCentavos > counters.refundableCentavos()) {
             throw RefundRules.refundExceedsRefundable(counters.refundableCentavos());
         }
-        if (amountCentavos > 0 && amountCentavos < RefundRules.PROVIDER_MINIMUM_CENTAVOS) {
+        if (!cash && amountCentavos > 0 && amountCentavos < RefundRules.PROVIDER_MINIMUM_CENTAVOS) {
             LOG.info("A share refund was refused below the provider minimum amountCentavos={}", amountCentavos);
             throw RefundRules.refundBelowProviderMinimum();
         }
@@ -560,6 +634,23 @@ public class RefundService {
     private Refund writeShare(TenantId tenant, UUID shareId, UUID roundId, Payment payment, RefundMode mode,
             PricedRefund priced, OrderActionReason reasonCode, UUID actor, UUID clientRequestId, Instant now) {
         String providerReason = policy.providerReason(reasonCode);
+        if (isCash(payment) && priced.amountCentavos() > 0) {
+            Refund cash = refunds.saveAndFlush(Refund.settledCashForShare(tenant, shareId, roundId,
+                    payment.getId(), priced.resultingSnapshotId(), mode, priced.amountCentavos(),
+                    priced.grossCentavos(), priced.merchantDiscountCentavos(), priced.vatExemptCentavos(),
+                    priced.statutoryDiscountCentavos(), priced.serviceChargeCentavos(), CURRENCY, reasonCode,
+                    actor, clientRequestId, payment.getProvider(), payment.getEnvironment(), providerReason, now));
+            if (roundId != null) {
+                store.insertLines(tenant, roundId, cash.getId(), priced.lines(), now);
+            }
+            store.recordCashRefund(tenant, payment.getId(), priced.amountCentavos(), now);
+            metrics.refundRequested(mode.name());
+            metrics.refundSettled(RefundStatus.SUCCEEDED.name());
+            recordCashVoided(cash, payment, "TAB_SHARE", reasonCode, clientRequestId);
+            LOG.info("Cash share refund committed refundId={} mode={} amountCentavos={}", cash.getId(), mode,
+                    priced.amountCentavos());
+            return cash;
+        }
         Refund refund = priced.amountCentavos() == 0
                 ? Refund.settledVoidForShare(tenant, shareId, roundId, payment.getId(),
                         priced.resultingSnapshotId(), mode,
@@ -593,7 +684,7 @@ public class RefundService {
 
     private CreateRefundCommand shareProviderCall(TenantId tenant, Payment payment, TabShareFacts share,
             Refund refund, OrderActionReason reasonCode) {
-        if (refund == null || refund.getAmountCentavos() == 0) {
+        if (refund == null || refund.getAmountCentavos() == 0 || isCash(payment)) {
             return null;
         }
         return new CreateRefundCommand(tenant, payment.getEnvironment(), refund.getId(),
@@ -661,7 +752,8 @@ public class RefundService {
         if (payment.getStatus() != PaymentStatus.PAID) {
             return refuse(cancelling, RefundRules::orderNotPaid, "order-not-paid", counters);
         }
-        if (payment.getProviderPaymentId() == null) {
+        boolean cash = isCash(payment);
+        if (!cash && payment.getProviderPaymentId() == null) {
             LOG.error("A paid payment carries no provider payment id, so it cannot be refunded orderNumber={}",
                     order.orderNumber());
             return refuse(cancelling, RefundRules::refundUnavailable, "refund-unavailable", counters);
@@ -671,7 +763,10 @@ public class RefundService {
                     ProviderIds.mask(payment.getProviderPaymentId()));
             return refuse(cancelling, RefundRules::refundUnavailable, "refund-unavailable", counters);
         }
-        if (payment.getEnvironment() != paymentProperties.environment()) {
+        // Cash belongs to no credential set, so this comparison says nothing about it: a deployment that switches
+        // between TEST and LIVE must not make yesterday's cash unrefundable. The guard reads the payment's own
+        // provider, never the request, so neither refusal can be bypassed by a caller.
+        if (!cash && payment.getEnvironment() != paymentProperties.environment()) {
             LOG.error("A payment of the other payment environment cannot be refunded providerPaymentId={}",
                     ProviderIds.mask(payment.getProviderPaymentId()));
             return refuse(cancelling, RefundRules::refundUnavailable, "refund-unavailable", counters);
@@ -717,7 +812,9 @@ public class RefundService {
         if (priced.amountCentavos() > counters.refundableCentavos()) {
             throw RefundRules.refundExceedsRefundable(counters.refundableCentavos());
         }
-        if (priced.amountCentavos() > 0 && priced.amountCentavos() < RefundRules.PROVIDER_MINIMUM_CENTAVOS) {
+        // The hundred-centavo minimum is a fact about PayMongo. A drawer has no minimum: a peso can be handed back.
+        if (!cash && priced.amountCentavos() > 0
+                && priced.amountCentavos() < RefundRules.PROVIDER_MINIMUM_CENTAVOS) {
             LOG.info("A refund was refused below the provider minimum amountCentavos={}", priced.amountCentavos());
             return refuse(cancelling, RefundRules::refundBelowProviderMinimum, "refund-below-provider-minimum",
                     counters);
@@ -938,6 +1035,10 @@ public class RefundService {
     private Refund write(TenantId tenant, UUID orderId, Payment payment, RefundMode mode, PricedRefund priced,
             OrderActionReason reasonCode, UUID actor, UUID clientRequestId, Instant now) {
         String providerReason = policy.providerReason(reasonCode);
+        if (isCash(payment) && priced.amountCentavos() > 0) {
+            return writeCash(tenant, orderId, payment, mode, priced, reasonCode, actor, clientRequestId,
+                    providerReason, now);
+        }
         Refund refund = priced.amountCentavos() == 0
                 ? Refund.settledVoid(tenant, orderId, payment.getId(), priced.resultingSnapshotId(), mode,
                         priced.grossCentavos(), priced.merchantDiscountCentavos(), priced.vatExemptCentavos(),
@@ -963,10 +1064,46 @@ public class RefundService {
         return stored;
     }
 
+    /**
+     * Cash out of the drawer: the money leaves inside this transaction, so the row is written already succeeded,
+     * the payment's refunded total moves with it and no provider is ever called. Every amount component, the
+     * resulting snapshot, the refund lines, the by-line restock and the credit note on the receipt are the shipped
+     * refund machinery, unchanged — which is the whole point of reusing {@code order_refunds} for cash.
+     */
+    private Refund writeCash(TenantId tenant, UUID orderId, Payment payment, RefundMode mode, PricedRefund priced,
+            OrderActionReason reasonCode, UUID actor, UUID clientRequestId, String providerReason, Instant now) {
+        Refund stored = refunds.saveAndFlush(Refund.settledCash(tenant, orderId, payment.getId(),
+                priced.resultingSnapshotId(), mode, priced.amountCentavos(), priced.grossCentavos(),
+                priced.merchantDiscountCentavos(), priced.vatExemptCentavos(),
+                priced.statutoryDiscountCentavos(), priced.serviceChargeCentavos(), CURRENCY, reasonCode, actor,
+                clientRequestId, payment.getProvider(), payment.getEnvironment(), providerReason, now));
+        store.insertLines(tenant, orderId, stored.getId(), priced.lines(), now);
+        store.recordCashRefund(tenant, payment.getId(), priced.amountCentavos(), now);
+        metrics.refundRequested(mode.name());
+        metrics.refundSettled(RefundStatus.SUCCEEDED.name());
+        recordCashVoided(stored, payment, "ORDER", reasonCode, clientRequestId);
+        LOG.info("Cash refund committed refundId={} mode={} amountCentavos={}", stored.getId(), mode,
+                priced.amountCentavos());
+        return stored;
+    }
+
+    /** Opening the drawer is the act phase 3's variance report has to be able to name, so the trail records it. */
+    private void recordCashVoided(Refund refund, Payment payment, String subjectKind, OrderActionReason reasonCode,
+            UUID clientRequestId) {
+        audit.record(AuditEvent.CASH_PAYMENT_VOIDED, payment.getId(), null,
+                AuditDetails.of(AuditEvent.CASH_PAYMENT_VOIDED)
+                        .text("reasonCode", reasonCode.name())
+                        .centavos("amountCentavos", refund.getAmountCentavos())
+                        .text("subjectKind", subjectKind)
+                        .build(),
+                clientRequestId, null);
+    }
+
     /** What the provider must be told, or null when there is nothing to send it. */
     private CreateRefundCommand providerCall(TenantId tenant, Payment payment, LockedOrder order, Refund refund,
             OrderActionReason reasonCode) {
-        if (refund == null || refund.getAmountCentavos() == 0) {
+        if (refund == null || refund.getAmountCentavos() == 0 || isCash(payment)) {
+            // Cash was handed back when the row was written; there is nothing in flight and nobody to tell.
             return null;
         }
         return new CreateRefundCommand(tenant, payment.getEnvironment(), refund.getId(),
@@ -1123,10 +1260,15 @@ public class RefundService {
         record Replayed(Disposition disposition) implements Plan {
         }
 
-        record Unpaid() implements Plan {
+        /**
+         * @param overrideGrantId the manager's grant that authorised the act, or null when the caller held the
+         *        permission outright. It is decided here, with the shape, because which permission the act needs
+         *        depends on that shape.
+         */
+        record Unpaid(UUID overrideGrantId) implements Plan {
         }
 
-        record Paid() implements Plan {
+        record Paid(UUID overrideGrantId) implements Plan {
         }
     }
 

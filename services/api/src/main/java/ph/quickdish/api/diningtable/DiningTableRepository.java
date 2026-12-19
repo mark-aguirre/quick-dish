@@ -32,6 +32,12 @@ interface DiningTableRepository extends Repository<DiningTable, UUID> {
 
     Page<DiningTable> findByRestaurantId(UUID restaurantId, Pageable pageable);
 
+    /** The dining room only: the counter service point is not a table and is never listed or edited as one. */
+    Page<DiningTable> findByRestaurantIdAndKind(UUID restaurantId, TableKind kind, Pageable pageable);
+
+    /** The restaurant's one counter service point, or empty until a takeout sale creates it. */
+    Optional<DiningTable> findByRestaurantIdAndKind(UUID restaurantId, TableKind kind);
+
     boolean existsByRestaurantIdAndLabelIgnoreCase(UUID restaurantId, String label);
 
     boolean existsByRestaurantIdAndLabelIgnoreCaseAndIdNot(UUID restaurantId, String label, UUID id);

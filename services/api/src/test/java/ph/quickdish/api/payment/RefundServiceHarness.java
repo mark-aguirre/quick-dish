@@ -67,6 +67,9 @@ final class RefundServiceHarness implements AutoCloseable {
     final ph.quickdish.api.tab.TabActions tabActions = mock(ph.quickdish.api.tab.TabActions.class);
     final ph.quickdish.api.tab.TabPaymentRelease tabRelease = mock(ph.quickdish.api.tab.TabPaymentRelease.class);
     final QuickDishMetrics metrics = mock(QuickDishMetrics.class);
+    final ph.quickdish.api.identity.OverrideService overrides =
+            mock(ph.quickdish.api.identity.OverrideService.class);
+    final ph.quickdish.api.audit.AuditTrail audit = mock(ph.quickdish.api.audit.AuditTrail.class);
     final Payment payment = mock(Payment.class);
     final Refund written = mock(Refund.class);
     final RefundService service;
@@ -80,7 +83,7 @@ final class RefundServiceHarness implements AutoCloseable {
                         java.time.Duration.ofSeconds(10)), PaymentProperties.Reservation.defaults(),
                         PaymentProperties.Fake.none()),
                 properties, new RefundPolicy(properties), expiry, orders, calculations, reservations, tabQuery,
-                tabActions, tabRelease, metrics,
+                tabActions, tabRelease, metrics, overrides, audit,
                 transactionManager, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 

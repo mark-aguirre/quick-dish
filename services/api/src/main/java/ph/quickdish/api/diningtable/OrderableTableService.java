@@ -46,6 +46,28 @@ public class OrderableTableService {
             OrderingMode orderingMode) {
     }
 
+    /**
+     * The same revalidation for an order that names a place but no chair, which is every staff-entered order: a
+     * cashier names a table of the dining room, or the counter service point a takeout sale is sold at. It takes
+     * the same shared locks in the same order (the table, then the restaurant) and reads the same four facts — the
+     * ordering pause and its note, the ordering mode and the snapshotted service-charge rate — so a staff order
+     * and a diner's order of the same table are decided from the same row.
+     *
+     * @return the place, with a null chair id and label, or empty when the table is not this restaurant's or is
+     *         switched off
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Optional<OrderableTable> lockForOrder(TenantId tenant, UUID tableId) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(tableId, "tableId");
+        return tables.findWithShareLockByIdAndRestaurantId(tableId, tenant.value())
+                .filter(DiningTable::isActive)
+                .flatMap(table -> restaurants.lockActiveIdentity(tenant)
+                        .map(identity -> new OrderableTable(tenant, table.getId(), table.getLabel(), null, null,
+                                identity.name(), identity.acceptingOrders(), identity.pauseNote(),
+                                identity.serviceChargeRateBasisPoints(), identity.orderingMode())));
+    }
+
     @Transactional(propagation = Propagation.MANDATORY)
     public Optional<OrderableTable> lockForOrder(TableResolution resolved) {
         Objects.requireNonNull(resolved, "resolved");

@@ -1,0 +1,103 @@
+package ph.quickdish.api.identity;
+
+import java.util.Optional;
+
+/**
+ * One thing a staff member may be allowed to do. Endpoints and service methods are guarded by a permission, never
+ * by a role name, so moving a capability between roles is one edit in {@link StaffPermissions} instead of a search
+ * through forty security expressions.
+ *
+ * <p>The whole matrix is declared in {@link StaffPermissions}, including the permissions whose endpoints arrive in
+ * a later phase: cash handling and staff-entered orders, then shifts and the business day, then the Data Privacy
+ * Act program. A permission defined here with no endpoint yet costs nothing and keeps the matrix one document.
+ */
+public enum StaffPermission {
+
+    // ------------------------------------------------------------------------------------------------- catalog
+    CATALOG_READ,
+    CATALOG_WRITE,
+    CATALOG_AVAILABILITY_WRITE,
+
+    // -------------------------------------------------------------------------------------- tables and stations
+    TABLE_READ,
+    TABLE_WRITE,
+    TABLE_TOKEN_REGENERATE,
+    KITCHEN_BOARD,
+    KITCHEN_STATION_WRITE,
+
+    // -------------------------------------------------------------------------------------- orders and receipts
+    ORDER_READ,
+    ORDER_CREATE,
+    ORDER_CANCEL_UNPAID,
+    ORDER_CANCEL_PAID,
+    ORDER_REFUND,
+    RECEIPT_READ,
+    RECEIPT_REPRINT,
+
+    // -------------------------------------------------------------------------------------------------- tabs
+    TAB_READ,
+    TAB_CLOSE,
+    TAB_MOVE,
+    TAB_SHARE_VOID,
+    TAB_SHARE_REFUND,
+
+    // ---------------------------------------------------------------------------------- payments and discounts
+    PAYMENT_READ,
+    PAYMENT_CASH_COLLECT,
+    PAYMENT_CASH_VOID,
+    DISCOUNT_CLAIM_READ,
+    DISCOUNT_CLAIM_DECIDE,
+    CLAIM_EVIDENCE_READ,
+
+    // ------------------------------------------------------------------------------- promotions and reporting
+    PROMOTION_READ,
+    PROMOTION_WRITE,
+    REPORT_READ,
+    REPORT_EXPORT,
+    AUDIT_READ,
+
+    // ------------------------------------------------------------------------------------------------ settings
+    SETTINGS_READ,
+    SETTINGS_WRITE,
+    SETTINGS_TAX_WRITE,
+    PAYMENT_CREDENTIALS_WRITE,
+    ORDERING_PAUSE,
+
+    // --------------------------------------------------------------------------------------------------- staff
+    STAFF_READ,
+    STAFF_WRITE,
+    MANAGER_OVERRIDE_GRANT,
+
+    // ----------------------------------------------------------------------------- shift and drawer (phase 3)
+    SHIFT_OPEN,
+    SHIFT_CLOSE,
+    SHIFT_READ_X,
+    SHIFT_READ_Z,
+    CASH_COUNT_SUBMIT,
+    CASH_VARIANCE_APPROVE,
+    CASH_DRAWER_ADJUST,
+
+    // -------------------------------------------------------------------------------------- privacy (phase 4)
+    PRIVACY_WRITE,
+    DSR_HANDLE;
+
+    /** The authority an endpoint rule names when the caller must hold this permission outright. */
+    public String authority() {
+        return StaffPermissions.AUTHORITY_PREFIX + name();
+    }
+
+    /** The authority an endpoint rule names when the caller may exercise this only under a manager override. */
+    public String overrideAuthority() {
+        return StaffPermissions.AUTHORITY_PREFIX + name() + StaffPermissions.VIA_OVERRIDE_SUFFIX;
+    }
+
+    /** Parses a permission name from a request or a grant row; unknown names are not permissions. */
+    public static Optional<StaffPermission> parse(String name) {
+        for (StaffPermission permission : values()) {
+            if (permission.name().equals(name)) {
+                return Optional.of(permission);
+            }
+        }
+        return Optional.empty();
+    }
+}

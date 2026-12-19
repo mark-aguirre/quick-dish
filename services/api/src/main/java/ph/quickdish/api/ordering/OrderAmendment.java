@@ -11,6 +11,9 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import ph.quickdish.api.audit.AuditDetails;
+import ph.quickdish.api.audit.AuditEvent;
+import ph.quickdish.api.audit.AuditTrail;
 import ph.quickdish.api.common.tenant.TenantId;
 
 /**
@@ -38,9 +41,18 @@ public class OrderAmendment {
      * @param note the staff member's own explanation, or null; it never reaches a diner or a provider
      * @param refundId the refund this act created, or null when it created none
      * @param clientRequestId the caller's own key, or null for a pass with no caller behind it
+     * @param amountCentavos what the act moved back, in integer centavos, or 0 when it moved nothing
+     * @param overrideGrantId the manager's grant that authorised it, or null when the actor held the permission
+     *        outright
      */
     public record StaffActionRecord(OrderAction action, OrderActionReason reason, String note, UUID actorId,
-            UUID refundId, UUID clientRequestId, Instant at) {
+            UUID refundId, UUID clientRequestId, Instant at, long amountCentavos, UUID overrideGrantId) {
+
+        /** An act with no money behind it and no manager approval, which is every pass this product makes itself. */
+        public StaffActionRecord(OrderAction action, OrderActionReason reason, String note, UUID actorId,
+                UUID refundId, UUID clientRequestId, Instant at) {
+            this(action, reason, note, actorId, refundId, clientRequestId, at, 0, null);
+        }
     }
 
     /** How many money actions the window holds, for the two caps. */
@@ -64,14 +76,16 @@ public class OrderAmendment {
     private final OrderStaffActionRepository actions;
     private final OrderStockRestore stockRestore;
     private final ApplicationEventPublisher events;
+    private final AuditTrail audit;
 
     OrderAmendment(OrderRepository orders, OrderStatusEventRepository timeline, OrderStaffActionRepository actions,
-            OrderStockRestore stockRestore, ApplicationEventPublisher events) {
+            OrderStockRestore stockRestore, ApplicationEventPublisher events, AuditTrail audit) {
         this.orders = orders;
         this.timeline = timeline;
         this.actions = actions;
         this.stockRestore = stockRestore;
         this.events = events;
+        this.audit = audit;
     }
 
     /**
@@ -171,7 +185,16 @@ public class OrderAmendment {
         return new LockedOrder(order.getStatus(), order.getVersion(), order.getOrderNumber());
     }
 
-    /** Appends one act to this order's trail and returns its id. */
+    /**
+     * Appends one act to this order's trail and returns its id, and records the same act in the restaurant's audit
+     * trail beside it.
+     *
+     * <p>Two rows, on purpose. {@code order_staff_actions} stays the system of record for the money: it carries
+     * the constraints only this domain's acts make sense under, and the refund it created. The audit row names the
+     * act, the actor, the roles they held and the manager who approved it, and points at the trail row rather than
+     * restating it — which is what lets one screen answer "who did what" across menu edits, settings changes and
+     * refunds at once. Both are written in the caller's transaction, so neither can outlive the other.
+     */
     @Transactional(propagation = Propagation.MANDATORY)
     public UUID recordAction(TenantId tenant, UUID orderId, StaffActionRecord action) {
         Objects.requireNonNull(tenant, "tenant");
@@ -180,7 +203,22 @@ public class OrderAmendment {
         OrderStaffAction stored = actions.saveAndFlush(new OrderStaffAction(tenant, orderId, action.action(),
                 action.reason(), action.note(), action.actorId(), action.refundId(), action.clientRequestId(),
                 action.at()));
+        AuditEvent event = action.action() == OrderAction.CANCEL_UNPAID || action.action() == OrderAction.CANCEL_PAID
+                ? AuditEvent.ORDER_CANCELLED
+                : AuditEvent.ORDER_REFUNDED;
+        audit.record(event, orderId, orderNumberOf(tenant, orderId),
+                AuditDetails.of(event)
+                        .text("reasonCode", action.reason() == null ? null : action.reason().name())
+                        .centavos("amountCentavos", action.amountCentavos())
+                        .id("orderStaffActionId", stored.getId())
+                        .build(),
+                action.clientRequestId(), action.overrideGrantId());
         return stored.getId();
+    }
+
+    /** The number the order was known by, from this product's own row, never from request text. */
+    private String orderNumberOf(TenantId tenant, UUID orderId) {
+        return orders.findByIdAndRestaurantId(orderId, tenant.value()).map(Order::getOrderNumber).orElse(null);
     }
 
     /**

@@ -127,7 +127,8 @@ class ReceiptDocuments {
                 ReceiptNotice.NOTICE, restaurant(receipt),
                 new OrderView(share.documentNumber(), share.openedAt(), share.tableLabel(), share.chairLabel(),
                         null, null),
-                new PaymentView(receipt.getPaymentMethod(), payment.settledAt(), payment.maskedProviderId()),
+                new PaymentView(receipt.getPaymentMethod(), payment.settledAt(), payment.maskedProviderId(),
+                        payment.tenderedCentavos(), payment.changeCentavos()),
                 AmountsView.of(amounts, refunded), lines(lines, Map.of(), Map.of()),
                 shareStatutoryDiscount(tenant, shareId, share, amounts), List.of(),
                 shareCreditNotes(tenant, shareId, receipt), CURRENCY);
@@ -202,7 +203,8 @@ class ReceiptDocuments {
                 ReceiptNotice.NOTICE, restaurant(receipt),
                 new OrderView(order.orderNumber(), order.placedAt(), order.tableLabel(), order.chairLabel(),
                         order.status(), order.cancelledAt()),
-                new PaymentView(receipt.getPaymentMethod(), payment.settledAt(), payment.maskedProviderId()),
+                new PaymentView(receipt.getPaymentMethod(), payment.settledAt(), payment.maskedProviderId(),
+                        payment.tenderedCentavos(), payment.changeCentavos()),
                 AmountsView.of(amounts, refunded), lines(lines, modifiers, cancelled),
                 statutoryDiscount(tenant, orderId, order, amounts),
                 promotions.findForOrder(tenant, orderId).stream()

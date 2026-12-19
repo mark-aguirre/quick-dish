@@ -25,7 +25,7 @@ import ph.quickdish.api.kitchen.KitchenStationViews.StationView;
  */
 @RestController
 @RequestMapping("/api/staff/v1/kitchen/stations")
-@PreAuthorize("hasAnyRole('ADMIN', 'KITCHEN')")
+@PreAuthorize("hasAuthority('PERM_KITCHEN_BOARD')")
 class KitchenStationController {
 
     private static final String STATIONS = "/api/staff/v1/kitchen/stations/";
@@ -42,7 +42,7 @@ class KitchenStationController {
     }
 
     @PostMapping
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAuthority('PERM_KITCHEN_STATION_WRITE')")
     ResponseEntity<StationView> create(@Valid @RequestBody KitchenStationRequest request) {
         StationView created = stations.create(request);
         return ResponseEntity.created(URI.create(STATIONS + created.id()))
@@ -50,14 +50,14 @@ class KitchenStationController {
     }
 
     @PutMapping("/{stationId}")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAuthority('PERM_KITCHEN_STATION_WRITE')")
     ResponseEntity<StationView> update(@PathVariable UUID stationId,
             @Valid @RequestBody KitchenStationRequest request) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(stations.update(stationId, request));
     }
 
     @DeleteMapping("/{stationId}")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAuthority('PERM_KITCHEN_STATION_WRITE')")
     ResponseEntity<Void> delete(@PathVariable UUID stationId) {
         stations.delete(stationId);
         return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();

@@ -33,8 +33,11 @@ import ph.quickdish.api.tenant.TaxSettings;
 @Service
 class ReceiptIssuer {
 
-    /** The four methods a receipt may name, which is also what the database accepts in that column. */
-    private static final Set<String> METHODS = Set.of("card", "gcash", "paymaya", "qrph");
+    /**
+     * The five methods a receipt may name, which is also what the database accepts in that column: the four rails
+     * a provider confirms, and cash taken at the counter.
+     */
+    private static final Set<String> METHODS = Set.of("card", "gcash", "paymaya", "qrph", "cash");
 
     private static final Logger LOG = LoggerFactory.getLogger(ReceiptIssuer.class);
 
@@ -148,8 +151,8 @@ class ReceiptIssuer {
     }
 
     /**
-     * The payment method a receipt may print. Anything the provider named that is not one of the four canonical
-     * methods is printed as none rather than as an unverified string.
+     * The payment method a receipt may print. Anything the provider named that is not one of the canonical methods
+     * is printed as none rather than as an unverified string.
      */
     private static String method(String paymentMethod) {
         if (paymentMethod == null) {

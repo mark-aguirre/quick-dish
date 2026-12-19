@@ -19,7 +19,7 @@ import ph.quickdish.api.ordering.OrderStatus;
  * {@link TenantOrderEventBroker}).
  */
 @Service
-@PreAuthorize("hasAnyRole('ADMIN', 'KITCHEN')")
+@PreAuthorize("hasAuthority('PERM_KITCHEN_BOARD')")
 public class OrderTransitionService {
 
     private final KitchenOrderService orders;

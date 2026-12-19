@@ -41,7 +41,7 @@ import ph.quickdish.api.payment.RefundLineQuery;
  * listeners receive only after the transaction commits.
  */
 @Service
-@PreAuthorize("hasAnyRole('ADMIN', 'KITCHEN')")
+@PreAuthorize("hasAuthority('PERM_KITCHEN_BOARD')")
 public class KitchenOrderService {
 
     /** The most orders one board returns; a kitchen never has this many in progress, so the cap only bounds a bug. */
@@ -57,8 +57,8 @@ public class KitchenOrderService {
             OrderStatus.READY.name(), OrderStatus.COMPLETED.name());
 
     private static final String ORDER_COLUMNS = """
-            select o.id, o.order_number, o.table_label, o.chair_label, o.tab_round_sequence, o.status, o.version,
-                   o.total_centavos,
+            select o.id, o.order_number, o.table_label, o.chair_label, o.tab_round_sequence, o.channel, o.status,
+                   o.version, o.total_centavos,
                    (select min(e.occurred_at) from order_status_events e
                      where e.restaurant_id = o.restaurant_id and e.order_id = o.id and e.status = 'NEW') as released_at,
                    (select max(e.occurred_at) from order_status_events e
@@ -237,7 +237,7 @@ public class KitchenOrderService {
                         .add(entry.getValue()));
         return rows.stream()
                 .map(row -> new KitchenOrderView(row.id(), row.orderNumber(), row.tableNumber(), row.chairNumber(),
-                        row.roundLabel(), row.status(),
+                        row.roundLabel(), row.channel(), row.status(),
                         row.version(), row.totalCentavos(), CURRENCY, row.releasedAt(), row.changedAt(),
                         List.copyOf(lines.getOrDefault(row.id(), List.of()))))
                 .toList();
@@ -247,6 +247,7 @@ public class KitchenOrderService {
         int roundSequence = rs.getInt("tab_round_sequence");
         return new Row(rs.getObject("id", UUID.class), rs.getString("order_number"), rs.getString("table_label"),
                 rs.getString("chair_label"), rs.wasNull() ? null : "Round " + roundSequence,
+                OrderChannel.valueOf(rs.getString("channel")),
                 OrderStatus.valueOf(rs.getString("status")), rs.getLong("version"), rs.getLong("total_centavos"),
                 instant(rs, "released_at"), instant(rs, "changed_at"));
     }
@@ -257,7 +258,7 @@ public class KitchenOrderService {
     }
 
     private record Row(UUID id, String orderNumber, String tableNumber, String chairNumber, String roundLabel,
-            OrderStatus status, long version,
+            OrderChannel channel, OrderStatus status, long version,
             long totalCentavos, Instant releasedAt, Instant changedAt) {
     }
 }

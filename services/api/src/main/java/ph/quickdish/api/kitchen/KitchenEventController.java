@@ -24,7 +24,7 @@ import ph.quickdish.api.common.tenant.TenantContext;
  */
 @RestController
 @RequestMapping("/api/staff/v1/kitchen")
-@PreAuthorize("hasAnyRole('ADMIN', 'KITCHEN')")
+@PreAuthorize("hasAuthority('PERM_KITCHEN_BOARD')")
 class KitchenEventController {
 
     private final TenantOrderEventBroker broker;

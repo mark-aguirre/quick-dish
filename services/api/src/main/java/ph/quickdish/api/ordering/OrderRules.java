@@ -87,6 +87,16 @@ public final class OrderRules {
         return OrderingAvailability.paused(note);
     }
 
+    /**
+     * A staff member asked for a dine-in order of its own at a restaurant whose tables are billed as tabs. The
+     * detail names the path that does work there, because the cashier has a customer waiting.
+     */
+    static ApiProblemException staffOrderNotAvailable() {
+        return new ApiProblemException(HttpStatus.CONFLICT,
+                "This restaurant bills a table as one tab. Add the food to the table's tab, or sell it as takeout.",
+                "staff-order-not-available");
+    }
+
     static ApiProblemException requestKeyReused() {
         return new ApiProblemException(HttpStatus.CONFLICT,
                 "This request key was already used for a different request.");

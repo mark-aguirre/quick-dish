@@ -35,7 +35,7 @@ public class OrderPaymentRelease {
         ORDER_NOT_FOUND,
         /** The provider's reference is not this order's number. */
         REFERENCE_MISMATCH,
-        /** The amount paid is not this order's total. */
+        /** The amount paid is not this order's amount due (its payable plus the service charge on it). */
         AMOUNT_MISMATCH,
         /** The order is not waiting for payment (already released, failed or further along). */
         NOT_AWAITING_PAYMENT
@@ -60,7 +60,8 @@ public class OrderPaymentRelease {
      * @param tenant the restaurant that owns the payment
      * @param orderId the order the payment belongs to
      * @param orderNumber the reference the provider reported; must equal the order's number
-     * @param paidCentavos the amount the provider reported; must equal the order's total
+     * @param paidCentavos the amount that was paid; must equal the order's amount due, which is its payable plus
+     *        the service charge on it
      * @throws org.springframework.transaction.IllegalTransactionStateException when no transaction is active
      */
     @Transactional(propagation = Propagation.MANDATORY)
@@ -75,7 +76,11 @@ public class OrderPaymentRelease {
         if (!order.getOrderNumber().equals(orderNumber)) {
             return Result.REFERENCE_MISMATCH;
         }
-        if (order.getTotalCentavos() != paidCentavos) {
+        // What the payment was created from is the amount due: the payable plus the service charge on it, which is
+        // what PayableOrderService charged. Comparing the payable alone could never match on a service-charged
+        // restaurant, so no such order could be released at all, by cash or by a verified provider event. addExact
+        // because both are bigint and a silent overflow here would release an order nobody paid for.
+        if (Math.addExact(order.getTotalCentavos(), order.getServiceChargeCentavos()) != paidCentavos) {
             return Result.AMOUNT_MISMATCH;
         }
         if (order.getStatus() != OrderStatus.AWAITING_PAYMENT) {

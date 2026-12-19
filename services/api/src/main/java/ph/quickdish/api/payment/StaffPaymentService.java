@@ -24,7 +24,7 @@ import ph.quickdish.api.tenant.PaymentEnvironment;
 
 /** Tenant-scoped, read-only payment monitoring for restaurant administrators. */
 @Service
-@PreAuthorize("hasRole('ADMIN')")
+@PreAuthorize("hasAuthority('PERM_PAYMENT_READ')")
 public class StaffPaymentService {
 
     public static final int DEFAULT_PAGE_SIZE = 50;
@@ -36,6 +36,7 @@ public class StaffPaymentService {
     private static final String FROM = """
               from payments p
               join orders o on o.restaurant_id = p.restaurant_id and o.id = p.order_id
+              left join staff_users u on u.restaurant_id = p.restaurant_id and u.id = p.collected_by
             """;
     private static final String BASE_FILTERS = """
              where p.restaurant_id = :restaurantId
@@ -65,6 +66,7 @@ public class StaffPaymentService {
                    p.status, p.amount_centavos, p.currency, p.payment_method, p.provider_session_id,
                    p.provider_payment_id, p.paid_at, p.reconciliation_code, p.last_failure_code,
                    p.created_at, p.updated_at, p.refunded_centavos, p.refund_pending_centavos,
+                   p.tendered_centavos, p.change_centavos, p.collected_by, u.display_name as collected_by_name,
                    (select count(*) from order_refunds r
                      where r.restaurant_id = p.restaurant_id and r.payment_id = p.id) as refund_count
             """;
@@ -143,7 +145,10 @@ public class StaffPaymentService {
                             rs.getString("reconciliation_code"), rs.getString("last_failure_code"),
                             instant(rs, "created_at"), instant(rs, "updated_at"),
                             RefundState.of(amount, refunded, refundPending), refunded, refundPending,
-                            amount - refunded - refundPending, rs.getLong("refund_count"));
+                            amount - refunded - refundPending, rs.getLong("refund_count"),
+                            rs.getObject("tendered_centavos", Long.class),
+                            rs.getObject("change_centavos", Long.class),
+                            collector(rs));
                 })
                 .list();
         return new PaymentPage(rows, page, size, total, (int) ((total + size - 1) / size), summary);
@@ -167,5 +172,11 @@ public class StaffPaymentService {
     private static Instant instant(java.sql.ResultSet rs, String column) throws java.sql.SQLException {
         OffsetDateTime value = rs.getObject(column, OffsetDateTime.class);
         return value == null ? null : value.toInstant();
+    }
+
+    /** Who took the cash, or null for a payment that reached a provider and nobody's hands. */
+    private static StaffPaymentViews.CashCollector collector(java.sql.ResultSet rs) throws java.sql.SQLException {
+        UUID id = rs.getObject("collected_by", UUID.class);
+        return id == null ? null : new StaffPaymentViews.CashCollector(id, rs.getString("collected_by_name"));
     }
 }

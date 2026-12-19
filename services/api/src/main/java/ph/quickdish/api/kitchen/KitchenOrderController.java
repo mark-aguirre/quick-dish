@@ -25,7 +25,7 @@ import ph.quickdish.api.ordering.OrderStatus;
  */
 @RestController
 @RequestMapping("/api/staff/v1/kitchen/orders")
-@PreAuthorize("hasAnyRole('ADMIN', 'KITCHEN')")
+@PreAuthorize("hasAuthority('PERM_KITCHEN_BOARD')")
 class KitchenOrderController {
 
     private final OrderTransitionService transitions;

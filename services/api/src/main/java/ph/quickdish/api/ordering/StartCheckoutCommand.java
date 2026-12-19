@@ -16,15 +16,22 @@ import ph.quickdish.api.promotion.BundleSelection;
  *        lines are then the items of those bundles, so an order is still never empty
  * @param promoCode the single code the diner entered, already trimmed and upper-cased, or null
  * @param bundles the bundles the diner chose; their items are not also part of {@code items}
+ * @param channel where the order comes from; a diner's own request is always {@link OrderChannel#DINE_IN_QR}
+ * @param createdByStaffId the staff member who entered the order, set for a staff channel and null for a diner's
  */
 public record StartCheckoutCommand(TableResolution table, UUID clientRequestId, CheckoutItems items,
-        StatutoryClaim statutoryClaim, String promoCode, List<BundleSelection> bundles) {
+        StatutoryClaim statutoryClaim, String promoCode, List<BundleSelection> bundles, OrderChannel channel,
+        UUID createdByStaffId) {
 
     public StartCheckoutCommand {
         Objects.requireNonNull(table, "table");
+        channel = channel == null ? OrderChannel.DINE_IN_QR : channel;
         bundles = List.copyOf(bundles == null ? List.of() : bundles);
         if (items == null && bundles.isEmpty()) {
             throw OrderRules.invalid("An order needs between 1 and %d items.".formatted(OrderRules.MAX_LINES));
+        }
+        if (channel.isStaffEntered() == (createdByStaffId == null)) {
+            throw new IllegalArgumentException("A staff-entered order names its author, and only one does");
         }
     }
 
@@ -43,6 +50,12 @@ public record StartCheckoutCommand(TableResolution table, UUID clientRequestId, 
     public StartCheckoutCommand(TableResolution table, UUID clientRequestId, CheckoutItems items,
             StatutoryClaim statutoryClaim, String promoCode) {
         this(table, clientRequestId, items, statutoryClaim, promoCode, List.of());
+    }
+
+    /** Every diner call site, which names no channel because a scene token can only be one. */
+    public StartCheckoutCommand(TableResolution table, UUID clientRequestId, CheckoutItems items,
+            StatutoryClaim statutoryClaim, String promoCode, List<BundleSelection> bundles) {
+        this(table, clientRequestId, items, statutoryClaim, promoCode, bundles, OrderChannel.DINE_IN_QR, null);
     }
 
     /**

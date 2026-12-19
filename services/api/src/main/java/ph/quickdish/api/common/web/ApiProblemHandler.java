@@ -172,6 +172,9 @@ public class ApiProblemHandler extends ResponseEntityExceptionHandler {
         if (exception instanceof ApiProblemException problem && problem.problemCode() != null) {
             return problem.problemCode();
         }
+        if (exception instanceof ServiceUnavailableException unavailable && unavailable.problemCode() != null) {
+            return unavailable.problemCode();
+        }
         return typeSlug(status);
     }
 

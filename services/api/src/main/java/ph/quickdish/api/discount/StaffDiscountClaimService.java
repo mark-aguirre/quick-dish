@@ -10,6 +10,9 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import ph.quickdish.api.audit.AuditDetails;
+import ph.quickdish.api.audit.AuditEvent;
+import ph.quickdish.api.audit.AuditTrail;
 import ph.quickdish.api.catalog.TaxTreatment;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.common.web.ApiProblemException;
@@ -19,10 +22,20 @@ import ph.quickdish.api.discount.DiscountClaimViews.ClaimPage;
 import ph.quickdish.api.discount.DiscountClaimViews.ClaimSummary;
 import ph.quickdish.api.discount.DiscountClaimViews.ItemView;
 import ph.quickdish.api.identity.CurrentStaff;
+import ph.quickdish.api.identity.StaffPermission;
+import ph.quickdish.api.identity.StaffPermissions;
 
-/** ADMIN-only tenant-scoped claim queue, review detail, and decisions. */
+/**
+ * The tenant-scoped claim queue, review detail and decisions.
+ *
+ * <p>Reading the queue and deciding a claim are both counter work: the cashier is the person who inspects the
+ * identification. Reading the <em>name</em> on it is not. {@code statutory_claims.customer_name_ciphertext} is
+ * sealed for a reason, so the holder's name is masked to a first name and an initial — the shape the masked ID
+ * reference already has — unless the caller holds {@code CLAIM_EVIDENCE_READ}, and a request that returns the full
+ * name records a {@code CLAIM_EVIDENCE_VIEWED} row. It is one of exactly two reads this product records at all,
+ * because a trail of every page view buries the acts that matter.
+ */
 @Service
-@PreAuthorize("hasRole('ADMIN')")
 public class StaffDiscountClaimService {
 
     private static final int MAX_PAGE_SIZE = 100;
@@ -30,16 +43,19 @@ public class StaffDiscountClaimService {
 
     private final StatutoryClaimRepository claims;
     private final StatutoryDiscountService discounts;
+    private final AuditTrail audit;
     private final JdbcClient jdbc;
 
     StaffDiscountClaimService(StatutoryClaimRepository claims, StatutoryDiscountService discounts,
-            JdbcClient jdbc) {
+            AuditTrail audit, JdbcClient jdbc) {
         this.claims = claims;
         this.discounts = discounts;
+        this.audit = audit;
         this.jdbc = jdbc;
     }
 
-    @Transactional(readOnly = true)
+    @PreAuthorize("hasAuthority('PERM_DISCOUNT_CLAIM_READ')")
+    @Transactional
     public ClaimPage list(StatutoryClaimStatus status, int page, int size) {
         CurrentStaff staff = CurrentStaff.current();
         if (page < 0 || size < 1 || size > MAX_PAGE_SIZE) {
@@ -52,27 +68,76 @@ public class StaffDiscountClaimService {
         List<ClaimSummary> items = result.getContent().stream()
                 .map(claim -> summary(staff.restaurantId(), claim.getId()))
                 .toList();
+        // One row for the page, not one per claim: the act is "this person read the sealed names", and sixty rows
+        // saying so would bury the decisions the trail exists to show.
+        if (!items.isEmpty() && mayReadEvidence(staff)) {
+            audit.record(AuditEvent.CLAIM_EVIDENCE_VIEWED, null, null, AuditDetails.NONE);
+        }
         return new ClaimPage(items, page, size, result.getTotalElements(), result.getTotalPages());
     }
 
-    @Transactional(readOnly = true)
+    @PreAuthorize("hasAuthority('PERM_DISCOUNT_CLAIM_READ')")
+    @Transactional
     public ClaimDetail get(UUID claimId) {
         CurrentStaff staff = CurrentStaff.current();
-        return detail(staff.restaurantId(), claimView(staff.restaurantId(), claimId));
+        StatutoryDiscountService.ClaimView claim = claimView(staff.restaurantId(), claimId);
+        if (mayReadEvidence(staff)) {
+            audit.record(AuditEvent.CLAIM_EVIDENCE_VIEWED, claimId, null,
+                    AuditDetails.of(AuditEvent.CLAIM_EVIDENCE_VIEWED)
+                            .text("claimType", claim.type().name())
+                            .build());
+        }
+        return detail(staff.restaurantId(), claim);
     }
 
+    @PreAuthorize("hasAuthority('PERM_DISCOUNT_CLAIM_DECIDE')")
     @Transactional
     public ClaimDetail verify(UUID claimId, long expectedVersion) {
         CurrentStaff staff = CurrentStaff.current();
-        return detail(staff.restaurantId(), discounts.verify(staff.restaurantId(), claimId, expectedVersion,
-                staff.userId()));
+        StatutoryDiscountService.ClaimView decided = discounts.verify(staff.restaurantId(), claimId,
+                expectedVersion, staff.userId());
+        audit.record(AuditEvent.DISCOUNT_CLAIM_VERIFIED, claimId, null,
+                AuditDetails.of(AuditEvent.DISCOUNT_CLAIM_VERIFIED)
+                        .text("claimType", decided.type().name())
+                        .centavos("discountCentavos", decided.calculation().discountCentavos())
+                        .build());
+        return detail(staff.restaurantId(), decided);
     }
 
+    @PreAuthorize("hasAuthority('PERM_DISCOUNT_CLAIM_DECIDE')")
     @Transactional
     public ClaimDetail reject(UUID claimId, long expectedVersion, String reason) {
         CurrentStaff staff = CurrentStaff.current();
-        return detail(staff.restaurantId(), discounts.reject(staff.restaurantId(), claimId, expectedVersion,
-                staff.userId(), reason));
+        StatutoryDiscountService.ClaimView decided = discounts.reject(staff.restaurantId(), claimId,
+                expectedVersion, staff.userId(), reason);
+        // The reason code, never the staff member's free text: the note can name the person on the ID.
+        audit.record(AuditEvent.DISCOUNT_CLAIM_REJECTED, claimId, null,
+                AuditDetails.of(AuditEvent.DISCOUNT_CLAIM_REJECTED)
+                        .text("claimType", decided.type().name())
+                        .text("reasonCode", "REJECTED_BY_STAFF")
+                        .build());
+        return detail(staff.restaurantId(), decided);
+    }
+
+    /** True when this member may read the name on the identification rather than its masked form. */
+    private static boolean mayReadEvidence(CurrentStaff staff) {
+        return StaffPermissions.holds(staff.roles(), StaffPermission.CLAIM_EVIDENCE_READ);
+    }
+
+    /**
+     * The holder's name as this caller may see it: in full for a member who holds {@code CLAIM_EVIDENCE_READ}, and
+     * otherwise a first name and an initial, which is enough to match a queue entry to the person at the counter
+     * and not enough to copy a register of senior citizens out of the screen.
+     */
+    private static String nameFor(CurrentStaff staff, String customerName) {
+        if (mayReadEvidence(staff) || customerName == null || customerName.isBlank()) {
+            return customerName;
+        }
+        String[] parts = customerName.strip().split("\\s+");
+        if (parts.length == 1) {
+            return parts[0];
+        }
+        return parts[0] + " " + Character.toUpperCase(parts[parts.length - 1].charAt(0)) + ".";
     }
 
     private ClaimSummary summary(TenantId tenant, UUID claimId) {
@@ -82,7 +147,8 @@ public class StaffDiscountClaimService {
         OrderContext order = claim.orderId() == null ? shareContext(tenant, claim.claimId())
                 : orderContext(tenant, claim.orderId());
         return new ClaimSummary(claim.claimId(), claim.orderId(), order.orderNumber(), order.tableNumber(),
-                order.chairNumber(), claim.type(), claim.status(), claim.version(), claim.customerName(),
+                order.chairNumber(), claim.type(), claim.status(), claim.version(),
+                nameFor(CurrentStaff.current(), claim.customerName()),
                 claim.idType(), claim.idReferenceMasked(), claim.submittedAt(),
                 claim.calculation().payableCentavos(), CURRENCY);
     }
@@ -102,7 +168,8 @@ public class StaffDiscountClaimService {
                 claim.calculation().nonEligibleCentavos(), claim.calculation().payableCentavos(),
                 claim.selection());
         return new ClaimDetail(claim.claimId(), claim.orderId(), order.orderNumber(), order.tableNumber(),
-                order.chairNumber(), claim.type(), claim.status(), claim.version(), claim.customerName(),
+                order.chairNumber(), claim.type(), claim.status(), claim.version(),
+                nameFor(CurrentStaff.current(), claim.customerName()),
                 claim.idType(), claim.idReferenceMasked(), claim.submittedAt(), claim.decidedAt(), claim.decidedBy(),
                 claim.rejectionReason(), claim.calculation().payableCentavos(), calculation,
                 claim.orderId() == null ? shareItems(tenant, claim.claimId())

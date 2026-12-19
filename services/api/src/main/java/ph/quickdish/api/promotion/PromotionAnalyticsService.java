@@ -41,7 +41,7 @@ import ph.quickdish.api.promotion.PromotionViews.PromotionAnalyticsView;
  * durable customer identity.
  */
 @Service
-@PreAuthorize("hasRole('ADMIN')")
+@PreAuthorize("hasAuthority('PERM_PROMOTION_READ')")
 public class PromotionAnalyticsService {
 
     /** How many products the breakdown names. The merchant needs the leaders, not every line ever sold. */

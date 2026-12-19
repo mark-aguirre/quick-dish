@@ -11,6 +11,9 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.server.ResponseStatusException;
+import ph.quickdish.api.audit.AuditDetails;
+import ph.quickdish.api.audit.AuditEvent;
+import ph.quickdish.api.audit.AuditTrail;
 import ph.quickdish.api.catalog.CatalogViews.ProductImageView;
 import ph.quickdish.api.catalog.InvalidImageException.Reason;
 import ph.quickdish.api.common.storage.ObjectStorage;
@@ -44,13 +47,15 @@ public class ProductImageService {
     private final ObjectStorage storage;
     private final ProductImageQuota quota;
     private final ObjectDeletionQueue deletions;
+    private final AuditTrail audit;
 
     ProductImageService(ProductImageRepository images, ObjectStorage storage, ProductImageQuota quota,
-            ObjectDeletionQueue deletions) {
+            ObjectDeletionQueue deletions, AuditTrail audit) {
         this.images = images;
         this.storage = storage;
         this.quota = quota;
         this.deletions = deletions;
+        this.audit = audit;
     }
 
     /** The application URL of an image: opaque, free of storage details, stable for the image's life. */
@@ -66,7 +71,7 @@ public class ProductImageService {
      * @throws ApiProblemException    400 empty or damaged image, 413 too large, 415 unsupported or mismatched type
      * @throws ResponseStatusException 503 when the object store is unavailable
      */
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAuthority('PERM_CATALOG_WRITE')")
     @Transactional
     public ProductImageView upload(String declaredContentType, byte[] content) {
         TenantId tenant = TenantContext.requireTenantId();
@@ -92,6 +97,11 @@ public class ProductImageService {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Image storage is unavailable", e);
         }
         deleteObjectIfRolledBack(key);
+        audit.record(AuditEvent.MENU_IMAGE_UPLOADED, image.getId(), null,
+                AuditDetails.of(AuditEvent.MENU_IMAGE_UPLOADED)
+                        .text("contentType", image.getContentType())
+                        .number("byteSize", image.getSizeBytes())
+                        .build());
         return new ProductImageView(image.getId(), urlFor(image.getId()), image.getContentType(),
                 image.getSizeBytes(), inspected.width(), inspected.height());
     }
@@ -128,7 +138,7 @@ public class ProductImageService {
      * so a caller learns nothing about images it does not own. Used by features outside the catalog that need to
      * attach one of a restaurant's own images, such as its logo.
      */
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAuthority('PERM_CATALOG_READ')")
     @Transactional(readOnly = true)
     public boolean isOwnedBy(TenantId tenant, UUID imageId) {
         return imageId != null && images.findByIdAndRestaurantId(imageId, tenant.value()).isPresent();
