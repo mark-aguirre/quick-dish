@@ -64,6 +64,18 @@ info:
     `urn:quickdish:problem:override-invalid`. A member who holds the permission outright is never prompted. Both the
     act and the override are recorded in the audit trail, which names the cashier and the approving manager.
 
+    **Cash at the counter, and staff-entered orders.** A cashier creates an order from the same catalog the diner
+    sees with `createStaffOrder` (`ORDER_CREATE`), naming a channel: `DINE_IN_STAFF` for a table the staff member
+    enters themselves, or `TAKEOUT` for food carried out, which is sold at the restaurant's `Counter` service point
+    and carries no service charge. Pricing, promotions, the statutory Senior Citizen and PWD calculation, VAT and
+    stock reservation are the diner path's, unchanged, and the response carries no order access token. Money is a
+    second request: `collectOrderCash` or `collectShareCash` (`PAYMENT_CASH_COLLECT`) takes a tender against the
+    amount the cashier was shown, stores the tender and the change, and settles the order or the tab share without
+    any payment provider. A diner's own order is settled the same way once its live hosted checkout has been closed
+    at the provider. Repeating a tender with the same `clientRequestId` answers `200` with the stored tender and
+    change rather than taking money twice, and giving cash back out of the drawer needs `PAYMENT_CASH_VOID` rather
+    than `ORDER_REFUND`.
+
     **Rate limiting.** The server sheds load in five categories, each with its own per-window budget and its own
     key: `public-read` (600 requests per minute, safe reads under `/api/public/**`), `public-write` (300 per minute,
     every other method under `/api/public/**`), `auth` (20 per minute, `/api/staff/v1/auth/**`), `staff` (300 per
@@ -124,9 +136,9 @@ tags:
   - name: Kitchen
     description: The kitchen board, one order for a printed ticket, the one-step order workflow with optimistic concurrency, the live event stream, and the restaurant's stations. `KITCHEN_BOARD` reads all of it; `KITCHEN_STATION_WRITE` adds, renames or removes a station. The stream also carries an order-amended hint, and an order the restaurant cancelled enters CANCELLED and leaves the board.
   - name: Staff Orders
-    description: Paged, tenant-scoped order list and detail. Requires `ORDER_READ`. An order may now end CANCELLED, and a payload carries the order's refund totals for a caller who may see money; a kitchen caller receives none of them.
+    description: Paged, tenant-scoped order list and detail, and staff-entered order creation. Requires `ORDER_READ` to read and `ORDER_CREATE` to enter an order at the counter. An order may now end CANCELLED, and a payload carries the order's refund totals for a caller who may see money; a kitchen caller receives none of them.
   - name: Staff Payments
-    description: Paged, tenant-scoped payment list with masked provider identifiers. Requires `PAYMENT_READ`. Every payment payload carries its refund totals and the window's summary carries what was refunded and net collected.
+    description: Paged, tenant-scoped payment list with masked provider identifiers, and taking cash at the counter. Requires `PAYMENT_READ` to read and `PAYMENT_CASH_COLLECT` to take a tender. Every payment payload carries its refund totals and the window's summary carries what was refunded and net collected; a cash payment also carries its tender, its change and who collected it.
   - name: Order Refunds
     description: >-
       Cancelling an order and refunding a payment. Needs `ORDER_CANCEL_UNPAID`, `ORDER_CANCEL_PAID` or
@@ -2623,6 +2635,65 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
         '429': { $ref: '#/components/responses/RateLimited' }
+    post:
+      tags: [Staff Orders]
+      operationId: createStaffOrder
+      summary: Enter an order at the counter
+      description: |
+        Requires `ORDER_CREATE` (`ADMIN`, `MANAGER`, `CASHIER`). The same checkout transaction a diner's order goes
+        through, with a channel and the staff member who entered it: the same prices, bundles, promotions, promo
+        code, statutory calculation, lower-payable-wins selection, VAT treatment, stock reservation, daily order
+        number and immutable line snapshots. A counter order of the same cart is therefore priced exactly as a QR
+        order of it.
+
+        `channel` is `DINE_IN_STAFF`, which names an active table of this restaurant and carries the restaurant's
+        service charge, or `TAKEOUT`, which names no table, is sold at the restaurant's `Counter` service point and
+        carries no service charge at all. `DINE_IN_QR` is a diner's own channel and is refused with `400`. A
+        statutory claim sent with the order is verified in the same request, because the cashier is holding the ID
+        card, and is recorded with them as the deciding staff member.
+
+        The order is created `AWAITING_PAYMENT` and the kitchen cannot see it yet; `collectOrderCash` takes the
+        money. The response carries no order access token: a shared terminal is the wrong place to render a diner's
+        secret. A `DINE_IN_STAFF` order is refused at a restaurant running `TABLE_TAB`, where a table's bill is a
+        tab rather than a per-order payment; `TAKEOUT` is accepted in either ordering mode. Paused ordering refuses
+        this operation too, with the same `423` the diner routes answer. Repeating the same `clientRequestId`
+        returns the order it already created with `replayed: true` and a `200`; repeating it with different content
+        is a `409`.
+      security:
+        - StaffBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StaffOrderRequest' }
+      responses:
+        '200':
+          description: A replay of a `clientRequestId` that already created an order. Nothing was created or changed.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffOrderCreated' }
+        '201':
+          description: |
+            The order was created and is awaiting payment. No `Location` header: the staff order detail is read with
+            `getStaffOrder` using the `orderId` in the body.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffOrderCreated' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/TableNotFound' }
+        '409': { $ref: '#/components/responses/StaffOrderEntryConflict' }
+        '422': { $ref: '#/components/responses/CheckoutUnprocessable' }
+        '423': { $ref: '#/components/responses/OrderingPaused' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/StaffOrderEntryUnavailable' }
   /api/staff/v1/orders/{orderId}:
     parameters:
       - name: orderId
@@ -2662,6 +2733,68 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/StaffOrderNotFound'
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/staff/v1/orders/{orderId}/cash-payment:
+    parameters:
+      - name: orderId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      tags: [Staff Payments]
+      operationId: collectOrderCash
+      summary: Take cash for an order at the counter
+      description: |
+        Requires `PAYMENT_CASH_COLLECT` (`ADMIN`, `MANAGER`, `CASHIER`). Settles an order that is still
+        `AWAITING_PAYMENT` with money already in the drawer: the payment is recorded as paid on the spot, with the
+        tender, the change and the staff member who took it, and the order is released to the kitchen exactly as a
+        verified provider webhook releases it. No payment provider is involved and the order needs no cash-specific
+        state: there is nothing in flight to wait for.
+
+        It serves a staff-entered order and a diner's own order alike. When the diner's hosted checkout is still
+        live, it is closed at the provider first and only a confirmed expiry continues, so the same order can never
+        be paid twice; a provider that reports the session paid answers `409 payment-already-settled` and a provider
+        that will not answer is `409 payment-in-progress`, with nothing collected either way.
+
+        `expectedAmountDueCentavos` is the amount the cashier was shown. A claim verified or a promotion redeemed to
+        capacity meanwhile moves the real amount, and the request is then refused with `409 cash-amount-changed`
+        naming the current amount rather than taking money against a figure nobody saw. `tenderedCentavos` must
+        cover the amount due and may exceed it by at most PHP 10,000, which is the change cap. No receipt is issued
+        or printed here: read `getStaffOrderReceipt` once this answers, as the console does. Repeating the same
+        `clientRequestId` answers `200` with the stored tender and change and takes nothing.
+      security:
+        - StaffBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CashTenderRequest' }
+      responses:
+        '200':
+          description: A replay of the same `clientRequestId`. The tender it already took, unchanged.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CashPaymentView' }
+        '201':
+          description: |
+            The cash was taken and the order is paid. No `Location` header: a payment has no URL of its own, and the
+            receipt is read from the order.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CashPaymentView' }
+        '400': { $ref: '#/components/responses/CashTenderInvalid' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/StaffOrderNotFound' }
+        '409': { $ref: '#/components/responses/CashPaymentConflict' }
         '429': { $ref: '#/components/responses/RateLimited' }
   /api/staff/v1/orders/{orderId}/cancel:
     parameters:
@@ -3434,6 +3567,57 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/TabNotFound' }
         '409': { $ref: '#/components/responses/TabConflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/staff/v1/tabs/{tabId}/shares/{shareId}/cash-payment:
+    parameters:
+      - $ref: '#/components/parameters/TabId'
+      - $ref: '#/components/parameters/TabShareId'
+    post:
+      tags: [Staff Payments]
+      operationId: collectShareCash
+      summary: Take cash for one share of a tab
+      description: |
+        Requires `PAYMENT_CASH_COLLECT` (`ADMIN`, `MANAGER`, `CASHIER`). The order route's operation with a share as
+        its subject: a share that is `PLANNED` or `PAYING` is settled with money in the drawer, the tender and the
+        change are stored on the share's own payment, and the share becomes `PAID` through the shipped settlement,
+        which closes the tab once the paid shares cover the amount due. A `PAYING` share has its live hosted session
+        closed at the provider first, and the share is never voided to get there: a voided share can never become
+        paid. A `PAID` or `VOID` share answers `409 cash-not-collectable`.
+
+        Every other rule is the order route's: `expectedAmountDueCentavos` must still be the share's amount due, the
+        tender must cover it by no more than PHP 10,000, a pending statutory claim on the share refuses the tender
+        until it is decided, and a repeat of the same `clientRequestId` answers `200` with the stored tender. The
+        share's receipt is read afterwards with `getStaffShareReceipt`.
+      security:
+        - StaffBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CashTenderRequest' }
+      responses:
+        '200':
+          description: A replay of the same `clientRequestId`. The tender it already took, unchanged.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CashPaymentView' }
+        '201':
+          description: >-
+            The cash was taken and the share is paid. No `Location` header: a payment has no URL of its own.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CashPaymentView' }
+        '400': { $ref: '#/components/responses/CashTenderInvalid' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/TabNotFound' }
+        '409': { $ref: '#/components/responses/CashPaymentConflict' }
         '429': { $ref: '#/components/responses/RateLimited' }
   /api/staff/v1/tabs/{tabId}/shares/{shareId}/void:
     parameters:
@@ -4807,6 +4991,69 @@ components:
         revealed about which applied or about which accounts exist. The problem `type` is
         `urn:quickdish:problem:staff-invitation-invalid` on the invitation route and
         `urn:quickdish:problem:staff-reset-invalid` on the reset route. Nothing was changed: ask for a new link.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    StaffOrderEntryConflict:
+      description: |
+        Nothing was created. The problem `type` names which rule refused the order, and it is what a client branches
+        on; `detail` is a short sentence meant for a person.
+
+        `urn:quickdish:problem:staff-order-not-available` means a `DINE_IN_STAFF` order was asked for at a restaurant
+        running `TABLE_TAB`, where a table's bill is a tab: add a round to the table's tab instead, or sell it as
+        `TAKEOUT`. `product-sold-out` means a product the restaurant tracks stock for cannot cover the order, and the
+        `detail` names the item and how many are left. `request-key-reused` means the `clientRequestId` has already
+        been used for different content; a changed cart, channel, table, promotion code or claim is a different
+        request and needs a new key.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    StaffOrderEntryUnavailable:
+      description: |
+        The order could not be entered and nothing was created. The problem `type` is
+        `urn:quickdish:problem:staff-unavailable`: the `Counter` service point a takeout sale is sold at could not be
+        labelled, because the restaurant has deliberately named its own tables after the counter. Rename one of them
+        and try again; an operator's case rather than a staff member's.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    CashTenderInvalid:
+      description: |
+        Nothing was collected. The problem `type` is `urn:quickdish:problem:cash-tender-invalid` when the tender
+        itself is the problem: below the amount due, or more than PHP 10,000 above it, which is the change cap. The
+        `detail` names the bound that was crossed and never the drawer's contents. A malformed body, a missing field,
+        a tender that is not a whole number of centavos and a `clientRequestId` that is not a canonical lowercase
+        UUID answer the ordinary validation problem for this status instead.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    CashPaymentConflict:
+      description: |
+        Nothing was collected. The problem `type` names which rule refused the tender, and it is what a client
+        branches on; `detail` is a short sentence meant for a person. Both cash operations declare this whole list.
+
+        `urn:quickdish:problem:cash-not-collectable` means the subject cannot take cash at all: an order that is not
+        `AWAITING_PAYMENT` (it is paid, failed, with the kitchen or cancelled), a share that is `PAID` or `VOID`, or
+        a subject whose amount due is zero, which is released with no payment at all. A `PAYMENT_FAILED` order is
+        never revived: its stock and promotion capacity have already gone back, so the cashier enters the order
+        again with `createStaffOrder`.
+
+        `cash-amount-changed` means `expectedAmountDueCentavos` is no longer the amount due, because a statutory
+        claim was verified or a promotion reached capacity meanwhile; the `detail` names the current amount. Read the
+        subject again, show the new amount and take the tender against that.
+
+        `payment-in-progress` means a live hosted checkout could not be confirmed closed at the provider, so nothing
+        was collected; the same request may be repeated. `payment-already-settled` means the subject already has a
+        paid payment, which is also the answer when the provider reports the live session paid while the cashier was
+        counting, and when two cashiers take cash for one order at the same moment: one inserts and the other reads
+        this. `request-key-reused` means the `clientRequestId` has already been used for a different tender.
+
+        A statutory claim still `PENDING` is refused with the shipped freeze wording, because the amount would move
+        after the money was counted: decide the claim first.
       content:
         application/problem+json:
           schema:
@@ -7420,7 +7667,7 @@ components:
       description: |
         An order as the kitchen works it. It carries no customer detail, order token, payment or restaurant identifier and
         no unit price.
-      required: [id, orderNumber, tableNumber, chairNumber, roundLabel, status, version, totalCentavos, currency, releasedAt, statusChangedAt, items]
+      required: [id, orderNumber, tableNumber, chairNumber, channel, roundLabel, status, version, totalCentavos, currency, releasedAt, statusChangedAt, items]
       properties:
         id:
           type: string
@@ -7442,6 +7689,11 @@ components:
         chairNumber:
           type: [string, 'null']
           description: The chair's label as the customer saw it, or null for a legacy table order.
+        channel:
+          $ref: '#/components/schemas/OrderChannel'
+          description: >-
+            Where the order came from. A cook reads `TAKEOUT` as the badge on the board and the word on the printed
+            ticket: that food is bagged rather than plated.
         status:
           $ref: '#/components/schemas/OrderStatus'
         version:
@@ -7613,13 +7865,131 @@ components:
         occurredAt:
           type: string
           format: date-time
+    OrderChannel:
+      type: string
+      enum: [DINE_IN_QR, DINE_IN_STAFF, TAKEOUT]
+      description: |
+        Where an order came from, fixed when it is created and never changed afterwards. `DINE_IN_QR` is a diner
+        ordering from a table or chair QR code. `DINE_IN_STAFF` is a staff member entering a dine-in order for a
+        table, which carries the restaurant's service charge exactly as a QR order of that table does. `TAKEOUT` is
+        food carried out, sold at the restaurant's `Counter` service point and carrying no service charge, because
+        the charge pays for table service nobody performed. Delivery and pickup-with-an-ETA are not channels of this
+        product yet.
+    StaffOrderChannel:
+      type: string
+      enum: [DINE_IN_STAFF, TAKEOUT]
+      description: >-
+        The two channels a staff member may create. `DINE_IN_QR` belongs to a diner with a scene token and is
+        refused with `400` here, because a staff request cannot create a diner's order.
+    StaffOrderRequest:
+      type: object
+      additionalProperties: false
+      description: |
+        What a staff member asks to sell. As in the diner's `CheckoutRequest`, there is no price, discount, VAT or
+        total field: every amount is decided by the server from the catalog and the published campaigns. There is no
+        customer name, phone or email either; the order number is the call-out reference for a takeout sale.
+      required: [clientRequestId, channel, items]
+      properties:
+        clientRequestId:
+          $ref: '#/components/schemas/ClientRequestId'
+        channel:
+          $ref: '#/components/schemas/StaffOrderChannel'
+        tableId:
+          type: [string, 'null']
+          format: uuid
+          description: >-
+            The table this dine-in order is for. Required for `DINE_IN_STAFF`, and absent or null for `TAKEOUT`,
+            which is sold at the counter; sending the wrong one for the channel is a `400`. A table that is not this
+            restaurant's, is inactive, or is the counter service point itself answers the same `404` the diner path
+            gives, so nothing is revealed about which applied.
+        items:
+          type: array
+          maxItems: 50
+          description: >-
+            The lines the staff member keyed. It may be empty only when `bundles` is not, and the whole order still
+            has to fit the 50-line limit.
+          items:
+            $ref: '#/components/schemas/CheckoutItemRequest'
+        bundles:
+          type: [array, 'null']
+          maxItems: 10
+          description: >-
+            The bundles the staff member filled, under the diner path's rules: their items become ordinary lines
+            after the lines of `items`, and they are not also sent in `items`.
+          items: { $ref: '#/components/schemas/CheckoutBundleRequest' }
+        promoCode:
+          type: [string, 'null']
+          maxLength: 64
+          description: >-
+            The one promotion code the customer presented, or null. It names no amount and never raises what the
+            customer pays: an unknown, expired, paused or ineligible code simply leaves the order with the best
+            automatic result.
+        statutoryClaim:
+          oneOf:
+            - $ref: '#/components/schemas/StatutoryClaimRequest'
+            - type: 'null'
+          description: >-
+            An optional Senior Citizen or PWD claim, verified in this same request with the staff member recorded as
+            the one who decided it: they are holding the ID card, which is what verification means. Calculated
+            amounts are never accepted from the client.
+    StaffOrderCreated:
+      type: object
+      additionalProperties: false
+      description: |
+        The order a staff member just entered, with the server's own amounts: what the customer owes, before any
+        money has been taken. It deliberately carries no order access token, which is the diner's secret and has no
+        use on a shared counter terminal.
+      required: [orderId, orderNumber, status, channel, tableLabel, payableCentavos, serviceChargeCentavos, amountDueCentavos, calculation, claimStatus, replayed]
+      properties:
+        orderId:
+          type: string
+          format: uuid
+          description: The order's id, for `getStaffOrder` and for `collectOrderCash`.
+        orderNumber:
+          type: string
+          pattern: '^[0-9]{8}-[0-9]{4,}$'
+          description: Readable number, YYYYMMDD-NNNN, counted per restaurant per day in Asia/Manila.
+          examples: ['20260323-0007']
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+          description: '`AWAITING_PAYMENT`: the order is priced and reserved, and the kitchen cannot see it yet.'
+        channel:
+          $ref: '#/components/schemas/OrderChannel'
+        tableLabel:
+          type: string
+          description: The table the order was entered for, or `Counter` for a takeout sale.
+        payableCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+          description: The food and drink payable, after promotions and any statutory benefit.
+        serviceChargeCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+          description: The service charge on `payableCentavos`. Always zero for `TAKEOUT`.
+        amountDueCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+          description: >-
+            `payableCentavos + serviceChargeCentavos`: what the customer owes, and what `collectOrderCash` is sent as
+            `expectedAmountDueCentavos`.
+        calculation:
+          $ref: '#/components/schemas/CheckoutCalculation'
+        claimStatus:
+          oneOf:
+            - $ref: '#/components/schemas/StatutoryClaimStatus'
+            - type: 'null'
+          description: >-
+            Where the statutory claim stands, or null for an order with none. A claim a staff member entered is
+            already decided, so the cash tender is never blocked waiting for an administrator.
+        replayed:
+          type: boolean
+          description: >-
+            True when this `clientRequestId` had already created the order and nothing was created now, which is
+            also what the `200` rather than the `201` says.
     StaffOrderSummary:
       type: object
       description: |
         One order in the restaurant's own list. `refundState` and `refundedCentavos` are omitted entirely for a
         `KITCHEN` caller, who receives no refund money at all, so they are absent from `required` as well as
         nullable: an omitted field and a null field are different answers.
-      required: [id, orderNumber, tableNumber, chairNumber, status, version, totalCentavos, currency, createdAt, updatedAt, cancelledAt]
+      required: [id, orderNumber, tableNumber, chairNumber, channel, status, version, totalCentavos, currency, createdAt, updatedAt, cancelledAt]
       properties:
         id:
           type: string
@@ -7632,6 +8002,9 @@ components:
         chairNumber:
           type: [string, 'null']
           description: The chair's label snapshot, or null for a legacy table order.
+        channel:
+          $ref: '#/components/schemas/OrderChannel'
+          description: Where the order came from. Sent to every caller, including a KITCHEN one.
         status:
           $ref: '#/components/schemas/OrderStatus'
         version:
@@ -7689,7 +8062,7 @@ components:
         omitted outright, which is why they are absent from `required`, and `refunds` is an empty array. The line's
         `cancelledQuantity`, `orderItemId`, `refundableQuantity` and the order's `cancelledAt` are sent to every
         caller, because the kitchen needs to know which units not to make.
-      required: [id, orderNumber, tableNumber, chairNumber, status, version, totalCentavos, serviceChargeCentavos, currency, createdAt, updatedAt, items, timeline, cancelledAt, receiptNumber, tabNumber, roundSequence, refunds]
+      required: [id, orderNumber, tableNumber, chairNumber, channel, status, version, totalCentavos, serviceChargeCentavos, currency, createdAt, updatedAt, items, timeline, cancelledAt, receiptNumber, tabNumber, roundSequence, refunds]
       properties:
         id:
           type: string
@@ -7701,6 +8074,9 @@ components:
         chairNumber:
           type: [string, 'null']
           description: The chair's label snapshot, or null for a legacy table order.
+        channel:
+          $ref: '#/components/schemas/OrderChannel'
+          description: Where the order came from. Sent to every caller, including a KITCHEN one.
         status:
           $ref: '#/components/schemas/OrderStatus'
         version:
@@ -8104,7 +8480,7 @@ components:
       required: [id, orderId, orderNumber, tableNumber, chairNumber, restaurantName, provider, environment, status,
         amountCentavos, currency, paymentMethod, providerSessionId, providerPaymentId, paidAt, reconciliationCode,
         lastFailureCode, createdAt, updatedAt, refundState, refundedCentavos, refundPendingCentavos,
-        refundableCentavos, refundCount]
+        refundableCentavos, refundCount, tenderedCentavos, changeCentavos, collectedBy]
       properties:
         id:
           type: string
@@ -8123,11 +8499,16 @@ components:
           type: string
         provider:
           type: string
-          enum: [PAYMONGO, FAKE]
-          description: FAKE exists only in test and local end-to-end setups.
+          enum: [PAYMONGO, FAKE, CASH]
+          description: >-
+            FAKE exists only in test and local end-to-end setups. CASH is money taken at the counter, which reached
+            no provider at all.
         environment:
           type: string
-          enum: [TEST, LIVE]
+          enum: [TEST, LIVE, NONE]
+          description: >-
+            Which stored PayMongo credential set the payment belongs to. `NONE` for cash, which belongs to none, so
+            a cash sale is never filtered out of a report because the deployment switched between TEST and LIVE.
         status:
           $ref: '#/components/schemas/StaffPaymentStatus'
         amountCentavos:
@@ -8136,9 +8517,12 @@ components:
           type: string
           const: PHP
         paymentMethod:
-          type: [string, 'null']
-          enum: [card, gcash, paymaya, qrph, null]
-          description: The payment rail confirmed by the verified provider event; null when not yet known or unavailable.
+          oneOf:
+            - $ref: '#/components/schemas/SettledPaymentMethodName'
+            - type: 'null'
+          description: >-
+            The rail the money arrived on: one confirmed by the verified provider event, or `cash` for a tender
+            taken at the counter. Null when not yet known or unavailable.
         providerSessionId:
           type: [string, 'null']
           description: The provider's checkout session id, masked, such as `cs_****1a2b`; null until the provider answered.
@@ -8191,6 +8575,122 @@ components:
           type: integer
           minimum: 0
           description: How many refunds this payment has, of any status.
+        tenderedCentavos:
+          type: [integer, 'null']
+          format: int64
+          minimum: 0
+          description: What the customer handed over, for a cash payment; null for a provider payment.
+        changeCentavos:
+          type: [integer, 'null']
+          format: int64
+          minimum: 0
+          description: >-
+            What was given back, for a cash payment; null for a provider payment. Zero is a cash sale tendered
+            exactly, which is not the same answer as null.
+        collectedBy:
+          oneOf:
+            - $ref: '#/components/schemas/CashCollector'
+            - type: 'null'
+          description: The staff member who took the cash, for a cash payment; null for a provider payment.
+    CashCollector:
+      type: object
+      additionalProperties: false
+      description: >-
+        The staff member who took money at the counter, by the name the console shows. No email, no role and no
+        other account detail.
+      required: [id, displayName]
+      properties:
+        id:
+          type: string
+          format: uuid
+        displayName:
+          type: string
+          maxLength: 120
+    CashPaymentSubjectKind:
+      type: string
+      enum: [ORDER, TAB_SHARE]
+      description: >-
+        What the cash settled: one order, or one share of a table's tab.
+    CashTenderRequest:
+      type: object
+      additionalProperties: false
+      description: |
+        A tender at the counter. It names no price, discount, VAT figure or change amount: the server computes the
+        amount due from the stored calculation and the change from the tender.
+      required: [clientRequestId, tenderedCentavos, expectedAmountDueCentavos]
+      properties:
+        clientRequestId:
+          $ref: '#/components/schemas/ClientRequestId'
+        tenderedCentavos:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 100000000
+          description: >-
+            What the customer handed over, in whole centavos. It must cover the amount due and may exceed it by at
+            most 1,000,000 centavos (PHP 10,000), which is the change cap; either bound is a `400
+            cash-tender-invalid`.
+        expectedAmountDueCentavos:
+          type: integer
+          format: int64
+          minimum: 1
+          description: >-
+            The amount due the screen showed when the cashier was handed the money. A disagreement with the stored
+            amount is a `409 cash-amount-changed` and nothing is collected, so money is never taken against a figure
+            nobody saw.
+    CashPaymentView:
+      type: object
+      additionalProperties: false
+      description: |
+        A tender that settled an order or a share: what was owed, what was handed over and what was given back. It
+        is what a receipt's cash block prints and what a drawer count reconciles against.
+      required: [paymentId, subjectKind, orderNumber, paymentReference, amountDueCentavos, tenderedCentavos, changeCentavos, paidAt, subjectStatus, receiptAvailable]
+      properties:
+        paymentId:
+          type: string
+          format: uuid
+        subjectKind:
+          $ref: '#/components/schemas/CashPaymentSubjectKind'
+        orderNumber:
+          type: [string, 'null']
+          pattern: '^[0-9]{8}-[0-9]{4,}$'
+          description: The order this settled, or null for a share, which is named by `paymentReference` instead.
+          examples: ['20260323-0007']
+        paymentReference:
+          type: [string, 'null']
+          maxLength: 20
+          description: >-
+            The restaurant's own reference for the share this settled, such as `7-S2`, or null for an order. It is
+            never a provider identifier and never a secret.
+        amountDueCentavos:
+          $ref: '#/components/schemas/OrderCentavos'
+          description: What was owed, which is what the payment records as its amount.
+        tenderedCentavos:
+          type: integer
+          format: int64
+          minimum: 1
+          description: What the customer handed over.
+        changeCentavos:
+          type: integer
+          format: int64
+          minimum: 0
+          description: '`tenderedCentavos - amountDueCentavos`. Zero is a tender with no change, not a missing figure.'
+        paidAt:
+          type: string
+          format: date-time
+          description: When the cash was taken. A cash payment is paid the moment it is written; there is nothing in flight.
+        subjectStatus:
+          oneOf:
+            - $ref: '#/components/schemas/OrderStatus'
+            - $ref: '#/components/schemas/TabShareStatus'
+          description: >-
+            Where the subject now stands: `NEW` for an order just released to the kitchen, or `PAID` for a settled
+            share.
+        receiptAvailable:
+          type: boolean
+          description: >-
+            True once money has arrived, which is the only gate on a receipt. Read it with `getStaffOrderReceipt` or
+            `getStaffShareReceipt`; this operation never issues or prints one.
     StaffPaymentSummary:
       type: object
       description: Totals for the selected date and search scope before an outcome-group filter is applied.
@@ -8252,7 +8752,16 @@ components:
     PaymentMethodName:
       type: string
       enum: [card, gcash, paymaya, qrph]
-      description: A payment method of PayMongo Hosted Checkout, in its wire spelling.
+      description: >-
+        A payment method of PayMongo Hosted Checkout, in its wire spelling. It is what a restaurant's setup supports
+        and what checkout offers, so `cash` is deliberately not one of them: cash is taken at the counter and is
+        never something the hosted page can be asked for.
+    SettledPaymentMethodName:
+      type: string
+      enum: [card, gcash, paymaya, qrph, cash]
+      description: >-
+        The rail a settled payment arrived on, in its wire spelling: the four PayMongo methods, or `cash` for money
+        taken at the counter. It is the tender dimension the payments report groups by and the receipt prints.
     OpeningHourRequest:
       type: object
       additionalProperties: false
@@ -9085,11 +9594,11 @@ components:
       type: object
       additionalProperties: false
       description: How the sale was settled. The provider identifier is masked, as it is everywhere else.
-      required: [method, settledAt, maskedProviderId]
+      required: [method, settledAt, maskedProviderId, tenderedCentavos, changeCentavos]
       properties:
         method:
           oneOf:
-            - $ref: '#/components/schemas/PaymentMethodName'
+            - $ref: '#/components/schemas/SettledPaymentMethodName'
             - type: 'null'
           description: Null when the paid event named no method.
         settledAt:
@@ -9098,7 +9607,19 @@ components:
           description: When the payment was confirmed. Any future BIR report sorts by this, never by the receipt number.
         maskedProviderId:
           type: [string, 'null']
-          description: The provider's own payment reference, masked. Null when the paid event carried none.
+          description: >-
+            The provider's own payment reference, masked. Null when the paid event carried none, and always null for
+            a cash sale, which reached no provider.
+        tenderedCentavos:
+          type: [integer, 'null']
+          format: int64
+          minimum: 0
+          description: What the customer handed over at the counter, printed under the total. Null for a provider payment.
+        changeCentavos:
+          type: [integer, 'null']
+          format: int64
+          minimum: 0
+          description: What was given back, printed under the tender. Null for a provider payment; zero for an exact tender.
     ReceiptAmounts:
       type: object
       additionalProperties: false
@@ -10082,8 +10603,8 @@ components:
         method:
           type: [string, 'null']
           description: >-
-            The method's wire spelling (card, gcash, paymaya, qrph), or null for a payment confirmed before QuickDish
-            recorded the method.
+            The method's wire spelling (card, gcash, paymaya, qrph, cash), or null for a payment confirmed before
+            QuickDish recorded the method.
         paidCount: { type: integer, format: int64, minimum: 0 }
         collectedCentavos: { type: integer, format: int64, minimum: 0 }
         refundedCentavos: { type: integer, format: int64, minimum: 0 }
