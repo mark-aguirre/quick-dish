@@ -179,16 +179,20 @@ test("a cashier's cash refund asks for a manager and the approval is accepted", 
   const { tenantB: tenant } = fixture();
   await signIn(page, tenant, tenant.cashier);
 
-  // 1. A drawer: no cash is taken or given back without one. Another suite may have left this tenant's open.
+  // 1. A drawer: no cash is taken or given back without one. Another suite may have left this tenant's open,
+  //    so the state is read from the panel itself — the heading is the same either way, and the panel arrives
+  //    after the page does.
   await page.goto(`${staffUrl}/shift`);
   await expect(page.getByRole("heading", { name: "Shift", level: 1 })).toBeVisible({ timeout: 20_000 });
-  const openDrawer = page.getByRole("button", { name: "Open a shift" });
-  if (await openDrawer.isVisible().catch(() => false)) {
-    await openDrawer.click();
+  const liveDrawer = page.getByTestId("shift-live-drawer");
+  const noDrawer = page.getByTestId("shift-none-open");
+  await expect(liveDrawer.or(noDrawer).first()).toBeVisible({ timeout: 20_000 });
+  if (await noDrawer.isVisible()) {
+    await page.getByRole("button", { name: "Open a shift" }).click();
     await page.getByLabel(/float/i).fill("2000");
     await page.getByRole("button", { name: /^Open/ }).last().click();
   }
-  await expect(page.getByRole("heading", { name: "This shift", level: 2 })).toBeVisible({ timeout: 20_000 });
+  await expect(liveDrawer, "cash needs an open drawer").toBeVisible({ timeout: 20_000 });
 
   // 2. A takeout sale the cashier takes the money for themselves, in cash.
   await page.goto(`${staffUrl}/order-entry`);

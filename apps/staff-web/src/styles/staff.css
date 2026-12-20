@@ -724,6 +724,9 @@
   --color-success: #2fa84f;
   --color-success-soft: #e5f6e9;
   --color-warning: #f36f32;
+  /* The warning orange darkened until white text on it clears 4.5:1 (5.45:1), for the one place that carries
+     text rather than colour alone: the navigation's count badge. #f36f32 reaches only 2.95:1 behind white. */
+  --color-warning-strong: #b8431a;
   --color-warning-soft: #fde3d8;
   --color-danger: #d94a43;
   --color-danger-text: #9b2c1b;
@@ -865,7 +868,7 @@
   padding: 0 var(--qd-space-2);
   border: 1px solid rgb(255 255 255 / 0.55);
   border-radius: 999px;
-  background: var(--color-warning);
+  background: var(--color-warning-strong);
   box-shadow: 0 2px 0 rgb(7 89 74 / 0.16);
   color: var(--color-text-on-dark);
   font-size: 0.8125rem;
