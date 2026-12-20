@@ -27,6 +27,14 @@ export function StaffNavIcon({ id }: StaffNavIconProps) {
   let icon: React.ReactNode;
 
   switch (id) {
+    case "home":
+      icon = (
+        <>
+          <path d="M4 10.5 12 4l8 6.5V20H4v-9.5Z" />
+          <path d="M9.5 20v-5.5h5V20" />
+        </>
+      );
+      break;
     case "menu":
       icon = (
         <>

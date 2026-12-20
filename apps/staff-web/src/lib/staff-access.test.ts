@@ -11,7 +11,8 @@ describe("staff route access policy", () => {
       ["Sales", ["Discount claims", "Promotions", "Payments", "Reports"]],
       ["Administration", ["Audit log", "Privacy", "Staff", "Settings"]],
     ]);
-    expect(routesFor(["ADMIN"])).toHaveLength(STAFF_ROUTES.length);
+    // Every area but the launcher, which belongs to the two roles that work a terminal.
+    expect(routesFor(["ADMIN"])).toHaveLength(STAFF_ROUTES.length - 1);
   });
 
   it("gives a manager the floor, the menu, the reports and the audit log, but not staff or settings", () => {
@@ -31,16 +32,16 @@ describe("staff route access policy", () => {
     ]);
   });
 
-  it("gives a cashier the counter only", () => {
-    expect(routesFor(["CASHIER"]).map((route) => route.label)).toEqual(["New order", "Shift", "Orders", "Tabs", "Discount claims", "Payments"]);
+  it("gives a cashier their launcher and the counter only", () => {
+    expect(routesFor(["CASHIER"]).map((route) => route.label)).toEqual(["Home", "New order", "Shift", "Orders", "Tabs", "Discount claims", "Payments"]);
   });
 
-  it("shows kitchen staff the Kitchen only", () => {
-    expect(routesFor(["KITCHEN"]).map((route) => route.label)).toEqual(["Kitchen"]);
+  it("shows kitchen staff their launcher and the Kitchen only", () => {
+    expect(routesFor(["KITCHEN"]).map((route) => route.label)).toEqual(["Home", "Kitchen"]);
   });
 
   it("leaves out a band no role of this person can open", () => {
-    expect(groupedRoutesFor(["KITCHEN"]).map((group) => [group.id, group.routes.map((route) => route.id)])).toEqual([["operations", ["kitchen"]]]);
+    expect(groupedRoutesFor(["KITCHEN"]).map((group) => [group.id, group.routes.map((route) => route.id)])).toEqual([["operations", ["home", "kitchen"]]]);
     expect(groupedRoutesFor([])).toEqual([]);
   });
 
@@ -52,7 +53,7 @@ describe("staff route access policy", () => {
 
   it("combines the routes of every role a person holds without duplicates", () => {
     expect(routesFor(["KITCHEN", "ADMIN"])).toHaveLength(STAFF_ROUTES.length);
-    expect(routesFor(["CASHIER", "KITCHEN"]).map((route) => route.id)).toEqual(["order-entry", "shift", "orders", "tabs", "kitchen", "discounts", "payments"]);
+    expect(routesFor(["CASHIER", "KITCHEN"]).map((route) => route.id)).toEqual(["home", "order-entry", "shift", "orders", "tabs", "kitchen", "discounts", "payments"]);
   });
 
   it("shows nothing to a profile without a recognised role", () => {
@@ -85,12 +86,21 @@ describe("staff route access policy", () => {
     expect(canAccessRoute(["MANAGER"], "staff")).toBe(false);
   });
 
-  it("starts the counter on New order and the kitchen on its board", () => {
+  it("starts the terminal roles on their launcher and the console roles on New order", () => {
     expect(homePathFor(["ADMIN"])).toBe("/order-entry");
     expect(homePathFor(["MANAGER"])).toBe("/order-entry");
-    expect(homePathFor(["CASHIER"])).toBe("/order-entry");
-    expect(homePathFor(["KITCHEN"])).toBe("/kitchen");
-    expect(homePathFor(["CASHIER", "KITCHEN"])).toBe("/order-entry");
+    expect(homePathFor(["CASHIER"])).toBe("/home");
+    expect(homePathFor(["KITCHEN"])).toBe("/home");
+    expect(homePathFor(["CASHIER", "KITCHEN"])).toBe("/home");
+  });
+
+  it("keeps the launcher to the two roles that work a terminal", () => {
+    const route = STAFF_ROUTES.find((candidate) => candidate.id === "home");
+
+    expect(route).toMatchObject({ href: "/home", label: "Home", group: "operations", roles: ["CASHIER", "KITCHEN"] });
+    expect(STAFF_ROUTES[0]).toBe(route);
+    expect(canAccessRoute(["ADMIN"], "home")).toBe(false);
+    expect(canAccessRoute(["MANAGER"], "home")).toBe(false);
   });
 
   it("gives the counter screen to the three roles that sell, and never to the kitchen", () => {
@@ -109,8 +119,8 @@ describe("staff route access policy", () => {
     expect(ids.indexOf("order-entry")).toBeLessThan(ids.indexOf("shift"));
     expect(canAccessRoute(["CASHIER"], "shift")).toBe(true);
     expect(canAccessRoute(["KITCHEN"], "shift")).toBe(false);
-    // A cashier still lands on New order, because a counter terminal opens on selling.
-    expect(homePathFor(["CASHIER"])).toBe("/order-entry");
+    // A cashier lands on the launcher, whose primary tile is New order: a counter terminal still opens on selling.
+    expect(homePathFor(["CASHIER"])).toBe("/home");
   });
 
   it("names all four roles the API issues", () => {

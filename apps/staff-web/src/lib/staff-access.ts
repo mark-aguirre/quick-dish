@@ -10,7 +10,10 @@ export interface StaffProfile {
   roles: StaffRole[];
 }
 
-export type StaffRouteId = "order-entry" | "shift" | "menu" | "categories" | "tables" | "orders" | "tabs" | "discounts" | "promotions" | "payments" | "reports" | "audit" | "privacy" | "kitchen" | "staff" | "settings";
+export type StaffRouteId = "home" | "order-entry" | "shift" | "menu" | "categories" | "tables" | "orders" | "tabs" | "discounts" | "promotions" | "payments" | "reports" | "audit" | "privacy" | "kitchen" | "staff" | "settings";
+
+/** The tile launchers, one per role that starts its shift on a terminal rather than in the console. */
+export type RoleHomeId = "cashier" | "kitchen";
 
 /** The bands the navigation groups its areas into, in the order they appear. */
 export type StaffRouteGroupId = "setup" | "operations" | "sales" | "administration";
@@ -42,10 +45,11 @@ export const STAFF_ROUTE_GROUPS: readonly StaffRouteGroup[] = [
  * cannot drift apart. The backend still enforces its own roles on every call.
  */
 export const STAFF_ROUTES: readonly StaffRoute[] = [
-  // Declaration order decides where each role lands, so the counter's screen comes first: a cashier, a shift lead
-  // and the owner all start on New order, which is what a counter terminal should open on, and the kitchen still
-  // starts on the board, its only area. A role is listed when it can do something useful on the screen, not
-  // merely read one number on it.
+  // Declaration order decides where each role lands. The counter and the kitchen work a terminal rather than the
+  // console, so they start on their tile launcher; it is granted to nobody else, which is why a shift lead and the
+  // owner still open on New order. A role is listed when it can do something useful on the screen, not merely
+  // read one number on it.
+  { id: "home", href: "/home", label: "Home", group: "operations", roles: ["CASHIER", "KITCHEN"] },
   { id: "order-entry", href: "/order-entry", label: "New order", group: "operations", roles: ["ADMIN", "MANAGER", "CASHIER"] },
   // The drawer screen comes straight after New order: a cashier opens a shift before taking the first peso, and
   // the same screen is where a manager counts the day out. It is never the first screen, so nobody lands on a
@@ -100,6 +104,15 @@ export function canAccessRoute(roles: readonly StaffRole[], id: StaffRouteId): b
 /** Where a person lands after signing in, or `null` when no role grants any area. */
 export function homePathFor(roles: readonly StaffRole[]): string | null {
   return routesFor(roles)[0]?.href ?? null;
+}
+
+/**
+ * The launcher these roles start on, or `null` when they land on an area instead. A person who both sells and
+ * cooks gets the cashier launcher, because it is the larger of the two jobs and the kitchen board is one tap away.
+ */
+export function roleHomeFor(roles: readonly StaffRole[]): RoleHomeId | null {
+  if (!canAccessRoute(roles, "home")) return null;
+  return roles.includes("CASHIER") ? "cashier" : "kitchen";
 }
 
 export function routeLabel(id: StaffRouteId): string {

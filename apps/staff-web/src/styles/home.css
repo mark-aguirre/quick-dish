@@ -1,0 +1,211 @@
+/*
+ * The role launchers ("qh-" classes): the tile home a cashier and the kitchen start a shift on.
+ * Cream tiles on the mint canvas, one butter-yellow primary, and the offset shadow the primary button
+ * already uses, so a tile presses like a key. Three columns from 900px, two from 560px, one below that.
+ */
+/*
+ * The launcher is the one screen whose canvas is mint rather than cream, and the shell owns the element that
+ * paints it, so the page tints its own main instead of bleeding a panel past the main's padding.
+ */
+.qs-main:has(.qh-home) {
+  background: var(--color-sidebar);
+}
+.qh-home {
+  display: flex;
+  flex-direction: column;
+  gap: var(--qd-space-4);
+  width: 100%;
+  min-width: 0;
+  /* Fills the main, so the lock sits in the bottom corner of the screen rather than under the last tile. */
+  min-height: 100%;
+}
+.qh-home__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--qd-space-3);
+}
+.qh-home__copy {
+  min-width: 0;
+}
+.qh-home__copy .qs-page__title {
+  margin-top: 0;
+}
+/* Shift pill */
+.qh-shift {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--qd-space-2);
+  min-height: 36px;
+  margin: var(--qd-space-1) 0 0;
+  padding: 0 var(--qd-space-3);
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: var(--color-success-soft);
+  color: var(--color-text-primary);
+  font-size: 0.875rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.qh-shift__dot {
+  width: 10px;
+  height: 10px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--color-success);
+}
+.qh-shift--closed {
+  background: var(--color-warning-soft);
+}
+.qh-shift--closed .qh-shift__dot {
+  background: var(--color-warning);
+}
+.qh-shift--checking,
+.qh-shift--unknown {
+  background: var(--color-surface);
+}
+.qh-shift--checking .qh-shift__dot,
+.qh-shift--unknown .qh-shift__dot {
+  background: var(--color-text-muted);
+}
+/* Tiles */
+.qh-tiles {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--qd-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.qh-tile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--qd-space-1);
+  height: 100%;
+  min-height: 148px;
+  padding: var(--qd-space-4);
+  border: 1px solid var(--color-border-strong);
+  border-radius: 20px;
+  background: var(--color-background);
+  box-shadow: 0 4px 0 var(--color-border-strong);
+  color: var(--color-text-primary);
+  text-decoration: none;
+  transition: background-color 120ms ease, box-shadow 120ms ease, transform 120ms ease;
+}
+.qh-tile:hover {
+  background: var(--color-surface-warm);
+}
+.qh-tile:active {
+  box-shadow: 0 2px 0 var(--color-border-strong);
+  transform: translateY(2px);
+}
+.qh-tile__icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: var(--qd-space-2);
+  color: var(--color-primary);
+}
+.qh-tile__icon svg {
+  display: block;
+  width: 36px;
+  height: 36px;
+  stroke-width: 1.6;
+}
+.qh-tile__title {
+  font-family: var(--qs-font-display);
+  font-size: 1.2rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+.qh-tile__subtitle {
+  color: var(--color-text-secondary);
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+.qh-tile--primary {
+  background: var(--color-accent);
+}
+.qh-tile--primary:hover {
+  background: var(--color-accent-hover);
+}
+.qh-tile--primary:active {
+  background: var(--color-accent-pressed);
+}
+.qh-tile--primary .qh-tile__subtitle {
+  color: var(--color-text-primary);
+}
+/* Lock */
+.qh-home__footer {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: auto;
+  padding-top: var(--qd-space-4);
+}
+.qh-lock {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--qd-space-2);
+}
+.qh-lock__button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--qd-space-2);
+  min-height: var(--qd-target-min);
+  padding: 0 var(--qd-space-4);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--qd-radius-control);
+  background: var(--color-surface);
+  box-shadow: 0 4px 0 var(--color-border-strong);
+  color: var(--color-text-primary);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 120ms ease, box-shadow 120ms ease, transform 120ms ease;
+}
+.qh-lock__button svg {
+  display: block;
+  width: 20px;
+  height: 20px;
+}
+.qh-lock__button:hover:not(:disabled) {
+  background: var(--color-surface-mint);
+}
+.qh-lock__button:active:not(:disabled) {
+  box-shadow: 0 2px 0 var(--color-border-strong);
+  transform: translateY(2px);
+}
+.qh-lock__button:disabled {
+  cursor: progress;
+}
+.qh-lock__error {
+  margin: 0;
+  color: var(--color-danger-text);
+  font-weight: 700;
+}
+@media (min-width: 560px) {
+  .qh-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (min-width: 900px) {
+  .qh-tiles {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .qh-tile {
+    min-height: 168px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .qh-tile,
+  .qh-lock__button {
+    transition: none;
+  }
+  .qh-tile:active,
+  .qh-lock__button:active:not(:disabled) {
+    transform: none;
+  }
+}

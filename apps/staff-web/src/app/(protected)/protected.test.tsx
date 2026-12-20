@@ -84,7 +84,7 @@ describe("protected layout", () => {
 describe("home route", () => {
   it.each([
     ["ADMIN", ADMIN_PROFILE, "/order-entry"],
-    ["KITCHEN", KITCHEN_PROFILE, "/kitchen"],
+    ["KITCHEN", KITCHEN_PROFILE, "/home"],
   ])("starts %s on its first route", async (_role, profile, location) => {
     setRequestCookies(sessionCookies(profile));
     await expect(HomePage()).rejects.toEqual(expect.objectContaining({ location }));

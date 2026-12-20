@@ -109,11 +109,12 @@ describe("AppShell", () => {
     expect(screen.queryByText("Setup")).not.toBeInTheDocument();
   });
 
-  it("offers kitchen staff the Kitchen only", () => {
+  it("offers kitchen staff their launcher and the Kitchen only", () => {
     navigation.pathname = "/kitchen";
     renderShell(KITCHEN_PROFILE);
     const links = within(screen.getByRole("navigation", { name: "Primary" })).getAllByRole("link");
-    expect(links.map((link) => link.textContent)).toEqual(["Kitchen"]);
+    expect(links.map((link) => link.textContent)).toEqual(["Home", "Kitchen"]);
+    expect(links.map((link) => link.getAttribute("href"))).toEqual(["/home", "/kitchen"]);
   });
 
   it("keeps a nested route's parent marked as current", () => {
