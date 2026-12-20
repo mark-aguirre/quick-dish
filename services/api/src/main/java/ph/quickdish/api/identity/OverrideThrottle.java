@@ -53,7 +53,6 @@ class OverrideThrottle {
     OverrideThrottle(Clock clock, int maxKeys) {
         this.clock = clock;
         this.maxKeys = maxKeys;
-        this.lastPurge = clock.instant();
     }
 
     /** A digest of the restaurant and the normalized manager email, so attacker text costs fixed memory. */
@@ -118,6 +117,13 @@ class OverrideThrottle {
 
     /** Drops keys whose failures have all left the window, so a quiet restaurant's map empties itself. */
     private void purgeExpiredIfDue(Instant now) {
+        if (lastPurge == null) {
+            // The first failure starts the interval. The clock is deliberately not read in the constructor: this
+            // bean is built while the context starts, and the first thing it would do is depend on a collaborator
+            // being ready, which is the one moment it is not.
+            lastPurge = now;
+            return;
+        }
         if (Duration.between(lastPurge, now).compareTo(PURGE_INTERVAL) < 0) {
             return;
         }

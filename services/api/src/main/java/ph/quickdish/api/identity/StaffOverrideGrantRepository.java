@@ -16,6 +16,15 @@ public interface StaffOverrideGrantRepository extends Repository<StaffOverrideGr
 
     StaffOverrideGrant save(StaffOverrideGrant grant);
 
+    /**
+     * Saves a grant and writes it to the database now, rather than at the end of the transaction.
+     *
+     * <p>It is what the minting path needs: the audit row that records the approval names the grant through
+     * {@code audit_events_override_grant_fk}, and the trail is written with plain SQL in the same transaction, so
+     * a grant still sitting in Hibernate's first-level cache is a grant the foreign key cannot see.
+     */
+    StaffOverrideGrant saveAndFlush(StaffOverrideGrant grant);
+
     Optional<StaffOverrideGrant> findByIdAndRestaurantId(UUID id, UUID restaurantId);
 
     /**

@@ -116,7 +116,9 @@ public class OverrideService {
         requireMayApprove(approver, permission, actor);
 
         String token = newToken();
-        StaffOverrideGrant grant = grants.save(StaffOverrideGrant.mint(tenant, permission,
+        // Flushed, not merely saved: the audit row below names this grant through a foreign key and is written
+        // with plain SQL in this same transaction, so the row has to exist in the database before it is named.
+        StaffOverrideGrant grant = grants.saveAndFlush(StaffOverrideGrant.mint(tenant, permission,
                 StaffCredentialTokens.digest(token), approver.id(), actor.userId(), clock.instant(), GRANT_TTL));
         audit.record(AuditEvent.MANAGER_OVERRIDE_GRANTED, grant.getId(), approver.displayName(),
                 AuditDetails.of(AuditEvent.MANAGER_OVERRIDE_GRANTED)
