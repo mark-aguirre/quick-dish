@@ -52,7 +52,7 @@ class StaffOrderRefundAccessIT {
 
     /** Every money field §5.3 keeps from a cook. */
     private static final List<String> MONEY_FIELDS = List.of("refundState", "refundedCentavos",
-            "refundableCentavos", "refundPendingCentavos", "refundsUnavailable", "lastAction");
+            "refundableCentavos", "refundPendingCentavos", "refundsUnavailable", "lastAction", "paymentMethod");
 
     /** Every field a cook does receive, because the ticket needs them. */
     private static final List<String> FULFILMENT_FIELDS = List.of("cancelledAt", "cancelledQuantity",
@@ -202,6 +202,9 @@ class StaffOrderRefundAccessIT {
         assertThat((String) detail.json("$.refundState")).isEqualTo("PARTIALLY_REFUNDED");
         assertThat((String) detail.json("$.lastAction.action")).isEqualTo("REFUND_LINES");
         assertThat((String) detail.json("$.lastAction.actorName")).isNotBlank();
+        assertThat((String) detail.json("$.paymentMethod"))
+                .as("the rail this sale's money came in on, which decides the act a refund of it is")
+                .isEqualTo("PROVIDER");
         assertThat((String) list.json("$.items[0].refundState")).isEqualTo("PARTIALLY_REFUNDED");
         assertThat(((Number) list.json("$.items[0].refundedCentavos")).longValue()).isEqualTo(20_000);
     }

@@ -23,6 +23,8 @@ export function detail(overrides: Partial<Detail> = {}): Detail {
     cancelledAt: null,
     refundState: "NONE",
     refundedCentavos: 0,
+    // Paid through the provider, which is the sale a refund reverses; a counter sale overrides this with CASH.
+    paymentMethod: "PROVIDER",
     items: [
       {
         name: "Chicken adobo",

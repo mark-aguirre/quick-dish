@@ -293,6 +293,18 @@ class CashRefundIT {
     }
 
     @Test
+    void theDetailNamesTheRailTheMoneyCameInOnSoTheConsoleKnowsWhichApprovalToAskFor() {
+        Sale sale = cashSale();
+
+        Response order = http.get("/api/staff/v1/orders/" + sale.orderId(), admin);
+
+        // Giving cash back is PAYMENT_CASH_VOID and reversing a provider charge is ORDER_REFUND. The console has
+        // no other way to tell the two sales apart, and a grant minted for the wrong act is refused, which left a
+        // cashier with a manager beside them and no way through.
+        assertThat((String) order.json("$.paymentMethod")).isEqualTo("CASH");
+    }
+
+    @Test
     void theChangeTheCustomerWalkedAwayWithIsNotPartOfWhatCanBeRefunded() {
         Sale sale = cashSale();
 

@@ -218,7 +218,8 @@ public class StaffOrderService {
                 seesMoney ? totals.refundableCentavos() : null,
                 seesMoney ? totals.refundPendingCentavos() : null,
                 seesMoney ? totals.refundsUnavailable() : null,
-                seesMoney ? lastAction(tenant, orderId) : null);
+                seesMoney ? lastAction(tenant, orderId) : null,
+                seesMoney ? refunds.paymentMethodForOrder(tenant, orderId) : null);
     }
 
     /** The newest act on this order, with the staff member who did it named by display name. */

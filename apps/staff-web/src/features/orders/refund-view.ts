@@ -5,6 +5,7 @@ type Detail = components["schemas"]["StaffOrderDetail"];
 type Refund = components["schemas"]["OrderRefund"];
 export type RefundMode = components["schemas"]["RefundMode"];
 export type OrderActionReason = components["schemas"]["OrderActionReason"];
+type OverridablePermission = components["schemas"]["OverridablePermission"];
 
 /** The provider's documented minimum: a refund below one peso could never have been sent. */
 export const PROVIDER_MINIMUM_CENTAVOS = 100;
@@ -25,6 +26,21 @@ export const MODE_LABELS: Readonly<Record<RefundMode, string>> = {
   AMOUNT: "Refund an amount",
   LINES: "Refund items",
 };
+
+/**
+ * Which act a manager is asked to approve, decided by the rail the order's money was taken on. Giving cash back
+ * out of the drawer is its own act, with no provider behind it, so a cash sale needs `PAYMENT_CASH_VOID` whether
+ * it is being refunded or cancelled; a provider sale needs `ORDER_REFUND` for a refund and `ORDER_CANCEL_PAID`
+ * for a cancel. The server decides the same way from the payment row, and a grant minted for the wrong act is
+ * refused, so asking for the wrong one leaves a cashier stuck with a manager standing beside them.
+ *
+ * <p>An order whose payment method is absent — a server that has not shipped the field, or a payload with no
+ * payment row — is treated as the provider sale every order used to be.
+ */
+export function overridePermission(paymentMethod: Detail["paymentMethod"], cancelling: boolean): OverridablePermission {
+  if (paymentMethod === "CASH") return "PAYMENT_CASH_VOID";
+  return cancelling ? "ORDER_CANCEL_PAID" : "ORDER_REFUND";
+}
 
 /** Statuses of a refund that is committed here but has not finished moving. */
 export function isRefundWaiting(refund: Refund): boolean {

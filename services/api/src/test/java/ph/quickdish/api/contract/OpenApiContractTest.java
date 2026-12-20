@@ -1075,8 +1075,11 @@ class OpenApiContractTest {
                 .contains("cancelledAt");
         assertThat((List<Object>) at(schemas, "StaffOrderDetail", "required"))
                 .doesNotContain("refundState", "refundedCentavos", "refundableCentavos", "refundPendingCentavos",
-                        "refundsUnavailable", "lastAction")
+                        "refundsUnavailable", "lastAction", "paymentMethod")
                 .contains("cancelledAt", "refunds");
+        assertThat(at(schemas, "OrderPaymentMethod", "enum"))
+                .as("the rail, at the grain the console acts on, and never the provider's own method name")
+                .isEqualTo(List.of("CASH", "PROVIDER"));
         // The four a cook does receive are required, because the ticket cannot be read without them. A staff line
         // is the public one plus its two staff fields, so its own required list names only those two.
         List<?> composed = (List<?>) at(schemas, "StaffOrderItem", "allOf");

@@ -15,6 +15,7 @@ import {
   establishedRefundMode,
   isRefundWaiting,
   lineRefundCentavos,
+  overridePermission,
   owedRefundSentence,
   refundableCentavos,
   refusalSentence,
@@ -149,7 +150,7 @@ export function RefundDialog({ detail, intent, initialMode, onClose, onSettled }
   if (phase.kind === "override") {
     return (
       <ManagerOverrideDialog
-        permission={cancelling ? "ORDER_CANCEL_PAID" : "ORDER_REFUND"}
+        permission={overridePermission(detail.paymentMethod, cancelling)}
         action={`${detail.orderNumber} · ${confirmLabel}`}
         onGranted={(token) => void confirm(token)}
         onClose={() => setPhase({ kind: "editing" })}

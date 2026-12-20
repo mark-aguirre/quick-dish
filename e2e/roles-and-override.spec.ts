@@ -131,8 +131,7 @@ test("a cashier's refund asks for a manager, and the manager approves it on the 
   // day admits no further shift.
   const { tenantB: tenant } = fixture();
   // A diner's own paid order, through the fake gateway, because that is the sale whose refund needs
-  // ORDER_REFUND. A cash sale needs PAYMENT_CASH_VOID instead, and the console cannot yet ask a manager for it:
-  // see the `fixme` below.
+  // ORDER_REFUND. A cash sale needs PAYMENT_CASH_VOID instead, which the case below holds the console to.
   await payForOneDish(request, tenant.scene, "Garlic Rice");
   await signIn(page, tenant, tenant.cashier);
 
@@ -167,18 +166,72 @@ test("a cashier's refund asks for a manager, and the manager approves it on the 
 });
 
 /**
- * A cashier cannot refund a cash sale through the console, even with a manager standing there.
+ * The same counter, with the money in the drawer rather than at a provider.
  *
- * <p>`RefundService` requires `PAYMENT_CASH_VOID` for a payment whose provider is `CASH`, and `RefundDialog`
- * asks the manager to approve `ORDER_REFUND` — it has no way to know the sale was cash, because the staff order
- * payload carries no payment method. The grant is minted for the wrong act and the refund is refused with
- * "That manager approval didn't work."
- *
- * <p>`CashRefundIT` proves the API refunds a cash sale for a cashier holding a `PAYMENT_CASH_VOID` grant, so the
- * gap is the console's alone. Closing it means telling the console which act to ask for, which is a change to
- * what the API sends — a product decision, not a test fix. Marked rather than deleted so it runs the moment that
- * decision lands.
+ * <p>`RefundService` requires `PAYMENT_CASH_VOID` of a payment whose provider is `CASH`, so a grant minted for
+ * `ORDER_REFUND` is refused and the cashier is told the approval did not work. The order payload now names the
+ * rail the money came in on, and the console asks for the act that rail calls for; `CashRefundIT` holds the API
+ * to the same choice. What only a browser can show is that a cashier who takes cash at their own drawer can give
+ * it back with a manager standing beside them.
  */
-test.fixme("a cashier's cash refund asks for a manager and the approval is accepted", async () => {
-  // Deliberately empty: the body above is the case, once the console knows a sale was cash.
+test("a cashier's cash refund asks for a manager and the approval is accepted", async ({ page }, testInfo) => {
+  testInfo.setTimeout(240_000);
+  const { tenantB: tenant } = fixture();
+  await signIn(page, tenant, tenant.cashier);
+
+  // 1. A drawer: no cash is taken or given back without one. Another suite may have left this tenant's open.
+  await page.goto(`${staffUrl}/shift`);
+  await expect(page.getByRole("heading", { name: "Shift", level: 1 })).toBeVisible({ timeout: 20_000 });
+  const openDrawer = page.getByRole("button", { name: "Open a shift" });
+  if (await openDrawer.isVisible().catch(() => false)) {
+    await openDrawer.click();
+    await page.getByLabel(/float/i).fill("2000");
+    await page.getByRole("button", { name: /^Open/ }).last().click();
+  }
+  await expect(page.getByRole("heading", { name: "This shift", level: 2 })).toBeVisible({ timeout: 20_000 });
+
+  // 2. A takeout sale the cashier takes the money for themselves, in cash.
+  await page.goto(`${staffUrl}/order-entry`);
+  await expect(page.getByRole("heading", { name: "New order", level: 1 })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText("Loading the menu…")).toHaveCount(0, { timeout: 20_000 });
+  await page.getByRole("radio", { name: /takeout/i }).check();
+  await page.getByRole("button", { name: /Garlic Rice/ }).first().click();
+  await page.getByRole("button", { name: /^Create order$|^Create the order$/ }).click();
+  await expect(page.getByTestId("order-entry-amount-due")).toBeVisible({ timeout: 20_000 });
+  await page.getByRole("button", { name: "Take cash" }).click();
+  await expect(page.getByRole("heading", { name: "Take cash", level: 2 })).toBeVisible();
+  await page.getByLabel("Cash received").fill("500");
+  await page.getByRole("dialog").getByRole("button", { name: /^Take \u20b1/ }).click();
+  await expect(page.getByRole("heading", { name: "Cash taken", level: 2 })).toBeVisible({ timeout: 20_000 });
+  await page.getByRole("button", { name: "Done" }).click();
+
+  // 3. The refund of that sale, which is money out of the drawer and not a provider reversal.
+  await page.goto(`${staffUrl}/orders`);
+  await expect(page.getByRole("heading", { name: "Your orders", level: 1 })).toBeVisible({ timeout: 20_000 });
+  const history = page.getByRole("table", { name: "Order history" });
+  await expect(history.getByRole("row")).not.toHaveCount(1, { timeout: 20_000 });
+  await history.getByRole("row").nth(1).getByRole("button").first().click();
+
+  const details = page.getByRole("dialog");
+  await expect(details).toBeVisible({ timeout: 20_000 });
+  await details.getByRole("button", { name: /Refund/ }).first().click();
+  const refundDialog = page.getByRole("dialog").filter({ hasText: /Refund/ });
+  await refundDialog.getByRole("combobox").first().selectOption({ index: 1 }).catch(() => undefined);
+  await refundDialog.getByRole("button", { name: /^Refund|Confirm/ }).last().click();
+
+  // The prompt names the act being approved, and for a counter sale that act is the drawer's.
+  const prompt = page.getByRole("dialog").filter({ hasText: /manager/i });
+  await expect(prompt).toBeVisible({ timeout: 20_000 });
+  await expect(prompt, "a cash sale asks for the cash void, not the provider refund")
+    .toContainText("Approves voiding one cash payment.");
+
+  await prompt.getByLabel(/email/i).fill(tenant.manager.email);
+  await prompt.getByLabel(/password/i).fill(tenant.manager.password);
+  await prompt.getByRole("button", { name: /Approve|Authorise|Authorize/ }).click();
+
+  // The grant was minted for the act the server requires, so the refund went through on it.
+  const refunds = page.getByRole("region", { name: "Refunds" });
+  await expect(refunds).toBeVisible({ timeout: 30_000 });
+  await expect(refunds).toContainText("Refund in full");
+  expect(await page.content()).not.toContain(tenant.manager.password);
 });

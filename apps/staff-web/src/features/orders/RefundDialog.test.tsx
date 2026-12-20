@@ -231,6 +231,71 @@ describe("RefundDialog", () => {
     });
   });
 
+  describe("when the API answers that a manager has to approve", () => {
+    // The 43-character shape the contract gives a grant token; a shorter one is refused before it is spent.
+    const GRANT_TOKEN = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFG";
+
+    function grant(permission: string) {
+      return json({
+        grantId: "88888888-9999-4aaa-8bbb-cccccccccccc",
+        permission,
+        grantedByDisplayName: "Cris Lim",
+        expiresAt: "2026-03-23T12:35:00Z",
+        token: GRANT_TOKEN,
+      });
+    }
+
+    async function approve(overrides: Record<string, unknown>) {
+      openRefund(overrides);
+      fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "ITEM_UNAVAILABLE" } });
+      fireEvent.click(screen.getByRole("button", { name: "Refund ₱450.00" }));
+
+      await waitFor(() => expect(screen.getByRole("heading", { name: "Ask a manager to approve" })).toBeInTheDocument());
+      fireEvent.change(screen.getByLabelText("Manager email"), { target: { value: "lead@casa-verde.test" } });
+      fireEvent.change(screen.getByLabelText("Manager password"), { target: { value: "a-manager-password" } });
+      fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    }
+
+    it("asks for the refund of a provider sale and spends the grant on the one request", async () => {
+      fetchMock
+        .mockReturnValueOnce(Promise.resolve(problem("override-required", 403)))
+        .mockReturnValueOnce(Promise.resolve(grant("ORDER_REFUND")))
+        .mockReturnValueOnce(Promise.resolve(json(refund(), 201)));
+
+      await approve({});
+
+      await screen.findByRole("status");
+      expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toMatchObject({ permission: "ORDER_REFUND" });
+      expect(bodyOf()).toMatchObject({ managerOverrideToken: GRANT_TOKEN });
+      // The first attempt carried no token: only the server can say this act needs a manager.
+      expect(bodyOf(0)).not.toHaveProperty("managerOverrideToken");
+    });
+
+    it("asks for the cash void of a counter sale, which is the act the server requires of it", async () => {
+      fetchMock
+        .mockReturnValueOnce(Promise.resolve(problem("override-required", 403)))
+        .mockReturnValueOnce(Promise.resolve(grant("PAYMENT_CASH_VOID")))
+        .mockReturnValueOnce(Promise.resolve(json(refund({ providerRefundId: null }), 201)));
+
+      await approve({ paymentMethod: "CASH" });
+
+      await screen.findByRole("status");
+      expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body)))
+        .toMatchObject({ permission: "PAYMENT_CASH_VOID" });
+      expect(bodyOf()).toMatchObject({ managerOverrideToken: GRANT_TOKEN });
+    });
+
+    it("tells the manager that a counter sale's approval is about the drawer", async () => {
+      fetchMock.mockReturnValueOnce(Promise.resolve(problem("override-required", 403)));
+      openRefund({ paymentMethod: "CASH" });
+      fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "ITEM_UNAVAILABLE" } });
+      fireEvent.click(screen.getByRole("button", { name: "Refund ₱450.00" }));
+
+      expect(await screen.findByText("Approves voiding one cash payment. The manager signs in here; you stay signed in."))
+        .toBeInTheDocument();
+    });
+  });
+
   it("shows the claim link and copies it, without ever putting it in a log", async () => {
     const claimLink = "https://transfer.paymongo.test/claim/abc";
     const writeText = vi.fn(() => Promise.resolve());

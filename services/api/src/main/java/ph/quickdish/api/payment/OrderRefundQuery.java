@@ -181,6 +181,30 @@ public class OrderRefundQuery {
     }
 
     /**
+     * How this order was paid, or null for an order with no payment row. The console reads it to know which act a
+     * refund of this order is, and so which approval to ask a manager for: cash out of the drawer is
+     * {@code PAYMENT_CASH_VOID} and a provider reversal is {@code ORDER_REFUND}. It names the rail and never the
+     * provider's own method, so no provider detail reaches an order payload.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public OrderPaymentMethod paymentMethodForOrder(TenantId tenant, UUID orderId) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(orderId, "orderId");
+        return jdbc.sql("""
+                select p.provider
+                  from payments p
+                 where p.restaurant_id = :tenant and p.order_id = :orderId
+                """)
+                .param("tenant", tenant.value())
+                .param("orderId", orderId)
+                .query(String.class)
+                .optional()
+                .map(provider -> RefundService.CASH_PROVIDER.equals(provider) ? OrderPaymentMethod.CASH
+                        : OrderPaymentMethod.PROVIDER)
+                .orElse(null);
+    }
+
+    /**
      * The same money for a page of orders, in one statement, so a list of fifty does not become fifty queries.
      * An order with no payment row is simply absent from the answer.
      */

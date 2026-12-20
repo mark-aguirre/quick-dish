@@ -5247,7 +5247,18 @@ export interface components {
             tabNumber: number | null;
             /** @description Which round of that tab this order is, counted from one, or null for an ordinary order. */
             roundSequence: number | null;
+            /**
+             * @description Whether this order's money was taken at the counter or through a provider, which tells the console
+             *     which act a refund of it is and so which approval it asks a manager for. Null for an order with no
+             *     payment row yet. Omitted for a KITCHEN caller, like the rest of the money.
+             */
+            paymentMethod?: components["schemas"]["OrderPaymentMethod"] | null;
         };
+        /**
+         * @description The rail an order's money was taken on, at the grain the console acts on: `CASH` was taken at the counter and giving it back needs `PAYMENT_CASH_VOID`, `PROVIDER` was taken through a payment provider and reversing it needs `ORDER_REFUND`. It is not the provider's own method name, which an order payload never carries.
+         * @enum {string}
+         */
+        OrderPaymentMethod: "CASH" | "PROVIDER";
         StaffOrderItem: components["schemas"]["PublicOrderItem"] & {
             /**
              * Format: uuid

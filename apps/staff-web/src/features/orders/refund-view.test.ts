@@ -11,6 +11,7 @@ import {
   failedRefundUnits,
   isRefundWaiting,
   lineRefundCentavos,
+  overridePermission,
   owedRefundSentence,
   owesRefund,
   refundFailureSentence,
@@ -28,6 +29,20 @@ describe("the refund view helpers", () => {
     expect(Object.keys(REFUNDS_UNAVAILABLE_SENTENCES).sort()).toEqual(["EXTERNAL_REFUND", "NO_PROVIDER_PAYMENT_ID"]);
   });
 
+  describe("the act a manager is asked to approve", () => {
+    it("is the cash void for a sale taken at the counter, refund or cancel alike", () => {
+      expect(overridePermission("CASH", false)).toBe("PAYMENT_CASH_VOID");
+      expect(overridePermission("CASH", true)).toBe("PAYMENT_CASH_VOID");
+    });
+    it("is the refund or the paid cancel for a sale taken through a provider", () => {
+      expect(overridePermission("PROVIDER", false)).toBe("ORDER_REFUND");
+      expect(overridePermission("PROVIDER", true)).toBe("ORDER_CANCEL_PAID");
+    });
+    it("reads an absent method as the provider sale every order used to be", () => {
+      expect(overridePermission(undefined, false)).toBe("ORDER_REFUND");
+      expect(overridePermission(null, true)).toBe("ORDER_CANCEL_PAID");
+    });
+  });
   it("counts a refund as waiting only while no decision has been heard", () => {
     expect(isRefundWaiting(refund({ status: "REQUESTED" }))).toBe(true);
     expect(isRefundWaiting(refund({ status: "PENDING" }))).toBe(true);

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import ph.quickdish.api.payment.OrderPaymentMethod;
 import ph.quickdish.api.payment.OrderRefundViews;
 import ph.quickdish.api.payment.RefundState;
 import ph.quickdish.api.payment.RefundsUnavailableReason;
@@ -66,6 +67,9 @@ public final class StaffOrderViews {
      *        refund detail, and a staff member reading the ticket needs the same total the diner was shown
      * @param receiptNumber the order's receipt number, or null until the receipt is issued, which the first read
      *        of it does
+     * @param paymentMethod whether this order's money was taken at the counter or through a provider, which tells
+     *        the console which act a refund of it is and so which approval to ask a manager for; null for an order
+     *        with no payment row and omitted for a kitchen caller
      */
     public record OrderDetail(UUID id, String orderNumber, String tableNumber, String chairNumber,
             OrderChannel channel, OrderStatus status, long version,
@@ -78,7 +82,8 @@ public final class StaffOrderViews {
             @JsonInclude(JsonInclude.Include.NON_NULL) Long refundableCentavos,
             @JsonInclude(JsonInclude.Include.NON_NULL) Long refundPendingCentavos,
             @JsonInclude(JsonInclude.Include.NON_NULL) RefundsUnavailableReason refundsUnavailable,
-            @JsonInclude(JsonInclude.Include.NON_NULL) LastAction lastAction) {
+            @JsonInclude(JsonInclude.Include.NON_NULL) LastAction lastAction,
+            @JsonInclude(JsonInclude.Include.NON_NULL) OrderPaymentMethod paymentMethod) {
     }
 
     /**
