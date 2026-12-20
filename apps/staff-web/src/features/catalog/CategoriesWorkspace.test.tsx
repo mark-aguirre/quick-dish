@@ -219,6 +219,32 @@ describe("CategoriesWorkspace", () => {
     expect(db.categories.at(-1)).toMatchObject({ name: "Desserts", position: 2, available: true });
   });
 
+  it("keeps a category added while the first load is still in flight", async () => {
+    given([mains]);
+    let releaseStations!: () => void;
+    const stationsHeld = new Promise<void>((done) => (releaseStations = done));
+    let held = true;
+    fetchMock.mockImplementation((input, init) => {
+      if (held && String(input).startsWith("/api/kitchen/stations")) {
+        held = false;
+        return stationsHeld.then(() => json({ stations: [] }));
+      }
+      return catalogApi(input, init);
+    });
+    render(<CategoriesWorkspace />);
+    await waitFor(() => expect(db.categoryReads).toBe(1));
+
+    fireEvent.click(screen.getByRole("button", { name: "Add category" }));
+    const dialog = screen.getByRole("dialog", { name: "Add category" });
+    fireEvent.change(within(dialog).getByLabelText(/Category name/), { target: { value: "Desserts" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add category" }));
+    await waitFor(() => expect(db.categories).toHaveLength(2));
+
+    releaseStations();
+    expect(await screen.findByRole("heading", { level: 3, name: "Desserts" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 3, name: "Mains" })).toBeInTheDocument();
+  });
+
   it("warns about a duplicate name without blocking it", async () => {
     given([mains]);
     render(<CategoriesWorkspace />);

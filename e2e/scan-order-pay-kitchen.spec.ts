@@ -153,8 +153,22 @@ test("scan, modifiers, same-tab payment, kitchen workflow, and customer status",
   const orderNumber = orderLabel?.replace(/^Order /, "");
   const ticket = staff.getByRole("article", { name: `Order #${orderNumber}` });
   await expect(ticket).toBeVisible();
+  await expect(page.getByText("Order received").first()).toBeVisible();
+  const startResponse = staff.waitForResponse((response) => {
+    if (!response.url().includes("/api/kitchen/orders/") || !response.url().endsWith("/transitions")) return false;
+    try {
+      return (response.request().postDataJSON() as { targetStatus?: string }).targetStatus === "PREPARING";
+    } catch {
+      return false;
+    }
+  });
   await ticket.getByRole("button", { name: /Start order/ }).click();
+  expect((await startResponse).ok()).toBe(true);
   await expect(ticket.getByRole("button", { name: /Complete order/ })).toBeVisible();
+  await expect(ticket.getByRole("button", { name: /Start order/ })).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByText("Being prepared").first()).toBeVisible();
+  await expect(page.getByText("Order completed")).toHaveCount(0);
   const completionResponse = staff.waitForResponse((response) => {
     if (!response.url().includes("/api/kitchen/orders/") || !response.url().endsWith("/transitions")) return false;
     try {

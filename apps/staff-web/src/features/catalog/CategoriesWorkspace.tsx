@@ -14,7 +14,7 @@ import {
   X,
 } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { kitchenBoardSchema, kitchenStationListSchema } from "../kitchen/kitchen-schema";
 import type { KitchenStation } from "../kitchen/kitchen-schema";
 import { AccessibleDialog } from "../shared/AccessibleDialog";
@@ -80,8 +80,11 @@ export function CategoriesWorkspace() {
   const [reordering, setReordering] = useState(false);
   const [busyId, setBusyId] = useState<string>();
   const [notice, setNotice] = useState<Notice>();
+  /** Bumped on every category write, so a load that started before one cannot paint over it. */
+  const writes = useRef(0);
 
-  const load = useCallback(async (signal?: AbortSignal) => {
+  const load = useCallback(async (signal?: AbortSignal): Promise<void> => {
+    const startedAt = writes.current;
     const [categoryPage, productPage, board, stationList] = await Promise.allSettled([
       adminRequest("/api/catalog/categories?size=100", categoryPageSchema, { signal }),
       adminRequest("/api/catalog/products?size=100", productPageSchema, { signal }),
@@ -89,6 +92,8 @@ export function CategoriesWorkspace() {
       adminRequest("/api/kitchen/stations", kitchenStationListSchema, { signal }),
     ]);
     if (signal?.aborted) return;
+    // A write landed while this load was in flight, so its category list is older than the screen: read again.
+    if (writes.current !== startedAt) return load(signal);
 
     if (board.status === "fulfilled") setOpenOrders(board.value.orders.length);
     // A station list that cannot be read never blocks renaming a category; the picker says so instead.
@@ -135,6 +140,7 @@ export function CategoriesWorkspace() {
     : views.some((view) => view.available);
 
   function applySaved(saved: Category, created: boolean) {
+    writes.current++;
     setCategories((all) => (all.some(({ id }) => id === saved.id) ? all.map((item) => (item.id === saved.id ? saved : item)) : [...all, saved]));
     setEditing(undefined);
     setNotice({ tone: "status", text: created ? `Category saved. ${saved.name} is on your menu.` : "Category saved" });
@@ -154,6 +160,7 @@ export function CategoriesWorkspace() {
           stationId: view.stationId,
         }),
       });
+      writes.current++;
       setCategories((all) => all.map((item) => (item.id === saved.id ? saved : item)));
       setNotice({
         tone: "status",
@@ -172,6 +179,7 @@ export function CategoriesWorkspace() {
     setBusyId(view.id);
     try {
       await adminVoid(`/api/catalog/categories/${view.id}`, { method: "DELETE" });
+      writes.current++;
       setCategories((all) => all.filter(({ id }) => id !== view.id));
       setDeletingId(undefined);
       setDeleteState("idle");
@@ -216,6 +224,7 @@ export function CategoriesWorkspace() {
       }
       throw problem;
     }
+    writes.current++;
     setCategories((all) => all.map((item) => saved.find(({ id }) => id === item.id) ?? item));
     setReordering(false);
     setNotice({ tone: "status", text: "Menu order updated" });

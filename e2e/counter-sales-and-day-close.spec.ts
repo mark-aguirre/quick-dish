@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
-import { fixture, signedIn, staffUrl } from "./fixtures";
+import { apiUrl, fixture, signedIn, staffUrl } from "./fixtures";
 import type { TenantFixture } from "./fixtures";
 
 /**
@@ -50,7 +50,7 @@ test.beforeEach(async ({ page, browserName }) => {
   await page.addInitScript(() => { window.print = () => {}; });
 });
 
-test("a takeout sale is paid in cash, the drawer is counted and the day is closed", async ({ page }, testInfo) => {
+test("a takeout sale is paid in cash, the drawer is counted and the day is closed", async ({ page, request }, testInfo) => {
   testInfo.setTimeout(240_000);
   const { tenantA } = fixture();
   await signIn(page, tenantA);
@@ -130,6 +130,15 @@ test("a takeout sale is paid in cash, the drawer is counted and the day is close
   const businessDay = page.getByTestId("shift-business-day");
   await expect(businessDay).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId("shift-day-blocked")).toHaveCount(0);
+  // Before 04:00 Manila the console makes the manager say which date the read closes (design D10). The date
+  // this test means is the one its own shift was opened on.
+  const dateChoice = businessDay.getByRole("combobox", { name: /Business date this read closes/ });
+  if ((await dateChoice.inputValue()) === "") {
+    const shifts = await request.get(`${apiUrl}/api/staff/v1/shifts?size=1`, { headers: { Authorization: `Bearer ${fixture().tenantA.token}` } });
+    expect(shifts.status()).toBe(200);
+    const [latest] = ((await shifts.json()) as { items: Array<{ businessDate: string }> }).items;
+    await dateChoice.selectOption(latest!.businessDate);
+  }
   await businessDay.getByRole("button", { name: "Take Z-read" }).click();
 
   await expect(page.getByRole("heading", { name: "Z-read", level: 2 })).toBeVisible({ timeout: 30_000 });
