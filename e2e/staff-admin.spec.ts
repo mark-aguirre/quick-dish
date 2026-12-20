@@ -12,7 +12,7 @@ async function signIn(page: import("@playwright/test").Page) {
   await expect(page.getByLabel("Restaurant code")).toHaveValue(tenantA.slug);
   await expect(page.getByLabel("Email")).toHaveValue(tenantA.email);
   await Promise.all([
-    page.waitForURL(`${staffUrl}/menu`, { waitUntil: "domcontentloaded" }),
+    page.waitForURL((url) => !url.pathname.startsWith("/login"), { waitUntil: "domcontentloaded" }),
     page.getByRole("button", { name: "Sign in" }).click(),
   ]);
 }

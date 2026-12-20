@@ -59,7 +59,7 @@ async function signIn(page: Page, tenant: TenantFixture) {
   await page.getByLabel("Email").fill(tenant.email);
   await page.getByLabel("Password").fill(tenant.password);
   await Promise.all([
-    page.waitForURL(`${staffUrl}/menu`, { waitUntil: "domcontentloaded" }),
+    page.waitForURL((url) => !url.pathname.startsWith("/login"), { waitUntil: "domcontentloaded" }),
     page.getByRole("button", { name: "Sign in" }).click(),
   ]);
 }

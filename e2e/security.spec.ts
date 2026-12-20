@@ -15,7 +15,7 @@ async function signIn(page: Page) {
     await expect(page.getByLabel("Email")).toHaveValue(tenantA.email);
   }).toPass({ timeout: 10_000 });
   await Promise.all([
-    page.waitForURL(`${staffUrl}/menu`, { waitUntil: "domcontentloaded" }),
+    page.waitForURL((url) => !url.pathname.startsWith("/login"), { waitUntil: "domcontentloaded" }),
     page.getByRole("button", { name: "Sign in" }).click(),
   ]);
 }

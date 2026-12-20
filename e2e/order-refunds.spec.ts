@@ -51,7 +51,7 @@ async function signIn(page: Page): Promise<void> {
   await page.getByLabel("Email").fill(tenantA.email);
   await page.getByLabel("Password").fill(tenantA.password);
   await Promise.all([
-    page.waitForURL(`${staffUrl}/menu`, { waitUntil: "domcontentloaded" }),
+    page.waitForURL((url) => !url.pathname.startsWith("/login"), { waitUntil: "domcontentloaded" }),
     page.getByRole("button", { name: "Sign in" }).click(),
   ]);
 }

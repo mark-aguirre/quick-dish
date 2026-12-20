@@ -134,7 +134,7 @@ async function signIn(page: Page) {
   await page.getByLabel("Restaurant code").fill(tenantA.slug);
   await page.getByLabel("Email").fill(tenantA.email);
   await page.getByLabel("Password").fill(tenantA.password);
-  await Promise.all([page.waitForURL(`${staffUrl}/menu`), page.getByRole("button", { name: "Sign in" }).click()]);
+  await Promise.all([page.waitForURL((url) => !url.pathname.startsWith("/login")), page.getByRole("button", { name: "Sign in" }).click()]);
 }
 
 test.describe("merchant promotions", () => {
