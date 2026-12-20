@@ -22,6 +22,11 @@ Product bugs found by the e2e suite. Each entry: symptom, root cause, fix.
 - Root cause: `CategoriesWorkspace.load` waits for four requests with `Promise.allSettled` (categories, products, kitchen board, stations) and then replaces the category list. In the failing trace `/api/kitchen/stations` took 3.4 s, so the first load resolved after the `POST /api/catalog/categories`. It then overwrote the list with the category page it had read before the write.
 - Fix: the workspace counts its own category writes. A load that finds a write landed while it was in flight reads again instead of painting stale data. Regression test: `CategoriesWorkspace.test.tsx`, "keeps a category added while the first load is still in flight" (fails without the fix).
 
+## ISSUE-004: The staff list fails axe colour contrast once an order exists
+- Found by: `e2e/staff-management.spec.ts` in Chromium and WebKit (the axe check on the staff list), the known pre-existing failure.
+- Symptom: axe reported `color-contrast` on the navigation's count badge as soon as there was an order to count, so the staff page failed its accessibility check.
+- Root cause: the badge drew white 13px bold text on `--color-warning` `#f36f32`, a 2.95:1 ratio against the 4.5:1 that axe requires.
+- Fix: commit 577da4e. The badge sits on a new `--color-warning-strong` `#b8431a` (white on it is 5.45:1) in `apps/staff-web/src/styles/staff.css`. `--color-warning` is unchanged, so every warning pill looks as before. The test was not changed; both staff-management cases pass.
 ## Not bugs, recorded so nobody re-reports them
 
 - A claim with no consent block is accepted until the restaurant's `consentRequiredFrom` (default: seven days after creation), by design. The spec sets the cutoff in the past through the settings replace before asserting the 400 `consent-required`.
