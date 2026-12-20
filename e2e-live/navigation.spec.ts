@@ -32,7 +32,8 @@ test.describe("console navigation", () => {
   test("sidebar links navigate to each page", async ({ page }) => {
     await page.goto("/menu");
     for (const [path, label] of pages) {
-      await page.locator("nav").getByRole("link", { name: label, exact: true }).click();
+      // A link may carry a live count badge in its name ("Kitchen 4 kitchen orders").
+      await page.locator("nav").getByRole("link", { name: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}( \\d+ .*)?$`) }).click();
       await expect(page).toHaveURL(new RegExp(`${path}$`));
     }
   });
