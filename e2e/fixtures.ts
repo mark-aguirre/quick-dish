@@ -6,10 +6,21 @@ export interface E2eFixture {
   tenantB: TenantFixture;
 }
 
-export interface TenantFixture {
-  slug: string;
+/** One signed-in member of a tenant: the credentials a browser signs in with. */
+export interface StaffFixture {
   email: string;
   password: string;
+}
+
+export interface TenantFixture {
+  slug: string;
+  /** The administrator. `email` and `password` stay the tenant's own, so every existing spec is unaffected. */
+  email: string;
+  password: string;
+  /** A member holding CASHIER alone, for the counter cases. */
+  cashier: StaffFixture;
+  /** A member holding MANAGER alone, who approves what a cashier may not do. */
+  manager: StaffFixture;
   token: string;
   restaurantId: string;
   categoryId: string;

@@ -462,7 +462,7 @@ test("an administrator enters the BIR identity, and a Non-VAT restaurant charges
     await expect(staff.getByTestId("tax-error")).toHaveText("Enter a 9-digit TIN, or 12 with the branch suffix.");
     await staff.getByRole("button", { name: "Save changes" }).click();
     // The card and the workspace both refuse it; this is the workspace's own notice, beside Save changes.
-    await expect(staff.locator(".qst-notice--alert")).toHaveText("Enter a 9-digit TIN, or 12 with the branch suffix.");
+    await expect(staff.locator(".qst-notice--alert[role='alert']")).toHaveText("Enter a 9-digit TIN, or 12 with the branch suffix.");
     const untouched = await request.get(`${apiUrl}/api/staff/v1/settings`, { headers: authHeaders(tenantB.token) });
     expect(((await untouched.json()) as { tax: { tin: string | null } }).tax.tin).toBeNull();
 

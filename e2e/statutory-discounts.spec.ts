@@ -95,7 +95,9 @@ test("statutory claims move from public checkout through staff review to one fro
   const originalResponse = await request.get(`${apiUrl}/api/staff/v1/products/${product.id}`, { headers: admin });
   const original = await originalResponse.json() as Record<string, unknown>;
   const update = structuredClone(original) as Record<string, unknown>;
-  for (const key of ["id", "currency", "imageUrl"]) delete update[key];
+  // The read carries derived fields the strict write schema does not take: the two stock flags are computed from
+  // the counts, and the three identity fields are the server's.
+  for (const key of ["id", "currency", "imageUrl", "lowStock", "soldOut"]) delete update[key];
   for (const group of (update.modifierGroups as Array<Record<string, unknown>> ?? [])) delete group.required;
   update.taxTreatment = "ZERO_RATED";
   update.statutoryDiscountEligible = false;
@@ -107,7 +109,7 @@ test("statutory claims move from public checkout through staff review to one fro
   expect(verifiedBody.calculation.grossCentavos).toBe(senior.calculation.grossCentavos);
 
   const originalUpdate = structuredClone(original) as Record<string, unknown>;
-  for (const key of ["id", "currency", "imageUrl"]) delete originalUpdate[key];
+  for (const key of ["id", "currency", "imageUrl", "lowStock", "soldOut"]) delete originalUpdate[key];
   for (const group of (originalUpdate.modifierGroups as Array<Record<string, unknown>> ?? [])) delete group.required;
   await request.put(`${apiUrl}/api/staff/v1/products/${product.id}`, { headers: admin, data: originalUpdate });
 

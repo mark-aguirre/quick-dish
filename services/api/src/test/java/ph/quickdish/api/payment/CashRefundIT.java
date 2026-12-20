@@ -277,6 +277,22 @@ class CashRefundIT {
     }
 
     @Test
+    void aCashSaleIsNeverReportedAsUnrefundableForWantOfAProviderReference() {
+        Sale sale = cashSale();
+
+        Response order = http.get("/api/staff/v1/orders/" + sale.orderId(), admin);
+
+        // A counter payment reaches no provider, so it carries no provider payment id and the database forbids it
+        // one. Reading that absence as "the provider sent no reference" is what told every console that every
+        // cash sale was unrefundable, and disabled the one button a cashier needs to hand money back.
+        // The field is omitted rather than sent null, so its absence is the answer.
+        assertThat(order.body()).doesNotContain("refundsUnavailable");
+        assertThat(order.<Integer>json("$.refundableCentavos")).isEqualTo((int) PRICE);
+        assertThat(http.get("/api/staff/v1/orders", admin).body())
+                .as("and the list says the same as the detail").doesNotContain("refundsUnavailable");
+    }
+
+    @Test
     void theChangeTheCustomerWalkedAwayWithIsNotPartOfWhatCanBeRefunded() {
         Sale sale = cashSale();
 

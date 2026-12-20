@@ -88,7 +88,8 @@ public class RefundService {
     private static final Logger LOG = LoggerFactory.getLogger(RefundService.class);
     private static final String CURRENCY = "PHP";
     /** Money that was taken at the counter and is handed back out of the drawer rather than through a provider. */
-    private static final String CASH_PROVIDER = "CASH";
+    /** The provider name a counter payment carries. Read by OrderRefundQuery too, which has to know cash. */
+    static final String CASH_PROVIDER = "CASH";
     private static final String PROVIDER_FAILED = "PROVIDER_FAILED";
     private static final int FAILURE_CODE_MAX = 40;
     private static final long RETRY_AFTER_SECONDS = 300;

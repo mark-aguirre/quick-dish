@@ -136,7 +136,7 @@ public class OrderRefundQuery {
         Objects.requireNonNull(shareId, "shareId");
         return jdbc.sql("""
                 select p.amount_centavos, p.refunded_centavos, p.refund_pending_centavos, p.status,
-                       p.provider_payment_id, p.reconciliation_code
+                       p.provider, p.provider_payment_id, p.reconciliation_code
                   from payments p
                  where p.restaurant_id = :tenant and p.tab_share_id = :shareId
                 """)
@@ -163,7 +163,7 @@ public class OrderRefundQuery {
         Objects.requireNonNull(orderId, "orderId");
         return jdbc.sql("""
                 select p.amount_centavos, p.refunded_centavos, p.refund_pending_centavos, p.status,
-                       p.provider_payment_id, p.reconciliation_code
+                       p.provider, p.provider_payment_id, p.reconciliation_code
                   from payments p
                  where p.restaurant_id = :tenant and p.order_id = :orderId
                 """)
@@ -194,7 +194,7 @@ public class OrderRefundQuery {
         Map<UUID, Totals> totals = new HashMap<>();
         jdbc.sql("""
                 select p.order_id, p.amount_centavos, p.refunded_centavos, p.refund_pending_centavos, p.status,
-                       p.provider_payment_id, p.reconciliation_code
+                       p.provider, p.provider_payment_id, p.reconciliation_code
                   from payments p
                  where p.restaurant_id = :tenant and p.order_id in (:orderIds)
                 """)
@@ -270,9 +270,20 @@ public class OrderRefundQuery {
         return PaymentStatus.PAID.name().equals(rs.getString("status")) ? amount - refunded - pending : 0;
     }
 
+    /**
+     * Why this payment cannot be refunded through the product at all, or null in every ordinary case.
+     *
+     * <p>Cash is the ordinary case with no provider identity: a counter payment never reaches a provider, so it
+     * carries no {@code provider_payment_id} by design and the database forbids it one. Reading that absence as
+     * "the provider sent no reference" told every console that every cash sale was unrefundable, and disabled the
+     * one button a cashier needs to hand money back.
+     */
     private static RefundsUnavailableReason unavailable(ResultSet rs) throws SQLException {
         if (RefundService.EXTERNAL_REFUND.equals(rs.getString("reconciliation_code"))) {
             return RefundsUnavailableReason.EXTERNAL_REFUND;
+        }
+        if (RefundService.CASH_PROVIDER.equals(rs.getString("provider"))) {
+            return null;
         }
         if (PaymentStatus.PAID.name().equals(rs.getString("status")) && rs.getString("provider_payment_id") == null) {
             return RefundsUnavailableReason.NO_PROVIDER_PAYMENT_ID;

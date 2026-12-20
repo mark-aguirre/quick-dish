@@ -76,8 +76,63 @@ async function provision(api: APIRequestContext, slug: string, name: string, ema
     chairs.push({ ...chair, scene: ((await response.json()) as { scene: string }).scene });
   }
   if (chairs.length !== 4) throw new Error(`Expected four chairs for ${slug}, got ${chairs.length}`);
-  return { slug, email, password, token: session.accessToken, restaurantId: restaurant.id,
+  const cashier = await seedColleague(api, headers, slug, `cashier-${slug}@quickdish.test`, "E2E Cashier", ["CASHIER"]);
+  const manager = await seedColleague(api, headers, slug, `manager-${slug}@quickdish.test`, "E2E Manager", ["MANAGER"]);
+  return { slug, email, password, cashier, manager, token: session.accessToken, restaurantId: restaurant.id,
     categoryId, productId, tableId: table.id, scene: chairs[0]!.scene, chairs };
+}
+
+/**
+ * One colleague of the restaurant, invited and signed up the way a real one is: the administrator invites them,
+ * the server mails a single-use link, and the link sets their password. There is no shortcut, because the only
+ * way to give a member a usable credential is the credential flow itself.
+ *
+ * <p>It is additive. The administrator this fixture already seeds keeps their own email and password, so every
+ * spec that signs in as them is untouched.
+ */
+async function seedColleague(
+  api: APIRequestContext,
+  headers: Record<string, string>,
+  slug: string,
+  email: string,
+  displayName: string,
+  roles: string[],
+): Promise<{ email: string; password: string }> {
+  const password = "E2e-Colleague-Only-123!";
+  const invited = await api.post("/api/staff/v1/staff", { headers, data: { email, displayName, roles } });
+  if (invited.status() !== 201) throw new Error(`Invite ${email} failed: ${invited.status()} ${await invited.text()}`);
+  const token = await invitationToken(api, headers, email);
+  const accepted = await api.post("/api/staff/v1/auth/invitation/accept", {
+    data: { restaurantSlug: slug, token, password },
+  });
+  if (!accepted.ok()) throw new Error(`Accept ${email} failed: ${accepted.status()} ${await accepted.text()}`);
+  return { email, password };
+}
+
+/** The token in the invitation mail. It is delivered after the commit, so this polls for it. */
+async function invitationToken(
+  api: APIRequestContext,
+  headers: Record<string, string>,
+  email: string,
+): Promise<string> {
+  const mailHeaders = {
+    ...headers,
+    "X-E2E-Secret": process.env.QUICKDISH_E2E_SERVER_SECRET ?? "e2e-server-secret-at-least-24-characters",
+  };
+  const deadline = Date.now() + 20_000;
+  while (Date.now() < deadline) {
+    const response = await api.get("/api/test/v1/mail", { params: { to: email }, headers: mailHeaders });
+    if (response.ok()) {
+      const messages = await response.json() as Array<{ kind: string; link: string | null }>;
+      const invite = messages.find((message) => message.kind === "STAFF_INVITE" && message.link);
+      if (invite) {
+        const token = new URL(invite.link!).searchParams.get("token");
+        if (token) return token;
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  throw new Error(`No invitation mail arrived for ${email}`);
 }
 
 async function seedCategories(api: APIRequestContext, headers: Record<string, string>, slug: string): Promise<Map<string, string>> {
