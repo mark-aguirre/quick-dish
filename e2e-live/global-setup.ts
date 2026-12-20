@@ -29,7 +29,10 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
         try {
           await page.waitForURL((u) => !u.pathname.startsWith("/login"), { timeout: 60_000 });
         } catch (error) {
-          if (await page.getByRole("alert").first().isVisible().catch(() => false)) {
+          // Other pages (e.g. order entry) also render role="alert" regions, so only count an alert while
+          // the browser is still on the login page.
+          const stillOnLogin = new URL(page.url()).pathname.startsWith("/login");
+          if (stillOnLogin && (await page.getByRole("alert").first().isVisible().catch(() => false))) {
             throw new SignInRejected("Sign-in was rejected by the login form. Check the LIVE_* credentials.");
           }
           throw error;
