@@ -29,7 +29,7 @@ async function signIn(page: Page, code: string, email: string, password: string,
 
 const signInAsAdmin = (page: Page) => {
   const { tenantA } = fixture();
-  return signIn(page, tenantA.slug, tenantA.email, tenantA.password, "/menu");
+  return signIn(page, tenantA.slug, tenantA.email, tenantA.password, "/order-entry");
 };
 
 function rowFor(page: Page, name: string) {
@@ -125,7 +125,7 @@ test("an administrator invites a cook, who joins, is promoted, resets their pass
 
     // The role change revoked their session, so the console sends them back to the sign-in page.
     await landsOnSignIn(joiningPage, "/kitchen");
-    await signIn(joiningPage, tenantA.slug, email, FIRST_PASSWORD, "/menu");
+    await signIn(joiningPage, tenantA.slug, email, FIRST_PASSWORD, "/order-entry");
     await expect(joiningPage.getByRole("link", { name: "Staff" })).toBeVisible();
     await expect(joiningPage.getByRole("link", { name: "Settings" })).toBeVisible();
 
@@ -165,7 +165,7 @@ test("an administrator invites a cook, who joins, is promoted, resets their pass
     await joiningPage.getByLabel("Password").fill(FIRST_PASSWORD);
     await joiningPage.getByRole("button", { name: "Sign in" }).click();
     await expect(joiningPage.getByRole("alert").filter({ hasText: "We couldn't sign you in" })).toBeVisible();
-    await signIn(joiningPage, tenantA.slug, email, SECOND_PASSWORD, "/menu");
+    await signIn(joiningPage, tenantA.slug, email, SECOND_PASSWORD, "/order-entry");
     expect((await mailFor(request, email)).filter((mail) => mail.kind === "STAFF_INVITE").length)
       .toBe(invitesBefore);
 

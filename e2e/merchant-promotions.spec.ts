@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, request as apiRequest, test } from "@playwright/test";
 import type { APIRequestContext, Page } from "@playwright/test";
-import { apiUrl, customerUrl, e2eSecret, fixture, staffUrl } from "./fixtures";
+import { apiUrl, customerUrl, e2eSecret, fixture, signedIn, staffUrl } from "./fixtures";
 
 /** One published campaign, as the ADMIN API takes it. */
 interface DraftOverrides {
@@ -134,7 +134,7 @@ async function signIn(page: Page) {
   await page.getByLabel("Restaurant code").fill(tenantA.slug);
   await page.getByLabel("Email").fill(tenantA.email);
   await page.getByLabel("Password").fill(tenantA.password);
-  await Promise.all([page.waitForURL((url) => !url.pathname.startsWith("/login")), page.getByRole("button", { name: "Sign in" }).click()]);
+  await Promise.all([page.waitForURL(signedIn), page.getByRole("button", { name: "Sign in" }).click()]);
 }
 
 test.describe("merchant promotions", () => {

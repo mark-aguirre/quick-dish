@@ -2,7 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, request as playwrightRequest, test, type APIRequestContext, type Page } from "@playwright/test";
-import { apiUrl, customerUrl, fixture, staffUrl } from "./fixtures";
+import { apiUrl, customerUrl, fixture, signedIn, staffUrl } from "./fixtures";
 
 const operatorKey = process.env.QUICKDISH_OPERATOR_KEY ?? "e2e-operator-key-at-least-32-characters";
 const PAUSE_NOTE = "We are catching up on orders. Back in 15 minutes.";
@@ -81,7 +81,7 @@ async function signIn(page: Page) {
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(password);
   await Promise.all([
-    page.waitForURL((url) => !url.pathname.startsWith("/login"), { waitUntil: "domcontentloaded" }),
+    page.waitForURL(signedIn, { waitUntil: "domcontentloaded" }),
     page.getByRole("button", { name: "Sign in" }).click(),
   ]);
 }
@@ -161,7 +161,9 @@ test("a restaurant manages its own profile, hours and payment methods, and its p
   await page.getByRole("checkbox", { name: "QR Ph" }).uncheck();
 
   await page.getByRole("button", { name: "Save changes" }).click();
-  await expect(page.getByRole("status")).toHaveText("Settings saved.");
+  // The privacy card holds a standing notice of its own, so the saved message is named rather than assumed
+  // to be the only live region on the page.
+  await expect(page.getByRole("status").filter({ hasText: "Settings saved." })).toBeVisible();
 
   // The save is what the server now holds, not just what the form shows.
   await page.reload();

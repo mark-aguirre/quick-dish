@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { expect, test, type APIRequestContext, type APIResponse, type Page } from "@playwright/test";
-import { apiUrl, customerUrl, e2eSecret, fixture, secretCanaries, staffUrl } from "./fixtures";
+import { apiUrl, customerUrl, e2eSecret, fixture, secretCanaries, signedIn, staffUrl } from "./fixtures";
 import { linkFromMail, mailHeaders, tokenIn } from "./mail";
 
 async function signIn(page: Page) {
@@ -15,7 +15,7 @@ async function signIn(page: Page) {
     await expect(page.getByLabel("Email")).toHaveValue(tenantA.email);
   }).toPass({ timeout: 10_000 });
   await Promise.all([
-    page.waitForURL((url) => !url.pathname.startsWith("/login"), { waitUntil: "domcontentloaded" }),
+    page.waitForURL(signedIn, { waitUntil: "domcontentloaded" }),
     page.getByRole("button", { name: "Sign in" }).click(),
   ]);
 }

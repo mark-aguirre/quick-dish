@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
-import type { APIRequestContext, Page } from "@playwright/test";
-import { apiUrl, e2eSecret, fixture, staffUrl } from "./fixtures";
+import type { APIRequestContext, Locator, Page } from "@playwright/test";
+import { apiUrl, e2eSecret, fixture, signedIn, staffUrl } from "./fixtures";
 import type { StaffFixture, TenantFixture } from "./fixtures";
 
 /**
@@ -14,6 +14,16 @@ import type { StaffFixture, TenantFixture } from "./fixtures";
  * ever seeing their password.
  */
 
+/**
+ * The navigation link for one area. Orders, Discount claims and Kitchen carry a count badge whose text joins
+ * the link's accessible name once the count is above zero ("Orders 18 new orders"), so the name is matched from
+ * its beginning: a loose match would let the Orders link answer for New order, and an exact one would stop
+ * finding Orders as soon as an order exists.
+ */
+function navLink(navigation: Locator, area: string): Locator {
+  return navigation.getByRole("link", { name: new RegExp(`^${area}\\b`) });
+}
+
 async function signIn(page: Page, tenant: TenantFixture, who: StaffFixture) {
   await page.goto(`${staffUrl}/login`);
   await page.waitForLoadState("networkidle");
@@ -21,7 +31,7 @@ async function signIn(page: Page, tenant: TenantFixture, who: StaffFixture) {
   await page.getByLabel("Email").fill(who.email);
   await page.getByLabel("Password").fill(who.password);
   await Promise.all([
-    page.waitForURL((url) => !url.pathname.startsWith("/login"), { waitUntil: "domcontentloaded" }),
+    page.waitForURL(signedIn, { waitUntil: "domcontentloaded" }),
     page.getByRole("button", { name: "Sign in" }).click(),
   ]);
 }
@@ -73,7 +83,7 @@ test("a cashier is offered their own areas and none of anybody else's", async ({
   await expect(page).not.toHaveURL(/\/login/);
   const navigation = page.getByRole("navigation").first();
   for (const area of ["New order", "Shift", "Orders", "Payments", "Discount claims"]) {
-    await expect(navigation.getByRole("link", { name: area }), area).toBeVisible();
+    await expect(navLink(navigation, area), area).toBeVisible();
   }
   for (const area of ["Menu", "Promotions", "Reports", "Audit log", "Privacy", "Staff", "Settings"]) {
     await expect(navigation.getByRole("link", { name: area, exact: true }), area).toHaveCount(0);
@@ -108,7 +118,7 @@ test("a manager sees the floor and the trail but not the team or the tax identit
 
   const navigation = page.getByRole("navigation").first();
   for (const area of ["New order", "Shift", "Orders", "Menu", "Reports", "Audit log"]) {
-    await expect(navigation.getByRole("link", { name: area }), area).toBeVisible();
+    await expect(navLink(navigation, area), area).toBeVisible();
   }
   for (const area of ["Promotions", "Privacy", "Staff", "Settings"]) {
     await expect(navigation.getByRole("link", { name: area, exact: true }), area).toHaveCount(0);

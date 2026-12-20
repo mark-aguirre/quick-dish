@@ -33,10 +33,11 @@ import ph.quickdish.api.reports.ReportViews.StatutoryTotals;
  * buffers the whole result set first, so the callback shapes when a row is written and not how many are held.
  * Making the driver stream as well would need a fetch size set on the statement.
  *
- * <p>Each export leaves one log line: which report, which window, how many rows, for which restaurant and under
- * which request id. There is no staff email, no display name, no customer name and no order token in it. It is a
- * log line rather than a row because this product has no staff audit table yet; when it gains one, this is the
- * event it records.
+ * <p>Each export leaves one log line: which report, which window, how many rows and under which request id. The
+ * restaurant is not named in it: a raw tenant identifier in a log is a tenant identifier anyone who reads the
+ * logs can correlate, and the request id already ties the line to the call that made it. There is no staff
+ * email, no display name, no customer name and no order token in it either. It is a log line rather than a row
+ * because this product has no staff audit table yet; when it gains one, this is the event it records.
  */
 @Service
 @PreAuthorize("hasAuthority('PERM_REPORT_EXPORT')")
@@ -178,8 +179,7 @@ public class ReportExportService {
     }
 
     private static void audit(String report, LocalDate from, LocalDate to, long rows) {
-        LOG.info("Report exported restaurantId={} report={} from={} to={} rows={} requestId={}",
-                TenantContext.requireTenantId().value(), report, from, to, rows,
+        LOG.info("Report exported report={} from={} to={} rows={} requestId={}", report, from, to, rows,
                 MDC.get(RequestIdFilter.MDC_KEY));
     }
 }

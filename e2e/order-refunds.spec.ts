@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import type { APIRequestContext, Browser, BrowserContext, Page } from "@playwright/test";
-import { apiUrl, customerUrl, e2eSecret, fixture, secretCanaries, staffUrl } from "./fixtures";
+import { apiUrl, customerUrl, e2eSecret, fixture, secretCanaries, signedIn, staffUrl } from "./fixtures";
 
 /**
  * Refunding, cancelling and what each person then sees. Every refund here goes through the fake gateway, which the
@@ -51,7 +51,7 @@ async function signIn(page: Page): Promise<void> {
   await page.getByLabel("Email").fill(tenantA.email);
   await page.getByLabel("Password").fill(tenantA.password);
   await Promise.all([
-    page.waitForURL((url) => !url.pathname.startsWith("/login"), { waitUntil: "domcontentloaded" }),
+    page.waitForURL(signedIn, { waitUntil: "domcontentloaded" }),
     page.getByRole("button", { name: "Sign in" }).click(),
   ]);
 }
@@ -124,7 +124,10 @@ test("a paid order reaches the kitchen board", async ({ page, browser }) => {
 });
 
 // 2. An administrator refunds one line with a reason; the diner sees it and the ticket shows the cancelled unit.
-test("a line refund reaches the diner's page and the kitchen ticket", async ({ page, browser }) => {
+test("a line refund reaches the diner's page and the kitchen ticket", async ({ page, browser }, testInfo) => {
+  // A diner's checkout, a staff sign-in, the kitchen board and the refund dialog, in three pages of two
+  // contexts. The default per-test budget is for one screen, and WebKit does not finish this one inside it.
+  testInfo.setTimeout(120_000);
   const orderNumber = await payForAnOrder(page);
   const { context, staff } = await signedInStaff(browser);
   const kitchen = await context.newPage();
@@ -161,7 +164,9 @@ test("a line refund reaches the diner's page and the kitchen ticket", async ({ p
 
 // 3. A paid order is cancelled: the board drops the ticket live, the diner sees the full refund and the public
 //    reason, and the Payments screen shows the refunded total and net collected.
-test("cancelling a paid order drops the ticket, refunds in full and nets the payment", async ({ page, browser }) => {
+test("cancelling a paid order drops the ticket, refunds in full and nets the payment", async ({ page, browser }, testInfo) => {
+  // The same journey as the line refund, and the Payments screen after it.
+  testInfo.setTimeout(120_000);
   const orderNumber = await payForAnOrder(page);
   const { context, staff } = await signedInStaff(browser);
   const kitchen = await context.newPage();

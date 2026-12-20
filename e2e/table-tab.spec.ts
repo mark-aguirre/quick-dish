@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, request as playwrightRequest, test } from "@playwright/test";
 import type { APIRequestContext, Page } from "@playwright/test";
-import { apiUrl, customerUrl, e2eSecret, fixture, staffUrl } from "./fixtures";
+import { apiUrl, customerUrl, e2eSecret, fixture, signedIn, staffUrl } from "./fixtures";
 
 /**
  * The running table tab: two rounds on one bill, both cooking at once, and a bill the table splits and pays
@@ -205,7 +205,7 @@ async function signIn(page: Page) {
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(password);
   await Promise.all([
-    page.waitForURL((url) => !url.pathname.startsWith("/login"), { waitUntil: "domcontentloaded" }),
+    page.waitForURL(signedIn, { waitUntil: "domcontentloaded" }),
     page.getByRole("button", { name: "Sign in" }).click(),
   ]);
 }

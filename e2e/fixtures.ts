@@ -45,6 +45,16 @@ export function secretCanaries(): string[] {
   ];
 }
 
+/**
+ * True once the console has finished signing a member in. The sign-in form sends the browser to "/", and the
+ * console then redirects from there to the first area the member's roles allow, so "anything but /login" is
+ * reached one navigation too early: a spec that goes on to open its own screen has that navigation interrupted
+ * by the redirect still in flight.
+ */
+export function signedIn(url: URL): boolean {
+  return !url.pathname.startsWith("/login") && url.pathname !== "/";
+}
+
 export const apiUrl = process.env.E2E_API_URL ?? "http://127.0.0.1:18080";
 export const customerUrl = process.env.E2E_CUSTOMER_URL ?? "https://order.localtest.me:8443";
 export const staffUrl = process.env.E2E_STAFF_URL ?? "https://app.localtest.me:8443";

@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
-import { fixture, staffUrl } from "./fixtures";
+import { fixture, signedIn, staffUrl } from "./fixtures";
 import type { TenantFixture } from "./fixtures";
 
 /**
@@ -28,7 +28,7 @@ async function signIn(page: Page, tenant: TenantFixture) {
   await page.getByLabel("Email").fill(tenant.email);
   await page.getByLabel("Password").fill(tenant.password);
   await Promise.all([
-    page.waitForURL((url) => !url.pathname.startsWith("/login"), { waitUntil: "domcontentloaded" }),
+    page.waitForURL(signedIn, { waitUntil: "domcontentloaded" }),
     page.getByRole("button", { name: "Sign in" }).click(),
   ]);
 }

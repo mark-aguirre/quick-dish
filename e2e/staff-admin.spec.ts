@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
-import { fixture, staffUrl } from "./fixtures";
+import { fixture, signedIn, staffUrl } from "./fixtures";
 
 async function signIn(page: import("@playwright/test").Page) {
   const { tenantA } = fixture();
@@ -12,7 +12,7 @@ async function signIn(page: import("@playwright/test").Page) {
   await expect(page.getByLabel("Restaurant code")).toHaveValue(tenantA.slug);
   await expect(page.getByLabel("Email")).toHaveValue(tenantA.email);
   await Promise.all([
-    page.waitForURL((url) => !url.pathname.startsWith("/login"), { waitUntil: "domcontentloaded" }),
+    page.waitForURL(signedIn, { waitUntil: "domcontentloaded" }),
     page.getByRole("button", { name: "Sign in" }).click(),
   ]);
 }

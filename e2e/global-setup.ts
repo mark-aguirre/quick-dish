@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { request, type APIRequestContext } from "@playwright/test";
 import type { E2eFixture, TenantFixture } from "./fixtures";
@@ -7,6 +7,8 @@ import { MENU_CATEGORIES, MENU_PRODUCTS, type MenuProductFixture } from "./menu-
 const apiUrl = process.env.E2E_API_URL ?? "http://127.0.0.1:18080";
 const operatorKey = process.env.QUICKDISH_OPERATOR_KEY ?? "e2e-operator-key-at-least-32-characters";
 const imageDirectory = join(process.cwd(), "e2e", "assets", "menu");
+/** Comfortably inside the API's fifteen-minute access-token lifetime, and longer than any single test. */
+const TOKEN_REFRESH_INTERVAL_MS = 5 * 60_000;
 
 interface CategoryView {
   id: string;
@@ -31,8 +33,49 @@ export default async function globalSetup() {
     const tenantA = await provision(api, `e2e-a-${runId}`, "QuickDish E2E A", `admin-a-${runId}@quickdish.test`, "Table 12");
     const tenantB = await provision(api, `e2e-b-${runId}`, "QuickDish E2E B", `admin-b-${runId}@quickdish.test`, "Table 99");
     const state: E2eFixture = { tenantA, tenantB };
-    mkdirSync(join(process.cwd(), "e2e", ".state"), { recursive: true });
-    writeFileSync(join(process.cwd(), "e2e", ".state", "fixture.json"), JSON.stringify(state), { mode: 0o600 });
+    writeState(state);
+    keepTokensFresh(state);
+  } finally {
+    await api.dispose();
+  }
+}
+
+/** The fixture file every spec reads. Written through a temporary name so a spec never reads half of it. */
+function writeState(state: E2eFixture): void {
+  const directory = join(process.cwd(), "e2e", ".state");
+  const file = join(directory, "fixture.json");
+  const pending = `${file}.pending`;
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(pending, JSON.stringify(state), { mode: 0o600 });
+  renameSync(pending, file);
+}
+
+/**
+ * Re-mints both administrators' access tokens for as long as the run lasts. The API issues a token that lives
+ * fifteen minutes, which is shorter than a whole run of this suite, so the token minted here would be refused
+ * by the API before the last specs reach it, and every assertion on a status code would read 401 instead of
+ * what it is about. The timer is unreferenced, so it never holds the runner open by itself, and a failure to
+ * refresh is reported rather than swallowed: the next spec would fail on the stale token.
+ */
+function keepTokensFresh(state: E2eFixture): void {
+  setInterval(() => {
+    void refreshTokens(state).catch((error: unknown) => {
+      console.error("[e2e] the fixture tokens could not be refreshed", error);
+    });
+  }, TOKEN_REFRESH_INTERVAL_MS).unref();
+}
+
+async function refreshTokens(state: E2eFixture): Promise<void> {
+  const api = await request.newContext({ baseURL: apiUrl });
+  try {
+    for (const tenant of [state.tenantA, state.tenantB]) {
+      const login = await api.post("/api/staff/v1/auth/login", {
+        data: { restaurantSlug: tenant.slug, email: tenant.email, password: tenant.password },
+      });
+      if (!login.ok()) throw new Error(`Token refresh for ${tenant.slug} failed: ${login.status()}`);
+      tenant.token = ((await login.json()) as { accessToken: string }).accessToken;
+    }
+    writeState(state);
   } finally {
     await api.dispose();
   }
