@@ -63,7 +63,9 @@ class PayMongoWebhookSchedulingIT {
 
     @Test
     void theWorkerReleasesAStoredEventOnItsOwnAfterTheRequestHasReturned() {
-        jdbc.execute("truncate table restaurants cascade");
+        // No truncate here, unlike every other webhook test: this is the one class whose worker timer is on, and its
+        // container is this class's own, so there is nothing to clear and a truncate would only race the worker's
+        // poll for the locks the cascade needs (observed as a deadlock).
         UUID restaurantId = WebhookTestSupport.restaurant(jdbc, "casa-verde", "Casa Verde");
         UUID tableId = WebhookTestSupport.table(jdbc, scenes, restaurantId, "Table 7");
         credentials.store(new StorePaymentCredentialsCommand(restaurantId, "TEST", "sk_test_SchedulingKey000000001",
