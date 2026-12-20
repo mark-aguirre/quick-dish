@@ -147,7 +147,7 @@
 .qp-custom-dates input:focus-visible,
 .qp-date-select:focus-within { border-color: var(--qd-green); outline: 3px solid color-mix(in srgb, var(--qd-green) 18%, transparent); outline-offset: 1px; }
 
-.qp-filters { display: flex; align-items: center; gap: var(--qd-space-2); overflow-x: auto; scrollbar-width: thin; }
+.qp-filters { display: flex; align-items: center; gap: var(--qd-space-2); overflow-x: auto; }
 .qp-filters button { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: var(--qd-space-2); min-height: var(--qd-target-min); padding: 0 var(--qd-space-3); border: 1px solid var(--qd-line); border-radius: 999px; background: var(--qd-mint); color: var(--qd-green); font-weight: 800; cursor: pointer; }
 .qp-filters button:hover { border-color: var(--qd-green); background: var(--qd-surface); }
 .qp-filters button[aria-pressed="true"] { border-color: var(--qd-green); background: var(--qd-green); color: var(--qd-on-green); }

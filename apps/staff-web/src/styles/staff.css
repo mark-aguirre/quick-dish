@@ -109,7 +109,6 @@
   background: var(--qd-surface);
   border-bottom: 1px solid var(--qd-line);
   color: var(--qd-ink);
-  scrollbar-width: thin;
 }
 
 .qs-nav__list {
@@ -441,7 +440,6 @@
     height: 100dvh;
     /* Scroll the rail vertically only; a long label must never push a sideways scrollbar. */
     overflow: hidden auto;
-    scrollbar-width: thin;
   }
 
   .qs-chrome > * {
@@ -1233,8 +1231,6 @@
   max-width: 100%;
   padding: 0 0 var(--qd-space-1);
   overflow-x: auto;
-  scrollbar-color: var(--qd-green) var(--qd-mint);
-  scrollbar-width: thin;
 }
 
 .qm-categories button {

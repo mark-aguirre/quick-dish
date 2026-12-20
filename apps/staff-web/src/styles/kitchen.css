@@ -281,8 +281,6 @@
   padding-bottom: var(--qd-space-2);
   overflow-x: auto;
   overscroll-behavior-inline: contain;
-  scrollbar-color: var(--color-primary) var(--color-surface-mint);
-  scrollbar-width: thin;
 }
 
 .qk-column {
