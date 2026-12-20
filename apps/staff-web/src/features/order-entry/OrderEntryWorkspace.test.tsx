@@ -134,17 +134,17 @@ describe("the counter screen", () => {
   it("asks which table only for a dine-in order", async () => {
     await openWorkspace();
 
-    expect(screen.queryByLabelText("Table")).not.toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Table" })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("radio", { name: "Dine-in" }));
 
-    expect(screen.getByLabelText("Table")).toBeInTheDocument();
-    expect(screen.getByRole("option", { name: "Table 04" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Table" })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Table 04" })).toBeInTheDocument();
     expect(screen.getByText("Served at a table, so the restaurant's service charge applies.")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("radio", { name: "Takeout" }));
 
-    expect(screen.queryByLabelText("Table")).not.toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Table" })).not.toBeInTheDocument();
     expect(screen.getByText("Carried out from the counter. No service charge.")).toBeInTheDocument();
   });
 
@@ -156,7 +156,7 @@ describe("the counter screen", () => {
     expect(screen.getByRole("button", { name: "Create order" })).toBeDisabled();
     expect(screen.getByText("Choose a table before creating this order.")).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText("Table"), { target: { value: TABLE } });
+    fireEvent.click(screen.getByRole("radio", { name: "Table 04" }));
 
     expect(screen.getByRole("button", { name: "Create order" })).toBeEnabled();
   });

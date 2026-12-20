@@ -1,4 +1,4 @@
-﻿# QuickDish live e2e feature coverage
+# QuickDish live e2e feature coverage
 
 Feature coverage, not code coverage. Each row is one user-visible feature or action in the staff console or the diner flow. "Spec" is the file under `e2e-live/`; the text after it is the test name (or its prefix).
 
@@ -87,7 +87,10 @@ Run: see `README.md`. Writes need `LIVE_ALLOW_WRITES=1`.
 | Print paper size | kitchen: print paper size can be changed |
 | Auto-print | kitchen: auto-print can be toggled |
 | New ticket arrives, Start to Preparing | diner-tab-flow: kitchen: the round arrives as a new ticket and Start... |
+| Start order is accepted by the API, the Start button gives way to Complete | diner-tab-flow: kitchen: the round arrives as a new ticket and Start... |
+| Diner status page shows the round as Preparing | diner-tab-flow: diner: the customer status page reflects Preparing |
 | Complete, Undo, Complete | diner-tab-flow: kitchen: Complete shows an Undo toast... |
+| Diner status after Complete | not covered: only the Preparing status is asserted on the diner page; Orders asserts the Completed status |
 
 ## Discount claims
 
@@ -189,7 +192,33 @@ Run: see `README.md`. Writes need `LIVE_ALLOW_WRITES=1`.
 | Kitchen receives round | diner-tab-flow: kitchen (see Kitchen) |
 | Pay at PayMongo | not covered: never complete a real payment (user decision) |
 
+## Shift and cash drawer
+| Feature | Covering test |
+|---|---|
+| Shift screen, Z-read panel offered (not taken) | shift-drawer: the shift screen offers the drawer and the Z-read panel... |
+| Open a shift with a float | shift-drawer: opening a shift with a float shows the live drawer |
+| Money in and out, movement list, drawer totals | shift-drawer: money in and out is listed and moves the expected cash |
+| X-read (expected cash) | shift-drawer: the X-read states what the drawer should hold |
+| Exact count closes the shift | shift-drawer: an exact count closes the shift with nothing left to approve |
+| Skips when a shift is already open | shift-drawer: every test skips; the open shift is never touched |
+| Short count needing manager approval, manager override on cashier movements | not covered: needs cashier and manager accounts, and inviting staff sends real email (user decision) |
+| Cashier cannot take a Z-read | not covered: needs a cashier account (staff invite sends real email) |
+| Take a Z-read | not covered: a Z-read is permanent and locks the business date for the real restaurant |
+| Second open shift refused (API 409) | not covered: API-level check that needs a bearer token; the live suite drives the UI only |
+
+## Privacy (Data Privacy Act)
+| Feature | Covering test |
+|---|---|
+| Register page, state and subject filters | privacy-register: shows the register with its state and subject filters |
+| Intake form fields and cancel | privacy-register: the intake form lists what can be recorded and can be cancelled |
+| Intake refuses an unusable contact, nothing sent | privacy-register: the intake form refuses an unusable contact before anything is sent |
+| Diner privacy notice: version, contact, noindex | privacy-notice: the notice names its version, who to contact... |
+| Record, verify identity, link claims, access pack, withdraw | not covered: a register row is a legal record that can never be deleted, so it would stay on production |
+| Role gates, tenant wall, state machine (API) | not covered: needs staff accounts of several roles and a second restaurant; covered by the local suite |
+| Consent box on the checkout discount form, consent cutoff | not covered: needs a cart and a Senior/PWD claim (real discount data), and the cutoff is a settings change |
+| Publish the privacy notice | not covered: changes the published notice of the real restaurant and cannot be undone |
+
 ## Totals
 
-Covered: 107 of 115 features (93%). Not covered: 8, each listed above with its reason.
+Covered: 119 of 136 features (88%). Not covered: 17, each listed above with its reason.
 

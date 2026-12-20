@@ -21,6 +21,9 @@ let tableCreated = false;
 let modeSwitched = false;
 let dinerLink = "";
 let orderNumber = "";
+// The tab is bound to the browser that opened it, so the diner context stays open until afterAll.
+let dinerContext: BrowserContext | undefined;
+let dinerTabPage: Page | undefined;
 
 const save = (page: Page) => page.getByRole("button", { name: "Save changes" });
 const payPerOrder = (page: Page) => page.getByRole("radio", { name: /^Pay per order/ });
@@ -189,6 +192,7 @@ test.describe("diner ordering in Table tab mode", () => {
   test.beforeAll(() => requireWrites());
   test.afterAll(async ({ browser }) => {
     test.setTimeout(300_000);
+    await dinerContext?.close().catch(() => undefined);
     await restore(browser);
   });
 
@@ -242,6 +246,7 @@ test.describe("diner ordering in Table tab mode", () => {
     test.setTimeout(180_000);
     expect(dinerLink, "the chair link from the previous test").not.toBe("");
     const diner = await browser.newContext({ storageState: undefined });
+    dinerContext = diner;
     try {
       const page = await diner.newPage();
       // A product without modifiers is added straight from the menu ("Add <name>"); one with modifiers opens
@@ -262,8 +267,11 @@ test.describe("diner ordering in Table tab mode", () => {
       await expect(page.getByText(dish).first()).toBeVisible();
       await page.getByRole("button", { name: /Send to kitchen/ }).click();
       await page.waitForURL(/\/tab\//, { timeout: 60_000 });
-    } finally {
+      dinerTabPage = page;
+    } catch (error) {
       await diner.close();
+      dinerContext = undefined;
+      throw error;
     }
   });
 
@@ -275,8 +283,30 @@ test.describe("diner ordering in Table tab mode", () => {
     const ticket = kitchenTicket(page);
     orderNumber = ((await ticket.getByRole("button", { name: /^Start order / }).getAttribute("aria-label")) ?? "").replace(/^Start order /, "");
     expect(orderNumber).not.toBe("");
+    const started = page.waitForResponse((response) => {
+      if (!response.url().includes("/api/kitchen/orders/") || !response.url().endsWith("/transitions")) return false;
+      try {
+        return (response.request().postDataJSON() as { targetStatus?: string }).targetStatus === "PREPARING";
+      } catch {
+        return false;
+      }
+    });
     await ticket.getByRole("button", { name: /^Start order / }).click();
+    expect((await started).ok()).toBe(true);
     await expect(page.getByRole("region", { name: "Preparing" }).locator("article.qk-ticket").filter({ hasText: dish })).toBeVisible({ timeout: 30_000 });
+    await expect(ticket.getByRole("button", { name: /^Start order / })).toHaveCount(0);
+    await expect(ticket.getByRole("button", { name: /^Complete order / })).toBeVisible();
+  });
+
+  test("diner: the customer status page reflects Preparing", async () => {
+    test.setTimeout(120_000);
+    expect(dinerTabPage, "the diner tab page from the send-to-kitchen test").toBeDefined();
+    const page = dinerTabPage!;
+    await page.reload();
+    // In Table tab mode the diner's tab page lists each round with the kitchen's status.
+    const round = page.getByRole("region", { name: "Rounds" }).getByRole("listitem").filter({ hasText: "Round 1" }).first();
+    await expect(round).toContainText("Preparing", { timeout: 30_000 });
+    await expect(round).not.toContainText(/Completed|Received/);
   });
 
   test("kitchen: Complete shows an Undo toast, Undo keeps the ticket, and a second Complete finishes it", async ({ page }) => {

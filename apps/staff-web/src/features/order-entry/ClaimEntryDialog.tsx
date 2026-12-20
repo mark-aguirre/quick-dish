@@ -64,11 +64,11 @@ export function ClaimEntryDialog({ value, onSave, onClose }: Readonly<ClaimEntry
       <div className="qo-detail__section">
         <fieldset className="qoe-group">
           <legend>Discount type</legend>
-          <label className="qoe-option">
+          <label className="qoe-tile qoe-option">
             <input type="radio" name="claim-type" checked={draft?.type === "SENIOR_CITIZEN"} onChange={() => selectType("SENIOR_CITIZEN")} />
             <span>Senior Citizen</span>
           </label>
-          <label className="qoe-option">
+          <label className="qoe-tile qoe-option">
             <input type="radio" name="claim-type" checked={draft?.type === "PWD"} onChange={() => selectType("PWD")} />
             <span>PWD</span>
           </label>
@@ -85,7 +85,7 @@ export function ClaimEntryDialog({ value, onSave, onClose }: Readonly<ClaimEntry
               <input type="text" maxLength={100} autoComplete="off" value={draft.idReference} onChange={(event) => setDraft({ ...draft, idReference: event.target.value })} />
               <small>Enter the number only. Never photograph or upload the card.</small>
             </label>
-            <label className="qoe-consent">
+            <label className="qoe-tile qoe-consent">
               <input
                 type="checkbox"
                 checked={draft.consent?.acknowledged === true}

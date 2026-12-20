@@ -59,7 +59,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 describe("CashTenderDialog", () => {
   it("will not confirm until the tender covers the amount due, and never above the change cap", () => {
     openTender();
-    const confirm = screen.getByRole("button", { name: "Take ₱342.00" });
+    const confirm = screen.getByRole("button", { name: "Confirm cash payment" });
     const field = screen.getByLabelText(/Cash received/);
 
     expect(confirm).toBeDisabled();
@@ -84,8 +84,8 @@ describe("CashTenderDialog", () => {
   it("fills the field from a quick tender and offers no note smaller than the amount due", () => {
     openTender();
 
-    expect(screen.getByRole("button", { name: "₱20.00" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "₱100.00" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "₱20.00" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "₱100.00" })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "₱500.00" }));
     expect(screen.getByLabelText(/Cash received/)).toHaveValue("500.00");
@@ -100,7 +100,7 @@ describe("CashTenderDialog", () => {
     openTender();
 
     fireEvent.change(screen.getByLabelText(/Cash received/), { target: { value: "500" } });
-    fireEvent.click(screen.getByRole("button", { name: "Take ₱342.00" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm cash payment" }));
 
     await waitFor(() => expect(screen.getByTestId("cash-change")).toHaveTextContent("₱158.00"));
     expect(fetchMock.mock.calls[0][0]).toBe(TENDER_PATH);
@@ -113,11 +113,11 @@ describe("CashTenderDialog", () => {
     openTender();
 
     fireEvent.change(screen.getByLabelText(/Cash received/), { target: { value: "500" } });
-    fireEvent.click(screen.getByRole("button", { name: "Take ₱342.00" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm cash payment" }));
 
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Someone may still be paying for this online."));
     expect(screen.getByLabelText(/Cash received/)).toHaveValue("");
-    expect(screen.getByRole("button", { name: "Take ₱342.00" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Confirm cash payment" })).toBeDisabled();
     expect(onCollected).not.toHaveBeenCalled();
   });
 
@@ -127,12 +127,12 @@ describe("CashTenderDialog", () => {
     openTender({ onAmountChanged });
 
     fireEvent.change(screen.getByLabelText(/Cash received/), { target: { value: "500" } });
-    fireEvent.click(screen.getByRole("button", { name: "Take ₱342.00" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm cash payment" }));
 
     await waitFor(() => expect(screen.getByTestId("cash-amount-due")).toHaveTextContent("₱280.00"));
     expect(onAmountChanged).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("alert")).toHaveTextContent("The amount due changed.");
-    expect(screen.getByRole("button", { name: "Take ₱280.00" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Confirm cash payment" })).toBeDisabled();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(onCollected).not.toHaveBeenCalled();
   });

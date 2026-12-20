@@ -8,6 +8,7 @@ import { cashPaymentViewSchema } from "./admin-schemas";
 import { AccessibleDialog } from "./AccessibleDialog";
 import { TENDER_PRESET_CENTAVOS, cashRefusalSentence, changeCentavos, tenderHint, tenderIsAcceptable } from "./cash-tender";
 import { centavosToPesos, formatPhp, pesosToCentavos } from "./format";
+import { NumberPad, applyPadKey } from "./NumberPad";
 
 export type CashPaymentView = components["schemas"]["CashPaymentView"];
 
@@ -119,50 +120,80 @@ export function CashTenderDialog({ amountDueCentavos, tenderPath, subject, onAmo
         <button className="qo-detail__close qd-focusable" type="button" aria-label="Close" onClick={onClose}><X aria-hidden="true" /></button>
       </header>
 
-      <div className="qo-detail__section">
-        {phase.kind === "refused" ? <p className="qct-error" role="alert">{phase.message}</p> : null}
+      <div className="qo-detail__section qct-body">
+        {phase.kind === "refused" ? <p className="qct-error qct-body__error" role="alert">{phase.message}</p> : null}
 
-        <p className="qct-due">
-          <span>Amount due</span>
-          <strong className="qo-money" data-testid="cash-amount-due">{formatPhp(amountDue)}</strong>
-        </p>
+        <div className="qct-left">
+          <p className="qct-due">
+            <span>Amount due</span>
+            <strong className="qo-money" data-testid="cash-amount-due">{formatPhp(amountDue)}</strong>
+          </p>
 
-        <div className="qct-presets" role="group" aria-label="Quick tender">
-          <button type="button" className="qct-button qd-focusable" disabled={inFlight} onClick={() => setTender(centavosToPesos(amountDue))}>Exact</button>
-          {TENDER_PRESET_CENTAVOS.map((preset) => (
-            <button
-              key={preset}
-              type="button"
-              className="qct-button qd-focusable"
-              disabled={inFlight || preset < amountDue}
-              onClick={() => setTender(centavosToPesos(preset))}
-            >
-              {formatPhp(preset)}
-            </button>
-          ))}
+          <label className="qct-field">
+            <span>Cash received</span>
+            <span className="qct-field__box">
+              <span className="qct-field__prefix" aria-hidden="true">₱</span>
+              <input
+                type="text"
+                inputMode="none"
+                readOnly
+                autoComplete="off"
+                value={tender}
+                disabled={inFlight}
+                data-dialog-initial-focus
+                aria-describedby="cash-tender-hint"
+                onChange={(event) => setTender(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.ctrlKey || event.metaKey || event.altKey) return;
+                  if (/^[0-9.]$/.test(event.key) || event.key === "Backspace") {
+                    event.preventDefault();
+                    setTender((current) => applyPadKey(current, event.key));
+                  }
+                }}
+              />
+            </span>
+            <small id="cash-tender-hint">{tenderHint(amountDue, tendered, tender !== "")}</small>
+          </label>
+
+          <div className="qct-quick" role="group" aria-label="Quick tender">
+            <span className="qct-quick__title" aria-hidden="true">Quick amounts</span>
+            <div className="qct-presets">
+              <button
+                type="button"
+                className="qct-button qd-focusable"
+                aria-pressed={tender === centavosToPesos(amountDue)}
+                disabled={inFlight}
+                onClick={() => setTender(centavosToPesos(amountDue))}
+              >
+                Exact
+              </button>
+              {TENDER_PRESET_CENTAVOS.filter((preset) => preset >= amountDue).map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  className="qct-button qd-focusable"
+                  aria-pressed={tender === centavosToPesos(preset)}
+                  disabled={inFlight}
+                  onClick={() => setTender(centavosToPesos(preset))}
+                >
+                  {formatPhp(preset)}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <p className="qct-changebox" aria-live="polite">
+            <span>Change to give</span>
+            <strong className="qo-money" data-testid="cash-change-preview">{formatPhp(change)}</strong>
+          </p>
         </div>
 
-        <label className="qct-field">
-          <span>Cash received</span>
-          <input
-            type="text"
-            inputMode="decimal"
-            autoComplete="off"
-            value={tender}
-            disabled={inFlight}
-            data-dialog-initial-focus
-            aria-describedby="cash-tender-hint"
-            onChange={(event) => setTender(event.target.value)}
-          />
-          <small id="cash-tender-hint">{tenderHint(amountDue, tendered, tender !== "")}</small>
-        </label>
+        <div className="qct-right">
+          <p className="qct-right__title" aria-hidden="true">Enter amount</p>
+          <NumberPad value={tender} onChange={setTender} disabled={inFlight} />
+        </div>
 
-        <p className="qct-change" aria-live="polite">
-          <span>Change</span>
-          <strong className="qo-money" data-testid="cash-change-preview">{formatPhp(change)}</strong>
-        </p>
-
-        <div className="qct-actions">
+        <div className="qct-actions qct-body__actions">
           <button type="button" className="qct-button qd-focusable" disabled={inFlight} onClick={onClose}>Cancel</button>
           <button
             type="button"
@@ -171,10 +202,9 @@ export function CashTenderDialog({ amountDueCentavos, tenderPath, subject, onAmo
             aria-busy={inFlight}
             onClick={() => void confirm()}
           >
-            {inFlight ? "Taking cash…" : `Take ${formatPhp(amountDue)}`}
+            {inFlight ? "Taking cash…" : "Confirm cash payment"}
           </button>
         </div>
-      </div>
-    </AccessibleDialog>
+      </div>    </AccessibleDialog>
   );
 }

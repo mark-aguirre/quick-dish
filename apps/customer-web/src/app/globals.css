@@ -1,4 +1,4 @@
-@import "tailwindcss";
+﻿@import "tailwindcss";
 @import "@quickdish/ui/tokens.css";
 @import "../styles/customer.css";
 @import "../styles/receipt.css";
@@ -27,4 +27,18 @@ body {
 ::selection {
   background: var(--qd-mango);
   color: var(--qd-ink);
+}
+
+/* Themed scrollbars: mint track, green rounded thumb. */
+::-webkit-scrollbar { width: 12px; height: 12px; }
+::-webkit-scrollbar-track { background: var(--qd-mint); }
+::-webkit-scrollbar-thumb {
+  background: var(--qd-green);
+  border: 3px solid var(--qd-mint);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover { background: var(--color-primary-dark, var(--qd-green)); }
+::-webkit-scrollbar-corner { background: var(--qd-mint); }
+@supports (-moz-appearance: none) {
+  * { scrollbar-width: thin; scrollbar-color: var(--qd-green) var(--qd-mint); }
 }

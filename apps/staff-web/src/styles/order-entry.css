@@ -34,20 +34,7 @@
   font-weight: 600;
 }
 .qoe-channel__option {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 44px;
-  padding: 0 14px;
-  border: 1px solid var(--qd-line);
-  border-radius: 999px;
-  cursor: pointer;
-}
-.qoe-channel__option[data-selected] {
-  border-color: var(--qd-green);
-  background: var(--qd-mint);
-  color: var(--qd-green);
-  font-weight: 600;
+  flex: 1 1 140px;
 }
 .qoe-channel__hint {
   flex-basis: 100%;
@@ -77,8 +64,69 @@
   color: var(--qd-muted);
   font-size: 0.82rem;
 }
-.qoe-table {
-  max-width: 320px;
+/*
+ * Touch tiles: the order screen is used on tablets and touch monitors, so every choice is a large tile
+ * you tap anywhere on. The native radio or checkbox stays in the DOM, invisible, for screen readers,
+ * keyboards and form state; it is never drawn as a small mouse-sized control.
+ */
+.qoe-tile {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 56px;
+  padding: 0 18px;
+  border: 2px solid var(--qd-line);
+  border-radius: 14px;
+  background: var(--qd-surface);
+  color: var(--qd-ink);
+  font-size: 1rem;
+  text-align: center;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+.qoe-tile > input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.qoe-tile:has(> input:checked) {
+  border-color: var(--qd-green);
+  background: var(--qd-mint);
+  color: var(--qd-green);
+  font-weight: 600;
+}
+.qoe-tile:has(> input:focus-visible) {
+  outline: 3px solid var(--qd-green);
+  outline-offset: 2px;
+}
+.qoe-tile:active:not(:has(> input:disabled)) {
+  transform: scale(0.98);
+}
+.qoe-tile:has(> input:disabled) {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.qoe-tables {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--qd-line);
+  border-radius: 12px;
+  background: var(--qd-surface);
+}
+.qoe-tables legend {
+  padding: 0 4px;
+  font-weight: 600;
 }
 .qoe-menu {
   display: grid;
@@ -326,12 +374,8 @@
   font-weight: 600;
 }
 .qoe-option {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: 8px;
-  align-items: center;
-  min-height: 44px;
-  cursor: pointer;
+  justify-content: space-between;
+  text-align: left;
 }
 .qoe-options__actions {
   display: flex;
@@ -341,23 +385,25 @@
 }
 /* The counter attestation: the cashier says they showed the notice to the person whose card they are checking. */
 .qoe-consent {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 10px;
-  align-items: start;
-  min-height: 44px;
+  justify-content: flex-start;
   margin: 0 0 6px;
-  padding: 10px 12px;
-  border: 1px solid var(--qd-line);
-  border-radius: 12px;
+  padding: 12px 14px;
   background: var(--qd-mint);
-  cursor: pointer;
+  font-size: 0.95rem;
+  text-align: left;
 }
-.qoe-consent input {
-  inline-size: 1.15rem;
-  block-size: 1.15rem;
-  margin: 2px 0 0;
-  accent-color: var(--qd-green);
+.qoe-consent::before {
+  content: "";
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border: 2px solid var(--qd-border-control);
+  border-radius: 8px;
+  background: var(--qd-surface);
+}
+.qoe-consent:has(> input:checked)::before {
+  border-color: var(--qd-green);
+  background: var(--qd-green) center / 18px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12l5 5 9-10'/%3E%3C/svg%3E");
 }
 .qoe-consent__hint {
   margin: 0 0 14px;
@@ -367,7 +413,7 @@
 
 /* The cash tender, shared by the counter screen, the Orders list and the Tabs screen. */
 .qct-dialog {
-  width: min(460px, 94vw);
+  width: min(760px, 96vw);
 }
 .qct-due,
 .qct-change {
@@ -483,4 +529,163 @@
     overflow-x: auto;
     padding-bottom: 4px;
   }
+}
+
+/* The cash tender is two columns: what is owed and taken on the left, a touch number pad on the right. */
+.qct-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px 20px;
+  align-items: start;
+}
+.qct-body__error {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.qct-body__actions {
+  grid-column: 1 / -1;
+  padding-top: 14px;
+  border-top: 1px solid var(--qd-line);
+}
+.qct-body__actions .qct-button {
+  min-height: 56px;
+}
+.qct-body__actions .qct-button--primary {
+  flex: 1 1 auto;
+  font-size: 1.1rem;
+}
+.qct-left {
+  display: grid;
+  gap: 12px;
+}
+.qct-left .qct-due,
+.qct-left .qct-field,
+.qct-left .qct-changebox {
+  margin: 0;
+}
+.qct-due {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--qd-mango-soft, #fff3d6);
+}
+.qct-field__box {
+  position: relative;
+  display: block;
+}
+.qct-field__prefix {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 14px;
+  display: flex;
+  align-items: center;
+  font-size: 1.6rem;
+  font-weight: 700;
+  pointer-events: none;
+}
+.qct-field__box input {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 64px;
+  padding: 8px 14px 8px 40px;
+  border: 2px solid var(--qd-green);
+  font-size: 1.8rem;
+  font-weight: 700;
+}
+.qct-quick {
+  display: grid;
+  gap: 6px;
+}
+.qct-quick__title {
+  font-weight: 600;
+}
+.qct-quick .qct-presets {
+  margin: 0;
+}
+.qct-quick .qct-button {
+  min-height: 52px;
+}
+.qct-button[aria-pressed="true"] {
+  border-color: var(--qd-green);
+  background: var(--qd-mint);
+  color: var(--qd-green);
+}
+.qct-changebox {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  align-items: center;
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--qd-mint);
+  font-weight: 600;
+}
+.qct-changebox strong {
+  color: var(--qd-green);
+  font-size: 1.6rem;
+}
+.qct-right {
+  display: grid;
+  gap: 8px;
+  justify-items: center;
+}
+.qct-right__title {
+  justify-self: start;
+  margin: 0;
+  font-weight: 600;
+}
+@media (max-width: 640px) {
+  .qct-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* The touch number pad: big keys, three across, no device keyboard. */
+.qnp {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  width: 100%;
+}
+.qnp__key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 64px;
+  border: 1px solid var(--qd-line);
+  border-radius: 14px;
+  background: var(--qd-surface);
+  color: var(--qd-ink);
+  font: inherit;
+  font-size: 1.6rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.qnp__key:active:not(:disabled) {
+  background: var(--qd-mint);
+  transform: scale(0.97);
+}
+.qnp__key:disabled,
+.qnp__clear:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.qnp__key--muted svg {
+  width: 28px;
+  height: 28px;
+}
+.qnp__clear {
+  grid-column: 1 / -1;
+  justify-self: center;
+  min-height: 48px;
+  padding: 0 24px;
+  border: 0;
+  background: none;
+  color: var(--qd-green);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
 }

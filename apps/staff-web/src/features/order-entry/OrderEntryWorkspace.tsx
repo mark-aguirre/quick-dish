@@ -183,7 +183,7 @@ export function OrderEntryWorkspace() {
             <fieldset className="qoe-channel" disabled={created !== undefined || busy}>
               <legend>Order type</legend>
               {CHANNELS.map((option) => (
-                <label key={option} className="qoe-channel__option" data-selected={channel === option || undefined}>
+                <label key={option} className="qoe-tile qoe-channel__option">
                   <input
                     type="radio"
                     name="order-channel"
@@ -197,13 +197,20 @@ export function OrderEntryWorkspace() {
             </fieldset>
 
             {channelNeedsTable(channel) ? (
-              <label className="qoe-field qoe-table">
-                <span>Table</span>
-                <select value={tableId} disabled={created !== undefined || busy} onChange={(event) => { setTableId(event.target.value); changed(); }}>
-                  <option value="">Choose a table</option>
-                  {tables.map((table) => <option key={table.id} value={table.id}>{table.label}</option>)}
-                </select>
-              </label>
+              <fieldset className="qoe-tables" disabled={created !== undefined || busy}>
+                <legend>Table</legend>
+                {tables.map((table) => (
+                  <label key={table.id} className="qoe-tile qoe-tables__option">
+                    <input
+                      type="radio"
+                      name="order-table"
+                      checked={tableId === table.id}
+                      onChange={() => { setTableId(table.id); changed(); }}
+                    />
+                    <span>{table.label}</span>
+                  </label>
+                ))}
+              </fieldset>
             ) : null}
 
             <MenuPicker

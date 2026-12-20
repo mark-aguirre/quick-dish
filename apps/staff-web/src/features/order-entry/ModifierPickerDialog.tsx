@@ -50,7 +50,7 @@ export function ModifierPickerDialog({ product, onAdd, onClose }: Readonly<Modif
                 <span className="qoe-group__rule">{group.required ? "Required" : "Optional"}{single ? " · choose one" : ` · choose up to ${group.maxSelections}`}</span>
               </legend>
               {group.options.map((option) => (
-                <label key={option.id} className="qoe-option">
+                <label key={option.id} className="qoe-tile qoe-option">
                   <input
                     type={single ? "radio" : "checkbox"}
                     name={group.id}
