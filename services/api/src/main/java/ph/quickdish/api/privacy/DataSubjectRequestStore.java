@@ -289,8 +289,8 @@ class DataSubjectRequestStore {
             return existing;
         }
         String merged = existing == null || existing.isBlank() ? addition.strip()
-                : existing + "\n" + addition.strip();
-        String printable = merged.replaceAll("[\\p{Cntrl}&&[^\n]]", " ");
+                : existing.strip() + " | " + addition.strip();
+        String printable = merged.replaceAll("\\p{Cntrl}", " ");
         return printable.length() <= NOTE_MAX ? printable : printable.substring(0, NOTE_MAX);
     }
 

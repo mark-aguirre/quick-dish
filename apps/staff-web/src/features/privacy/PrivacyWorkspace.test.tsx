@@ -200,6 +200,31 @@ describe("PrivacyWorkspace", () => {
     await waitFor(() => expect(screen.getByRole("heading", { name: "Answer the request" })).toBeInTheDocument());
   });
 
+  it("records the identity check, which the API answers with the request alone, and then offers the answer panel", async () => {
+    let verified = false;
+    fetchMock.mockImplementation((input, init) => {
+      const url = String(typeof input === "string" ? input : (input as Request).url);
+      if (url.includes("/api/staff/members")) return json(TEAM);
+      if (url.endsWith(`/requests/${REQUEST_ID}/identity`) && init?.method === "POST") {
+        verified = true;
+        return json(summary({ state: "IDENTITY_VERIFIED" }));
+      }
+      if (url.endsWith(`/requests/${REQUEST_ID}`)) {
+        return json(verified
+          ? detail({ state: "IDENTITY_VERIFIED", verificationMethod: "ID_PRESENTED", verifiedBy: STAFF_ID, verifiedAt: "2026-12-02T02:00:00Z" })
+          : detail());
+      }
+      return json(page([summary({ state: verified ? "IDENTITY_VERIFIED" : "RECEIVED" })]));
+    });
+    render(<PrivacyWorkspace />);
+    await waitFor(() => expect(screen.getByText("Maria Santos")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: /Maria Santos/ }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Verify who is asking" })).toBeInTheDocument());
+    fireEvent.change(screen.getByLabelText("What you checked"), { target: { value: "Card shown" } });
+    fireEvent.click(screen.getByRole("button", { name: "Record the check" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Answer the request" })).toBeInTheDocument());
+    expect(screen.getByText("The identity check is recorded.")).toBeInTheDocument();
+  });
   it("explains a refusal in the restaurant's own words and never shows the problem code", async () => {
     fetchMock.mockImplementation((input) => {
       const url = String(typeof input === "string" ? input : (input as Request).url);

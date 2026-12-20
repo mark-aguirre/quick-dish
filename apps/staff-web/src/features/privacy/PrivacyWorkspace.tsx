@@ -133,7 +133,15 @@ export function PrivacyWorkspace() {
   function step(path: string, body: unknown, message: string) {
     if (!selected) return;
     void act(
-      () => adminRequest(`/api/privacy/requests/${selected.id}/${path}`, dataSubjectRequestDetailSchema, { method: "POST", body: JSON.stringify(body) }),
+      async () => {
+        // Verifying answers with the request alone, while linking answers with the request and its claims, so
+        // the verified request is read back whole rather than parsed as a shape the API does not send.
+        if (path === "identity") {
+          await adminRequest(`/api/privacy/requests/${selected.id}/identity`, dataSubjectRequestSchema, { method: "POST", body: JSON.stringify(body) });
+          return adminRequest(`/api/privacy/requests/${selected.id}`, dataSubjectRequestDetailSchema);
+        }
+        return adminRequest(`/api/privacy/requests/${selected.id}/${path}`, dataSubjectRequestDetailSchema, { method: "POST", body: JSON.stringify(body) });
+      },
       (detail) => { setSelected(detail); setNotice({ tone: "status", text: message }); },
     );
   }
