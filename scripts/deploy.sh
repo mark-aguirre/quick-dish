@@ -28,6 +28,8 @@ ASSUME_YES=0
 ACTION=deploy
 WAIT_TIMEOUT=600
 LOGS_SERVICE=
+# Which images to rebuild: all, frontend (both web apps) or backend (the API).
+BUILD_SCOPE=all
 
 # Startup stages per profile, in order. Each stage is one `compose up --wait`.
 PRODUCTION_STAGES=("postgres storage" "api" "customer-web staff-web" "caddy")
@@ -59,6 +61,8 @@ Options:
                                   Infisical when ${INFISICAL_CONFIG} exists).
       --no-build                  Deploy the images already present; skip the build.
       --pull                      Pull newer base images while building.
+      --only <all|frontend|backend>  Rebuild only the web apps or only the API (default: all).
+                                  Containers whose image did not change are left running.
       --wait-timeout <seconds>    Per-stage readiness timeout (default: ${WAIT_TIMEOUT}).
   -y, --yes                       Do not ask for confirmation before a production deploy.
       --status                    Show the stack's current state and exit.
@@ -103,6 +107,11 @@ parse_arguments() {
         ;;
       --no-build) DO_BUILD=0; shift ;;
       --pull) DO_PULL=1; shift ;;
+      --only)
+        [ $# -ge 2 ] || die "$1 needs a value"
+        BUILD_SCOPE=$2
+        shift 2
+        ;;
       --wait-timeout)
         [ $# -ge 2 ] || die "$1 needs a value"
         WAIT_TIMEOUT=$2
@@ -125,6 +134,11 @@ parse_arguments() {
   case $PROFILE in
     production|e2e) ;;
     *) die "unknown profile: ${PROFILE} (expected production or e2e)" ;;
+  esac
+
+  case $BUILD_SCOPE in
+    all|frontend|backend) ;;
+    *) die "unknown --only value: ${BUILD_SCOPE} (expected all, frontend or backend)" ;;
   esac
 
   case $WAIT_TIMEOUT in
@@ -370,7 +384,13 @@ build_images() {
   if [ "$DO_PULL" -eq 1 ]; then
     arguments+=(--pull)
   fi
-  log "Building images"
+  local suffix=""
+  [ "$PROFILE" = e2e ] && suffix=-e2e
+  case $BUILD_SCOPE in
+    frontend) arguments+=("customer${suffix:--web}" "staff${suffix:--web}") ;;
+    backend) arguments+=("api${suffix}") ;;
+  esac
+  log "Building images (${BUILD_SCOPE})"
   compose "${arguments[@]}"
 }
 
