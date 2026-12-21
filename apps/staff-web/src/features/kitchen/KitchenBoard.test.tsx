@@ -857,16 +857,36 @@ it("filters the board to one station's own board and keeps the choice on this de
   expect(JSON.parse(window.localStorage.getItem("qd.kitchen.prefs.v1") ?? "{}")).toMatchObject({ stationId: BAR });
 });
 
-it("offers a station whose work is acknowledged on the kitchen board no board of its own", async () => {
+it("keeps a station whose work stays on the kitchen board as a filter of that board", async () => {
   stations = [
     { id: BAR, name: "Bar", displayPosition: 1, destination: "KITCHEN_BOARD" },
     { id: "cccccccc-3333-4333-8333-333333333340", name: "Bottles", displayPosition: 2, destination: "NO_TICKET" },
   ];
-  fetchMock.mockImplementation(() => response(board([order("NEW")])));
+  const grouped = order("PREPARING", {
+    orderNumber: "20261123-GROUPED",
+    items: [
+      { name: "Sinigang", quantity: 1, note: null, cancelledQuantity: 0, destination: "KITCHEN_BOARD", stationId: null, stationName: null, modifiers: [] },
+      { name: "Iced tea", quantity: 1, note: null, cancelledQuantity: 0, destination: "KITCHEN_BOARD", stationId: BAR, stationName: "Bar", modifiers: [] },
+    ],
+    tickets: [{ stationId: null, stationName: null, status: "PREPARING" }],
+  });
+  fetchMock.mockImplementation(() => response(board([order("NEW"), grouped])));
   render(<KitchenBoard />);
-  await screen.findByText("Order #20261123-NEW");
+  await screen.findByText("Order #20261123-GROUPED");
 
-  expect(screen.queryByLabelText("Board")).not.toBeInTheDocument();
+  // Every live station is pickable; only one that needs no ticket is left out, because no order reaches a cook
+  // under it. The option says which kind of board picking it gives.
+  const picker = await screen.findByLabelText("Board");
+  expect(Array.from(picker.querySelectorAll("option")).map((option) => option.textContent))
+    .toEqual(["All boards", "Kitchen board", "Bar (kitchen board)"]);
+
+  fireEvent.change(picker, { target: { value: BAR } });
+
+  // The station filters the kitchen board down to its own lines, which is what a station has always done.
+  expect(screen.getByText("Order #20261123-GROUPED")).toBeInTheDocument();
+  expect(screen.queryByText("Order #20261123-NEW")).not.toBeInTheDocument();
+  expect(screen.getByText("Iced tea")).toBeInTheDocument();
+  expect(screen.queryByText("Sinigang")).not.toBeInTheDocument();
 });
 
 it("works each ticket of a split order from its own labelled action on every board", async () => {

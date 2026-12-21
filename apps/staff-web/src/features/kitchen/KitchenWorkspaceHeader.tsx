@@ -1,6 +1,7 @@
 import { Bell, BellOff, Maximize, Minimize, Volume2, VolumeX } from "lucide-react";
 import { ALL_STATIONS, DEFAULT_STATION, PAPER_SIZES, type PaperSize, type StationFilter } from "./kitchen-prefs";
 import type { KitchenStation } from "./kitchen-schema";
+import { boardOptionLabel } from "./kitchen-view";
 import type { AlertAudioState } from "./useKitchenAlerts";
 import type { KitchenConnection } from "./useKitchenEvents";
 
@@ -11,7 +12,7 @@ interface KitchenWorkspaceHeaderProps {
   audioState: AlertAudioState;
   volume: number;
   fullscreen: boolean;
-  /** The stations that keep a board of their own. A restaurant with none sees no board picker. */
+  /** The stations a device can be set to. A restaurant with none sees no board picker. */
   boards: readonly KitchenStation[];
   stationId: StationFilter;
   paper: PaperSize;
@@ -73,13 +74,19 @@ export function KitchenWorkspaceHeader({
 }: KitchenWorkspaceHeaderProps) {
   const status = connectionCopy(connection, updatedLabel);
   const blocked = soundEnabled && audioState !== "ready";
-  // A device set to one station's own board is that board, so its name is the heading a cook reads.
+  // A device set to one station is that station's screen, so its name is the heading a cook reads.
   const selectedBoard = boards.find((board) => board.id === stationId);
   return (
     <header className="qk-header">
       <div className="qk-header__copy">
         <h1 id="kitchen-heading" className="qd-title-accent">{selectedBoard ? selectedBoard.name : "Your kitchen"}</h1>
-        <p>{selectedBoard ? "Only this board's items appear here." : "Fresh orders. Smooth service."}</p>
+        <p>
+          {selectedBoard
+            ? selectedBoard.destination === "SEPARATE_BOARD"
+              ? "Only this board's items appear here."
+              : "Only this station's items appear here."
+            : "Fresh orders. Smooth service."}
+        </p>
       </div>
       <div className="qk-header__tools" aria-label="Kitchen display controls">
         <p className={`qk-live qk-live--${status.tone}`} role="status" aria-live="polite">
@@ -123,7 +130,7 @@ export function KitchenWorkspaceHeader({
               <option value={ALL_STATIONS}>All boards</option>
               <option value={DEFAULT_STATION}>Kitchen board</option>
               {boards.map((board) => (
-                <option key={board.id} value={board.id}>{board.name}</option>
+                <option key={board.id} value={board.id}>{boardOptionLabel(board)}</option>
               ))}
             </select>
           </label>

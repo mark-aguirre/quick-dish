@@ -23,14 +23,28 @@ function worksTicket(ticket: KitchenDestinationTicket, board: StationFilter): bo
   return ticket.stationId === board;
 }
 
-/** The one ticket the selected board works, or nothing when that board has no work on this order. */
+/** Whether any of this order's kitchen-board lines was cooked under the named station. */
+function groupsKitchenLines(order: Pick<KitchenOrder, "items">, stationId: string): boolean {
+  return order.items.some((item) => item.destination === "KITCHEN_BOARD" && item.stationId === stationId);
+}
+
+/**
+ * The one ticket the selected board works, or nothing when that board has no work on this order. A station
+ * whose work is acknowledged on the kitchen board keeps being the grouping label it has always been: picking it
+ * works that order's kitchen-board ticket, so every live station stays a usable filter after this feature
+ * ships and a restaurant that has configured nothing loses nothing.
+ */
 export function ticketForStation(
   order: KitchenOrder,
   board: StationFilter,
 ): KitchenDestinationTicket | undefined {
   const tickets = ticketsOf(order);
   if (board === ALL_STATIONS) return tickets.length === 1 ? tickets[0] : undefined;
-  return tickets.find((ticket) => worksTicket(ticket, board));
+  const own = tickets.find((ticket) => worksTicket(ticket, board));
+  if (own || board === DEFAULT_STATION) return own;
+  return groupsKitchenLines(order, board)
+    ? tickets.find((ticket) => ticket.stationId === null)
+    : undefined;
 }
 
 /**
@@ -43,7 +57,11 @@ export function stageFor(order: KitchenOrder, board: StationFilter = ALL_STATION
   return ticketsOf(order).every((ticket) => ticket.status === "NEW") ? "new" : "preparing";
 }
 
-/** One board's lines of this order. A line that needs no ticket is on no board at all. */
+/**
+ * One board's lines of this order. A line that needs no ticket is on no board at all. A station id reads the
+ * line's own station whatever destination it carries, so filtering by a station whose work stays on the
+ * kitchen board narrows that board to its lines exactly as it did before destinations existed.
+ */
 export function itemsForStation(
   order: Pick<KitchenOrder, "items">,
   board: StationFilter,
@@ -51,7 +69,7 @@ export function itemsForStation(
   const prepared = order.items.filter((item) => item.destination !== "NO_TICKET");
   if (board === ALL_STATIONS) return prepared;
   if (board === DEFAULT_STATION) return prepared.filter((item) => item.destination === "KITCHEN_BOARD");
-  return prepared.filter((item) => item.destination === "SEPARATE_BOARD" && item.stationId === board);
+  return prepared.filter((item) => item.stationId === board);
 }
 
 /** The action row of one ticket: the two-tap flow, per board. */
@@ -72,8 +90,11 @@ export interface TicketAction {
 export function ticketActionsFor(order: KitchenOrder, board: StationFilter): readonly TicketAction[] {
   const tickets = ticketsOf(order);
   const named = tickets.length > 1;
-  return tickets
-    .filter((ticket) => worksTicket(ticket, board) && ticket.status !== "COMPLETED")
+  const selected = board === ALL_STATIONS
+    ? tickets
+    : [ticketForStation(order, board)].filter((ticket): ticket is KitchenDestinationTicket => ticket !== undefined);
+  return selected
+    .filter((ticket) => ticket.status !== "COMPLETED")
     .map((ticket) => ({
       stationId: ticket.stationId,
       boardName: named ? ticket.stationName ?? KITCHEN_BOARD_NAME : null,
@@ -98,11 +119,19 @@ export function ticketSelector(order: KitchenOrder, stationId: string | null): {
 }
 
 /**
- * The stations that keep a board of their own, which are the only ones a device can be set to. A station whose
- * work is acknowledged on the kitchen board, or needs no ticket at all, is a grouping label rather than a board.
+ * The stations a device can be set to. A station that keeps a board of its own is one; so is a station whose
+ * work is acknowledged on the kitchen board, which stays the grouping filter it has always been. Only a station
+ * that needs no ticket is left out, because no order ever reaches a cook under it.
  */
 export function boardStations(stations: readonly KitchenStation[]): readonly KitchenStation[] {
-  return stations.filter((station) => station.destination === "SEPARATE_BOARD");
+  return stations.filter((station) => station.destination !== "NO_TICKET");
+}
+
+/** How a station reads in the board picker, which says whether picking it is a board or a filter of one. */
+export function boardOptionLabel(station: KitchenStation): string {
+  return station.destination === "SEPARATE_BOARD"
+    ? `${station.name} (own board)`
+    : `${station.name} (kitchen board)`;
 }
 
 /**

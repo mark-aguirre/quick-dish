@@ -179,10 +179,12 @@ test("an administrator routes a category to a station, and the board filters to 
     await page.goto(`${staffUrl}/kitchen`);
     await expect(page.getByText(`Order #${orderNumber}`)).toBeVisible({ timeout: 30_000 });
 
-    await page.getByLabel("Station").selectOption(stationId!);
+    // The picker is named "Board" now that a station may keep one of its own; a station that stays on the
+    // kitchen board, which is what this one is, filters that board down to its lines exactly as before.
+    await page.getByLabel("Board").selectOption(stationId!);
     await expect(page.getByText(`Order #${orderNumber}`)).toHaveCount(0);
 
-    await page.getByLabel("Station").selectOption("all");
+    await page.getByLabel("Board").selectOption("all");
     await expect(page.getByText(`Order #${orderNumber}`)).toBeVisible();
   } finally {
     // The specs after this one share this restaurant: the station goes, which returns Drinks to the default.

@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import type { KitchenDestinationTicket, KitchenOrder, KitchenStation } from "./kitchen-schema";
 import {
+  boardOptionLabel,
   boardStations,
   itemsForStation,
   matchesKitchenOrder,
@@ -20,6 +21,8 @@ type Line = { name: string; destination: KitchenOrder["items"][number]["destinat
 const kitchenLine = (name: string): Line => ({ name, destination: "KITCHEN_BOARD", stationId: null });
 const boardLine = (name: string, stationId: string): Line => ({ name, destination: "SEPARATE_BOARD", stationId });
 const noTicketLine = (name: string): Line => ({ name, destination: "NO_TICKET", stationId: null });
+/** A line cooked at a station whose work is still acknowledged on the one kitchen board. */
+const groupedLine = (name: string, stationId: string): Line => ({ name, destination: "KITCHEN_BOARD", stationId });
 
 const ticket = (
   stationId: string | null,
@@ -105,6 +108,23 @@ it("puts an order whose tickets a server did not send on the kitchen board only"
   expect(servesStation(stale, "all")).toBe(true);
   expect(servesStation(stale, "default")).toBe(true);
   expect(servesStation(stale, BAR)).toBe(false);
+});
+
+it("filters the kitchen board by a station whose work is acknowledged there", () => {
+  const grouped = order(
+    [kitchenLine("Sinigang"), groupedLine("Iced tea", GRILL)],
+    [ticket(null, "PREPARING")],
+  );
+
+  // Picking that station works the order's kitchen-board ticket and shows only its lines, which is what a
+  // station meant before destinations existed and what every station still means by default.
+  expect(servesStation(grouped, GRILL)).toBe(true);
+  expect(servesStation(grouped, BAR)).toBe(false);
+  expect(stageFor(grouped, GRILL)).toBe("preparing");
+  expect(itemsForStation(grouped, GRILL).map((item) => item.name)).toEqual(["Iced tea"]);
+  expect(ticketActionsFor(grouped, GRILL)).toEqual([
+    { stationId: null, boardName: null, label: "Complete order", target: "COMPLETED" },
+  ]);
 });
 
 it("reads the stage of the selected board's own ticket", () => {
@@ -193,14 +213,17 @@ it("keys each ticket's tap separately so two boards do not disable each other", 
 
 // ------------------------------------------------------------------------- the boards a device can pick
 
-it("offers only the stations that keep a board of their own", () => {
+it("offers every station a cook can work, and says which kind of board each one is", () => {
   const stations: KitchenStation[] = [
     { id: BAR, name: "Bar", displayPosition: 0, destination: "SEPARATE_BOARD" },
     { id: GRILL, name: "Grill", displayPosition: 1, destination: "KITCHEN_BOARD" },
     { id: "dddddddd-4444-4444-8444-444444444444", name: "Bottles", displayPosition: 2, destination: "NO_TICKET" },
   ];
 
-  expect(boardStations(stations).map((station) => station.name)).toEqual(["Bar"]);
+  // A station whose work stays on the kitchen board is still a filter of it, so it stays pickable; a station
+  // that needs no ticket never has work to show.
+  expect(boardStations(stations).map((station) => station.name)).toEqual(["Bar", "Grill"]);
+  expect(boardStations(stations).map(boardOptionLabel)).toEqual(["Bar (own board)", "Grill (kitchen board)"]);
 });
 
 // -------------------------------------------------------------------------- the filters beside the board

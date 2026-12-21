@@ -167,8 +167,8 @@ export function KitchenBoard() {
 
   const applyPrefs = useCallback((change: Partial<KitchenPrefs>) => { writePrefs(change); }, []);
 
-  // A station this device had picked that the restaurant has since removed, or that no longer keeps a board of
-  // its own, falls back to every board rather than filtering the screen down to nothing a cook can see. Work
+  // A station this device had picked that the restaurant has since removed, or that an admin has set to need no
+  // ticket, falls back to every board rather than filtering the screen down to nothing a cook can see. Work
   // already on that board is still reachable there, which is why the fallback shows everything.
   useEffect(() => {
     const controller = new AbortController();
@@ -508,7 +508,7 @@ export function KitchenBoard() {
     }
   }
 
-  /** The stations a device can pick as its board. A station whose work is acknowledged elsewhere is not one. */
+  /** The stations a device can pick as its board. A station that needs no ticket never has work to show. */
   const boards = useMemo(() => boardStations(stations), [stations]);
   const visibleOrders = useMemo(
     () => orders.filter((order) => matchesKitchenOrder(order, query, fulfillment, prefs.stationId)),
