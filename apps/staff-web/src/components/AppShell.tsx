@@ -4,6 +4,7 @@ import { HelpShortcut } from "../features/help/HelpShortcut";
 import { groupedRoutesFor } from "../lib/staff-access";
 import type { StaffProfile } from "../lib/staff-access";
 import { PrimaryNav } from "./PrimaryNav";
+import { SidebarToggle } from "./SidebarToggle";
 import { UserMenu } from "./UserMenu";
 
 /**
@@ -22,7 +23,7 @@ export function AppShell({ profile, restaurantSlug, children }: Readonly<{ profi
       <a className="qs-skip qd-focusable" href="#main">
         Skip to content
       </a>
-      <header className="qs-chrome">
+      <header className="qs-chrome" id="qs-sidebar">
         <p className="qs-brand">
           <span className="qs-brand__mark">
             {/* The mascot is a pre-optimized local asset; a plain image also works in the standalone container. */}
@@ -44,6 +45,7 @@ export function AppShell({ profile, restaurantSlug, children }: Readonly<{ profi
           <UserMenu displayName={profile.displayName} email={profile.email} roles={profile.roles} restaurantSlug={restaurantSlug} />
         </div>
       </header>
+      <SidebarToggle />
       <main id="main" className="qs-main" tabIndex={-1}>
         {children}
       </main>

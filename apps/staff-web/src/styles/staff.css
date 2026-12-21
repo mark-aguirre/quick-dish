@@ -2821,3 +2821,43 @@
     height: 14px;
   }
 }
+
+/* Collapsible sidebar (960px and up): the toggle floats beside the page; collapsing removes the rail's column. */
+.qs-sidebar-toggle {
+  display: none;
+}
+@media (min-width: 960px) {
+  .qs-sidebar-toggle {
+    position: fixed;
+    top: 12px;
+    left: calc(var(--qs-sidebar) + 8px);
+    z-index: 30;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border: 1px solid var(--color-border, #a9cfc2);
+    border-radius: 8px;
+    background: var(--color-background, #fff);
+    color: inherit;
+    cursor: pointer;
+  }
+  .qs-shell[data-sidebar-collapsed] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .qs-shell[data-sidebar-collapsed] .qs-chrome {
+    display: none;
+  }
+  .qs-shell[data-sidebar-collapsed] ~ .qs-sidebar-toggle,
+  .qs-shell[data-sidebar-collapsed] .qs-sidebar-toggle {
+    left: 8px;
+  }
+  .qs-shell[data-sidebar-collapsed] .qs-main {
+    padding-left: 56px;
+  }
+  .qs-shell:not([data-sidebar-collapsed]) .qs-main {
+    padding-top: 56px;
+  }
+}
