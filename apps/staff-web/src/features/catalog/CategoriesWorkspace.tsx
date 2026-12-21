@@ -83,7 +83,7 @@ export function CategoriesWorkspace() {
   /** Bumped on every category write, so a load that started before one cannot paint over it. */
   const writes = useRef(0);
 
-  const load = useCallback(async (signal?: AbortSignal): Promise<void> => {
+  const load = useCallback(async function load(signal?: AbortSignal): Promise<void> {
     const startedAt = writes.current;
     const [categoryPage, productPage, board, stationList] = await Promise.allSettled([
       adminRequest("/api/catalog/categories?size=100", categoryPageSchema, { signal }),

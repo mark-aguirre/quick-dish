@@ -225,6 +225,18 @@ final class WebhookTestSupport {
                 sha256(token.getBytes(StandardCharsets.US_ASCII)), new byte[59]);
         jdbc.update("insert into order_status_events (id, restaurant_id, order_id, sequence, status, occurred_at) "
                 + "values (?, ?, ?, 1, 'AWAITING_PAYMENT', now())", UUID.randomUUID(), restaurantId, orderId);
+        // One line, as a checkout always leaves: its routing decides the work releasing the order opens, and an
+        // order with no line at all has none, which would complete it the moment it is paid.
+        UUID category = UUID.randomUUID();
+        jdbc.update("insert into categories (id, restaurant_id, name, display_position, available) "
+                + "values (?, ?, ?, 0, true)", category, restaurantId, "Mains " + category);
+        UUID product = UUID.randomUUID();
+        jdbc.update("insert into products (id, restaurant_id, category_id, name, price_centavos, display_position, "
+                + "available) values (?, ?, ?, ?, ?, 0, true)", product, restaurantId, category,
+                "Lunch " + product, total);
+        jdbc.update("insert into order_items (id, restaurant_id, order_id, position, product_id, product_name, "
+                + "unit_price_centavos, quantity, note, line_total_centavos) values (?, ?, ?, 0, ?, 'Lunch', ?, 1, "
+                + "null, ?)", UUID.randomUUID(), restaurantId, orderId, product, total, total);
         jdbc.update("insert into payments (id, restaurant_id, order_id, provider, environment, status, "
                 + "amount_centavos, provider_session_id, checkout_url, attempt_count) values "
                 + "(?, ?, ?, 'PAYMONGO', ?, ?, ?, ?, ?, 1)", UUID.randomUUID(), restaurantId, orderId,

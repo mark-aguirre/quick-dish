@@ -60,7 +60,7 @@ describe("Staff sign-in page", () => {
 
   it.each([
     [ADMIN_PROFILE, "/order-entry"],
-    [KITCHEN_PROFILE, "/kitchen"],
+    [KITCHEN_PROFILE, "/home"],
   ])("sends a visitor who is already signed in to their role's first route", async (profile, location) => {
     setRequestCookies(sessionCookies(profile));
     await expect(LoginPage(props())).rejects.toEqual(expect.objectContaining({ location }));
