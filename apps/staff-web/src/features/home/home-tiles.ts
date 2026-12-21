@@ -48,9 +48,9 @@ const SCREENS: Readonly<Record<RoleHomeId, RoleHomeScreen>> = {
     title: "Kitchen home",
     subtitle: "What would you like to do?",
     tiles: [
-      { id: "kitchen-board", href: "/kitchen", title: "Kitchen board", subtitle: "See every active order", icon: "orders", route: "kitchen", primary: true },
-      { id: "new-orders", href: "/kitchen#column-new", title: "New orders", subtitle: "Open the board on what just arrived", icon: "new-order", route: "kitchen" },
-      { id: "preparing", href: "/kitchen#column-preparing", title: "Preparing", subtitle: "Open the board on what is cooking", icon: "my-shift", route: "kitchen" },
+      { id: "kitchen-board", href: "/kitchen", title: "Kitchen board", subtitle: "See every active order", icon: "kitchen-board", route: "kitchen", primary: true },
+      { id: "new-orders", href: "/kitchen#column-new", title: "New orders", subtitle: "Open the board on what just arrived", icon: "kitchen-new-orders", route: "kitchen" },
+      { id: "preparing", href: "/kitchen#column-preparing", title: "Preparing", subtitle: "Open the board on what is cooking", icon: "kitchen-preparing", route: "kitchen" },
     ],
   },
 };
