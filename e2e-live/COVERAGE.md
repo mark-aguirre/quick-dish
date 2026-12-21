@@ -80,6 +80,7 @@ Run: see `README.md`. Writes need `LIVE_ALLOW_WRITES=1`.
 | Feature | Covering test |
 |---|---|
 | New orders and Preparing columns | kitchen: shows the New orders and Preparing columns |
+| Board loads with its board picker and no page errors | kitchen: loads with its board picker and no page errors |
 | Live connection status | kitchen: shows live connection status |
 | Order type filters | kitchen: order type filters can be switched |
 | Search | kitchen: search accepts input... |
@@ -91,6 +92,20 @@ Run: see `README.md`. Writes need `LIVE_ALLOW_WRITES=1`.
 | Diner status page shows the round as Preparing | diner-tab-flow: diner: the customer status page reflects Preparing |
 | Complete, Undo, Complete | diner-tab-flow: kitchen: Complete shows an Undo toast... |
 | Diner status after Complete | not covered: only the Preparing status is asserted on the diner page; Orders asserts the Completed status |
+
+## Order routing by kitchen station
+
+Every row here skips until the feature is deployed to the target environment; see `README.md`.
+
+| Feature | Covering test |
+|---|---|
+| Station destination: kitchen board, its own board, no ticket | order-routing: station card: each destination is saved and survives a reload |
+| A category follows a station, and the option says where its orders go | order-routing: categories: the category follows the station... |
+| A product overrides its category's station | order-routing: product form: an override sends the product to the station and persists |
+| The board picker offers a separate-board station | order-routing: kitchen board: the board picker offers the station as a board of its own |
+| Deleting a station clears the category, the product and the picker | order-routing: delete: the station leaves the category, the product and the board picker |
+| An order split across two boards, per-ticket Start and Complete | not covered: needs a real paid order on production (never complete a real payment) |
+| A no-ticket-only order completes at release | not covered: needs a real paid order on production (never complete a real payment) |
 
 ## Discount claims
 
@@ -220,5 +235,5 @@ Run: see `README.md`. Writes need `LIVE_ALLOW_WRITES=1`.
 
 ## Totals
 
-Covered: 119 of 136 features (88%). Not covered: 17, each listed above with its reason.
+Covered: 125 of 144 features (87%). Not covered: 19, each listed above with its reason.
 

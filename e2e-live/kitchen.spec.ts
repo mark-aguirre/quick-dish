@@ -3,8 +3,16 @@ import { openPage } from "./helpers";
 
 test.use({ storageState: "e2e-live/.state/staff.json" });
 
+/** Uncaught exceptions and console errors seen while the board loads, collected before it is opened. */
+let problems: string[] = [];
+
 test.describe("kitchen board", () => {
   test.beforeEach(async ({ page }) => {
+    problems = [];
+    page.on("pageerror", (error) => problems.push(`uncaught: ${error.message}`));
+    page.on("console", (message) => {
+      if (message.type() === "error") problems.push(`console: ${message.text()}`);
+    });
     await openPage(page, "/kitchen", /your kitchen/i);
   });
 
@@ -13,6 +21,18 @@ test.describe("kitchen board", () => {
     await expect(page.getByRole("region", { name: "Preparing" })).toBeVisible();
     await expect(page.getByRole("button", { name: /\d+ new/ })).toBeVisible();
     await expect(page.getByRole("button", { name: /\d+ preparing/ })).toBeVisible();
+  });
+
+  test("loads with its board picker and no page errors", async ({ page }) => {
+    await expect(page.getByRole("region", { name: "New orders" })).toBeVisible();
+    // The picker names itself "Board" since order routing shipped and "Station" before it, and a restaurant
+    // with no station at all is offered no picker: what matters here is that the board itself loads clean.
+    const picker = page.getByRole("combobox", { name: /^(Board|Station)$/ });
+    if ((await picker.count()) > 0) {
+      await expect(picker.locator("option").first()).toHaveText(/^All (boards|stations)$/);
+      await expect(picker.locator("option").nth(1)).toHaveText(/^Kitchen( board| \(default\))$/);
+    }
+    expect(problems).toEqual([]);
   });
 
   test("shows live connection status", async ({ page }) => {

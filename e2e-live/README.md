@@ -20,7 +20,7 @@ Most suites (`orders`, `kitchen`, `payments`, `navigation`, `auth`, `discounts-t
 so the default env is enough.
 
 Suites that create, change or delete real records — `categories-crud`, `products-crud`, `tables-crud`,
-`promotions-crud`, `settings`, `categories-advanced`, `menu-advanced`, `tables-qr`, `diner-tab-flow`, `privacy-notice`, `shift-drawer` — call `requireWrites()` in a `beforeAll`. They **refuse to run** (fail fast)
+`promotions-crud`, `settings`, `categories-advanced`, `menu-advanced`, `order-routing`, `tables-qr`, `diner-tab-flow`, `privacy-notice`, `shift-drawer` — call `requireWrites()` in a `beforeAll`. They **refuse to run** (fail fast)
 unless **both**:
 
 - `LIVE_ALLOW_WRITES=1` is set (explicit opt-in), and
@@ -57,6 +57,15 @@ parallel with other write suites (the live config uses one worker). No payment i
 test if so. It records money in and out, counts exactly and closes the shift; `afterAll` closes a shift the suite
 opened even when a test failed. Closed shifts stay in the shift history (no delete exists). It never takes a Z-read,
 which would lock the business date for the real restaurant.
+
+## Order routing by kitchen station
+`order-routing` creates one station, one category and one product of its own, sets the station to each of the
+three destinations, assigns the category, overrides the product, reads the kitchen board's picker and then
+deletes all three. It never places an order, so nothing is cooked and nothing is paid.
+
+Before the feature is deployed the station card has no destination control, so a `beforeAll` probe (read-only)
+looks for it once and every test skips with that reason instead of failing. The skip stops applying by itself on
+the first run after the deploy — there is no flag to clear.
 
 ## Privacy
 `privacy` is read-only: it opens the register and the intake form but never submits, because a register row is a
