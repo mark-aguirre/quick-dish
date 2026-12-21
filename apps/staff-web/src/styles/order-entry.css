@@ -689,3 +689,308 @@
   cursor: pointer;
   touch-action: manipulation;
 }
+/*
+ * Full-screen counter (tablet terminal). Inside the sidebar-free terminal shell the counter screen takes the whole
+ * viewport and never scrolls as a page: the menu grid, the category rail and the table list each scroll inside
+ * their own area, so a long menu or a large floor stays one tap away. "This order" lives in a side sheet opened
+ * from the bar along the bottom, which leaves the width to the menu.
+ */
+.qh-shell:has(.qoe-page) {
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+}
+.qh-shell:has(.qoe-page) > .qh-bar {
+  padding-block: 6px;
+}
+.qh-shell:has(.qoe-page) > .qh-bar .qh-brand img {
+  width: 40px;
+  height: 40px;
+}
+.qh-shell:has(.qoe-page) > .qs-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  padding: 4px 16px 12px;
+  overflow: hidden;
+}
+.qoe-page {
+  flex: 1;
+  align-items: stretch;
+  min-height: 0;
+  max-width: none;
+}
+.qoe-workspace {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+.qoe-header h1 {
+  font-size: clamp(1.5rem, 2.4vw, 2rem);
+}
+.qoe-header p {
+  font-size: 0.9rem;
+}
+.qoe-layout {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.qoe-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+.qoe-channel {
+  flex: none;
+  padding: 8px 12px;
+}
+.qoe-channel .qoe-tile {
+  min-height: 52px;
+}
+/* Tables: compact tiles in a list that scrolls after about two rows, with a search for a large floor. */
+.qoe-tables {
+  display: grid;
+  flex: none;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 8px 12px 12px;
+}
+.qoe-tables__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.qoe-tables__chosen {
+  margin: 0;
+  color: var(--qd-muted);
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+.qoe-tables__list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 8px;
+  max-height: 124px;
+  padding: 2px 4px 2px 2px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.qoe-tables__list .qoe-tile {
+  min-height: 52px;
+  padding: 0 8px;
+}
+/* Menu: the rail and the grid share the remaining height and scroll on their own. */
+.qoe-menu {
+  flex: 1;
+  grid-template-rows: minmax(0, 1fr);
+  align-items: stretch;
+  min-height: 0;
+}
+.qoe-rail {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+}
+.qoe-rail__item {
+  flex: none;
+  min-height: 48px;
+}
+.qoe-menu__items {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+}
+.qoe-grid {
+  flex: 1;
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  align-content: start;
+  min-height: 0;
+  padding: 2px 4px 8px 2px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.qoe-product {
+  height: 100%;
+  min-height: 76px;
+  align-content: space-between;
+}
+.qoe-search {
+  position: relative;
+  display: block;
+  flex: none;
+}
+.qoe-search svg {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 12px;
+  width: 20px;
+  height: 20px;
+  margin: auto 0;
+  color: var(--qd-muted);
+  pointer-events: none;
+}
+.qoe-search input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 12px 8px 42px;
+  border: 1px solid var(--qd-border-control);
+  border-radius: 12px;
+  background: var(--qd-surface);
+  color: var(--qd-ink);
+  font: inherit;
+  font-size: 16px;
+}
+.qoe-search--compact {
+  flex: 0 1 260px;
+}
+.qoe-search--compact input {
+  min-height: 44px;
+}
+/* The bar along the bottom: what is on the order so far, and the way into it. */
+.qoe-orderbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 64px;
+  padding: 8px 20px;
+  border: 2px solid #0b5b4c;
+  border-radius: 16px;
+  background: #ffd966;
+  box-shadow: 0 4px 0 #0b5b4c;
+  color: #073f38;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.qoe-orderbar:hover {
+  background: #f5c94e;
+}
+.qoe-orderbar:active {
+  box-shadow: 0 2px 0 #0b5b4c;
+  transform: translateY(2px);
+}
+.qoe-orderbar > svg {
+  flex: none;
+  width: 28px;
+  height: 28px;
+}
+.qoe-orderbar__label {
+  display: grid;
+  flex: 1;
+  font-size: 1.1rem;
+  font-weight: 800;
+}
+.qoe-orderbar__label small {
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+.qoe-orderbar__action {
+  font-size: 1.35rem;
+  font-weight: 800;
+}
+/* "This order" as a side sheet over the right edge. */
+.qa-dialog.qoe-order-dialog {
+  inset: 0 0 0 auto;
+  transform: none;
+  width: min(480px, 100vw);
+  height: 100vh;
+  height: 100dvh;
+  max-height: none;
+  padding: 20px;
+  border-width: 0 0 0 2px;
+  border-radius: 20px 0 0 20px;
+  align-content: start;
+}
+.qoe-order-dialog .qoe-dock {
+  position: static;
+  padding: 0;
+  border: 0;
+}
+.qoe-dock__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.qoe-dock__header h2 {
+  font-size: 1.4rem;
+}
+.qoe-dock__close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border: 1px solid var(--qd-line);
+  border-radius: 12px;
+  background: var(--qd-surface);
+  color: var(--qd-ink);
+  cursor: pointer;
+}
+.qoe-order-dialog .qoe-dock__actions .qst-button {
+  flex: 1 1 auto;
+  min-height: 56px;
+}
+@media (max-width: 900px) {
+  .qoe-menu {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .qoe-rail {
+    overflow-y: hidden;
+  }
+}
+@media (max-height: 700px) {
+  .qoe-header p,
+  .qoe-channel__hint {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .qoe-orderbar:active {
+    transform: none;
+  }
+}
+/* Wide terminals: order type and table side by side, so the menu keeps most of the height. */
+.qoe-layout {
+  align-items: stretch;
+}
+@media (min-width: 1000px) {
+  .qoe-main {
+    display: grid;
+    grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    align-items: stretch;
+  }
+  .qoe-main > .qoe-menu {
+    grid-column: 1 / -1;
+  }
+  .qoe-main:not(:has(> .qoe-tables)) > .qoe-channel {
+    grid-column: 1 / -1;
+  }
+  .qoe-main > .qoe-channel {
+    align-content: center;
+  }
+}
+@media (max-height: 820px) {
+  .qoe-header p {
+    display: none;
+  }
+}

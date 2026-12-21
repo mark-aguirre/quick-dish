@@ -1,9 +1,11 @@
 "use client";
 
+import { Search, ShoppingBag, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { ReceiptDialog } from "../orders/ReceiptDialog";
 import { AdminApiError, adminRequest } from "../shared/admin-api";
 import { categoryPageSchema, productPageSchema, tablePageSchema } from "../shared/admin-schemas";
+import { AccessibleDialog } from "../shared/AccessibleDialog";
 import { CashTenderDialog } from "../shared/CashTenderDialog";
 import type { CashPaymentView } from "../shared/CashTenderDialog";
 import { formatPhp } from "../shared/format";
@@ -19,6 +21,8 @@ import {
   CHANNEL_LABELS,
   MAX_LINES,
   addCartLine,
+  cartPreviewCentavos,
+  cartUnitCount,
   channelNeedsTable,
   lineKey,
   lineUnitPriceCentavos,
@@ -40,6 +44,8 @@ type Phase =
   | { kind: "created"; order: StaffOrderCreated };
 
 const CHANNELS: readonly StaffOrderChannel[] = ["DINE_IN_STAFF", "TAKEOUT"];
+/** Past this many tables the picker offers a search, so a large floor is found by typing rather than scrolling. */
+const TABLE_SEARCH_FROM = 12;
 
 /**
  * The counter screen: a cashier or waiter builds an order from the same catalog the diner sees, and takes cash
@@ -71,6 +77,8 @@ export function OrderEntryWorkspace() {
   const [collected, setCollected] = useState<CashPaymentView>();
   const [receiptOpen, setReceiptOpen] = useState(false);
   const [phase, setPhase] = useState<Phase>({ kind: "building" });
+  const [orderOpen, setOrderOpen] = useState(false);
+  const [tableQuery, setTableQuery] = useState("");
 
   const load = useCallback(async (signal: AbortSignal) => {
     try {
@@ -124,8 +132,10 @@ export function OrderEntryWorkspace() {
     setPromoCode("");
     setClaim(null);
     setTableId("");
+    setTableQuery("");
     setRequestKey(undefined);
     setCollected(undefined);
+    setOrderOpen(false);
     setPhase({ kind: "building" });
   }
 
@@ -158,10 +168,14 @@ export function OrderEntryWorkspace() {
   const created = phase.kind === "created" ? phase.order : undefined;
   const busy = phase.kind === "creating";
   const tableMissing = channelNeedsTable(channel) && tableId === "";
+  const tableNeedle = tableQuery.trim().toLocaleLowerCase();
+  const shownTables = tableNeedle ? tables.filter((table) => table.label.toLocaleLowerCase().includes(tableNeedle)) : tables;
+  const chosenTable = tables.find((table) => table.id === tableId);
+  const units = cartUnitCount(lines);
 
   return (
     <section className="qoe-workspace" aria-labelledby="order-entry-title">
-      <header className="qst-header">
+      <header className="qst-header qoe-header">
         <div>
           <h1 id="order-entry-title" className="qd-title-accent">New order</h1>
           <p>Build an order at the counter and take cash for it.</p>
@@ -199,17 +213,30 @@ export function OrderEntryWorkspace() {
             {channelNeedsTable(channel) ? (
               <fieldset className="qoe-tables" disabled={created !== undefined || busy}>
                 <legend>Table</legend>
-                {tables.map((table) => (
-                  <label key={table.id} className="qoe-tile qoe-tables__option">
-                    <input
-                      type="radio"
-                      name="order-table"
-                      checked={tableId === table.id}
-                      onChange={() => { setTableId(table.id); changed(); }}
-                    />
-                    <span>{table.label}</span>
-                  </label>
-                ))}
+                <div className="qoe-tables__bar">
+                  <p className="qoe-tables__chosen" aria-live="polite">{chosenTable ? `Chosen: ${chosenTable.label}` : `${tables.length} ${tables.length === 1 ? "table" : "tables"}`}</p>
+                  {tables.length > TABLE_SEARCH_FROM ? (
+                    <label className="qoe-search qoe-search--compact">
+                      <Search aria-hidden="true" />
+                      <span className="qd-sr-only">Find a table</span>
+                      <input type="search" placeholder="Find a table" autoComplete="off" value={tableQuery} onChange={(event) => setTableQuery(event.target.value)} />
+                    </label>
+                  ) : null}
+                </div>
+                <div className="qoe-tables__list">
+                  {shownTables.map((table) => (
+                    <label key={table.id} className="qoe-tile qoe-tables__option">
+                      <input
+                        type="radio"
+                        name="order-table"
+                        checked={tableId === table.id}
+                        onChange={() => { setTableId(table.id); changed(); }}
+                      />
+                      <span>{table.label}</span>
+                    </label>
+                  ))}
+                  {shownTables.length === 0 ? <p className="qoe-grid__empty">{tables.length === 0 ? "No active tables." : "No table matches that search."}</p> : null}
+                </div>
               </fieldset>
             ) : null}
 
@@ -223,8 +250,13 @@ export function OrderEntryWorkspace() {
             />
           </div>
 
-          <aside className="qoe-dock" aria-labelledby="order-entry-dock-title">
-            <h2 id="order-entry-dock-title">This order</h2>
+          {orderOpen ? (
+          <AccessibleDialog className="qoe-order-dialog" labelledBy="order-entry-dock-title" onClose={() => setOrderOpen(false)}>
+          <div className="qoe-dock">
+            <header className="qoe-dock__header">
+              <h2 id="order-entry-dock-title">This order</h2>
+              <button className="qoe-dock__close qd-focusable" type="button" aria-label="Close" onClick={() => setOrderOpen(false)}><X aria-hidden="true" /></button>
+            </header>
 
             {phase.kind === "refused" ? <p className="qoe-dock__error" role="alert">{phase.message}</p> : null}
 
@@ -295,8 +327,26 @@ export function OrderEntryWorkspace() {
                 {tableMissing && lines.length > 0 ? <p className="qoe-cart__hint">Choose a table before creating this order.</p> : null}
               </>
             )}
-          </aside>
+          </div>
+          </AccessibleDialog>
+          ) : null}
         </div>
+      ) : null}
+      {state === "ready" ? (
+        <button type="button" className="qoe-orderbar qd-focusable" onClick={() => setOrderOpen(true)}>
+          <ShoppingBag aria-hidden="true" />
+          <span className="qoe-orderbar__label">
+            {created ? `Order ${created.orderNumber}` : "This order"}
+            <small>
+              {created
+                ? `Amount due ${formatPhp(created.amountDueCentavos)}`
+                : `${units} ${units === 1 ? "item" : "items"}${chosenTable && channelNeedsTable(channel) ? ` · ${chosenTable.label}` : ""}`}
+            </small>
+          </span>
+          <strong className="qoe-orderbar__action">
+            {created ? "View order" : <span className="qo-money" data-testid="order-entry-bar-total">{formatPhp(cartPreviewCentavos(lines))}</span>}
+          </strong>
+        </button>
       ) : null}
 
       {picking ? (

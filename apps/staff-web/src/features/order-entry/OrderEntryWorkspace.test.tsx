@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OrderEntryWorkspace } from "./OrderEntryWorkspace";
 
@@ -102,20 +102,30 @@ function created(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function routeCatalog(products: unknown[] = PRODUCTS) {
+function routeCatalog(products: unknown[] = PRODUCTS, tables: unknown[] = TABLES) {
   fetchMock.mockImplementation((input) => {
     const url = String(input);
     if (url.startsWith("/api/catalog/categories")) return json(page(CATEGORIES));
     if (url.startsWith("/api/catalog/products")) return json(page(products));
-    if (url.startsWith("/api/tables/list")) return json(page(TABLES));
+    if (url.startsWith("/api/tables/list")) return json(page(tables));
     return json({ title: "unexpected" }, 500);
   });
 }
 
-async function openWorkspace(products: unknown[] = PRODUCTS) {
-  routeCatalog(products);
+async function openWorkspace(products: unknown[] = PRODUCTS, tables: unknown[] = TABLES) {
+  routeCatalog(products, tables);
   render(<OrderEntryWorkspace />);
   await screen.findByRole("navigation", { name: "Menu categories" });
+}
+
+/** "This order" is a sheet opened from the bar along the bottom of the screen. */
+function openOrder() {
+  fireEvent.click(screen.getByRole("button", { name: /^This order/ }));
+  return screen.getByRole("dialog", { name: "This order" });
+}
+
+function closeOrder() {
+  fireEvent.click(within(screen.getByRole("dialog", { name: "This order" })).getByRole("button", { name: "Close" }));
 }
 
 function bodyOf(call = -1) {
@@ -152,11 +162,14 @@ describe("the counter screen", () => {
     await openWorkspace();
     fireEvent.click(screen.getByRole("radio", { name: "Dine-in" }));
     fireEvent.click(screen.getByRole("button", { name: /Barako coffee/ }));
+    openOrder();
 
     expect(screen.getByRole("button", { name: "Create order" })).toBeDisabled();
     expect(screen.getByText("Choose a table before creating this order.")).toBeInTheDocument();
 
+    closeOrder();
     fireEvent.click(screen.getByRole("radio", { name: "Table 04" }));
+    openOrder();
 
     expect(screen.getByRole("button", { name: "Create order" })).toBeEnabled();
   });
@@ -165,10 +178,50 @@ describe("the counter screen", () => {
     await openWorkspace();
 
     fireEvent.click(screen.getByRole("button", { name: /Barako coffee/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Barako coffee/ }));
+
+    // The bar along the bottom keeps the count and the menu value in view while the sheet is closed.
+    expect(screen.getByRole("button", { name: /^This order/ })).toHaveTextContent("2 items");
+    expect(screen.getByTestId("order-entry-bar-total")).toHaveTextContent("₱180.00");
+
+    openOrder();
     fireEvent.click(screen.getByRole("button", { name: "One more Barako coffee" }));
 
-    expect(screen.getByTestId("order-entry-preview-total")).toHaveTextContent("₱180.00");
+    expect(screen.getByTestId("order-entry-preview-total")).toHaveTextContent("₱270.00");
     expect(screen.getByText(/worked out by QuickDish when the/)).toBeInTheDocument();
+  });
+
+  it("finds an item across every category from the menu search", async () => {
+    await openWorkspace();
+    fireEvent.click(screen.getByRole("button", { name: "Drinks" }));
+    expect(screen.queryByRole("button", { name: /Pork adobo/ })).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search the menu" }), { target: { value: "adobo" } });
+
+    expect(screen.getByRole("button", { name: /Pork adobo/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Barako coffee/ })).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search the menu" }), { target: { value: "lechon" } });
+    expect(screen.getByText("No items match that search.")).toBeInTheDocument();
+  });
+
+  it("offers a table search once the floor is large", async () => {
+    const floor = Array.from({ length: 40 }, (_, index) => ({ ...TABLES[0], id: `55555555-5555-4555-8555-${String(index).padStart(12, "0")}`, label: `Table ${index + 1}` }));
+    await openWorkspace(PRODUCTS, floor);
+    fireEvent.click(screen.getByRole("radio", { name: "Dine-in" }));
+
+    expect(screen.getAllByRole("radio", { name: /^Table / })).toHaveLength(40);
+    fireEvent.change(screen.getByRole("searchbox", { name: "Find a table" }), { target: { value: "37" } });
+
+    expect(screen.getAllByRole("radio", { name: /^Table / })).toHaveLength(1);
+    fireEvent.click(screen.getByRole("radio", { name: "Table 37" }));
+    expect(screen.getByText("Chosen: Table 37")).toBeInTheDocument();
+  });
+
+  it("keeps the table search away from a small floor", async () => {
+    await openWorkspace();
+    fireEvent.click(screen.getByRole("radio", { name: "Dine-in" }));
+    expect(screen.queryByRole("searchbox", { name: "Find a table" })).not.toBeInTheDocument();
   });
 
   it("makes a product with a required group choose from it before the line is added", async () => {
@@ -184,6 +237,7 @@ describe("the counter screen", () => {
     fireEvent.click(screen.getByRole("radio", { name: /^Large/ }));
 
     fireEvent.click(screen.getByRole("button", { name: "Add · ₱270.00" }));
+    openOrder();
 
     expect(screen.getByTestId("order-entry-preview-total")).toHaveTextContent("₱270.00");
     expect(screen.getByText("Size: Large")).toBeInTheDocument();
@@ -192,6 +246,7 @@ describe("the counter screen", () => {
   it("sends the cart as the contract's lines and shows the server's own amounts", async () => {
     await openWorkspace();
     fireEvent.click(screen.getByRole("button", { name: /Barako coffee/ }));
+    openOrder();
     fireEvent.change(screen.getByLabelText("Note for Barako coffee"), { target: { value: "extra hot" } });
     fireEvent.change(screen.getByLabelText("Promo code"), { target: { value: " MERIENDA " } });
     fetchMock.mockReturnValueOnce(json(created(), 201));
@@ -213,6 +268,7 @@ describe("the counter screen", () => {
     await openWorkspace();
     fireEvent.click(screen.getByRole("button", { name: /Barako coffee/ }));
     fetchMock.mockReturnValueOnce(problem("product-sold-out"));
+    openOrder();
 
     fireEvent.click(screen.getByRole("button", { name: "Create order" }));
 
@@ -224,6 +280,8 @@ describe("the counter screen", () => {
     await openWorkspace([]);
 
     expect(screen.getByTestId("order-entry-catalog-empty")).toBeInTheDocument();
+    expect(screen.queryByRole("searchbox", { name: "Search the menu" })).not.toBeInTheDocument();
+    openOrder();
     expect(screen.getByText("Tap an item to start this order.")).toBeInTheDocument();
   });
 });

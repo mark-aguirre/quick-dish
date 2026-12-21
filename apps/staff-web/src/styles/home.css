@@ -313,3 +313,44 @@
     transform: none;
   }
 }
+
+/* Compact tiles: the launcher fits a tablet without scrolling and the tiles read as buttons, not posters. */
+.qh-home {
+  max-width: 1040px;
+  gap: var(--qd-space-3);
+}
+.qh-home__title {
+  font-size: clamp(1.5rem, 3vw, 2rem);
+}
+.qh-home__subtitle {
+  font-size: 1rem;
+}
+.qh-tiles {
+  gap: 12px;
+}
+.qh-tile {
+  gap: 2px;
+  min-height: 104px;
+  padding: 14px 16px;
+  border-radius: 16px;
+}
+.qh-tile__icon {
+  width: 36px;
+  height: 36px;
+  margin-bottom: 4px;
+}
+.qh-tile__icon img {
+  width: 32px;
+  height: 32px;
+}
+.qh-tile__title {
+  font-size: 1.1rem;
+}
+.qh-tile__subtitle {
+  font-size: 0.875rem;
+}
+@media (min-width: 900px) {
+  .qh-tile {
+    min-height: 128px;
+  }
+}
