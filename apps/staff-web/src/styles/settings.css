@@ -377,6 +377,26 @@
   font-weight: 700;
 }
 
+/* The name input carries no type attribute, so the shared input[type="text"] rule never reached it: give every
+   control in a station row and in the add row the same visible field chrome. */
+.qst-stations__row :is(input, select),
+.qst-stations__add :is(input, select) {
+  min-height: var(--qd-target-min);
+  padding: var(--qd-space-2) var(--qd-space-3);
+  border: 1px solid var(--qd-border-control);
+  border-radius: var(--qd-radius-control);
+  background: var(--qd-surface);
+  color: var(--qd-ink);
+  box-sizing: border-box;
+  font: inherit;
+  font-size: 16px;
+}
+
+.qst-stations__row input:not([type="number"]),
+.qst-stations__add input:not([type="number"]) {
+  width: min(100%, 16rem);
+}
+
 .qst-stations__row input[type="number"],
 .qst-stations__add input[type="number"] {
   width: 7rem;

@@ -1,5 +1,5 @@
-﻿import { mkdirSync } from "node:fs";
-import { chromium, type FullConfig } from "@playwright/test";
+import { mkdirSync } from "node:fs";
+import { chromium, expect, type FullConfig } from "@playwright/test";
 import { creds, STATE_FILE } from "./helpers";
 
 const MAX_ATTEMPTS = 3;
@@ -22,9 +22,18 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
         const page = await context.newPage();
         const response = await page.goto("/login", { timeout: 60_000, waitUntil: "domcontentloaded" });
         if (response && response.status() >= 500) throw new Error(`Login page answered ${response.status()}.`);
-        await page.getByLabel("Restaurant code").fill(creds().code);
-        await page.getByLabel("Email").fill(creds().email);
-        await page.getByLabel("Password").fill(creds().password);
+        // Filling before React hydrates lets hydration reset the inputs, which submits an empty form.
+        // Wait for the network to settle, then fill and confirm every value stuck before submitting.
+        await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => undefined);
+        const { code, email, password } = creds();
+        await expect(async () => {
+          await page.getByLabel("Restaurant code").fill(code);
+          await page.getByLabel("Email").fill(email);
+          await page.getByLabel("Password").fill(password);
+          await expect(page.getByLabel("Restaurant code")).toHaveValue(code);
+          await expect(page.getByLabel("Email")).toHaveValue(email);
+          await expect(page.getByLabel("Password")).toHaveValue(password);
+        }).toPass({ timeout: 20_000 });
         await page.getByRole("button", { name: "Sign in" }).click();
         try {
           await page.waitForURL((u) => !u.pathname.startsWith("/login"), { timeout: 60_000 });
