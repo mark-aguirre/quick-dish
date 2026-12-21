@@ -15,12 +15,28 @@ import {
   type PaperSize,
   type StationFilter,
 } from "./kitchen-prefs";
-import { kitchenBoardSchema, kitchenOrderSchema, kitchenStationListSchema } from "./kitchen-schema";
-import type { KitchenBoardSnapshot, KitchenEventHint, KitchenOrder, KitchenStation } from "./kitchen-schema";
+import { kitchenBoardSchema, kitchenStationListSchema, kitchenTicketOrderSchema } from "./kitchen-schema";
+import type {
+  KitchenBoardSnapshot,
+  KitchenEventHint,
+  KitchenOrder,
+  KitchenStation,
+  KitchenTicketOrder,
+} from "./kitchen-schema";
 import { KitchenSummary } from "./KitchenSummary";
 import { KitchenWorkspaceHeader } from "./KitchenWorkspaceHeader";
 import { OrderColumn } from "./OrderColumn";
-import { lastUpdatedLabel, matchesKitchenOrder, servesStation, stageFor } from "./kitchen-view";
+import {
+  boardStations,
+  KITCHEN_BOARD_NAME,
+  lastUpdatedLabel,
+  matchesKitchenOrder,
+  servesStation,
+  stageFor,
+  ticketSelector,
+  ticketsOf,
+  transitionKey,
+} from "./kitchen-view";
 import type { FulfillmentFilter, KitchenStage } from "./kitchen-view";
 import { useCompletionGracePeriod, type PendingCompletion } from "./useCompletionGracePeriod";
 import { useKitchenAlerts } from "./useKitchenAlerts";
@@ -48,6 +64,16 @@ const stageLabels: Record<string, string> = {
   PREPARING: "Preparing",
   COMPLETED: "Completed",
 };
+
+/**
+ * The order as a board order, or nothing when it has left every board. A transition answers with the order's
+ * whole view, and that view may read COMPLETED once the last of its tickets is done, which is the one status
+ * no board carries.
+ */
+function boardOrder(order: KitchenTicketOrder): KitchenOrder | null {
+  if (order.status === "COMPLETED") return null;
+  return { ...order, status: order.status };
+}
 
 function preparingActionIndex(orderId: string) {
   return Array.from(document.querySelectorAll<HTMLElement>('[data-kitchen-column="preparing"] [data-order-action]'))
@@ -77,7 +103,7 @@ export function KitchenBoard() {
   const [orders, setOrders] = useState<KitchenOrder[]>([]);
   const [truncated, setTruncated] = useState(false);
   const [state, setState] = useState<ViewState>("loading");
-  const [busyId, setBusyId] = useState<string>();
+  const [busyKey, setBusyKey] = useState<string>();
   const [stations, setStations] = useState<readonly KitchenStation[]>([]);
   const [printSrc, setPrintSrc] = useState<string>();
   const [query, setQuery] = useState("");
@@ -89,7 +115,9 @@ export function KitchenBoard() {
   const [announcement, setAnnouncement] = useState("");
   const [recentIds, setRecentIds] = useState<ReadonlySet<string>>(new Set());
   const [refreshError, setRefreshError] = useState(false);
-  const [updateError, setUpdateError] = useState<{ order: KitchenOrder; target: string } | null>(null);
+  const [updateError, setUpdateError] = useState<
+    { order: KitchenOrder; target: string; stationId: string | null } | null
+  >(null);
 
   const ordersRef = useRef<KitchenOrder[]>([]);
   const truncatedRef = useRef(false);
@@ -119,11 +147,15 @@ export function KitchenBoard() {
   useEffect(() => () => {
     const completions = pendingCompletionsRef.current;
     pendingCompletionsRef.current = [];
-    completions.forEach(({ order }) => {
+    completions.forEach(({ order, stationId }) => {
       void fetch(`/api/kitchen/orders/${order.id}/transitions`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ expectedVersion: order.version, targetStatus: "COMPLETED" }),
+        body: JSON.stringify({
+          expectedVersion: order.version,
+          ...ticketSelector(order, stationId),
+          targetStatus: "COMPLETED",
+        }),
         keepalive: true,
       }).catch(() => undefined);
     });
@@ -135,8 +167,9 @@ export function KitchenBoard() {
 
   const applyPrefs = useCallback((change: Partial<KitchenPrefs>) => { writePrefs(change); }, []);
 
-  // A station the restaurant has since removed falls back to every station, rather than filtering the board
-  // down to nothing a cook can see.
+  // A station this device had picked that the restaurant has since removed, or that no longer keeps a board of
+  // its own, falls back to every board rather than filtering the screen down to nothing a cook can see. Work
+  // already on that board is still reachable there, which is why the fallback shows everything.
   useEffect(() => {
     const controller = new AbortController();
     void adminRequest("/api/kitchen/stations", kitchenStationListSchema, { signal: controller.signal })
@@ -145,7 +178,7 @@ export function KitchenBoard() {
         const selected = prefsSnapshot().stationId;
         const known = selected === ALL_STATIONS
           || selected === DEFAULT_STATION
-          || list.stations.some((station) => station.id === selected);
+          || boardStations(list.stations).some((station) => station.id === selected);
         if (!known) applyPrefs({ stationId: ALL_STATIONS });
       })
       .catch(() => undefined);
@@ -346,10 +379,11 @@ export function KitchenBoard() {
         setAnnouncement(`Order ${current.orderNumber} was cancelled.`);
       }
     } else {
-      const status: KitchenOrder["status"] = event.status;
-      next = ordersRef.current.map((order) => order.id === event.orderId
-        ? { ...order, status, version: event.version }
-        : order);
+      // An order-level hint cannot say which ticket moved, so the board is read again rather than patched.
+      // The existing coalescing turns a burst of hints into one request, not one each.
+      void load();
+      setLastUpdatedAt(Date.now());
+      return;
     }
     ordersRef.current = next;
     setOrders(next);
@@ -363,21 +397,32 @@ export function KitchenBoard() {
 
   const connection = useKitchenEvents(load, changed);
 
+  /**
+   * Moves one ticket of one order. The board it leaves the order on follows the device's filter rather than the
+   * order's status: completing the bar's ticket of an order the kitchen is still cooking must leave that order
+   * on the kitchen board and on every board, so the response's own view decides what stays.
+   */
   const advance = useCallback(async (
     order: KitchenOrder,
     target: string,
+    stationId: string | null,
     pendingCompletion?: PendingCompletion,
   ) => {
-    if (inFlight.current.has(order.id)) return;
-    inFlight.current.add(order.id);
+    const key = transitionKey(order.id, stationId);
+    if (inFlight.current.has(key)) return;
+    inFlight.current.add(key);
     const focusIndex = preparingActionIndex(order.id);
-    setBusyId(order.id);
+    setBusyKey(key);
     setUpdateError(null);
     try {
       const response = await fetch(`/api/kitchen/orders/${order.id}/transitions`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ expectedVersion: order.version, targetStatus: target }),
+        body: JSON.stringify({
+          expectedVersion: order.version,
+          ...ticketSelector(order, stationId),
+          targetStatus: target,
+        }),
       });
       if (!response.ok) {
         if (response.status !== 409) throw new AdminApiError(response.status);
@@ -391,42 +436,44 @@ export function KitchenBoard() {
         return;
       }
 
-      if (target === "COMPLETED") {
+      const data: unknown = await response.json();
+      const parsed = kitchenTicketOrderSchema.safeParse(data);
+      if (!parsed.success) throw new AdminApiError(502);
+      const updated = boardOrder(parsed.data);
+      const stays = updated !== null && servesStation(updated, prefs.stationId);
+      if (stays) {
+        const next = ordersRef.current.map((item) => item.id === order.id
+          ? (item.version > updated.version ? item : updated)
+          : item);
+        ordersRef.current = next;
+        setOrders(next);
+        focusOrderAction(order.id);
+      } else {
         const next = ordersRef.current.filter((item) => item.id !== order.id);
         ordersRef.current = next;
         setOrders(next);
         if (truncatedRef.current) await load();
         if (!pendingCompletion) focusPreparingAfterRemoval(focusIndex);
-      } else {
-        const data: unknown = await response.json();
-        const parsed = kitchenOrderSchema.safeParse(data);
-        if (!parsed.success) throw new AdminApiError(502);
-        const next = ordersRef.current.map((item) => item.id === order.id
-          ? (item.version > parsed.data.version ? item : parsed.data)
-          : item);
-        ordersRef.current = next;
-        setOrders(next);
-        focusOrderAction(order.id);
       }
       setAnnouncement(`Order ${order.orderNumber} moved to ${stageLabels[target] ?? target}`);
       setLastUpdatedAt(Date.now());
     } catch {
       if (pendingCompletion) restoreCompletion(pendingCompletion);
-      setUpdateError({ order, target });
+      setUpdateError({ order, target, stationId });
     } finally {
-      inFlight.current.delete(order.id);
-      setBusyId(undefined);
+      inFlight.current.delete(key);
+      setBusyKey(undefined);
     }
-  }, [load, restoreCompletion]);
+  }, [load, prefs.stationId, restoreCompletion]);
 
   useEffect(() => {
     commitCompletionRef.current = (completion) => {
-      void advance(completion.order, "COMPLETED", completion);
+      void advance(completion.order, "COMPLETED", completion.stationId, completion);
     };
   }, [advance]);
 
-  const beginCompletion = useCallback((order: KitchenOrder) => {
-    if (inFlight.current.has(order.id) || isCompletionPending(order.id)) return;
+  const beginCompletion = useCallback((order: KitchenOrder, stationId: string | null) => {
+    if (inFlight.current.has(transitionKey(order.id, stationId)) || isCompletionPending(order.id)) return;
     const originalIndex = ordersRef.current.findIndex((item) => item.id === order.id);
     if (originalIndex < 0) return;
     const focusIndex = preparingActionIndex(order.id);
@@ -434,7 +481,7 @@ export function KitchenBoard() {
     ordersRef.current = next;
     setOrders(next);
     setUpdateError(null);
-    scheduleCompletion(order, originalIndex);
+    scheduleCompletion(order, originalIndex, stationId);
     setAnnouncement(`Order ${order.orderNumber} will complete shortly`);
     focusPreparingAfterRemoval(focusIndex);
   }, [isCompletionPending, scheduleCompletion]);
@@ -461,14 +508,16 @@ export function KitchenBoard() {
     }
   }
 
+  /** The stations a device can pick as its board. A station whose work is acknowledged elsewhere is not one. */
+  const boards = useMemo(() => boardStations(stations), [stations]);
   const visibleOrders = useMemo(
     () => orders.filter((order) => matchesKitchenOrder(order, query, fulfillment, prefs.stationId)),
     [fulfillment, orders, prefs.stationId, query],
   );
   const byStage = useMemo(() => ({
-    new: visibleOrders.filter((order) => stageFor(order) === "new"),
-    preparing: visibleOrders.filter((order) => stageFor(order) === "preparing"),
-  }), [visibleOrders]);
+    new: visibleOrders.filter((order) => stageFor(order, prefs.stationId) === "new"),
+    preparing: visibleOrders.filter((order) => stageFor(order, prefs.stationId) === "preparing"),
+  }), [prefs.stationId, visibleOrders]);
   const counts = { new: byStage.new.length, preparing: byStage.preparing.length };
   const transitionsDisabled = connection === "offline" || connection === "reconnecting";
 
@@ -481,7 +530,7 @@ export function KitchenBoard() {
         audioState={alerts.audioState}
         volume={alerts.volume}
         fullscreen={fullscreen}
-        stations={stations}
+        boards={boards}
         stationId={prefs.stationId}
         paper={prefs.paper}
         autoPrint={prefs.autoPrint}
@@ -531,7 +580,10 @@ export function KitchenBoard() {
       {updateError && (
         <div className="qk-connection qk-connection--error" role="alert">
           <span><strong>Order status could not be updated.</strong> The order remains in its original stage.</span>
-          <button type="button" onClick={() => void advance(updateError.order, updateError.target)}>
+          <button
+            type="button"
+            onClick={() => void advance(updateError.order, updateError.target, updateError.stationId)}
+          >
             <RefreshCw aria-hidden="true" /> Retry
           </button>
         </div>
@@ -617,17 +669,18 @@ export function KitchenBoard() {
                 key={stage}
                 stage={stage}
                 orders={byStage[stage]}
-                busyId={busyId}
+                busyKey={busyKey}
                 transitionsDisabled={transitionsDisabled}
                 selected={selectedStage === stage}
                 now={now}
                 recentIds={recentIds}
                 newBadge={stage === "new" ? alerts.newCount : 0}
                 showStations={stations.length > 0}
+                board={prefs.stationId}
                 ticketHref={(order) => ticketHref(order.id, { station: prefs.stationId, paper: prefs.paper })}
-                onAdvance={(order, target) => {
-                  if (target === "COMPLETED") beginCompletion(order);
-                  else void advance(order, target);
+                onAdvance={(order, target, stationId) => {
+                  if (target === "COMPLETED") beginCompletion(order, stationId);
+                  else void advance(order, target, stationId);
                 }}
               />
             ))}
@@ -639,9 +692,19 @@ export function KitchenBoard() {
                 const number = completion.order.orderNumber.startsWith("#")
                   ? completion.order.orderNumber
                   : `#${completion.order.orderNumber}`;
+                // Named only when the order has work on more than one board, where "order 12 will complete"
+                // would not say which half of it a cook just finished.
+                const boardName = ticketsOf(completion.order).length > 1
+                  ? ticketsOf(completion.order)
+                    .find((ticket) => ticket.stationId === completion.stationId)?.stationName ?? KITCHEN_BOARD_NAME
+                  : null;
                 return (
                   <div className="qk-completion-notice" key={completion.order.id}>
-                    <span>Order {number} will complete shortly.</span>
+                    <span>
+                      {boardName
+                        ? `Order ${number} will complete on ${boardName} shortly.`
+                        : `Order ${number} will complete shortly.`}
+                    </span>
                     <button
                       type="button"
                       onClick={() => undoCompletion(completion.order.id)}

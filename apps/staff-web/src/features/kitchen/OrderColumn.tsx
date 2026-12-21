@@ -1,4 +1,5 @@
 import { ChefHat, ClipboardList } from "lucide-react";
+import { ALL_STATIONS, type StationFilter } from "./kitchen-prefs";
 import type { KitchenOrder } from "./kitchen-schema";
 import type { KitchenStage } from "./kitchen-view";
 import { OrderTicket } from "./OrderTicket";
@@ -21,7 +22,8 @@ const stageDetails = {
 interface OrderColumnProps {
   stage: KitchenStage;
   orders: KitchenOrder[];
-  busyId?: string;
+  /** Which tap is in flight, as a key of order and ticket. */
+  busyKey?: string;
   transitionsDisabled: boolean;
   selected: boolean;
   now: number;
@@ -30,13 +32,15 @@ interface OrderColumnProps {
   newBadge?: number;
   ticketHref?: (order: KitchenOrder) => string;
   showStations?: boolean;
-  onAdvance: (order: KitchenOrder, target: string) => void;
+  /** The board this column belongs to, which decides the lines and the actions each card carries. */
+  board?: StationFilter;
+  onAdvance: (order: KitchenOrder, target: string, stationId: string | null) => void;
 }
 
 export function OrderColumn({
   stage,
   orders,
-  busyId,
+  busyKey,
   transitionsDisabled,
   selected,
   now,
@@ -44,6 +48,7 @@ export function OrderColumn({
   newBadge = 0,
   ticketHref,
   showStations = false,
+  board = ALL_STATIONS,
   onAdvance,
 }: OrderColumnProps) {
   const details = stageDetails[stage];
@@ -90,12 +95,13 @@ export function OrderColumn({
             <OrderTicket
               key={order.id}
               order={order}
-              busy={busyId === order.id}
+              busyKey={busyKey}
               transitionsDisabled={transitionsDisabled}
               now={now}
               recent={recentIds.has(order.id)}
               ticketHref={ticketHref?.(order)}
               showStations={showStations}
+              board={board}
               onAdvance={onAdvance}
             />
           ))}

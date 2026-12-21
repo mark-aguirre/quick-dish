@@ -13,6 +13,7 @@ import {
 } from "./kitchen-prefs";
 import { kitchenStationListSchema, kitchenTicketOrderSchema } from "./kitchen-schema";
 import type { KitchenStation, KitchenTicketOrder } from "./kitchen-schema";
+import { itemsForStation, KITCHEN_BOARD_NAME } from "./kitchen-view";
 
 interface KitchenTicketProps {
   orderId: string;
@@ -92,16 +93,15 @@ export function KitchenTicket({ orderId, station, paper, autoPrint, restaurantLa
     || station === DEFAULT_STATION
     || stations.some((candidate) => candidate.id === station);
   const filter: StationFilter = known ? station : ALL_STATIONS;
-  const stationName = filter === DEFAULT_STATION
-    ? "Kitchen (default)"
-    : stations.find((candidate) => candidate.id === filter)?.name;
 
-  const lines = useMemo(() => {
-    if (!order) return [];
-    if (filter === ALL_STATIONS) return order.items;
-    if (filter === DEFAULT_STATION) return order.items.filter((item) => item.stationId === null);
-    return order.items.filter((item) => item.stationId === filter);
-  }, [filter, order]);
+  const lines = useMemo(() => (order ? itemsForStation(order, filter) : []), [filter, order]);
+
+  // The name the order itself carries wins over the live list, so a station renamed since the order was placed
+  // still prints the heading the cook who started it saw.
+  const stationName = filter === DEFAULT_STATION
+    ? KITCHEN_BOARD_NAME
+    : lines.find((item) => item.stationId === filter)?.stationName
+      ?? stations.find((candidate) => candidate.id === filter)?.name;
 
   return (
     <main className="qkt" data-paper={paper}>
@@ -158,7 +158,7 @@ export function KitchenTicket({ orderId, station, paper, autoPrint, restaurantLa
           </dl>
 
           {lines.length === 0 ? (
-            <p className="qkt__empty">No lines for this station.</p>
+            <p className="qkt__empty">No lines for this board.</p>
           ) : (
             <ul className="qkt__items">
               {lines.map((item, index) => (

@@ -3,7 +3,7 @@
 import type { components } from "@quickdish/api-client";
 import { X } from "lucide-react";
 import { type FormEvent, useState } from "react";
-import type { KitchenStation } from "../kitchen/kitchen-schema";
+import type { KitchenStation, StationDestination } from "../kitchen/kitchen-schema";
 import { AccessibleDialog } from "../shared/AccessibleDialog";
 import { AdminApiError, adminRequest } from "../shared/admin-api";
 import { categorySchema } from "../shared/admin-schemas";
@@ -15,6 +15,16 @@ import {
 } from "./category-view";
 
 type Category = components["schemas"]["Category"];
+
+/**
+ * Where each station's orders go, said in the option itself: assigning Beverages to Bar should show that Bar
+ * works its own board without the administrator leaving this dialog.
+ */
+const DESTINATION_LABELS: Readonly<Record<StationDestination, string>> = {
+  KITCHEN_BOARD: "kitchen board",
+  SEPARATE_BOARD: "its own board",
+  NO_TICKET: "no ticket",
+};
 
 interface CategoryFormDialogProps {
   /** The category being edited, or nothing when adding one. */
@@ -164,11 +174,14 @@ export function CategoryFormDialog({
             >
               <option value="">Kitchen (default)</option>
               {stations.map((station) => (
-                <option key={station.id} value={station.id}>{station.name}</option>
+                <option key={station.id} value={station.id}>
+                  {`${station.name} — ${DESTINATION_LABELS[station.destination]}`}
+                </option>
               ))}
             </select>
             <span className="qc-field__hint" id="qc-station-hint">
-              The kitchen screen and the printed ticket group this category&apos;s dishes under its station.
+              The station decides where this category&apos;s dishes are made and which board they appear on. A
+              product can be sent somewhere else on the Menu page.
             </span>
           </label>
         )}

@@ -504,6 +504,11 @@
   color: var(--qk-note);
 }
 
+/* One row per board with work on this order, so a cook can start the bar and finish the kitchen in two taps. */
+.qk-actions {
+  display: grid;
+  gap: var(--qd-space-2);
+}
 .qk-action {
   display: flex;
   align-items: center;

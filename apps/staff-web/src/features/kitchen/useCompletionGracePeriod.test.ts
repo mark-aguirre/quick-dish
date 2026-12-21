@@ -39,15 +39,15 @@ it("expires a scheduled completion after exactly six seconds", () => {
   const onExpire = vi.fn();
   const { result } = renderHook(() => useCompletionGracePeriod(onExpire));
 
-  act(() => result.current.schedule(first, 3));
-  expect(result.current.pending).toEqual([{ order: first, originalIndex: 3 }]);
+  act(() => result.current.schedule(first, 3, null));
+  expect(result.current.pending).toEqual([{ order: first, originalIndex: 3, stationId: null }]);
 
   act(() => vi.advanceTimersByTime(COMPLETION_GRACE_MS - 1));
   expect(onExpire).not.toHaveBeenCalled();
 
   act(() => vi.advanceTimersByTime(1));
   expect(onExpire).toHaveBeenCalledOnce();
-  expect(onExpire).toHaveBeenCalledWith({ order: first, originalIndex: 3 });
+  expect(onExpire).toHaveBeenCalledWith({ order: first, originalIndex: 3, stationId: null });
   expect(result.current.pending).toEqual([]);
 });
 
@@ -57,18 +57,18 @@ it("undo returns one completion and leaves another timer independent", () => {
   const { result } = renderHook(() => useCompletionGracePeriod(onExpire));
 
   act(() => {
-    result.current.schedule(first, 0);
-    result.current.schedule(second, 1);
+    result.current.schedule(first, 0, null);
+    result.current.schedule(second, 1, null);
   });
 
   let undone: PendingCompletion | undefined;
   act(() => { undone = result.current.undo(first.id); });
-  expect(undone).toEqual({ order: first, originalIndex: 0 });
-  expect(result.current.pending).toEqual([{ order: second, originalIndex: 1 }]);
+  expect(undone).toEqual({ order: first, originalIndex: 0, stationId: null });
+  expect(result.current.pending).toEqual([{ order: second, originalIndex: 1, stationId: null }]);
 
   act(() => vi.advanceTimersByTime(COMPLETION_GRACE_MS));
   expect(onExpire).toHaveBeenCalledOnce();
-  expect(onExpire).toHaveBeenCalledWith({ order: second, originalIndex: 1 });
+  expect(onExpire).toHaveBeenCalledWith({ order: second, originalIndex: 1, stationId: null });
 });
 
 it("settles a remote completion without expiring or returning an undo", () => {
@@ -76,7 +76,7 @@ it("settles a remote completion without expiring or returning an undo", () => {
   const onExpire = vi.fn();
   const { result } = renderHook(() => useCompletionGracePeriod(onExpire));
 
-  act(() => result.current.schedule(first, 0));
+  act(() => result.current.schedule(first, 0, null));
   act(() => result.current.settle(first.id));
   expect(result.current.pending).toEqual([]);
   expect(result.current.undo(first.id)).toBeUndefined();
@@ -90,7 +90,7 @@ it("clears scheduled timers when the board unmounts", () => {
   const onExpire = vi.fn();
   const { result, unmount } = renderHook(() => useCompletionGracePeriod(onExpire));
 
-  act(() => result.current.schedule(first, 0));
+  act(() => result.current.schedule(first, 0, null));
   unmount();
   act(() => vi.advanceTimersByTime(COMPLETION_GRACE_MS));
 

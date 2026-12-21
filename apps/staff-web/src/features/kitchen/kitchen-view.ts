@@ -1,11 +1,108 @@
 import { ALL_STATIONS, DEFAULT_STATION, type StationFilter } from "./kitchen-prefs";
-import type { KitchenOrder } from "./kitchen-schema";
+import type { KitchenDestinationTicket, KitchenOrder, KitchenStation } from "./kitchen-schema";
 
 export type KitchenStage = "new" | "preparing";
 export type FulfillmentFilter = "all" | "dine-in" | "takeaway";
 
-export function stageFor(order: KitchenOrder): KitchenStage {
-  return order.status === "NEW" ? "new" : "preparing";
+/** What the kitchen board itself is called wherever a board needs a name of its own. */
+export const KITCHEN_BOARD_NAME = "Kitchen";
+
+/**
+ * The order's tickets: one per board that has work on it. An order read from a server that has not shipped
+ * tickets yet carries none, and that reads as the single kitchen ticket every order used to be, so the board
+ * keeps working through a staged deploy rather than emptying.
+ */
+export function ticketsOf(order: KitchenOrder): readonly KitchenDestinationTicket[] {
+  if (order.tickets.length > 0) return order.tickets;
+  return [{ stationId: null, stationName: null, status: order.status === "NEW" ? "NEW" : "PREPARING" }];
+}
+
+function worksTicket(ticket: KitchenDestinationTicket, board: StationFilter): boolean {
+  if (board === ALL_STATIONS) return true;
+  if (board === DEFAULT_STATION) return ticket.stationId === null;
+  return ticket.stationId === board;
+}
+
+/** The one ticket the selected board works, or nothing when that board has no work on this order. */
+export function ticketForStation(
+  order: KitchenOrder,
+  board: StationFilter,
+): KitchenDestinationTicket | undefined {
+  const tickets = ticketsOf(order);
+  if (board === ALL_STATIONS) return tickets.length === 1 ? tickets[0] : undefined;
+  return tickets.find((ticket) => worksTicket(ticket, board));
+}
+
+/**
+ * How far the selected board has got with this order. On one board it is that board's ticket; on every board
+ * it is New only while no ticket has been started, which keeps the two columns a cook reads sensible.
+ */
+export function stageFor(order: KitchenOrder, board: StationFilter = ALL_STATIONS): KitchenStage {
+  const selected = board === ALL_STATIONS ? undefined : ticketForStation(order, board);
+  if (selected) return selected.status === "NEW" ? "new" : "preparing";
+  return ticketsOf(order).every((ticket) => ticket.status === "NEW") ? "new" : "preparing";
+}
+
+/** One board's lines of this order. A line that needs no ticket is on no board at all. */
+export function itemsForStation(
+  order: Pick<KitchenOrder, "items">,
+  board: StationFilter,
+): KitchenOrder["items"] {
+  const prepared = order.items.filter((item) => item.destination !== "NO_TICKET");
+  if (board === ALL_STATIONS) return prepared;
+  if (board === DEFAULT_STATION) return prepared.filter((item) => item.destination === "KITCHEN_BOARD");
+  return prepared.filter((item) => item.destination === "SEPARATE_BOARD" && item.stationId === board);
+}
+
+/** The action row of one ticket: the two-tap flow, per board. */
+export interface TicketAction {
+  /** Which ticket this row moves; null is the kitchen board's. */
+  stationId: string | null;
+  /** The board this ticket belongs to, named only when the order has work on more than one. */
+  boardName: string | null;
+  label: "Start order" | "Complete order";
+  target: "PREPARING" | "COMPLETED";
+}
+
+/**
+ * What a cook can tap on this order from the selected board. One board shows only its own ticket; the every-board
+ * view shows a row per ticket, each naming its board, because that board is where a single-tablet restaurant
+ * works and a row that did not name its ticket would be refused.
+ */
+export function ticketActionsFor(order: KitchenOrder, board: StationFilter): readonly TicketAction[] {
+  const tickets = ticketsOf(order);
+  const named = tickets.length > 1;
+  return tickets
+    .filter((ticket) => worksTicket(ticket, board) && ticket.status !== "COMPLETED")
+    .map((ticket) => ({
+      stationId: ticket.stationId,
+      boardName: named ? ticket.stationName ?? KITCHEN_BOARD_NAME : null,
+      ...(ticket.status === "NEW"
+        ? { label: "Start order" as const, target: "PREPARING" as const }
+        : { label: "Complete order" as const, target: "COMPLETED" as const }),
+    }));
+}
+
+/** Identifies one tap: two boards may work the same order at the same moment. */
+export function transitionKey(orderId: string, stationId: string | null): string {
+  return `${orderId}:${stationId ?? DEFAULT_STATION}`;
+}
+
+/**
+ * The ticket selector of a transition body. An order with one ticket sends none, which is the payload every
+ * client sent before tickets existed and the one a server that predates them accepts; an order with several
+ * always names the ticket it means, null included, because absent would be refused.
+ */
+export function ticketSelector(order: KitchenOrder, stationId: string | null): { stationId?: string | null } {
+  return ticketsOf(order).length > 1 ? { stationId } : {};
+}
+
+/**
+ * The stations that keep a board of their own, which are the only ones a device can be set to. A station whose
+ * work is acknowledged on the kitchen board, or needs no ticket at all, is a grouping label rather than a board.
+ */
+export function boardStations(stations: readonly KitchenStation[]): readonly KitchenStation[] {
+  return stations.filter((station) => station.destination === "SEPARATE_BOARD");
 }
 
 /**
@@ -23,14 +120,16 @@ export function fulfillmentLabel(order: KitchenOrder): string {
 }
 
 /**
- * Whether any line of this order is made at the selected station. `all` matches everything, `default` matches
- * a line with no station of its own, and a station id matches that station. An order with lines for two
- * stations therefore stays visible on both boards, which is what the cooks need.
+ * Whether the selected board has work on this order. `all` matches everything, `default` matches the kitchen
+ * board's ticket, and a station id matches that station's own ticket. An order split across two boards stays
+ * visible on both until each of them completes its own ticket, which is what the cooks need.
  */
 export function servesStation(order: KitchenOrder, stationId: StationFilter): boolean {
   if (stationId === ALL_STATIONS) return true;
-  if (stationId === DEFAULT_STATION) return order.items.some((item) => item.stationId === null);
-  return order.items.some((item) => item.stationId === stationId);
+  // A board that has finished its own ticket is done with this order even while another board cooks on, so the
+  // order leaves that board and stays on the others.
+  const ticket = ticketForStation(order, stationId);
+  return ticket !== undefined && ticket.status !== "COMPLETED";
 }
 
 export function matchesKitchenOrder(
@@ -49,7 +148,7 @@ export function matchesKitchenOrder(
     order.orderNumber,
     order.tableNumber,
     fulfillmentLabel(order),
-    ...order.items.map((item) => item.name),
+    ...itemsForStation(order, stationId).map((item) => item.name),
   ].join(" ").toLocaleLowerCase();
   return searchText.includes(normalized);
 }

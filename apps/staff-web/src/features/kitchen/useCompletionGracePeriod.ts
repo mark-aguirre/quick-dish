@@ -8,11 +8,13 @@ export const COMPLETION_GRACE_MS = 6_000;
 export interface PendingCompletion {
   order: KitchenOrder;
   originalIndex: number;
+  /** Which ticket of the order the cook completed; null is the kitchen board's. */
+  stationId: string | null;
 }
 
 interface CompletionGracePeriod {
   pending: readonly PendingCompletion[];
-  schedule: (order: KitchenOrder, originalIndex: number) => void;
+  schedule: (order: KitchenOrder, originalIndex: number, stationId: string | null) => void;
   undo: (orderId: string) => PendingCompletion | undefined;
   settle: (orderId: string) => void;
   isPending: (orderId: string) => boolean;
@@ -45,9 +47,9 @@ export function useCompletionGracePeriod(
     return record;
   }, [publish]);
 
-  const schedule = useCallback((order: KitchenOrder, originalIndex: number) => {
+  const schedule = useCallback((order: KitchenOrder, originalIndex: number, stationId: string | null) => {
     remove(order.id);
-    const record = { order, originalIndex };
+    const record = { order, originalIndex, stationId };
     records.current.set(order.id, record);
     const timer = window.setTimeout(() => {
       if (!records.current.has(order.id)) return;

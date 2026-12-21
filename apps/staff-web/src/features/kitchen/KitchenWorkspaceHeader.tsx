@@ -11,7 +11,8 @@ interface KitchenWorkspaceHeaderProps {
   audioState: AlertAudioState;
   volume: number;
   fullscreen: boolean;
-  stations: readonly KitchenStation[];
+  /** The stations that keep a board of their own. A restaurant with none sees no board picker. */
+  boards: readonly KitchenStation[];
   stationId: StationFilter;
   paper: PaperSize;
   autoPrint: boolean;
@@ -57,7 +58,7 @@ export function KitchenWorkspaceHeader({
   audioState,
   volume,
   fullscreen,
-  stations,
+  boards,
   stationId,
   paper,
   autoPrint,
@@ -72,11 +73,13 @@ export function KitchenWorkspaceHeader({
 }: KitchenWorkspaceHeaderProps) {
   const status = connectionCopy(connection, updatedLabel);
   const blocked = soundEnabled && audioState !== "ready";
+  // A device set to one station's own board is that board, so its name is the heading a cook reads.
+  const selectedBoard = boards.find((board) => board.id === stationId);
   return (
     <header className="qk-header">
       <div className="qk-header__copy">
-        <h1 id="kitchen-heading" className="qd-title-accent">Your kitchen</h1>
-        <p>Fresh orders. Smooth service.</p>
+        <h1 id="kitchen-heading" className="qd-title-accent">{selectedBoard ? selectedBoard.name : "Your kitchen"}</h1>
+        <p>{selectedBoard ? "Only this board's items appear here." : "Fresh orders. Smooth service."}</p>
       </div>
       <div className="qk-header__tools" aria-label="Kitchen display controls">
         <p className={`qk-live qk-live--${status.tone}`} role="status" aria-live="polite">
@@ -113,14 +116,14 @@ export function KitchenWorkspaceHeader({
             onChange={(event) => onVolumeChange(Number(event.target.value) / 100)}
           />
         </label>
-        {stations.length > 0 && (
+        {boards.length > 0 && (
           <label className="qk-tool-field">
-            <span>Station</span>
+            <span>Board</span>
             <select value={stationId} onChange={(event) => onStationChange(event.target.value)}>
-              <option value={ALL_STATIONS}>All stations</option>
-              <option value={DEFAULT_STATION}>Kitchen (default)</option>
-              {stations.map((station) => (
-                <option key={station.id} value={station.id}>{station.name}</option>
+              <option value={ALL_STATIONS}>All boards</option>
+              <option value={DEFAULT_STATION}>Kitchen board</option>
+              {boards.map((board) => (
+                <option key={board.id} value={board.id}>{board.name}</option>
               ))}
             </select>
           </label>

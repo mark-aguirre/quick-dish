@@ -1,6 +1,8 @@
 "use client";
 import type { components } from "@quickdish/api-client";
 import { FormEvent, useEffect, useState } from "react";
+import { kitchenStationListSchema } from "../kitchen/kitchen-schema";
+import type { KitchenStation } from "../kitchen/kitchen-schema";
 import { adminRequest } from "../shared/admin-api";
 import { productImageSchema, productSchema } from "../shared/admin-schemas";
 import { centavosToPesos, pesosToCentavos } from "../shared/format";
@@ -8,6 +10,33 @@ import { GroupDraft, ModifierEditor, groupsFromProduct, groupsToPayload } from "
 type Category = components["schemas"]["Category"];
 type Product = components["schemas"]["Product"];
 type ProductRequest = components["schemas"]["ProductRequest"];
+
+/** Where one station's orders go, as the sentence under the routing control. */
+function destinationPhrase(station: KitchenStation | undefined): string {
+  if (!station) return "the kitchen board";
+  if (station.destination === "SEPARATE_BOARD") return `the ${station.name} board`;
+  if (station.destination === "NO_TICKET") return "no board: it is ready as soon as the order is paid";
+  return "the kitchen board";
+}
+
+/**
+ * What this product's routing means right now, in the words a cook would use. The station list is what names
+ * each destination, so this reads the list the form loads rather than asking the API per product.
+ */
+function routingHint(
+  override: boolean,
+  stationId: string,
+  category: Category | undefined,
+  stations: readonly KitchenStation[],
+): string {
+  const station = stations.find((candidate) => candidate.id === (override ? stationId : category?.stationId));
+  if (!override) {
+    return category?.stationId
+      ? `This item follows ${category.name} to ${destinationPhrase(station)}.`
+      : `This item follows ${category?.name ?? "its category"} to the kitchen board.`;
+  }
+  return `This item goes to ${destinationPhrase(station)}.`;
+}
 export function ProductForm({ categories, product, onSaved, onCancel }: { categories: Category[]; product?: Product; onSaved?: (product: Product) => void; onCancel?: () => void }) {
   const [categoryId, setCategoryId] = useState(product?.categoryId ?? categories[0]?.id ?? "");
   const [name, setName] = useState(product?.name ?? "");
@@ -21,12 +50,24 @@ export function ProductForm({ categories, product, onSaved, onCancel }: { catego
   const [lowStockThreshold, setLowStockThreshold] = useState(product?.lowStockThreshold === null || product?.lowStockThreshold === undefined ? "" : String(product.lowStockThreshold));
   const [taxTreatment, setTaxTreatment] = useState<ProductRequest["taxTreatment"]>(product?.taxTreatment ?? "VATABLE");
   const [statutoryDiscountEligible, setStatutoryDiscountEligible] = useState(product?.statutoryDiscountEligible ?? true);
+  const [stationOverride, setStationOverride] = useState(product?.stationOverride ?? false);
+  const [stationId, setStationId] = useState(product?.stationId ?? "");
+  const [stations, setStations] = useState<readonly KitchenStation[]>([]);
   const [groups, setGroups] = useState<GroupDraft[]>(product ? groupsFromProduct(product.modifierGroups) : []);
   const [file, setFile] = useState<File>();
   const [preview, setPreview] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
+  // The stations name every destination the routing control offers. A list that cannot be read hides the
+  // control rather than blocking the rest of the form: the product keeps the routing it already has.
+  useEffect(() => {
+    const controller = new AbortController();
+    void adminRequest("/api/kitchen/stations", kitchenStationListSchema, { signal: controller.signal })
+      .then((list) => setStations(list.stations))
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, []);
   function selectFile(selected?: File) { if (preview) URL.revokeObjectURL(preview); setFile(selected); setPreview(selected ? URL.createObjectURL(selected) : undefined); }
   async function submit(event: FormEvent) {
     event.preventDefault(); setMessage("");
@@ -42,7 +83,9 @@ export function ProductForm({ categories, product, onSaved, onCancel }: { catego
     try {
       let imageId = product?.imageId ?? null;
       if (file) { const form = new FormData(); form.set("file", file); imageId = (await adminRequest("/api/catalog/product-images", productImageSchema, { method: "POST", body: form })).id; }
-      const payload: ProductRequest = { categoryId, name: name.trim(), description: description.trim() || null, priceCentavos, taxTreatment, statutoryDiscountEligible, position: numericPosition, available, chefRecommended, stockQuantity: stock, lowStockThreshold: threshold, imageId, modifierGroups: modifierGroups as ProductRequest["modifierGroups"] };
+      // A station only travels with an override, and an override with no station is the general kitchen board,
+      // which is how a milkshake in Beverages is kept off the bar's own board. The API refuses the other pair.
+      const payload: ProductRequest = { categoryId, name: name.trim(), description: description.trim() || null, priceCentavos, taxTreatment, statutoryDiscountEligible, position: numericPosition, available, chefRecommended, stockQuantity: stock, lowStockThreshold: threshold, imageId, stationOverride, stationId: stationOverride && stationId !== "" ? stationId : null, modifierGroups: modifierGroups as ProductRequest["modifierGroups"] };
       const saved = await adminRequest(product ? `/api/catalog/products/${product.id}` : "/api/catalog/products", productSchema, { method: product ? "PUT" : "POST", body: JSON.stringify(payload) });
       setMessage("Product saved."); onSaved?.(saved);
     } catch { setMessage("We couldn't save the product. Your entries are still here."); }
@@ -73,6 +116,16 @@ export function ProductForm({ categories, product, onSaved, onCancel }: { catego
         <label>Stock count<input type="number" step="1" min="0" max="99999" value={stockQuantity} onChange={(event) => setStockQuantity(event.target.value)} /></label>
         <label>Low stock alert<input type="number" step="1" min="0" max="99999" placeholder="Leave empty for no alert" value={lowStockThreshold} onChange={(event) => setLowStockThreshold(event.target.value)} /></label>
         <p className="qa-span qa-attachment">The product leaves the customer menu when the count reaches 0, and returns when you restock it.</p>
+      </>}
+      {stations.length > 0 && <>
+        <div className="qa-span qa-recommendation">
+          <label className="qa-check"><input type="checkbox" checked={stationOverride} onChange={(event) => setStationOverride(event.target.checked)} /> Send this item somewhere else than its category</label>
+          <p>{routingHint(stationOverride, stationId, categories.find((category) => category.id === categoryId), stations)}</p>
+        </div>
+        {stationOverride && <label className="qa-span">Kitchen routing<select value={stationId} onChange={(event) => setStationId(event.target.value)}>
+          <option value="">Kitchen (default)</option>
+          {stations.map((station) => <option key={station.id} value={station.id}>{station.name}</option>)}
+        </select></label>}
       </>}
       <label className="qa-span">Product image<input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => selectFile(event.target.files?.[0])} /></label>
       {preview ? <>

@@ -9,19 +9,14 @@ import {
   ShoppingBag,
   Utensils,
 } from "lucide-react";
+import { ALL_STATIONS, type StationFilter } from "./kitchen-prefs";
 import type { KitchenOrder } from "./kitchen-schema";
-import { isTakeaway, orderRelativeTime } from "./kitchen-view";
-
-const actions = {
-  NEW: { label: "Start order", target: "PREPARING", Icon: ChefHat },
-  ACCEPTED: { label: "Complete order", target: "COMPLETED", Icon: CircleCheckBig },
-  PREPARING: { label: "Complete order", target: "COMPLETED", Icon: CircleCheckBig },
-  READY: { label: "Complete order", target: "COMPLETED", Icon: CircleCheckBig },
-} as const;
+import { isTakeaway, itemsForStation, orderRelativeTime, ticketActionsFor, transitionKey } from "./kitchen-view";
 
 interface OrderTicketProps {
   order: KitchenOrder;
-  busy: boolean;
+  /** Which tap is in flight, so two boards working one order do not disable each other's button. */
+  busyKey?: string;
   transitionsDisabled: boolean;
   now: number;
   recent?: boolean;
@@ -29,24 +24,27 @@ interface OrderTicketProps {
   ticketHref?: string;
   /** Names each line's station, which only helps once the restaurant has more than one. */
   showStations?: boolean;
-  onAdvance: (order: KitchenOrder, target: string) => void;
+  /** The board this card is on: it decides which lines and which ticket actions the card carries. */
+  board?: StationFilter;
+  onAdvance: (order: KitchenOrder, target: string, stationId: string | null) => void;
 }
 
 export function OrderTicket({
   order,
-  busy,
+  busyKey,
   transitionsDisabled,
   now,
   recent = false,
   ticketHref,
   showStations = false,
+  board = ALL_STATIONS,
   onAdvance,
 }: OrderTicketProps) {
-  const action = actions[order.status];
+  const actions = ticketActionsFor(order, board);
+  const items = itemsForStation(order, board);
   const fulfillmentIsTakeaway = isTakeaway(order);
   const FulfillmentIcon = fulfillmentIsTakeaway ? ShoppingBag : Utensils;
   const orderNumber = order.orderNumber.startsWith("#") ? order.orderNumber : `#${order.orderNumber}`;
-  const disabled = busy || transitionsDisabled;
 
   return (
     <article className={`qk-ticket${recent ? " qk-ticket--new" : ""}`} aria-labelledby={`order-${order.id}`}>
@@ -69,7 +67,7 @@ export function OrderTicket({
       </p>
 
       <ul className="qk-items" aria-label={`Items for ${orderNumber}`}>
-        {order.items.map((item, index) => (
+        {items.map((item, index) => (
           <li key={`${item.name}-${index}`}>
             <p className="qk-item__line">
               <strong>{item.quantity}</strong>
@@ -112,19 +110,33 @@ export function OrderTicket({
         </a>
       )}
 
-      <button
-        type="button"
-        className={`qk-action qk-action--${order.status.toLocaleLowerCase()}`}
-        disabled={disabled}
-        data-order-action={order.id}
-        onClick={() => onAdvance(order, action.target)}
-        aria-label={`${action.label} ${order.orderNumber}`}
-        aria-busy={busy}
-        title={transitionsDisabled ? "Status updates are unavailable while the kitchen is offline" : undefined}
-      >
-        {busy ? <LoaderCircle className="qk-spin" aria-hidden="true" /> : <action.Icon aria-hidden="true" />}
-        <span>{busy ? "Updating..." : action.label}</span>
-      </button>
+      <div className="qk-actions">
+        {actions.map((action) => {
+          const busy = busyKey === transitionKey(order.id, action.stationId);
+          const Icon = action.target === "PREPARING" ? ChefHat : CircleCheckBig;
+          const text = action.boardName ? `${action.label} · ${action.boardName}` : action.label;
+          const name = action.boardName
+            ? `${action.label} ${order.orderNumber} for ${action.boardName}`
+            : `${action.label} ${order.orderNumber}`;
+          return (
+            <button
+              key={action.stationId ?? "default"}
+              type="button"
+              className={`qk-action qk-action--${action.target === "PREPARING" ? "new" : "preparing"}`}
+              disabled={busy || transitionsDisabled}
+              data-order-action={order.id}
+              data-ticket-action={action.stationId ?? "default"}
+              onClick={() => onAdvance(order, action.target, action.stationId)}
+              aria-label={name}
+              aria-busy={busy}
+              title={transitionsDisabled ? "Status updates are unavailable while the kitchen is offline" : undefined}
+            >
+              {busy ? <LoaderCircle className="qk-spin" aria-hidden="true" /> : <Icon aria-hidden="true" />}
+              <span>{busy ? "Updating..." : text}</span>
+            </button>
+          );
+        })}
+      </div>
     </article>
   );
 }
