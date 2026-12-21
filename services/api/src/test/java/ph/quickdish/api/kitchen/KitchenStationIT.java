@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -194,22 +195,115 @@ class KitchenStationIT {
     }
 
     @Test
-    void aLineOfAnAssignedCategoryCarriesItsStationAndFollowsALaterReassignment() {
+    void aLineKeepsTheStationItWasRoutedToAtCheckoutWhateverTheCategoryIsReassignedToLater() {
+        // A line's station is frozen on the order at checkout, so an order placed before any station existed
+        // carries none, and no later assignment rewrites it. Routing at checkout itself is OrderRoutingIT's.
         Seeded order = casaOrder("NEW");
         String bar = http.post(STATIONS, casaAdmin, body("Bar", 0)).json("$.id");
-        String grill = http.post(STATIONS, casaAdmin, body("Grill", 1)).json("$.id");
         assignEveryCategory(bar);
 
         Response board = http.get("/api/staff/v1/kitchen/orders", casaKitchen);
-        assertThat((String) board.json("$.orders[0].items[0].stationId")).isEqualTo(bar);
-        assertThat((String) board.json("$.orders[0].items[0].stationName")).isEqualTo("Bar");
+        assertThat((Object) board.json("$.orders[0].items[0].stationId"))
+                .as("reassigning a section never moves an order already being cooked").isNull();
+        assertThat((Object) board.json("$.orders[0].items[0].stationName")).isNull();
+        assertThat((String) board.json("$.orders[0].items[0].destination")).isEqualTo("KITCHEN_BOARD");
+        assertThat((Object) http.get(ticket(order), casaKitchen).json("$.items[0].stationName"))
+                .as("and a reprint shows exactly what the first ticket showed").isNull();
+    }
 
-        assignEveryCategory(grill);
-        Response moved = http.get("/api/staff/v1/kitchen/orders", casaKitchen);
-        assertThat((String) moved.json("$.orders[0].items[0].stationName"))
-                .as("the station follows today's configuration, not what the order was priced under")
-                .isEqualTo("Grill");
-        assertThat((String) http.get(ticket(order), casaKitchen).json("$.items[0].stationName")).isEqualTo("Grill");
+    // ------------------------------------------------------------------------ where a station's orders go
+
+    @Test
+    void aStationKeepsTheKitchenBoardUnlessTheAdministratorSaysOtherwiseAndEveryWriteCarriesIt() {
+        Response created = http.post(STATIONS, casaAdmin, body("Bar", 0));
+        assertThat(created.status()).isEqualTo(201);
+        assertThat((String) created.json("$.destination"))
+                .as("a write that names no destination is today's behaviour").isEqualTo("KITCHEN_BOARD");
+        String id = created.json("$.id");
+
+        Response moved = http.send("PUT", STATIONS + "/" + id, casaAdmin, destinationBody("Bar", 0,
+                "SEPARATE_BOARD"));
+        assertThat(moved.status()).isEqualTo(200);
+        assertThat((String) moved.json("$.destination")).isEqualTo("SEPARATE_BOARD");
+        assertThat(http.get(STATIONS, casaKitchen).<List<String>>json("$.stations[*].destination"))
+                .containsExactly("SEPARATE_BOARD");
+
+        // A whole-document replace: a save that omits the destination returns the station to the kitchen board.
+        assertThat((String) http.send("PUT", STATIONS + "/" + id, casaAdmin, body("Bar", 0)).json("$.destination"))
+                .isEqualTo("KITCHEN_BOARD");
+        assertThat((String) http.post(STATIONS, casaAdmin, destinationBody("Bottles", 1, "NO_TICKET"))
+                .json("$.destination")).isEqualTo("NO_TICKET");
+    }
+
+    @Test
+    void aDestinationOutsideTheThreeIsABadRequestAndChangesNothing() {
+        String id = http.post(STATIONS, casaAdmin, destinationBody("Bar", 0, "SEPARATE_BOARD")).json("$.id");
+
+        for (String value : List.of("\"PRINTER\"", "\"separate_board\"", "\"\"", "123")) {
+            String request = "{\"name\":\"Bar 2\",\"displayPosition\":1,\"destination\":%s}".formatted(value);
+            assertThat(http.post(STATIONS, casaAdmin, request).status()).as(value).isEqualTo(400);
+            assertThat(http.send("PUT", STATIONS + "/" + id, casaAdmin, request).status()).as(value)
+                    .isEqualTo(400);
+        }
+        assertThat(http.get(STATIONS, casaKitchen).<List<String>>json("$.stations[*].destination"))
+                .as("nothing a refused write asked for happened").containsExactly("SEPARATE_BOARD");
+    }
+
+    @Test
+    void aChangedDestinationIsRecordedInTheChangeLogAndANoOpSaveIsNot() {
+        String id = http.post(STATIONS, casaAdmin, body("Bar", 0)).json("$.id");
+
+        assertThat(http.send("PUT", STATIONS + "/" + id, casaAdmin,
+                destinationBody("Bar", 0, "SEPARATE_BOARD")).status()).isEqualTo(200);
+
+        assertThat(jdbc.queryForObject("select details ->> 'changedFields' from audit_events "
+                + "where restaurant_id = ? and event = 'KITCHEN_STATION_UPDATED'", String.class, casaId))
+                .contains("destination");
+        assertThat(http.send("PUT", STATIONS + "/" + id, casaAdmin,
+                destinationBody("Bar", 0, "SEPARATE_BOARD")).status()).isEqualTo(200);
+        assertThat(jdbc.queryForObject("select count(*) from audit_events where restaurant_id = ? "
+                + "and event = 'KITCHEN_STATION_UPDATED'", Integer.class, casaId))
+                .as("a save that changes nothing is not a change").isEqualTo(1);
+    }
+
+    @Test
+    void aStationWithWorkStillOnItsOwnBoardIsNotRemovedAndNothingAboutItChanges() {
+        Seeded order = casaOrder("NEW");
+        String id = http.post(STATIONS, casaAdmin, destinationBody("Bar", 0, "SEPARATE_BOARD")).json("$.id");
+        assignEveryCategory(id);
+        openTicket(order, UUID.fromString(id), "Bar", "PREPARING");
+
+        Response refused = http.send("DELETE", STATIONS + "/" + id, casaAdmin, null);
+
+        assertThat(refused.status()).isEqualTo(409);
+        assertThat((String) refused.json("$.type"))
+                .isEqualTo("urn:quickdish:problem:station-has-open-tickets");
+        assertThat((String) refused.json("$.detail")).contains("Finish this station's open orders");
+        assertThat(http.get(STATIONS, casaKitchen).<List<String>>json("$.stations[*].name"))
+                .as("a refused delete changes nothing at all").containsExactly("Bar");
+        assertThat(jdbc.queryForObject("select count(*) from categories where restaurant_id = ? "
+                + "and station_id is not null", Integer.class, casaId)).isEqualTo(1);
+
+        // Once that board has finished its work, the station can be removed.
+        jdbc.update("update order_destination_tickets set status = 'COMPLETED' where order_id = ?",
+                order.orderId());
+        assertThat(http.send("DELETE", STATIONS + "/" + id, casaAdmin, null).status()).isEqualTo(204);
+    }
+
+    @Test
+    void removingAStationAlsoReturnsEveryProductThatOverrodeToItToItsCategory() {
+        String id = http.post(STATIONS, casaAdmin, destinationBody("Bar", 0, "SEPARATE_BOARD")).json("$.id");
+        casaOrder("NEW");
+        jdbc.update("update products set station_override = true, station_id = ? where restaurant_id = ?",
+                UUID.fromString(id), casaId);
+
+        assertThat(http.send("DELETE", STATIONS + "/" + id, casaAdmin, null).status()).isEqualTo(204);
+
+        Map<String, Object> product = jdbc.queryForMap("select station_override, station_id from products "
+                + "where restaurant_id = ?", casaId);
+        assertThat(product.get("station_override"))
+                .as("an item left overriding to a station that is gone fails its next save").isEqualTo(false);
+        assertThat(product.get("station_id")).isNull();
     }
 
     // -------------------------------------------------------------------------------------- the ticket read
@@ -278,6 +372,18 @@ class KitchenStationIT {
 
     private static String body(String name, int displayPosition) {
         return "{\"name\":\"%s\",\"displayPosition\":%d}".formatted(name, displayPosition);
+    }
+
+    private static String destinationBody(String name, int displayPosition, String destination) {
+        return "{\"name\":\"%s\",\"displayPosition\":%d,\"destination\":\"%s\"}"
+                .formatted(name, displayPosition, destination);
+    }
+
+    /** One open ticket of a station's own board, as a released order with lines at that station leaves it. */
+    private void openTicket(Seeded order, UUID stationId, String stationName, String status) {
+        jdbc.update("insert into order_destination_tickets (id, restaurant_id, order_id, station_id, "
+                + "station_name, status) values (?, ?, ?, ?, ?, ?)", UUID.randomUUID(), order.restaurantId(),
+                order.orderId(), stationId, stationName, status);
     }
 
     private String token(UUID restaurantId, String... roles) {

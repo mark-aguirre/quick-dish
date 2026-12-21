@@ -1008,12 +1008,17 @@ class OpenApiContractTest {
     }
 
     @Test
-    void theTransitionRequestIsTheDocumentedPairAndNothingElse() {
+    void theTransitionRequestIsTheDocumentedPairPlusTheTicketItMovesAndNothingElse() {
         Map<String, Object> schemas = map(at(document, "components", "schemas"));
         assertThat(at(schemas, "TransitionRequest", "additionalProperties")).isEqualTo(false);
         assertThat(at(schemas, "TransitionRequest", "required")).isEqualTo(List.of("expectedVersion", "targetStatus"));
+        // stationId is optional, and deliberately not required: an order with one ticket names none, which is
+        // the body every client written before tickets existed already sends.
         assertThat(map(at(schemas, "TransitionRequest", "properties")).keySet())
-                .containsExactlyInAnyOrder("expectedVersion", "targetStatus");
+                .containsExactlyInAnyOrder("expectedVersion", "targetStatus", "stationId");
+        assertThat(at(schemas, "TransitionRequest", "properties", "stationId", "format")).isEqualTo("uuid");
+        assertThat(String.valueOf(at(schemas, "TransitionRequest", "properties", "stationId", "description")))
+                .contains("ticket-required");
     }
 
     @Test

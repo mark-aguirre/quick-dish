@@ -344,6 +344,80 @@ class CatalogIT {
     // ---------------------------------------------------------------------------------- products
 
     @Test
+    void anItemFollowsItsSectionUnlessItOverridesAndAnOverrideWithNoStationIsTheKitchenTicket() {
+        String station = createStation(casaAdmin, "Bar");
+        String category = createCategory(casaAdmin, "Drinks", 0);
+
+        Response inherits = api.send("POST", PRODUCTS, casaAdmin, product(category, "San Miguel", 9_000));
+        assertThat(inherits.status()).isEqualTo(201);
+        assertThat((Boolean) inherits.json("$.stationOverride"))
+                .as("every item behaved this way before routing existed").isFalse();
+        assertThat((Object) inherits.json("$.stationId")).isNull();
+
+        Map<String, Object> overriding = product(category, "Kinilaw", 22_000, 1);
+        overriding.put("stationOverride", true);
+        overriding.put("stationId", station);
+        Response assembled = api.send("POST", PRODUCTS, casaAdmin, overriding);
+        assertThat(assembled.status()).isEqualTo(201);
+        assertThat((Boolean) assembled.json("$.stationOverride")).isTrue();
+        assertThat(assembled.<String>json("$.stationId")).isEqualTo(station);
+
+        // The milkshake case: overridden away from the bar, to the general kitchen ticket rather than a station.
+        Map<String, Object> toTheKitchen = product(category, "Milkshake", 12_000, 2);
+        toTheKitchen.put("stationOverride", true);
+        Response milkshake = api.send("POST", PRODUCTS, casaAdmin, toTheKitchen);
+        assertThat(milkshake.status()).isEqualTo(201);
+        assertThat((Boolean) milkshake.json("$.stationOverride")).isTrue();
+        assertThat((Object) milkshake.json("$.stationId"))
+                .as("override on with no station is the kitchen, which one nullable column could not say")
+                .isNull();
+
+        // And a whole-document replace that omits both returns the item to its section.
+        String id = assembled.json("$.id");
+        Response cleared = api.send("PUT", PRODUCTS + "/" + id, casaAdmin, product(category, "Kinilaw", 22_000, 1));
+        assertThat((Boolean) cleared.json("$.stationOverride")).isFalse();
+        assertThat((Object) cleared.json("$.stationId")).isNull();
+    }
+
+    @Test
+    void aStationOnAnItemThatDoesNotOverrideIsRefusedAndStoresNothing() {
+        String station = createStation(casaAdmin, "Bar");
+        String category = createCategory(casaAdmin, "Drinks", 0);
+        Map<String, Object> body = product(category, "San Miguel", 9_000);
+        body.put("stationId", station);
+
+        Response refused = api.send("POST", PRODUCTS, casaAdmin, body);
+
+        assertThat(refused.status()).isEqualTo(400);
+        assertThat(refused.<String>json("$.detail"))
+                .isEqualTo("stationId may only be set when stationOverride is true.");
+        body.put("stationOverride", false);
+        assertThat(api.send("POST", PRODUCTS, casaAdmin, body).status())
+                .as("the override sent as false is the same request").isEqualTo(400);
+        assertThat(count("products", casaId)).isZero();
+    }
+
+    @Test
+    void anItemCannotOverrideToAnotherRestaurantsOrARemovedStation() {
+        String foreign = createStation(azulAdmin, "Azul bar");
+        String removed = createStation(casaAdmin, "Old bar");
+        assertThat(api.send("DELETE", STATIONS + "/" + removed, casaAdmin, null).status()).isEqualTo(204);
+        String category = createCategory(casaAdmin, "Drinks", 0);
+
+        for (String stationId : List.of(foreign, removed, UUID.randomUUID().toString())) {
+            Map<String, Object> body = product(category, "San Miguel", 9_000);
+            body.put("stationOverride", true);
+            body.put("stationId", stationId);
+            Response refused = api.send("POST", PRODUCTS, casaAdmin, body);
+            assertThat(refused.status()).as(stationId).isEqualTo(400);
+            assertThat(refused.<String>json("$.detail"))
+                    .as("another restaurant's station is refused exactly as an unknown one is")
+                    .isEqualTo("stationId must name a station of this restaurant.");
+        }
+        assertThat(count("products", casaId)).isZero();
+    }
+
+    @Test
     void pricesAreIntegerCentavosInPhpOnly() {
         String category = createCategory(casaAdmin, "Mains", 0);
 

@@ -351,7 +351,7 @@ class PromotionAnalyticsIT {
         TenantId tenant = new TenantId(casaId);
         long payable = payableOrders.freezeForPayment(tenant, pending.orderId()).orElseThrow().totalCentavos();
         transaction.executeWithoutResult(status -> {
-            assertThat(release.release(tenant, pending.orderId(), pending.orderNumber(), payable))
+            assertThat(release.release(tenant, pending.orderId(), pending.orderNumber(), payable).result())
                     .isEqualTo(OrderPaymentRelease.Result.RELEASED);
             reservations.redeem(tenant, pending.orderId(), NOW);
         });

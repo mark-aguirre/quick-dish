@@ -58,6 +58,14 @@ function board(orders: TestOrder[], truncated = false) {
   return { orders, truncated };
 }
 
+/**
+ * What a transition answers with once the last of an order's tickets is done: the order's own view, which the
+ * board parses and then drops, because COMPLETED is the one status no board carries.
+ */
+function completedView(from: TestOrder) {
+  return { ...from, status: "COMPLETED", version: Number(from.version) + 1 };
+}
+
 function response(body: unknown, status = 200) {
   return Promise.resolve(new Response(JSON.stringify(body), {
     status,
@@ -75,7 +83,7 @@ function deferredResponse() {
  * The board also reads the station list. It is answered outside `fetchMock` so that every board scenario can
  * keep queueing board snapshots by call order, which is what these tests assert on.
  */
-let stations: Array<{ id: string; name: string; displayPosition: number }> = [];
+let stations: Array<{ id: string; name: string; displayPosition: number; destination?: string }> = [];
 
 beforeEach(() => {
   fetchMock.mockReset();
@@ -233,7 +241,9 @@ it("does not let a stale transition response regress a newer visible version", a
   const transition = deferredResponse();
   fetchMock
     .mockImplementationOnce(() => response(board([order("NEW")])))
-    .mockImplementationOnce(() => transition.promise);
+    .mockImplementationOnce(() => transition.promise)
+    // An order-level hint cannot say which ticket moved, so the board is read again rather than patched.
+    .mockImplementationOnce(() => response(board([order("PREPARING", { id: ids.NEW, version: 3 })])));
   render(<KitchenBoard />);
 
   fireEvent.click(await screen.findByRole("button", { name: /Start order/ }));
@@ -338,7 +348,7 @@ it("tracks several pending completions independently", async () => {
   });
   fetchMock
     .mockImplementationOnce(() => response(board([order("PREPARING"), next])))
-    .mockImplementationOnce(() => response({}));
+    .mockImplementationOnce(() => response(completedView(next)));
   render(<KitchenBoard />);
 
   const first = await screen.findByRole("button", { name: "Complete order 20261123-PREPARING" });
@@ -398,7 +408,7 @@ it("restores a ticket when the delayed completion fails and lets Retry complete 
   fetchMock
     .mockImplementationOnce(() => response(board([order("PREPARING")])))
     .mockImplementationOnce(() => response({}, 503))
-    .mockImplementationOnce(() => response({}));
+    .mockImplementationOnce(() => response(completedView(order("PREPARING"))));
   render(<KitchenBoard />);
 
   const complete = await screen.findByRole("button", { name: /Complete order/ });
@@ -450,7 +460,7 @@ it("hides a completed ticket during the grace period and refills a truncated boa
   const replacement = order("NEW", { id: "7a1d8f8e-3c1b-4d1a-9a52-0e6f3b6d3a20", orderNumber: "20261123-REPLACEMENT" });
   fetchMock
     .mockImplementationOnce(() => response(board([order("PREPARING")], true)))
-    .mockImplementationOnce(() => response({}))
+    .mockImplementationOnce(() => response(completedView(order("PREPARING"))))
     .mockImplementationOnce(() => response(board([replacement])));
   render(<KitchenBoard />);
 
@@ -500,7 +510,7 @@ it("moves focus to the next Preparing action during the grace period", async () 
   const next = order("PREPARING", { id: "7a1d8f8e-3c1b-4d1a-9a52-0e6f3b6d3a22", orderNumber: "20261123-NEXT" });
   fetchMock
     .mockImplementationOnce(() => response(board([order("PREPARING"), next])))
-    .mockImplementationOnce(() => response({}));
+    .mockImplementationOnce(() => response(completedView(next)));
   render(<KitchenBoard />);
 
   const complete = await screen.findByRole("button", { name: "Complete order 20261123-PREPARING" });
@@ -807,23 +817,188 @@ it("states that alerts are muted, and remembers the sound preference on this dev
   expect(screen.getByRole("button", { name: "Enable sound" })).toBeInTheDocument();
 });
 
-it("filters the board to one station and keeps the choice on this device", async () => {
-  const BAR = "aaaaaaaa-1111-4111-8111-111111111111";
-  stations = [{ id: BAR, name: "Bar", displayPosition: 1 }];
-  const drinks = order("NEW", {
+// ------------------------------------------------------------- a station that keeps a board of its own
+
+const BAR = "aaaaaaaa-1111-4111-8111-111111111111";
+
+/** A kitchen line and a bar line of one order, which is one ticket on each of the two boards. */
+function splitOrder(overrides: Record<string, unknown> = {}) {
+  return order("NEW", {
     id: "7a1d8f8e-3c1b-4d1a-9a52-0e6f3b6d3a40",
-    orderNumber: "20261123-DRINKS",
-    items: [{ name: "Iced tea", quantity: 1, note: null, cancelledQuantity: 0, stationId: BAR, stationName: "Bar", modifiers: [] }],
+    orderNumber: "20261123-SPLIT",
+    items: [
+      { name: "Sinigang", quantity: 1, note: null, cancelledQuantity: 0, destination: "KITCHEN_BOARD", stationId: null, stationName: null, modifiers: [] },
+      { name: "Iced tea", quantity: 1, note: null, cancelledQuantity: 0, destination: "SEPARATE_BOARD", stationId: BAR, stationName: "Bar", modifiers: [] },
+      { name: "Bottled water", quantity: 1, note: null, cancelledQuantity: 0, destination: "NO_TICKET", stationId: null, stationName: null, modifiers: [] },
+    ],
+    tickets: [
+      { stationId: null, stationName: null, status: "NEW" },
+      { stationId: BAR, stationName: "Bar", status: "NEW" },
+    ],
+    ...overrides,
   });
-  fetchMock.mockImplementation(() => response(board([order("NEW"), drinks])));
+}
+
+it("filters the board to one station's own board and keeps the choice on this device", async () => {
+  stations = [{ id: BAR, name: "Bar", displayPosition: 1, destination: "SEPARATE_BOARD" }];
+  fetchMock.mockImplementation(() => response(board([order("NEW"), splitOrder()])));
   render(<KitchenBoard />);
-  await screen.findByText("Order #20261123-DRINKS");
+  await screen.findByText("Order #20261123-SPLIT");
 
-  fireEvent.change(await screen.findByLabelText("Station"), { target: { value: BAR } });
+  fireEvent.change(await screen.findByLabelText("Board"), { target: { value: BAR } });
 
-  expect(screen.getByText("Order #20261123-DRINKS")).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Bar" })).toBeInTheDocument();
+  expect(screen.getByText("Order #20261123-SPLIT")).toBeInTheDocument();
   expect(screen.queryByText("Order #20261123-NEW")).not.toBeInTheDocument();
+  // Only the bar's own lines: the kitchen's dish and the drink that needs no ticket are not this board's work.
+  expect(screen.getByText("Iced tea")).toBeInTheDocument();
+  expect(screen.queryByText("Sinigang")).not.toBeInTheDocument();
+  expect(screen.queryByText("Bottled water")).not.toBeInTheDocument();
   expect(JSON.parse(window.localStorage.getItem("qd.kitchen.prefs.v1") ?? "{}")).toMatchObject({ stationId: BAR });
+});
+
+it("offers a station whose work is acknowledged on the kitchen board no board of its own", async () => {
+  stations = [
+    { id: BAR, name: "Bar", displayPosition: 1, destination: "KITCHEN_BOARD" },
+    { id: "cccccccc-3333-4333-8333-333333333340", name: "Bottles", displayPosition: 2, destination: "NO_TICKET" },
+  ];
+  fetchMock.mockImplementation(() => response(board([order("NEW")])));
+  render(<KitchenBoard />);
+  await screen.findByText("Order #20261123-NEW");
+
+  expect(screen.queryByLabelText("Board")).not.toBeInTheDocument();
+});
+
+it("works each ticket of a split order from its own labelled action on every board", async () => {
+  stations = [{ id: BAR, name: "Bar", displayPosition: 1, destination: "SEPARATE_BOARD" }];
+  fetchMock
+    .mockImplementationOnce(() => response(board([splitOrder()])))
+    .mockImplementationOnce(() => response(splitOrder({
+      version: 2,
+      tickets: [
+        { stationId: null, stationName: null, status: "NEW" },
+        { stationId: BAR, stationName: "Bar", status: "PREPARING" },
+      ],
+    })))
+    .mockImplementation(() => response(board([splitOrder({ version: 2 })])));
+  render(<KitchenBoard />);
+
+  // One row per ticket, each naming its board, because a row that named no ticket would be refused.
+  const bar = await screen.findByRole("button", { name: "Start order 20261123-SPLIT for Bar" });
+  expect(screen.getByRole("button", { name: "Start order 20261123-SPLIT for Kitchen" })).toBeInTheDocument();
+
+  fireEvent.click(bar);
+
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+  expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
+    expectedVersion: 1,
+    stationId: BAR,
+    targetStatus: "PREPARING",
+  });
+  // The bar is now cooking and the kitchen has not started, so the order offers one action of each.
+  expect(await screen.findByRole("button", { name: "Complete order 20261123-SPLIT for Bar" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Start order 20261123-SPLIT for Kitchen" })).toBeInTheDocument();
+});
+
+it("keeps a split order on the kitchen board when the bar completes its own ticket", async () => {
+  stations = [{ id: BAR, name: "Bar", displayPosition: 1, destination: "SEPARATE_BOARD" }];
+  const barPreparing = splitOrder({
+    tickets: [
+      { stationId: null, stationName: null, status: "PREPARING" },
+      { stationId: BAR, stationName: "Bar", status: "PREPARING" },
+    ],
+    status: "PREPARING",
+  });
+  const barDone = splitOrder({
+    version: 2,
+    status: "PREPARING",
+    tickets: [
+      { stationId: null, stationName: null, status: "PREPARING" },
+      { stationId: BAR, stationName: "Bar", status: "COMPLETED" },
+    ],
+  });
+  fetchMock
+    .mockImplementationOnce(() => response(board([barPreparing])))
+    .mockImplementationOnce(() => response(barDone))
+    .mockImplementation(() => response(board([barDone])));
+  render(<KitchenBoard />);
+  fireEvent.change(await screen.findByLabelText("Board"), { target: { value: BAR } });
+
+  vi.useFakeTimers();
+  fireEvent.click(screen.getByRole("button", { name: /Complete order/ }));
+  expect(screen.getByText("Order #20261123-SPLIT will complete on Bar shortly.")).toBeInTheDocument();
+  await act(async () => { await vi.advanceTimersByTimeAsync(COMPLETION_GRACE_MS); });
+  vi.useRealTimers();
+
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+  expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
+    expectedVersion: 1,
+    stationId: BAR,
+    targetStatus: "COMPLETED",
+  });
+  // The bar is done with it, so it leaves this board; the order itself is still being prepared, so the next
+  // board read puts it in front of the kitchen, with the kitchen's own action on it.
+  expect(screen.queryByText("Order #20261123-SPLIT")).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Board"), { target: { value: "default" } });
+  await act(async () => {
+    Events.instance.emit("snapshot-required");
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+
+  expect(await screen.findByText("Order #20261123-SPLIT")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Complete order 20261123-SPLIT for Kitchen" })).toBeInTheDocument();
+  expect(screen.getByText("Sinigang")).toBeInTheDocument();
+  expect(screen.queryByText("Iced tea")).not.toBeInTheDocument();
+});
+
+it("restores a bar ticket when its queued completion is undone", async () => {
+  stations = [{ id: BAR, name: "Bar", displayPosition: 1, destination: "SEPARATE_BOARD" }];
+  fetchMock.mockImplementationOnce(() => response(board([splitOrder({
+    status: "PREPARING",
+    tickets: [
+      { stationId: null, stationName: null, status: "NEW" },
+      { stationId: BAR, stationName: "Bar", status: "PREPARING" },
+    ],
+  })])));
+  render(<KitchenBoard />);
+  fireEvent.change(await screen.findByLabelText("Board"), { target: { value: BAR } });
+
+  vi.useFakeTimers();
+  fireEvent.click(screen.getByRole("button", { name: /Complete order/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Undo completion for 20261123-SPLIT" }));
+  act(() => vi.advanceTimersByTime(COMPLETION_GRACE_MS));
+
+  expect(screen.getByRole("button", { name: /Complete order/ })).toBeInTheDocument();
+  expect(fetchMock).toHaveBeenCalledOnce();
+});
+
+it("flushes a bar-board completion with its station when the board unmounts", async () => {
+  stations = [{ id: BAR, name: "Bar", displayPosition: 1, destination: "SEPARATE_BOARD" }];
+  fetchMock
+    .mockImplementationOnce(() => response(board([splitOrder({
+      status: "PREPARING",
+      tickets: [
+        { stationId: null, stationName: null, status: "NEW" },
+        { stationId: BAR, stationName: "Bar", status: "PREPARING" },
+      ],
+    })])))
+    .mockImplementationOnce(() => response({}));
+  const view = render(<KitchenBoard />);
+  fireEvent.change(await screen.findByLabelText("Board"), { target: { value: BAR } });
+
+  vi.useFakeTimers();
+  fireEvent.click(screen.getByRole("button", { name: /Complete order/ }));
+  view.unmount();
+
+  // Without the station the request is answered "pick a board", and the cook's work would be silently lost.
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(fetchMock.mock.calls[1]?.[1]).toMatchObject({ keepalive: true });
+  expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
+    expectedVersion: 1,
+    stationId: BAR,
+    targetStatus: "COMPLETED",
+  });
 });
 
 it("offers a print link per ticket, for the chosen station and paper", async () => {

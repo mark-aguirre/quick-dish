@@ -16,6 +16,8 @@ function line(name: string, stationId: string | null, overrides: Record<string, 
     cancelledQuantity: 0,
     stationId,
     stationName: stationId === BAR ? "Bar" : null,
+    // A line belongs to a station's own board only when it was routed there, which is the snapshot it carries.
+    destination: stationId === null ? "KITCHEN_BOARD" : "SEPARATE_BOARD",
     modifiers: [],
     ...overrides,
   };
@@ -47,7 +49,7 @@ function response(body: unknown, status = 200) {
 
 function serve(order: unknown) {
   fetchMock.mockImplementation((input) => String(input).includes("/stations")
-    ? response({ stations: [{ id: BAR, name: "Bar", displayPosition: 1 }] })
+    ? response({ stations: [{ id: BAR, name: "Bar", displayPosition: 1, destination: "SEPARATE_BOARD" }] })
     : response(order));
 }
 
@@ -107,12 +109,12 @@ it("filters the lines to one station and says so, and ignores a station this res
   expect(screen.queryByTestId("kitchen-ticket-filter")).not.toBeInTheDocument();
 });
 
-it("says No lines for this station when the order has none, and still names the order", async () => {
+it("says No lines for this board when the order has none, and still names the order", async () => {
   serve(ticket({ items: [line("Sinigang", null)] }));
 
   render(<KitchenTicket orderId={ORDER_ID} station={BAR} paper="80mm" autoPrint={false} restaurantLabel="lola-rosas" />);
 
-  expect(await screen.findByText("No lines for this station.")).toBeInTheDocument();
+  expect(await screen.findByText("No lines for this board.")).toBeInTheDocument();
   expect(screen.getByTestId("kitchen-ticket-order")).toHaveTextContent("QD-1046");
 });
 

@@ -1860,6 +1860,193 @@ class MigrationOnPopulatedDataIT {
         return claimId;
     }
 
+    // ------------------------------------------------- V37 to V38: destinations, overrides and the tickets
+
+    @Test
+    void theRoutingStepAddsItsColumnsAndTableWithoutTouchingAnythingThatWasAlreadyThere() {
+        migrateToTheVersionBeforeTheRoutingStep();
+        insertStation(UUID.randomUUID(), restaurantId, "Bar", 0);
+        Map<String, Integer> before = counts();
+        List<Map<String, Object>> lines = kitchenLines();
+
+        assertThat(flyway("38").migrate().migrationsExecuted).isEqualTo(1);
+
+        assertThat(counts()).isEqualTo(before);
+        assertThat(kitchenLines()).as("no line the kitchen reads is rewritten").isEqualTo(lines);
+        assertThat(jdbc.queryForObject("select version from flyway_schema_history order by installed_rank desc "
+                + "limit 1", String.class)).isEqualTo("38");
+        // A deploy changes nothing: every station still prints on the one kitchen board, no item overrides its
+        // section, and every line that was already sold reads as the general kitchen ticket, which is where it went.
+        assertThat(jdbc.queryForList("select destination from kitchen_stations", String.class))
+                .containsOnly("KITCHEN_BOARD");
+        Map<String, Object> product = jdbc.queryForMap("select station_override, station_id from products limit 1");
+        assertThat(product.get("station_override")).isEqualTo(false);
+        assertThat(product.get("station_id")).isNull();
+        assertThat(jdbc.queryForList("select destination from order_items", String.class))
+                .containsOnly("KITCHEN_BOARD");
+    }
+
+    @Test
+    void everyInFlightOrderGetsOneKitchenTicketAndKeepsTodaysStationLabelsOnItsLines() {
+        migrateToTheVersionBeforeTheRoutingStep();
+        UUID stationId = UUID.randomUUID();
+        insertStation(stationId, restaurantId, "Bar", 0);
+        jdbc.update("update categories set station_id = ? where restaurant_id = ?", stationId, restaurantId);
+        UUID tableId = jdbc.queryForObject("select id from dining_tables where restaurant_id = ?", UUID.class,
+                restaurantId);
+        KitchenFixtures.Seeded done = KitchenFixtures.order(jdbc, restaurantId, tableId, "Table 7", 21, "COMPLETED",
+                31_000L, Instant.parse("2026-12-11T02:00:00Z"));
+        KitchenFixtures.Seeded unpaid = KitchenFixtures.order(jdbc, restaurantId, tableId, "Table 7", 22,
+                "AWAITING_PAYMENT", 31_000L, Instant.parse("2026-12-11T03:00:00Z"));
+        UUID inFlight = jdbc.queryForObject("select id from orders where status = 'NEW' "
+                + "order by created_at limit 1", UUID.class);
+
+        flyway("38").migrate();
+
+        // The order a cook has on the pass: one kitchen-board ticket mirroring where it had got to, so the board
+        // looks identical across the deploy and the order completes with the tap-pair it would have taken anyway.
+        Map<String, Object> ticket = jdbc.queryForMap("select station_id, station_name, status, started_at, "
+                + "completed_at from order_destination_tickets where order_id = ?", inFlight);
+        assertThat(ticket.get("station_id")).as("in-flight work is never retro-routed to a station's own board")
+                .isNull();
+        assertThat(ticket.get("station_name")).isNull();
+        assertThat(ticket.get("status")).isEqualTo("NEW");
+        assertThat(ticket.get("started_at")).isNull();
+        assertThat(ticket.get("completed_at")).isNull();
+        // Its lines keep the station the restaurant has them at today, so a station filter on a live board does
+        // not silently empty mid-deploy.
+        assertThat(jdbc.queryForList("select station_name from order_items where order_id = ?", String.class,
+                inFlight)).containsOnly("Bar");
+        assertThat(jdbc.queryForList("select distinct station_id from order_items where order_id = ?", UUID.class,
+                inFlight)).containsExactly(stationId);
+        assertThat(jdbc.queryForList("select destination from order_items where order_id = ?", String.class,
+                inFlight)).as("the snapshot says where it really went").containsOnly("KITCHEN_BOARD");
+
+        for (KitchenFixtures.Seeded other : List.of(done, unpaid)) {
+            assertThat(jdbc.queryForObject("select count(*) from order_destination_tickets where order_id = ?",
+                    Integer.class, other.orderId()))
+                    .as("no path reads a ticket for an order that is finished or never paid").isZero();
+            assertThat(jdbc.queryForList("select station_name from order_items where order_id = ?", String.class,
+                    other.orderId())).containsOnlyNulls();
+        }
+    }
+
+    @Test
+    void anOrderAlreadyBeingPreparedGetsAStartedTicketStampedFromItsOwnTimeline() {
+        migrateToTheVersionBeforeTheRoutingStep();
+        UUID tableId = jdbc.queryForObject("select id from dining_tables where restaurant_id = ?", UUID.class,
+                restaurantId);
+        KitchenFixtures.Seeded cooking = KitchenFixtures.order(jdbc, restaurantId, tableId, "Table 7", 23,
+                "PREPARING", 31_000L, Instant.parse("2026-12-11T05:00:00Z"));
+        KitchenFixtures.Seeded ready = KitchenFixtures.order(jdbc, restaurantId, tableId, "Table 7", 24, "READY",
+                31_000L, Instant.parse("2026-12-11T06:00:00Z"));
+
+        flyway("38").migrate();
+
+        for (KitchenFixtures.Seeded order : List.of(cooking, ready)) {
+            Map<String, Object> ticket = jdbc.queryForMap("select status, started_at from "
+                    + "order_destination_tickets where order_id = ?", order.orderId());
+            assertThat(ticket.get("status")).as(order.orderNumber()).isEqualTo("PREPARING");
+            assertThat(((java.sql.Timestamp) ticket.get("started_at")).toInstant())
+                    .as("the time the order really started, read from the entry the customer can see")
+                    .isEqualTo(jdbc.queryForObject("select occurred_at from order_status_events where order_id = ? "
+                            + "and status = 'PREPARING'", java.sql.Timestamp.class, order.orderId()).toInstant());
+        }
+    }
+
+    @Test
+    void theNewRoutingRulesAreEnforcedByTheDatabaseItselfFromTheFirstMoment() {
+        migrateToTheVersionBeforeTheRoutingStep();
+        UUID stationId = UUID.randomUUID();
+        insertStation(stationId, restaurantId, "Bar", 0);
+        UUID other = UUID.randomUUID();
+        jdbc.update("insert into restaurants (id, slug, name, active) values (?, 'casa-azul', 'Casa Azul', true)",
+                other);
+        UUID foreignStation = UUID.randomUUID();
+        insertStation(foreignStation, other, "Azul bar", 0);
+
+        flyway("38").migrate();
+
+        assertThatThrownBy(() -> jdbc.update("update kitchen_stations set destination = 'PRINTER' where id = ?",
+                stationId)).isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update("update products set station_id = ? where restaurant_id = ?",
+                stationId, restaurantId))
+                .as("a station without the override is a half-written answer")
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update("update products set station_override = true, station_id = ? "
+                + "where restaurant_id = ?", foreignStation, restaurantId))
+                .as("another restaurant's station is unrepresentable")
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThat(jdbc.update("update products set station_override = true, station_id = ? where restaurant_id = ?",
+                stationId, restaurantId))
+                .as("the pair the two columns exist to express is accepted")
+                .isEqualTo(counts().get("products"));
+
+        UUID orderId = jdbc.queryForObject("select id from orders where status = 'NEW' "
+                + "order by created_at limit 1", UUID.class);
+        assertThatThrownBy(() -> jdbc.update("insert into order_destination_tickets (id, restaurant_id, order_id, "
+                + "station_id, status) values (?, ?, ?, null, 'SERVED')", UUID.randomUUID(), restaurantId, orderId))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update("insert into order_destination_tickets (id, restaurant_id, order_id, "
+                + "station_id, status) values (?, ?, ?, null, 'NEW')", UUID.randomUUID(), restaurantId, orderId))
+                .as("one ticket per destination per order, with null counted as a value")
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThat(jdbc.update("insert into order_destination_tickets (id, restaurant_id, order_id, station_id, "
+                + "station_name, status) values (?, ?, ?, ?, 'Bar', 'NEW')", UUID.randomUUID(), restaurantId,
+                orderId, stationId)).as("and a station's own board is a second ticket of the same order")
+                .isEqualTo(1);
+        assertThatThrownBy(() -> jdbc.update("insert into order_destination_tickets (id, restaurant_id, order_id, "
+                + "station_id, status) values (?, ?, ?, null, 'NEW')", UUID.randomUUID(), other, orderId))
+                .as("a ticket can never name another restaurant's order")
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void aSoldLineIsStillRefusedEveryUpdateAfterTheBackfillRelabelledIt() {
+        migrateToTheVersionBeforeTheRoutingStep();
+        UUID stationId = UUID.randomUUID();
+        insertStation(stationId, restaurantId, "Bar", 0);
+        jdbc.update("update categories set station_id = ? where restaurant_id = ?", stationId, restaurantId);
+
+        flyway("38").migrate();
+
+        // The backfill switches the immutability trigger off for its one UPDATE; it must be on again afterwards,
+        // or the values an item was sold at stop being protected.
+        assertThatThrownBy(() -> jdbc.update("update order_items set quantity = 9"))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update("update order_items set station_name = 'Grill'"))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update("delete from order_items"))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThat(jdbc.queryForList("select station_name from order_items where station_name is not null",
+                String.class)).as("what the backfill wrote is still there").isNotEmpty();
+    }
+
+    @Test
+    void theRoutingStepIsRepeatableOnAnAlreadyMigratedDatabase() {
+        migrateToTheVersionBeforeTheRoutingStep();
+        insertStation(UUID.randomUUID(), restaurantId, "Bar", 0);
+        Map<String, Integer> before = counts();
+        flyway("38").migrate();
+        int tickets = jdbc.queryForObject("select count(*) from order_destination_tickets", Integer.class);
+
+        assertThat(flyway("38").migrate().migrationsExecuted).isZero();
+        assertThat(flyway("38").info().current().getVersion().getVersion()).isEqualTo("38");
+        assertThat(jdbc.queryForObject("select count(*) from order_destination_tickets", Integer.class))
+                .as("the backfill ran once, for the orders that were in flight").isEqualTo(tickets);
+        assertThat(counts()).isEqualTo(before);
+
+        // And from nothing at all, which is what a fresh deployment does.
+        flyway("38").clean();
+        assertThat(flyway("38").migrate().targetSchemaVersion).isEqualTo("38");
+        assertThat(jdbc.queryForObject("select count(*) from order_destination_tickets", Integer.class)).isZero();
+    }
+
+    private void migrateToTheVersionBeforeTheRoutingStep() {
+        migrateToTheVersionBeforeThePrivacyStep();
+        assertThat(flyway("37").migrate().migrationsExecuted).isEqualTo(1);
+    }
+
     // ------------------------------------------------------------------ the whole run, both ways round
 
     @Test
