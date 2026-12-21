@@ -63,6 +63,8 @@ Options:
       --pull                      Pull newer base images while building.
       --only <all|frontend|backend>  Rebuild only the web apps or only the API (default: all).
                                   Containers whose image did not change are left running.
+      --frontend                  Shortcut for --only frontend.
+      --backend                   Shortcut for --only backend.
       --wait-timeout <seconds>    Per-stage readiness timeout (default: ${WAIT_TIMEOUT}).
   -y, --yes                       Do not ask for confirmation before a production deploy.
       --status                    Show the stack's current state and exit.
@@ -112,6 +114,8 @@ parse_arguments() {
         BUILD_SCOPE=$2
         shift 2
         ;;
+      --frontend) BUILD_SCOPE=frontend; shift ;;
+      --backend) BUILD_SCOPE=backend; shift ;;
       --wait-timeout)
         [ $# -ge 2 ] || die "$1 needs a value"
         WAIT_TIMEOUT=$2

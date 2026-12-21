@@ -22,9 +22,6 @@
   .\scripts\run-e2e-live.ps1 -Deploy backend -DeployOnly # rebuild the API only, skip the tests
   Get-ChildItem Env:LIVE_* | Remove-Item; .\run-e2e-live.ps1 -Headed
 
-.\scripts\run-e2e-live.ps1 -Deploy frontend -DeployOnly             # deploy, then run the suite
-.\scripts\run-e2e-live.ps1 -Deploy backend -DeployOnly   # deploy only, skip the tests
-
 #>
 [CmdletBinding()]
 param(
