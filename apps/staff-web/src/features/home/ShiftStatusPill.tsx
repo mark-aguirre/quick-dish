@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { adminRequestOrNone } from "../shared/admin-api";
 import { currentShiftViewSchema } from "../shift/shift-schema";
+import { TileIcon } from "./TileIcon";
 
 type PillState = "checking" | "open" | "closed" | "unknown";
 
@@ -35,7 +36,7 @@ export function ShiftStatusPill() {
 
   return (
     <p className={`qh-shift qh-shift--${state}`} role="status" aria-live="polite">
-      <span className="qh-shift__dot" aria-hidden="true" />
+      {state === "open" ? <TileIcon name="shift-open" size={20} /> : <span className="qh-shift__dot" aria-hidden="true" />}
       {LABELS[state]}
     </p>
   );

@@ -1,8 +1,8 @@
 "use client";
 
-import { Lock } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { TileIcon } from "./TileIcon";
 
 /**
  * Locks the terminal between customers. QuickDish has no separate lock state, so this ends the session through
@@ -35,7 +35,7 @@ export function LockScreenButton() {
         </p>
       ) : null}
       <button type="button" className="qh-lock__button qd-focusable" disabled={locking} aria-busy={locking} onClick={() => void lock()}>
-        <Lock aria-hidden="true" />
+        <TileIcon name="lock-screen" size={24} />
         <span>{locking ? "Locking" : "Lock screen"}</span>
       </button>
     </div>

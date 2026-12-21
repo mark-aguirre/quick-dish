@@ -1,38 +1,144 @@
 /*
  * The role launchers ("qh-" classes): the tile home a cashier and the kitchen start a shift on.
- * Cream tiles on the mint canvas, one butter-yellow primary, and the offset shadow the primary button
- * already uses, so a tile presses like a key. Three columns from 900px, two from 560px, one below that.
+ * It replaces the console shell for that one screen, so there is no sidebar: a mint canvas, a top bar with the brand,
+ * the shift pill and the role menu, then cream tiles with one butter-yellow primary. Tiles use the offset shadow the
+ * primary button already uses, so a tile presses like a key. Three columns from 900px, two from 560px, one below.
  */
-/*
- * The launcher is the one screen whose canvas is mint rather than cream, and the shell owns the element that
- * paints it, so the page tints its own main instead of bleeding a panel past the main's padding.
- */
-.qs-main:has(.qh-home) {
+.qh-shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
   background: var(--color-sidebar);
+  color: var(--color-text-primary);
+}
+.qh-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--qd-space-3);
+  padding: var(--qd-space-3) var(--qd-space-4);
+}
+.qh-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--qd-space-2);
+  margin: 0;
+}
+.qh-brand img {
+  display: block;
+  width: 56px;
+  height: 56px;
+  object-fit: contain;
+}
+.qh-brand__name {
+  font-family: var(--qs-font-display);
+  font-size: 1.5rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+.qh-bar__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--qd-space-3);
+}
+.qh-icon {
+  display: block;
+  flex: none;
 }
 .qh-home {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: var(--qd-space-4);
   width: 100%;
+  max-width: 1280px;
+  margin: 0 auto;
   min-width: 0;
-  /* Fills the main, so the lock sits in the bottom corner of the screen rather than under the last tile. */
-  min-height: 100%;
+  padding: var(--qd-space-2) var(--qd-space-4) var(--qd-space-5);
 }
-.qh-home__header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
+.qh-home:focus {
+  outline: none;
+}
+.qh-home__title {
+  margin: 0;
+  font-family: var(--qs-font-display);
+  font-size: clamp(1.75rem, 4vw, 2.5rem);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+}
+.qh-home__subtitle {
+  margin: var(--qd-space-1) 0 0;
+  color: var(--color-text-secondary);
+  font-size: 1.125rem;
+  font-weight: 600;
+}
+.qh-forbidden {
+  display: grid;
   gap: var(--qd-space-3);
+  justify-items: start;
+  padding: var(--qd-space-5) var(--qd-space-4);
 }
-.qh-home__copy {
-  min-width: 0;
+/* Role menu */
+.qh-role {
+  position: relative;
 }
-.qh-home__copy .qs-page__title {
-  margin-top: 0;
+.qh-role__trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--qd-space-2);
+  min-height: var(--qd-target-min);
+  padding: 0 var(--qd-space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--qd-radius-control);
+  background: var(--color-surface);
+  color: var(--color-text-primary);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
 }
-/* Shift pill */
+.qh-role__trigger:hover {
+  background: var(--color-surface-mint);
+}
+.qh-role__chevron {
+  width: 16px;
+  height: 16px;
+}
+.qh-role__trigger[aria-expanded="true"] .qh-role__chevron {
+  transform: rotate(180deg);
+}
+.qh-role__panel {
+  position: absolute;
+  top: calc(100% + var(--qd-space-2));
+  right: 0;
+  z-index: 10;
+  display: grid;
+  gap: var(--qd-space-2);
+  min-width: 240px;
+  padding: var(--qd-space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--qd-radius-control);
+  background: var(--color-surface);
+  box-shadow: 0 6px 18px rgb(7 84 73 / 18%);
+}
+.qh-role__name {
+  margin: 0;
+  font-weight: 800;
+}
+.qh-role__details {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+}
+.qh-role__details dt {
+  color: var(--color-text-secondary);
+  font-size: 0.8125rem;
+}
+.qh-role__details dd {
+  margin: 0 0 var(--qd-space-2);
+  overflow-wrap: anywhere;
+}/* Shift pill */
 .qh-shift {
   display: inline-flex;
   align-items: center;
@@ -108,12 +214,6 @@
   margin-bottom: var(--qd-space-2);
   color: var(--color-primary);
 }
-.qh-tile__icon svg {
-  display: block;
-  width: 36px;
-  height: 36px;
-  stroke-width: 1.6;
-}
 .qh-tile__title {
   font-family: var(--qs-font-display);
   font-size: 1.2rem;
@@ -166,7 +266,7 @@
   cursor: pointer;
   transition: background-color 120ms ease, box-shadow 120ms ease, transform 120ms ease;
 }
-.qh-lock__button svg {
+.qh-lock__button img {
   display: block;
   width: 20px;
   height: 20px;
@@ -196,7 +296,7 @@
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
   .qh-tile {
-    min-height: 168px;
+    min-height: 200px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

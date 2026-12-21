@@ -1,49 +1,65 @@
 import Link from "next/link";
 import { canAccessRoute } from "../../lib/staff-access";
-import type { RoleHomeId, StaffProfile } from "../../lib/staff-access";
+import type { RoleHomeId, StaffProfile, StaffRole } from "../../lib/staff-access";
 import { roleHomeScreen } from "./home-tiles";
 import { LockScreenButton } from "./LockScreenButton";
+import { RoleMenu } from "./RoleMenu";
 import { ShiftStatusPill } from "./ShiftStatusPill";
+import { TileIcon } from "./TileIcon";
+
+const HOME_ROLE: Readonly<Record<RoleHomeId, StaffRole>> = { cashier: "CASHIER", kitchen: "KITCHEN" };
 
 /**
- * The tile launcher a cashier and the kitchen start their shift on: the heading, one large tile per job, and the
- * lock the person leaves the terminal with. The console shell around it already carries the brand and the account
- * menu, so the launcher adds only what the mockup puts below them.
+ * The whole screen a cashier and the kitchen start their shift on. It stands in for the console shell, so there is
+ * no sidebar: the brand, the shift pill and the role menu sit in a top bar, one large tile per job fills the page,
+ * and the lock the person leaves the terminal with sits at the bottom. Every other page still opens in the console,
+ * whose navigation lists Home first.
  *
  * The shift pill appears only for a role that may open the shift screen; the kitchen has no drawer to report.
  */
-export function RoleHome({ id, profile }: Readonly<{ id: RoleHomeId; profile: StaffProfile }>) {
+export function RoleHome({ id, profile, restaurantSlug }: Readonly<{ id: RoleHomeId; profile: StaffProfile; restaurantSlug: string }>) {
   const screen = roleHomeScreen(id, profile.roles);
-  return (
-    <section className="qh-home" aria-labelledby="qh-home-title">
-      <header className="qh-home__header">
-        <div className="qh-home__copy">
-          <h1 id="qh-home-title" className="qs-page__title qd-title-accent">{screen.title}</h1>
-          <p className="qs-page__note">{screen.subtitle}</p>
-        </div>
-        {canAccessRoute(profile.roles, "shift") ? <ShiftStatusPill /> : null}
-      </header>
+  const role = HOME_ROLE[id];
 
-      <ul className="qh-tiles">
-        {screen.tiles.map((tile) => {
-          const Icon = tile.icon;
-          return (
+  return (
+    <div className="qh-shell">
+      <a className="qs-skip qd-focusable" href="#main">
+        Skip to content
+      </a>
+      <header className="qh-bar">
+        <p className="qh-brand">
+          {/* The mascot is a pre-optimized local asset; a plain image also works in the standalone container. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/assets/quickdish/brand/quickdish-mascot.webp" width="56" height="56" alt="" />
+          <span className="qh-brand__name">QuickDish</span>
+        </p>
+        <div className="qh-bar__actions">
+          {canAccessRoute(profile.roles, "shift") ? <ShiftStatusPill /> : null}
+          <RoleMenu role={role} displayName={profile.displayName} email={profile.email} restaurantSlug={restaurantSlug} />
+        </div>
+      </header>
+      <main id="main" className="qh-home" tabIndex={-1} aria-labelledby="qh-home-title">
+        <div className="qh-home__copy">
+          <h1 id="qh-home-title" className="qh-home__title">{screen.title}</h1>
+          <p className="qh-home__subtitle">{screen.subtitle}</p>
+        </div>
+        <ul className="qh-tiles">
+          {screen.tiles.map((tile) => (
             <li key={tile.id}>
               <Link className={`qh-tile qd-focusable${tile.primary ? " qh-tile--primary" : ""}`} href={tile.href}>
-                <span className="qh-tile__icon" aria-hidden="true">
-                  <Icon />
+                <span className="qh-tile__icon">
+                  <TileIcon name={tile.icon} />
                 </span>
                 <span className="qh-tile__title">{tile.title}</span>
                 <span className="qh-tile__subtitle">{tile.subtitle}</span>
               </Link>
             </li>
-          );
-        })}
-      </ul>
-
-      <footer className="qh-home__footer">
-        <LockScreenButton />
-      </footer>
-    </section>
+          ))}
+        </ul>
+        <footer className="qh-home__footer">
+          <LockScreenButton />
+        </footer>
+      </main>
+    </div>
   );
 }

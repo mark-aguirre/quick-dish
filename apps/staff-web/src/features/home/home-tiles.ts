@@ -1,5 +1,3 @@
-import { BadgePercent, ChefHat, CirclePlus, ClipboardList, CreditCard, Flame, NotebookTabs, ReceiptText, Wallet } from "lucide-react";
-import type { LucideIcon } from "lucide-react";
 import { canAccessRoute } from "../../lib/staff-access";
 import type { RoleHomeId, StaffRole, StaffRouteId } from "../../lib/staff-access";
 
@@ -9,7 +7,8 @@ export interface HomeTile {
   href: `/${string}`;
   title: string;
   subtitle: string;
-  icon: LucideIcon;
+  /** The line icon in `public/icons` (without the extension). */
+  icon: string;
   /** The console area behind the tile. A tile whose area the person cannot open is left out. */
   route: StaffRouteId;
   /** The one job the shift usually starts with, drawn as the butter-yellow tile. */
@@ -36,12 +35,12 @@ const SCREENS: Readonly<Record<RoleHomeId, RoleHomeScreen>> = {
     title: "Cashier home",
     subtitle: "What would you like to do?",
     tiles: [
-      { id: "new-order", href: "/order-entry", title: "New order", subtitle: "Start an order", icon: CirclePlus, route: "order-entry", primary: true },
-      { id: "open-tabs", href: "/tabs", title: "Open tabs", subtitle: "Resume a table order", icon: NotebookTabs, route: "tabs" },
-      { id: "orders", href: "/orders", title: "Orders", subtitle: "View order status", icon: ReceiptText, route: "orders" },
-      { id: "payments", href: "/payments", title: "Payments", subtitle: "View transactions", icon: CreditCard, route: "payments" },
-      { id: "discount-claims", href: "/discounts", title: "Discount claims", subtitle: "Review SC / PWD claims", icon: BadgePercent, route: "discounts" },
-      { id: "my-shift", href: "/shift", title: "My shift", subtitle: "Manage your shift", icon: Wallet, route: "shift" },
+      { id: "new-order", href: "/order-entry", title: "New order", subtitle: "Start an order", icon: "new-order", route: "order-entry", primary: true },
+      { id: "open-tabs", href: "/tabs", title: "Open tabs", subtitle: "Resume a table order", icon: "open-tabs", route: "tabs" },
+      { id: "orders", href: "/orders", title: "Orders", subtitle: "View order status", icon: "orders", route: "orders" },
+      { id: "payments", href: "/payments", title: "Payments", subtitle: "View transactions", icon: "payments", route: "payments" },
+      { id: "discount-claims", href: "/discounts", title: "Discount claims", subtitle: "Review SC / PWD claims", icon: "discount-claims", route: "discounts" },
+      { id: "my-shift", href: "/shift", title: "My shift", subtitle: "Manage your shift", icon: "my-shift", route: "shift" },
     ],
   },
   kitchen: {
@@ -49,9 +48,9 @@ const SCREENS: Readonly<Record<RoleHomeId, RoleHomeScreen>> = {
     title: "Kitchen home",
     subtitle: "What would you like to do?",
     tiles: [
-      { id: "kitchen-board", href: "/kitchen", title: "Kitchen board", subtitle: "See every active order", icon: ChefHat, route: "kitchen", primary: true },
-      { id: "new-orders", href: "/kitchen#column-new", title: "New orders", subtitle: "Open the board on what just arrived", icon: ClipboardList, route: "kitchen" },
-      { id: "preparing", href: "/kitchen#column-preparing", title: "Preparing", subtitle: "Open the board on what is cooking", icon: Flame, route: "kitchen" },
+      { id: "kitchen-board", href: "/kitchen", title: "Kitchen board", subtitle: "See every active order", icon: "orders", route: "kitchen", primary: true },
+      { id: "new-orders", href: "/kitchen#column-new", title: "New orders", subtitle: "Open the board on what just arrived", icon: "new-order", route: "kitchen" },
+      { id: "preparing", href: "/kitchen#column-preparing", title: "Preparing", subtitle: "Open the board on what is cooking", icon: "my-shift", route: "kitchen" },
     ],
   },
 };
