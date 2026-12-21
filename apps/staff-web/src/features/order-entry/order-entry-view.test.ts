@@ -55,6 +55,8 @@ function product(overrides: Partial<Product> = {}): Product {
     chefRecommended: false,
     lowStock: false,
     soldOut: false,
+    stationOverride: false,
+    stationId: null,
     modifierGroups: [],
     ...overrides,
   };

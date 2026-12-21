@@ -37,7 +37,7 @@ describe("ProductForm", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Product saved");
   });
   it("shows existing attachment state without dereferencing it and keeps input after an API error", async () => {
-    render(<ProductForm categories={[category]} product={{ id: "44444444-4444-4444-8444-444444444444", categoryId: category.id, name: "Sinigang", description: null, priceCentavos: 28000, currency: "PHP", taxTreatment: "VATABLE", statutoryDiscountEligible: true, position: 1, available: true, chefRecommended: true, lowStock: false, soldOut: false, imageId: "33333333-3333-4333-8333-333333333333", imageUrl: "https://invalid.example/no-scene", modifierGroups: [] }} />);
+    render(<ProductForm categories={[category]} product={{ id: "44444444-4444-4444-8444-444444444444", categoryId: category.id, name: "Sinigang", description: null, priceCentavos: 28000, currency: "PHP", taxTreatment: "VATABLE", statutoryDiscountEligible: true, position: 1, available: true, chefRecommended: true, lowStock: false, soldOut: false, imageId: "33333333-3333-4333-8333-333333333333", imageUrl: "https://invalid.example/no-scene", stationOverride: false, stationId: null, modifierGroups: [] }} />);
     expect(screen.getByText("Image attached")).toBeInTheDocument();
     expect(screen.getByLabelText("Chef recommends today")).toBeChecked();
     expect(screen.queryByRole("img")).not.toBeInTheDocument();
@@ -64,6 +64,8 @@ describe("ProductForm", () => {
       statutoryDiscountEligible: true,
       imageId: null,
       imageUrl: null,
+      stationOverride: false,
+      stationId: null,
       modifierGroups: [{
         id: "66666666-6666-4666-8666-666666666666",
         name: "Extras",

@@ -1417,10 +1417,15 @@ export interface paths {
         post?: never;
         /**
          * Remove a kitchen station
-         * @description Requires `KITCHEN_STATION_WRITE` (`ADMIN`, `MANAGER`). The station stops being listed and every category
-         *     assigned to it returns to the default kitchen ticket in the same change, so no category is ever left
+         * @description Requires `KITCHEN_STATION_WRITE` (`ADMIN`, `MANAGER`). The station stops being listed and every category and
+         *     product assigned to it returns to the default kitchen ticket in the same change, so nothing is ever left
          *     pointing at a station that is gone. A station of another restaurant, an id that does not exist and a
          *     station that was already removed all get the same `404`.
+         *
+         *     A station whose own board still has unfinished orders is `409`
+         *     `urn:quickdish:problem:station-has-open-tickets` and nothing changes: finish that work first, because
+         *     completing it on a cook's behalf would decide what happened to food on the pass. Orders already placed keep
+         *     the station's name on their lines, so a completed order still prints the station it was cooked at.
          */
         delete: operations["deleteKitchenStation"];
         options?: never;
@@ -1442,9 +1447,16 @@ export interface paths {
         put?: never;
         /**
          * Move an order one step along the kitchen workflow
-         * @description Requires `KITCHEN_BOARD` (`ADMIN`, `MANAGER`, `KITCHEN`). The only legal path is
-         *     `NEW -> ACCEPTED -> PREPARING -> READY -> COMPLETED`: exactly one step forward. A skip, a repeat, a step back
-         *     and any move of an order that is not paid (`AWAITING_PAYMENT`, `PAYMENT_FAILED`) is a `409` that changes nothing.
+         * @description Requires `KITCHEN_BOARD` (`ADMIN`, `MANAGER`, `KITCHEN`). It moves one of the order's tickets: the one named
+         *     by `stationId`, or, when that is absent, the only ticket the order has. The legal path is
+         *     `NEW -> PREPARING -> COMPLETED`: exactly one step forward. A skip, a repeat, a step back and any move of an
+         *     order that is not paid (`AWAITING_PAYMENT`, `PAYMENT_FAILED`) is a `409` that changes nothing. An order with
+         *     several tickets and no `stationId` is `409` `urn:quickdish:problem:ticket-required`, and a `stationId` the
+         *     order has no ticket for is `404` `urn:quickdish:problem:ticket-not-found`.
+         *
+         *     The order's own status is derived from its tickets, not sent: it becomes `PREPARING` when any ticket has
+         *     started and `COMPLETED` only when every one of them has completed, so completing one board's ticket leaves
+         *     the order on the boards that still have work.
          *
          *     **Optimistic concurrency.** Send the `version` you last saw as `expectedVersion`. If the order has changed since
          *     (another screen moved it, or two requests raced), the answer is `409` and nothing changes; read the board again.
@@ -4043,6 +4055,19 @@ export interface components {
              * @description An image uploaded by this restaurant and not used by another product. Null or absent means no image.
              */
             imageId?: string | null;
+            /**
+             * @description True to send this product somewhere else than its category. Optional, and this is a whole-document
+             *     replace: absent means false, which inherits the category's station.
+             */
+            stationOverride?: boolean;
+            /**
+             * Format: uuid
+             * @description The station this product is prepared at instead of its category's. Optional. Null or absent with
+             *     `stationOverride` true means the general kitchen ticket, which is how a drink is kept off the bar's own
+             *     board. Setting it while `stationOverride` is false is a `400`, and so is a station that is not a live
+             *     one of this restaurant.
+             */
+            stationId?: string | null;
             /** @description The complete list of groups. Send an empty array for none. */
             modifierGroups: components["schemas"]["ModifierGroupRequest"][];
         };
@@ -4122,6 +4147,18 @@ export interface components {
             imageId?: string | null;
             /** @description Application URL of the image, for later public menu use. Never a storage key. */
             imageUrl?: string | null;
+            /**
+             * @description Whether this product is routed somewhere else than its category. False inherits the category's station,
+             *     which is how every product behaved before routing existed. Always present.
+             */
+            stationOverride: boolean;
+            /**
+             * Format: uuid
+             * @description The station this product overrides to, or null. Null with `stationOverride` true means the general
+             *     kitchen ticket; null with it false means the product follows its category. Always present. The station's
+             *     name is not carried here: read it from the station list.
+             */
+            stationId: string | null;
             modifierGroups: components["schemas"]["ModifierGroup"][];
         };
         ModifierGroup: {
@@ -4959,6 +4996,33 @@ export interface components {
              */
             statusChangedAt: string | null;
             items: components["schemas"]["KitchenOrderItem"][];
+            /**
+             * @description The order's work, one entry per destination its lines belong to: one entry with a null `stationId` for
+             *     every line that routes to the kitchen board, one per separate-board station with lines, and none for a
+             *     line that needs no ticket. An order appears on a board only if it has a ticket for it, and `status` is
+             *     the aggregate of these entries. A cancelled ticket is never carried here. Always present; an order
+             *     whose every line needs no ticket is released already completed and carries an empty array.
+             */
+            tickets: components["schemas"]["KitchenOrderTicket"][];
+        };
+        /**
+         * @description How far one destination's work on an order has got. The only path is one step forward.
+         * @enum {string}
+         */
+        KitchenTicketStatus: "NEW" | "PREPARING" | "COMPLETED";
+        KitchenOrderTicket: {
+            /**
+             * Format: uuid
+             * @description The station whose board works this ticket, or null for the kitchen board. Send it as
+             *     `TransitionRequest.stationId` to move this ticket. Always present.
+             */
+            stationId: string | null;
+            /**
+             * @description That station's name as it stood when the order was released, or null for the kitchen board. Always
+             *     present, and frozen with the order, so a station renamed since still reads as the cook saw it.
+             */
+            stationName: string | null;
+            status: components["schemas"]["KitchenTicketStatus"];
         };
         KitchenOrderItem: {
             name: string;
@@ -4980,21 +5044,41 @@ export interface components {
              */
             cancelledQuantity: number;
             /**
+             * @description Where this line is prepared and acknowledged, as resolved when the order was placed. A board shows only
+             *     the lines whose destination belongs to it, and never a `NO_TICKET` line. Always present.
+             */
+            destination: components["schemas"]["StationDestination"];
+            /**
              * Format: uuid
-             * @description The station this line is prepared at, through its product's category, or null for the restaurant's
-             *     default kitchen station. Always present. It follows today's configuration rather than being frozen on
-             *     the order, and a category pointing at a removed station reads as null.
+             * @description The station this line is prepared at, from its product's override or else its product's category, or
+             *     null for the general kitchen ticket. Always present. It is frozen on the order at checkout, so a later
+             *     configuration change never moves a dish already being cooked, and a line that resolved to no live
+             *     station reads as null.
              */
             stationId: string | null;
-            /** @description The station's name, or null for the default station. Always present. */
+            /**
+             * @description The station's name as it stood at checkout, or null for the general kitchen ticket. Always present, and
+             *     frozen with the line, so a reprint matches the ticket the line was cooked from.
+             */
             stationName: string | null;
             modifiers: components["schemas"]["KitchenOrderModifier"][];
         };
+        /**
+         * @description Where a station's work is acknowledged. `KITCHEN_BOARD` is the default and today's behaviour: the station
+         *     is a grouping label on the one kitchen board, and all of an order's lines that route here share a single
+         *     ticket. `SEPARATE_BOARD` gives the station its own board, with the same two-tap
+         *     `NEW -> PREPARING -> COMPLETED` flow. `NO_TICKET` means the line is ready the moment the order is released:
+         *     no board and nothing for a cook to tap, which is what a self-serve drink or a packaged item wants.
+         * @enum {string}
+         */
+        StationDestination: "KITCHEN_BOARD" | "SEPARATE_BOARD" | "NO_TICKET";
         KitchenStation: {
             /** Format: uuid */
             id: string;
             name: string;
             displayPosition: components["schemas"]["DisplayPosition"];
+            /** @description Where this station's work is acknowledged. Always present. */
+            destination: components["schemas"]["StationDestination"];
         };
         KitchenStationList: {
             /**
@@ -5007,12 +5091,18 @@ export interface components {
             /** @description Trimmed; control characters are rejected. Unique per restaurant, ignoring case. */
             name: string;
             displayPosition: components["schemas"]["DisplayPosition"];
+            /**
+             * @description Where this station's work is acknowledged. Optional, and this is a whole-document replace: absent means
+             *     `KITCHEN_BOARD`, so a write that means to keep another destination must send it. A value outside the
+             *     enum is a `400`. A change applies to orders placed after it, never to one already on a board.
+             */
+            destination?: components["schemas"]["StationDestination"];
         };
         KitchenOrderModifier: {
             group: string;
             name: string;
         };
-        /** @description Moves an order one step. No restaurant can be named and unknown properties are rejected. */
+        /** @description Moves one of the order's tickets one step. No restaurant can be named and unknown properties are rejected. */
         TransitionRequest: {
             /**
              * Format: int64
@@ -5020,8 +5110,18 @@ export interface components {
              */
             expectedVersion: number;
             /**
-             * @description The next status. Only ACCEPTED (from NEW), PREPARING (from ACCEPTED), READY (from PREPARING) and COMPLETED (from
-             *     READY) can ever succeed; any other value is a `409`.
+             * Format: uuid
+             * @description Which of the order's tickets to move: the `stationId` of one entry of its `tickets`, or null for its
+             *     kitchen-board ticket. Optional. Absent is the ticket of an order that has exactly one, which is every
+             *     single-destination restaurant and every client written before tickets existed; absent on an order with
+             *     several is `409` `urn:quickdish:problem:ticket-required`. A station the order has no ticket for is a
+             *     `404`.
+             */
+            stationId?: string | null;
+            /**
+             * @description The selected ticket's next status, which is one step of `NEW -> PREPARING -> COMPLETED`; any other value
+             *     is a `409`. The order's own status follows from its tickets: it reads `PREPARING` once any ticket has
+             *     started and `COMPLETED` only when every one of them has completed.
              */
             targetStatus: components["schemas"]["OrderStatus"];
         };
@@ -7677,9 +7777,12 @@ export interface components {
             };
         };
         /**
-         * @description Nothing was changed. Either `expectedVersion` is not the order's current version (someone else changed it, or a
-         *     concurrent request won: read the board again), or the order cannot make this move (not paid, already completed,
-         *     or `targetStatus` is not the next step of `NEW -> ACCEPTED -> PREPARING -> READY -> COMPLETED`).
+         * @description Nothing was changed. Either `expectedVersion` is not the order's current version
+         *     (`urn:quickdish:problem:order-changed`: someone else changed it, or a concurrent request won: read the board
+         *     again), or the ticket cannot make this move (the order is not paid or already completed, or `targetStatus`
+         *     is not the next step of `NEW -> PREPARING -> COMPLETED`), or no ticket could be chosen
+         *     (`urn:quickdish:problem:ticket-required`: the order has several tickets and the request named no
+         *     `stationId`; send the one from the ticket whose action was pressed).
          */
         KitchenTransitionConflict: {
             headers: {
@@ -7705,8 +7808,11 @@ export interface components {
         /**
          * @description Nothing was changed. The problem `type` names which rule refused it:
          *     `urn:quickdish:problem:station-name-taken` (a live station of this restaurant already holds that name,
-         *     ignoring case and surrounding spaces) or `urn:quickdish:problem:station-limit-reached` (the restaurant
-         *     already holds twelve live stations; remove one first). `detail` is a short sentence meant for a person.
+         *     ignoring case and surrounding spaces), `urn:quickdish:problem:station-limit-reached` (the restaurant
+         *     already holds twelve live stations; remove one first) or
+         *     `urn:quickdish:problem:station-has-open-tickets` (only from `deleteKitchenStation`: the station's own
+         *     board still has unfinished orders on it; finish them first). `detail` is a short sentence meant for a
+         *     person.
          */
         KitchenStationConflict: {
             headers: {

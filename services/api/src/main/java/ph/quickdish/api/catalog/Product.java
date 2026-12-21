@@ -70,6 +70,20 @@ class Product implements TenantScoped {
     @Column(name = "chef_recommended_on")
     private LocalDate chefRecommendedOn;
 
+    /**
+     * Whether this product is routed somewhere else than its category. False, the default, inherits the category's
+     * station, which is how every product behaved before routing existed.
+     */
+    @Column(name = "station_override", nullable = false)
+    private boolean stationOverride;
+
+    /**
+     * The station this product overrides to, or null. Null with {@code stationOverride} true means the general
+     * kitchen ticket, which is a different answer from inheriting the category and is why these are two columns.
+     */
+    @Column(name = "station_id")
+    private UUID stationId;
+
     @Column(name = "deleted_at")
     private Instant deletedAt;
 
@@ -209,6 +223,14 @@ class Product implements TenantScoped {
 
     UUID getImageId() {
         return imageId;
+    }
+
+    boolean isStationOverride() {
+        return stationOverride;
+    }
+
+    UUID getStationId() {
+        return stationId;
     }
 
     boolean isChefRecommended(LocalDate date) {

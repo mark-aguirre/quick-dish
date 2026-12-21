@@ -22,6 +22,7 @@ function order(id: string, orderNumber: string): KitchenOrder {
     releasedAt: "2026-11-23T01:00:00Z",
     statusChangedAt: "2026-11-23T01:05:00Z",
     items: [],
+    tickets: [],
   };
 }
 

@@ -32,6 +32,8 @@ function product(id: string, categoryId: string, name: string, position: number,
     statutoryDiscountEligible: true,
     imageId: null,
     imageUrl: null,
+    stationOverride: false,
+    stationId: null,
     modifierGroups: [],
   };
 }

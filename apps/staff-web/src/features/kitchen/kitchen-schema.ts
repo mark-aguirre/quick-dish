@@ -3,6 +3,9 @@ import { z } from "zod";
 export const kitchenStatusSchema = z.enum(["NEW", "ACCEPTED", "PREPARING", "READY"]);
 const kitchenEventStatusSchema = z.enum(["NEW", "ACCEPTED", "PREPARING", "READY", "COMPLETED", "CANCELLED"]);
 const modifier = z.object({ group: z.string(), name: z.string() });
+// Where a line is prepared and acknowledged: the one kitchen board, the station's own board, or no board at all
+// because the line is ready as soon as the order is released.
+export const stationDestinationSchema = z.enum(["KITCHEN_BOARD", "SEPARATE_BOARD", "NO_TICKET"]);
 const item = z.object({
   name: z.string(),
   quantity: z.number().int().positive(),
@@ -19,7 +22,17 @@ const item = z.object({
   // field yet reads as the default station rather than failing the whole board.
   stationId: z.string().uuid().nullable().default(null),
   stationName: z.string().nullable().default(null),
+  // Which board the line belongs to, frozen on the order when it was placed. It defaults for the same reason as
+  // the two fields above, and the default is the one kitchen board every line used to go to.
+  destination: stationDestinationSchema.default("KITCHEN_BOARD"),
   modifiers: z.array(modifier),
+});
+// One destination's work on an order. A null stationId is the kitchen-board ticket; it is what the transition
+// request names to move this ticket rather than another of the same order.
+const ticketSchema = z.object({
+  stationId: z.string().uuid().nullable(),
+  stationName: z.string().nullable(),
+  status: z.enum(["NEW", "PREPARING", "COMPLETED"]),
 });
 export const kitchenOrderSchema = z.object({
   id: z.string().uuid(),
@@ -41,6 +54,9 @@ export const kitchenOrderSchema = z.object({
   releasedAt: z.string().nullable(),
   statusChangedAt: z.string().nullable(),
   items: z.array(item),
+  // One entry per destination this order has work at. It defaults to an empty list, which the board reads as the
+  // single kitchen ticket an order used to be, so a server that has not shipped tickets still yields a board.
+  tickets: z.array(ticketSchema).default([]),
 });
 export const kitchenBoardSchema = z.object({
   orders: z.array(kitchenOrderSchema),
@@ -64,6 +80,9 @@ export const kitchenStationSchema = z.object({
   id: z.string().uuid(),
   name: z.string(),
   displayPosition: z.number().int().min(0).max(10_000),
+  // Where this station's work is acknowledged. It defaults to the kitchen board, which is what every station
+  // meant before destinations existed.
+  destination: stationDestinationSchema.default("KITCHEN_BOARD"),
 });
 export const kitchenStationListSchema = z.object({ stations: z.array(kitchenStationSchema) });
 
@@ -72,3 +91,5 @@ export type KitchenBoardSnapshot = z.infer<typeof kitchenBoardSchema>;
 export type KitchenEventHint = z.infer<typeof kitchenEventSchema>;
 export type KitchenTicketOrder = z.infer<typeof kitchenTicketOrderSchema>;
 export type KitchenStation = z.infer<typeof kitchenStationSchema>;
+export type KitchenDestinationTicket = z.infer<typeof ticketSchema>;
+export type StationDestination = z.infer<typeof stationDestinationSchema>;

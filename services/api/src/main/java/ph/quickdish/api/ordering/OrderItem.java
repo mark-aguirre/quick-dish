@@ -13,6 +13,7 @@ import java.util.UUID;
 import ph.quickdish.api.catalog.TaxTreatment;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.common.tenant.TenantScoped;
+import ph.quickdish.api.kitchen.StationDestination;
 
 /**
  * One line of an order, as sold: the product name, unit price, quantity, note and line total copied at checkout.
@@ -82,6 +83,23 @@ class OrderItem implements TenantScoped {
 
     @Column(name = "bundle_promotion_name", length = 120, updatable = false)
     private String bundlePromotionName;
+
+    /**
+     * Where this line is prepared and acknowledged, as resolved at checkout. Like every other value here it is a
+     * snapshot: a station the restaurant later reconfigures does not move a dish that is already cooking. Lines
+     * written before routing existed read as the kitchen board, which is where they actually went.
+     */
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, updatable = false, length = 20)
+    private StationDestination destination = StationDestination.KITCHEN_BOARD;
+
+    /** The station as resolved at checkout, or null for the general kitchen ticket. Kept through a station's removal. */
+    @Column(name = "station_id", updatable = false)
+    private UUID stationId;
+
+    /** That station's name as it stood at checkout, so a reprint matches the ticket the line was cooked from. */
+    @Column(name = "station_name", length = 40, updatable = false)
+    private String stationName;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
@@ -206,6 +224,20 @@ class OrderItem implements TenantScoped {
     /** The campaign that priced the bundle this line belongs to, or null when it belongs to none. */
     String getBundlePromotionName() {
         return bundlePromotionName;
+    }
+
+    StationDestination getDestination() {
+        return destination;
+    }
+
+    /** The station this line was routed to, or null for the general kitchen ticket. */
+    UUID getStationId() {
+        return stationId;
+    }
+
+    /** That station's name as it stood at checkout, or null for the general kitchen ticket. */
+    String getStationName() {
+        return stationName;
     }
 
     /** What the line is worth after the merchant promotions that reduced it; the database stores the same value. */

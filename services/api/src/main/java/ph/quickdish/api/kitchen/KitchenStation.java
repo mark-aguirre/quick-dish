@@ -2,6 +2,8 @@ package ph.quickdish.api.kitchen;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
@@ -35,6 +37,15 @@ class KitchenStation implements TenantScoped {
 
     @Column(name = "display_position", nullable = false)
     private int displayPosition;
+
+    /**
+     * Where this station's work is acknowledged. It defaults to the kitchen board, which is what every station
+     * created before this field existed meant, so a deploy changes no restaurant's routing until an administrator
+     * edits a station.
+     */
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 20)
+    private StationDestination destination = StationDestination.KITCHEN_BOARD;
 
     @Column(name = "deleted_at")
     private Instant deletedAt;
@@ -95,5 +106,9 @@ class KitchenStation implements TenantScoped {
 
     int getDisplayPosition() {
         return displayPosition;
+    }
+
+    StationDestination getDestination() {
+        return destination;
     }
 }

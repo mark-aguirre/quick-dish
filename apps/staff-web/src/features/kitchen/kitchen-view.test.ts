@@ -26,8 +26,10 @@ function order(stationIds: Array<string | null>, overrides: Partial<KitchenOrder
       cancelledQuantity: 0,
       stationId,
       stationName: stationId === BAR ? "Bar" : stationId === GRILL ? "Grill" : null,
+      destination: "KITCHEN_BOARD" as const,
       modifiers: [],
     })),
+    tickets: [],
     ...overrides,
   };
 }
