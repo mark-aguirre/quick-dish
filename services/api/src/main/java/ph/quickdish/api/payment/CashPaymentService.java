@@ -184,12 +184,13 @@ public class CashPaymentService {
         store.insertCashPayment(new PaymentStore.CashPayment(paymentId, tenant, orderId, null, null,
                 frozen.calculationSnapshotId(), amountDue, CURRENCY, command.tenderedCentavos(), change, actor,
                 command.clientRequestId(), shift, now));
-        OrderPaymentRelease.Result released = orderRelease.release(tenant, orderId, frozen.orderNumber(),
+        OrderPaymentRelease.Released released = orderRelease.release(tenant, orderId, frozen.orderNumber(),
                 amountDue);
-        if (released != OrderPaymentRelease.Result.RELEASED) {
+        if (released.result() != OrderPaymentRelease.Result.RELEASED) {
             // Nothing commits: the payment row above goes with it, so no money is recorded for an order that was
             // not released. Only a state that moved under the freeze lock can reach this.
-            LOG.warn("Cash was not collected because the order could not be released result={}", released);
+            LOG.warn("Cash was not collected because the order could not be released result={}",
+                    released.result());
             throw CashRules.notCollectable("This order could no longer be paid. Read it again.");
         }
         // The order is paid, so the capacity its promotions were holding is really spent. A share's holds were
@@ -197,8 +198,10 @@ public class CashPaymentService {
         reservations.redeem(tenant, orderId, now);
         recordCollection(paymentId, frozen.orderNumber(), SubjectKind.ORDER, amountDue,
                 command.tenderedCentavos(), change, command.clientRequestId());
+        // The status the release left it in, not a fixed NEW: an order whose every line needs no kitchen ticket
+        // is already COMPLETED when the counter's receipt is printed, and the receipt must say so.
         return new CashPayment(paymentId, SubjectKind.ORDER, frozen.orderNumber(), null, amountDue,
-                command.tenderedCentavos(), change, now, OrderStatus.NEW.name(), true, false);
+                command.tenderedCentavos(), change, now, released.status().name(), true, false);
     }
 
     /** The same write for a share. The amount due is its frozen calculation's; a share has no freeze step. */

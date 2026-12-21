@@ -47,19 +47,25 @@ class KitchenOrderController {
     @PostMapping("/{orderId}/transitions")
     ResponseEntity<KitchenOrderView> transition(@PathVariable UUID orderId,
             @Valid @RequestBody TransitionRequest request) {
-        KitchenOrderView moved = transitions.transition(orderId, request.expectedVersion(), request.targetStatus());
+        KitchenOrderView moved = transitions.transition(orderId, request.expectedVersion(), request.stationId(),
+                request.targetStatus());
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(moved);
     }
 
     /**
-     * The body of a transition: the version the caller last saw, and the status it wants. Unknown properties are
-     * rejected by the Jackson configuration, and no restaurant can be named.
+     * The body of a transition: the version the caller last saw, which of the order's tickets it moves, and the
+     * status it wants that ticket to reach. Unknown properties are rejected by the Jackson configuration, and no
+     * restaurant can be named.
      *
      * @param expectedVersion the order's {@code version} from the board or the last transition
-     * @param targetStatus the next status
+     * @param stationId the {@code stationId} of the ticket to move, or null for the order's kitchen-board ticket.
+     *        Absent on an order with exactly one ticket is that ticket, which is every client written before
+     *        tickets existed
+     * @param targetStatus the selected ticket's next status
      */
     record TransitionRequest(
             @NotNull @Min(0) Long expectedVersion,
+            UUID stationId,
             @NotNull OrderStatus targetStatus) {
     }
 }

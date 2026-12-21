@@ -1448,11 +1448,13 @@ export interface paths {
         /**
          * Move an order one step along the kitchen workflow
          * @description Requires `KITCHEN_BOARD` (`ADMIN`, `MANAGER`, `KITCHEN`). It moves one of the order's tickets: the one named
-         *     by `stationId`, or, when that is absent, the only ticket the order has. The legal path is
+         *     by `stationId`, or, when that is absent, the only ticket the order has, or its kitchen-board ticket when it
+         *     has several. The legal path is
          *     `NEW -> PREPARING -> COMPLETED`: exactly one step forward. A skip, a repeat, a step back and any move of an
-         *     order that is not paid (`AWAITING_PAYMENT`, `PAYMENT_FAILED`) is a `409` that changes nothing. An order with
-         *     several tickets and no `stationId` is `409` `urn:quickdish:problem:ticket-required`, and a `stationId` the
-         *     order has no ticket for is `404` `urn:quickdish:problem:ticket-not-found`.
+         *     order that is not paid (`AWAITING_PAYMENT`, `PAYMENT_FAILED`) is a `409` that changes nothing. An order
+         *     whose work is split across station boards alone and that names no `stationId` is `409`
+         *     `urn:quickdish:problem:ticket-required`, and a `stationId` the order has no ticket for is `404`
+         *     `urn:quickdish:problem:ticket-not-found`.
          *
          *     The order's own status is derived from its tickets, not sent: it becomes `PREPARING` when any ticket has
          *     started and `COMPLETED` only when every one of them has completed, so completing one board's ticket leaves
@@ -5111,11 +5113,13 @@ export interface components {
             expectedVersion: number;
             /**
              * Format: uuid
-             * @description Which of the order's tickets to move: the `stationId` of one entry of its `tickets`, or null for its
-             *     kitchen-board ticket. Optional. Absent is the ticket of an order that has exactly one, which is every
-             *     single-destination restaurant and every client written before tickets existed; absent on an order with
-             *     several is `409` `urn:quickdish:problem:ticket-required`. A station the order has no ticket for is a
-             *     `404`.
+             * @description Which of the order's tickets to move: the `stationId` of one entry of its `tickets`. Optional, and
+             *     null is the same as absent. Absent is the ticket of an order that has exactly one (every
+             *     single-destination restaurant, and every client written before tickets existed), and otherwise the
+             *     order's kitchen-board ticket, the entry whose own `stationId` is null. An order whose work is split
+             *     across station boards alone leaves nothing for that to mean and is `409`
+             *     `urn:quickdish:problem:ticket-required`: send the `stationId` of the ticket whose action was pressed.
+             *     A station the order has no ticket for is a `404`.
              */
             stationId?: string | null;
             /**
@@ -7781,8 +7785,8 @@ export interface components {
          *     (`urn:quickdish:problem:order-changed`: someone else changed it, or a concurrent request won: read the board
          *     again), or the ticket cannot make this move (the order is not paid or already completed, or `targetStatus`
          *     is not the next step of `NEW -> PREPARING -> COMPLETED`), or no ticket could be chosen
-         *     (`urn:quickdish:problem:ticket-required`: the order has several tickets and the request named no
-         *     `stationId`; send the one from the ticket whose action was pressed).
+         *     (`urn:quickdish:problem:ticket-required`: the order's work is split across station boards alone and the
+         *     request named no `stationId`; send the one from the ticket whose action was pressed).
          */
         KitchenTransitionConflict: {
             headers: {

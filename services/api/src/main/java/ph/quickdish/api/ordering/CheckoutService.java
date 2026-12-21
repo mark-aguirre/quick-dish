@@ -15,6 +15,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -44,6 +45,8 @@ import ph.quickdish.api.discount.StatutoryDiscountService;
 import ph.quickdish.api.discount.StatutoryDiscountService.CurrentCalculation;
 import ph.quickdish.api.discount.StatutoryDiscountService.PendingClaim;
 import ph.quickdish.api.discount.UnlawfulDiscountPreferenceException;
+import ph.quickdish.api.kitchen.StationQuery;
+import ph.quickdish.api.kitchen.StationQuery.Routing;
 import ph.quickdish.api.ordering.CheckoutItems.Line;
 import ph.quickdish.api.ordering.PricedOrder.PricedLine;
 import ph.quickdish.api.ordering.PricedOrder.PricedModifier;
@@ -109,6 +112,8 @@ public class CheckoutService {
     private final OrderableTableService tables;
     private final ProductStockService stock;
     private final PromotionReservationService reservations;
+    private final StationQuery stations;
+    private final OrderTicketService tickets;
     private final ApplicationEventPublisher published;
     private final JdbcClient jdbc;
     private final Clock clock;
@@ -119,9 +124,10 @@ public class CheckoutService {
             OrderStatusEventRepository events, OrderPricingService pricing, PromotionApplicationService promotions,
             StatutoryDiscountService discounts, OrderNumbers numbers, OrderTokenSealer sealer,
             OrderableTableService tables, ProductStockService stock, PromotionReservationService reservations,
+            StationQuery stations, OrderTicketService tickets,
             ApplicationEventPublisher published, JdbcClient jdbc, Clock clock) {
         this(orders, items, modifiers, events, pricing, promotions, discounts, numbers, sealer, tables, stock,
-                reservations, published, jdbc, clock, new SecureRandom());
+                reservations, stations, tickets, published, jdbc, clock, new SecureRandom());
     }
 
     /** For tests that need a scripted source of randomness. */
@@ -129,8 +135,11 @@ public class CheckoutService {
             OrderStatusEventRepository events, OrderPricingService pricing, PromotionApplicationService promotions,
             StatutoryDiscountService discounts, OrderNumbers numbers, OrderTokenSealer sealer,
             OrderableTableService tables, ProductStockService stock, PromotionReservationService reservations,
+            StationQuery stations, OrderTicketService tickets,
             ApplicationEventPublisher published, JdbcClient jdbc, Clock clock,
             RandomGenerator random) {
+        this.stations = stations;
+        this.tickets = tickets;
         this.reservations = reservations;
         this.published = published;
         this.orders = orders;
@@ -287,7 +296,9 @@ public class CheckoutService {
      * Places one round of a table's tab. It is the checkout path with three differences, and no fourth:
      * <ol>
      *   <li>the order is created already {@link OrderStatus#NEW} with its tab and round number, so it reaches the
-     *       kitchen board the moment it is placed and carries no payment of its own;</li>
+     *       kitchen board the moment it is placed and carries no payment of its own, and its destination tickets
+     *       are opened here rather than by a payment release — or, when none of its lines needs one, it is
+     *       completed here with no ticket at all;</li>
      *   <li>the merchant promotion holds it took are <strong>redeemed</strong> in this same transaction, because a
      *       hold lasts thirty minutes and the expiry pass asks the payment side about every lapsed one — a round
      *       with no payment row would read as closed and would hand a limited campaign's capacity back half an hour
@@ -352,6 +363,14 @@ public class CheckoutService {
         List<UUID> itemIds = storeSnapshots(tenant, orderId, priced, applied, bundles, cart.lines().size(), now);
         promotions.record(tenant, orderId, applied, itemIds, now);
         events.save(new OrderStatusEvent(tenant, orderId, 1, OrderStatus.NEW, now));
+        // The round is placed, so it is released: one ticket per destination its lines belong to. A round whose
+        // every line needs no ticket has no work at all, so it is completed here rather than put on a board.
+        boolean completedOnRelease = tickets.openTickets(tenant, orderId, now) == 0;
+        if (completedOnRelease) {
+            order.completeWithoutPreparation(now);
+            orders.saveAndFlush(order);
+            events.save(new OrderStatusEvent(tenant, orderId, 2, OrderStatus.COMPLETED, now));
+        }
 
         MerchantAdjustment merchant = MerchantAdjustment.fromGrossLines(applied.policyVersion(),
                 applied.lineDiscountCentavos());
@@ -366,6 +385,11 @@ public class CheckoutService {
                 applied.merchantDiscountCentavos(), redeemed, net);
         published.publishEvent(new OrderReleasedEvent(tenant, orderId, order.getPublicId(), orderNumber,
                 order.getTableLabel(), order.getVersion(), now));
+        if (completedOnRelease) {
+            // Both events, and in this order: the round really was released, and its status really did change.
+            published.publishEvent(new OrderStatusChangedEvent(tenant, orderId, orderNumber,
+                    order.getTableLabel(), OrderStatus.COMPLETED, order.getVersion(), now));
+        }
         return new PlacedRound(orderId, order.getPublicId(), orderNumber, roundSequence, order.getStatus(), now,
                 net, false);
     }
@@ -439,12 +463,19 @@ public class CheckoutService {
     private List<UUID> storeSnapshots(TenantId tenant, UUID orderId, PricedOrder priced, OrderPromotions applied,
             OrderBundles bundles, int cartLineCount, Instant now) {
         List<UUID> itemIds = new ArrayList<>(priced.lines().size());
+        // Where each line goes, read once for the whole order through the kitchen's own port, and then frozen on
+        // the lines. A reward or bundle line routes by its own product, exactly like a line the customer chose.
+        Map<UUID, Routing> routing = stations.routingForProducts(tenant,
+                priced.lines().stream().map(PricedLine::productId).distinct().toList());
         int position = 0;
         for (PricedLine line : priced.lines()) {
+            Routing route = routing.getOrDefault(line.productId(), Routing.KITCHEN_TICKET);
             PromotionApplicationService.RewardOrderLine reward = position < cartLineCount ? null
                     : applied.rewardLines().get(position - cartLineCount);
             BundleInstance bundle = bundles.bundleOf(position);
-            OrderItem item = items.save(new OrderItem(tenant, orderId, position, line.productId(),
+            // Flushed, because a tab round opens its destination tickets from these rows with its own SQL in this
+            // same transaction, and an unflushed line would read as an order with nothing to cook.
+            OrderItem item = items.saveAndFlush(new OrderItem(tenant, orderId, position, line.productId(),
                     line.productName(), line.unitPriceCentavos(), line.taxTreatment(),
                     line.statutoryDiscountEligible(), line.quantity(), line.note(),
                     line.lineTotalCentavos(),
@@ -454,7 +485,8 @@ public class CheckoutService {
                     reward == null ? null : reward.promotionName(),
                     bundle == null ? null : bundle.bundleInstanceId(),
                     bundle == null ? null : bundle.promotionId(),
-                    bundle == null ? null : bundle.promotionName(), now));
+                    bundle == null ? null : bundle.promotionName(),
+                    route.destination(), route.stationId(), route.stationName(), now));
             itemIds.add(item.getId());
             position++;
             int modifierPosition = 0;

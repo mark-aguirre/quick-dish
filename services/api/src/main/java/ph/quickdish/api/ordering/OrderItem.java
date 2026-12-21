@@ -9,6 +9,7 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.Instant;
+import java.util.Objects;
 import java.util.UUID;
 import ph.quickdish.api.catalog.TaxTreatment;
 import ph.quickdish.api.common.tenant.TenantId;
@@ -107,7 +108,7 @@ class OrderItem implements TenantScoped {
     protected OrderItem() {
     }
 
-    /** A line the customer chose, with no merchant promotion on it. */
+    /** A line the customer chose, with no merchant promotion on it, routed to the general kitchen ticket. */
     OrderItem(TenantId tenantId, UUID orderId, int position, UUID productId, String productName,
             long unitPriceCentavos, TaxTreatment taxTreatment, boolean statutoryDiscountEligible,
             int quantity, String note, long lineTotalCentavos, Instant now) {
@@ -116,14 +117,15 @@ class OrderItem implements TenantScoped {
                 null, now);
     }
 
-    /** A line with no bundle provenance. */
+    /** A line with no bundle provenance, routed to the general kitchen ticket. */
     OrderItem(TenantId tenantId, UUID orderId, int position, UUID productId, String productName,
             long unitPriceCentavos, TaxTreatment taxTreatment, boolean statutoryDiscountEligible,
             int quantity, String note, long lineTotalCentavos, OrderItemSource source,
             long merchantDiscountCentavos, UUID rewardPromotionId, String rewardPromotionName, Instant now) {
         this(tenantId, orderId, position, productId, productName, unitPriceCentavos, taxTreatment,
                 statutoryDiscountEligible, quantity, note, lineTotalCentavos, source, merchantDiscountCentavos,
-                rewardPromotionId, rewardPromotionName, null, null, null, now);
+                rewardPromotionId, rewardPromotionName, null, null, null,
+                StationDestination.KITCHEN_BOARD, null, null, now);
     }
 
     /**
@@ -134,12 +136,20 @@ class OrderItem implements TenantScoped {
      *        apart, or null when the line is not part of a bundle
      * @param bundlePromotionId the campaign that priced that bundle
      * @param bundlePromotionName that campaign's published name, snapshotted like every other line value
+     * @param destination where this line is prepared and acknowledged, as resolved at checkout
+     * @param stationId the station it resolved to, or null for the general kitchen ticket; a separate-board line
+     *        always names one
+     * @param stationName that station's name as it stood at checkout, snapshotted like every other line value
      */
     OrderItem(TenantId tenantId, UUID orderId, int position, UUID productId, String productName,
             long unitPriceCentavos, TaxTreatment taxTreatment, boolean statutoryDiscountEligible,
             int quantity, String note, long lineTotalCentavos, OrderItemSource source,
             long merchantDiscountCentavos, UUID rewardPromotionId, String rewardPromotionName,
-            UUID bundleInstanceId, UUID bundlePromotionId, String bundlePromotionName, Instant now) {
+            UUID bundleInstanceId, UUID bundlePromotionId, String bundlePromotionName,
+            StationDestination destination, UUID stationId, String stationName, Instant now) {
+        this.destination = Objects.requireNonNull(destination, "destination");
+        this.stationId = stationId;
+        this.stationName = stationName;
         this.bundleInstanceId = bundleInstanceId;
         this.bundlePromotionId = bundlePromotionId;
         this.bundlePromotionName = bundlePromotionName;

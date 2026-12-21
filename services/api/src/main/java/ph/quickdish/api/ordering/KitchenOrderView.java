@@ -3,6 +3,7 @@ package ph.quickdish.api.ordering;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import ph.quickdish.api.kitchen.StationDestination;
 
 /**
  * An order as the kitchen works it: where it is, what to cook and what was paid. It has no customer, payment or
@@ -24,6 +25,10 @@ import java.util.UUID;
  * @param releasedAt when the paid order reached the kitchen (entered {@code NEW}); the board is ordered by it
  * @param statusChangedAt when the order entered its current status
  * @param items what to prepare, in the order the customer chose it
+ * @param tickets the order's work, one entry per destination its lines belong to: one entry naming no station for
+ *        every line that routes to the kitchen board, one per separate-board station with lines, and none for a
+ *        line that needs no ticket. {@code status} is the aggregate of these entries, a cancelled one is never
+ *        carried, and an order released before routing existed carries none at all
  */
 public record KitchenOrderView(
         UUID id,
@@ -38,7 +43,8 @@ public record KitchenOrderView(
         String currency,
         Instant releasedAt,
         Instant statusChangedAt,
-        List<Item> items) {
+        List<Item> items,
+        List<Ticket> tickets) {
 
     /**
      * One line: the product, how many, the customer's note (or null) and the chosen options.
@@ -50,13 +56,29 @@ public record KitchenOrderView(
      * @param cancelledQuantity how many of these units the restaurant took back and the kitchen must not make. It
      *        keeps counting a refund that failed: the cook stopped the moment the ticket changed, and a provider
      *        timeout does not put the dish back
-     * @param stationId where this line is prepared, through its product's category, or null for the restaurant's
-     *        default station. It follows today's configuration rather than being frozen on the order, so moving a
-     *        section to another station changes the next ticket
-     * @param stationName the station's name, or null for the default station
+     * @param destination where this line is prepared and acknowledged, as resolved when the order was placed. A
+     *        board shows only the lines whose destination belongs to it, and never one that needs no ticket
+     * @param stationId where this line is prepared, from its product's own override or else its section, or null
+     *        for the general kitchen ticket. It is frozen on the order at checkout, so a later configuration
+     *        change never moves a dish already being cooked
+     * @param stationName the station's name as it stood at checkout, or null for the general kitchen ticket, so a
+     *        reprint matches the ticket the line was cooked from
      */
     public record Item(String name, int quantity, String note, String promotionLabel, String bundleLabel,
-            List<Modifier> modifiers, int cancelledQuantity, UUID stationId, String stationName) {
+            List<Modifier> modifiers, int cancelledQuantity, StationDestination destination, UUID stationId,
+            String stationName) {
+    }
+
+    /**
+     * One destination's work on the order, which is what a cook taps.
+     *
+     * @param stationId the station whose own board works it, or null for the kitchen board. It is what a
+     *        transition sends to say which ticket it moves
+     * @param stationName that station's name as it stood when the order was released, or null for the kitchen
+     *        board
+     * @param status how far this destination has got; never {@code CANCELLED}, which is not carried at all
+     */
+    public record Ticket(UUID stationId, String stationName, TicketStatus status) {
     }
 
     /** One chosen option, with the group it belongs to. */

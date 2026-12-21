@@ -244,6 +244,23 @@ class Order implements TenantScoped {
     }
 
     /**
+     * The order was released with no work for anyone to do: every one of its lines needs no ticket, so it is ready
+     * the moment it reaches the kitchen and no board ever shows it. Only an order that is {@link OrderStatus#NEW}
+     * may take this step, which is the state the release it follows has just put it in.
+     *
+     * <p>It is a method of its own rather than a relaxed {@link OrderStatus#kitchenSuccessor()}, because that
+     * would also let a cook's single tap jump an ordinary order from {@code NEW} straight to {@code COMPLETED}.
+     * This is the only path from {@code NEW} to {@code COMPLETED} in the product.
+     */
+    void completeWithoutPreparation(Instant now) {
+        if (status != OrderStatus.NEW) {
+            throw new IllegalStateException("Order is %s, expected NEW".formatted(status));
+        }
+        this.status = OrderStatus.COMPLETED;
+        this.updatedAt = now;
+    }
+
+    /**
      * The order will not be paid: its checkout was closed unpaid, so it leaves {@link OrderStatus#AWAITING_PAYMENT}
      * for {@link OrderStatus#PAYMENT_FAILED} and can never reach the kitchen. Only an order that is still awaiting
      * payment can fail, so this cannot undo a release.

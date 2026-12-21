@@ -187,11 +187,15 @@ public class CatalogService {
         if (draft.imageId() != null) {
             requireAttachableImage(tenant, draft.imageId());
         }
+        // The same gate a section's station goes through: another restaurant's station is refused exactly as an
+        // unknown one is, so no id discloses whether it exists.
+        requireStation(tenant, draft.stationId());
         Product product = products.save(Product.create(tenant, draft.categoryId(), draft.name(),
                 draft.description(), draft.priceCentavos(), draft.taxTreatment(),
                 draft.statutoryDiscountEligible(), draft.position(), draft.available(), draft.stockQuantity(),
                 draft.lowStockThreshold(), draft.imageId(),
-                draft.chefRecommended() ? CatalogTime.today() : null));
+                draft.chefRecommended() ? CatalogTime.today() : null,
+                draft.stationOverride(), draft.stationId()));
         List<GroupNode> nodes = syncModifiers(tenant, product, draft.groups());
         audit.record(AuditEvent.MENU_ITEM_CREATED, product.getId(), product.getName(),
                 AuditDetails.of(AuditEvent.MENU_ITEM_CREATED)
@@ -221,11 +225,15 @@ public class CatalogService {
         if (imageChanged && draft.imageId() != null) {
             requireAttachableImage(tenant, draft.imageId());
         }
+        if (!Objects.equals(draft.stationId(), product.getStationId())) {
+            requireStation(tenant, draft.stationId());
+        }
 
         product.update(draft.categoryId(), draft.name(), draft.description(), draft.priceCentavos(),
                 draft.taxTreatment(), draft.statutoryDiscountEligible(), draft.position(), draft.available(),
                 draft.stockQuantity(), draft.lowStockThreshold(), draft.imageId(),
-                draft.chefRecommended() ? CatalogTime.today() : null);
+                draft.chefRecommended() ? CatalogTime.today() : null,
+                draft.stationOverride(), draft.stationId());
         List<GroupNode> nodes = syncModifiers(tenant, product, draft.groups());
         ProductView after = CatalogMapper.toView(product, nodes);
         if (after.equals(before)) {

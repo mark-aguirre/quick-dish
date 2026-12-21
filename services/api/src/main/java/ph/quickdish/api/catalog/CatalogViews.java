@@ -19,6 +19,16 @@ public final class CatalogViews {
             String stationName) {
     }
 
+    /**
+     * One menu item.
+     *
+     * @param stationOverride whether the item is routed somewhere else than its section. False follows the
+     *        section, which is how every product behaved before routing existed
+     * @param stationId the station the item overrides to, or null. Null with {@code stationOverride} true is the
+     *        general kitchen ticket; null with it false means the item follows its section. The station's name is
+     *        not carried here: a page of items is read without a per-row station lookup, so a client labels it
+     *        from the station list it already holds
+     */
     public record ProductView(
             UUID id,
             UUID categoryId,
@@ -37,6 +47,8 @@ public final class CatalogViews {
             boolean soldOut,
             UUID imageId,
             String imageUrl,
+            boolean stationOverride,
+            UUID stationId,
             List<ModifierGroupView> modifierGroups) {
     }
 

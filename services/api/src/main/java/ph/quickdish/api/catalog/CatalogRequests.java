@@ -35,6 +35,10 @@ public final class CatalogRequests {
      * existing one of this product; one without creates a new one; existing ones that are not listed are removed.
      * {@code imageId} null means no image. {@code stockQuantity} null switches stock tracking off for the product,
      * which is how every product behaved before stock existed.
+     *
+     * <p>{@code stationOverride} absent means false, which routes the product with its category. {@code stationId}
+     * may only be sent while the override is on, and null with the override on is the general kitchen ticket,
+     * which is how a drink is kept off the bar's own board.
      */
     public record ProductRequest(
             @NotNull UUID categoryId,
@@ -49,6 +53,8 @@ public final class CatalogRequests {
             @Min(0) @Max(CatalogRules.MAX_STOCK) Integer stockQuantity,
             @Min(0) @Max(CatalogRules.MAX_STOCK) Integer lowStockThreshold,
             UUID imageId,
+            Boolean stationOverride,
+            UUID stationId,
             @NotNull @Size(max = CatalogRules.MAX_GROUPS_PER_PRODUCT)
             List<@NotNull @Valid ModifierGroupRequest> modifierGroups) {
     }

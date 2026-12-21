@@ -105,7 +105,7 @@ class PaymentSettlement {
             return settleShare(tenant, payment, event);
         }
         OrderPaymentRelease.Result result = orders.release(tenant, payment.getOrderId(), event.reference(),
-                payment.getAmountCentavos());
+                payment.getAmountCentavos()).result();
         return switch (result) {
             case RELEASED -> {
                 Instant paidAt = clock.instant();

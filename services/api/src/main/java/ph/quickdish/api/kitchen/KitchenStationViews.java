@@ -8,8 +8,13 @@ public final class KitchenStationViews {
     private KitchenStationViews() {
     }
 
-    /** One station of the signed-in restaurant. */
-    public record StationView(UUID id, String name, int displayPosition) {
+    /**
+     * One station of the signed-in restaurant.
+     *
+     * @param destination where this station's work is acknowledged; always present, and
+     *        {@code KITCHEN_BOARD} for every station created before routing existed
+     */
+    public record StationView(UUID id, String name, int displayPosition, StationDestination destination) {
     }
 
     /** The restaurant's live stations, in display order. Empty means every order prints one default ticket. */

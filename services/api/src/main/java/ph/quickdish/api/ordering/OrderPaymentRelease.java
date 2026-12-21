@@ -21,11 +21,30 @@ import ph.quickdish.api.common.tenant.TenantId;
  * (its total and its number) before anything changes. Only an order still {@code AWAITING_PAYMENT} moves, to
  * {@code NEW}; the timeline gets its next entry and one {@link OrderReleasedEvent} is published. Any other state, or a
  * mismatch, changes nothing and is reported, so a repeat can never release an order twice.
+ *
+ * <p>Releasing is also where an order's work is opened: one {@link OrderTicketService} ticket per destination its
+ * lines were routed to. An order whose every line needs no ticket has no work at all, so it is completed in this
+ * same transaction and reaches no board; that is the one case the call leaves it {@code COMPLETED} rather than
+ * {@code NEW}, which is why the result carries the status it was left in.
  */
 @Service
 public class OrderPaymentRelease {
 
     private static final Logger LOG = LoggerFactory.getLogger(OrderPaymentRelease.class);
+
+    /**
+     * What happened to the order, and the status it was left in.
+     *
+     * @param status the order's status after the call. For {@link Result#RELEASED} it is {@code NEW}, or
+     *        {@code COMPLETED} when the order had no work for anyone to do; for every other result it is the
+     *        status the order already had, and null when there is no such order
+     */
+    public record Released(Result result, OrderStatus status) {
+
+        static Released of(Result result, OrderStatus status) {
+            return new Released(result, status);
+        }
+    }
 
     /** What happened to the order. Only {@link #RELEASED} changed anything. */
     public enum Result {
@@ -44,14 +63,17 @@ public class OrderPaymentRelease {
     private final OrderRepository orders;
     private final OrderStatusEventRepository timeline;
     private final OrderStockRestore stockRestore;
+    private final OrderTicketService tickets;
     private final ApplicationEventPublisher events;
     private final Clock clock;
 
     OrderPaymentRelease(OrderRepository orders, OrderStatusEventRepository timeline,
-            OrderStockRestore stockRestore, ApplicationEventPublisher events, Clock clock) {
+            OrderStockRestore stockRestore, OrderTicketService tickets, ApplicationEventPublisher events,
+            Clock clock) {
         this.orders = orders;
         this.timeline = timeline;
         this.stockRestore = stockRestore;
+        this.tickets = tickets;
         this.events = events;
         this.clock = clock;
     }
@@ -65,38 +87,56 @@ public class OrderPaymentRelease {
      * @throws org.springframework.transaction.IllegalTransactionStateException when no transaction is active
      */
     @Transactional(propagation = Propagation.MANDATORY)
-    public Result release(TenantId tenant, UUID orderId, String orderNumber, long paidCentavos) {
+    public Released release(TenantId tenant, UUID orderId, String orderNumber, long paidCentavos) {
         Objects.requireNonNull(tenant, "tenant");
         Objects.requireNonNull(orderId, "orderId");
         Objects.requireNonNull(orderNumber, "orderNumber");
         Order order = orders.lockByIdAndRestaurantId(orderId, tenant.value()).orElse(null);
         if (order == null) {
-            return Result.ORDER_NOT_FOUND;
+            return Released.of(Result.ORDER_NOT_FOUND, null);
         }
         if (!order.getOrderNumber().equals(orderNumber)) {
-            return Result.REFERENCE_MISMATCH;
+            return Released.of(Result.REFERENCE_MISMATCH, order.getStatus());
         }
         // What the payment was created from is the amount due: the payable plus the service charge on it, which is
         // what PayableOrderService charged. Comparing the payable alone could never match on a service-charged
         // restaurant, so no such order could be released at all, by cash or by a verified provider event. addExact
         // because both are bigint and a silent overflow here would release an order nobody paid for.
         if (Math.addExact(order.getTotalCentavos(), order.getServiceChargeCentavos()) != paidCentavos) {
-            return Result.AMOUNT_MISMATCH;
+            return Released.of(Result.AMOUNT_MISMATCH, order.getStatus());
         }
         if (order.getStatus() != OrderStatus.AWAITING_PAYMENT) {
-            return Result.NOT_AWAITING_PAYMENT;
+            return Released.of(Result.NOT_AWAITING_PAYMENT, order.getStatus());
         }
         Instant now = clock.instant();
         int next = timeline.findFirstByRestaurantIdAndOrderIdOrderBySequenceDesc(tenant.value(), orderId)
                 .map(last -> last.getSequence() + 1).orElse(1);
         order.releaseToKitchen(now);
+        // One ticket per destination the order's lines belong to, opened here because an order still awaiting
+        // payment has no work. The insert is idempotent against the unique index, so a retried webhook cannot
+        // open a board twice.
+        boolean noWork = tickets.openTickets(tenant, orderId, now) == 0;
+        if (noWork) {
+            // Every line needs no ticket, so the order is ready the moment it is released and no board ever shows
+            // it. The customer sees Payment -> Sent to the kitchen -> Completed.
+            order.completeWithoutPreparation(now);
+        }
         // Flushed so the event can carry the version the order has once this transaction commits.
         orders.saveAndFlush(order);
         timeline.save(new OrderStatusEvent(tenant, orderId, next, OrderStatus.NEW, now));
-        LOG.info("Order released to the kitchen orderNumber={}", order.getOrderNumber());
+        if (noWork) {
+            timeline.save(new OrderStatusEvent(tenant, orderId, next + 1, OrderStatus.COMPLETED, now));
+        }
+        LOG.info("Order released to the kitchen orderNumber={} status={}", order.getOrderNumber(),
+                order.getStatus());
         events.publishEvent(new OrderReleasedEvent(tenant, orderId, order.getPublicId(), order.getOrderNumber(),
                 order.getTableLabel(), order.getVersion(), now));
-        return Result.RELEASED;
+        if (noWork) {
+            // Both events, and in this order: the release happened and the status changed.
+            events.publishEvent(new OrderStatusChangedEvent(tenant, orderId, order.getOrderNumber(),
+                    order.getTableLabel(), OrderStatus.COMPLETED, order.getVersion(), now));
+        }
+        return Released.of(Result.RELEASED, order.getStatus());
     }
 
     /**

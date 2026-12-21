@@ -36,6 +36,14 @@ final class KitchenStationRules {
         return raw;
     }
 
+    /**
+     * Applies the default of an absent destination. A value outside the enum never reaches here: the request body
+     * fails to bind and is already a {@code 400}. The database repeats the same three values as a check.
+     */
+    static StationDestination destination(StationDestination raw) {
+        return raw == null ? StationDestination.KITCHEN_BOARD : raw;
+    }
+
     static ApiProblemException invalid(String message) {
         return new ApiProblemException(HttpStatus.BAD_REQUEST, message);
     }
@@ -54,5 +62,14 @@ final class KitchenStationRules {
         return new ApiProblemException(HttpStatus.CONFLICT,
                 "This restaurant already has %d stations. Remove one first.".formatted(MAX_STATIONS),
                 "station-limit-reached");
+    }
+
+    /**
+     * The station's own board still has unfinished orders on it, so it is not removed. Completing a cook's work on
+     * their behalf would decide what happened to food on the pass, which is worse than one more tap.
+     */
+    static ApiProblemException hasOpenTickets() {
+        return new ApiProblemException(HttpStatus.CONFLICT,
+                "Finish this station's open orders before removing it.", "station-has-open-tickets");
     }
 }

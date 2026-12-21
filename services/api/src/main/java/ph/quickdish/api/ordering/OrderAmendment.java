@@ -75,23 +75,27 @@ public class OrderAmendment {
     private final OrderStatusEventRepository timeline;
     private final OrderStaffActionRepository actions;
     private final OrderStockRestore stockRestore;
+    private final OrderTicketService tickets;
     private final ApplicationEventPublisher events;
     private final AuditTrail audit;
 
     OrderAmendment(OrderRepository orders, OrderStatusEventRepository timeline, OrderStaffActionRepository actions,
-            OrderStockRestore stockRestore, ApplicationEventPublisher events, AuditTrail audit) {
+            OrderStockRestore stockRestore, OrderTicketService tickets, ApplicationEventPublisher events,
+            AuditTrail audit) {
         this.orders = orders;
         this.timeline = timeline;
         this.actions = actions;
         this.stockRestore = stockRestore;
+        this.tickets = tickets;
         this.events = events;
         this.audit = audit;
     }
 
     /**
-     * Moves a cancellable order to {@code CANCELLED}, writes its next timeline entry, raises its version and
-     * publishes {@link OrderStatusChangedEvent} for delivery after commit. Every unit still on its ticket goes back
-     * to the stock of the products that track it, because nobody will make this food now.
+     * Moves a cancellable order to {@code CANCELLED}, cancels every board's unfinished work on it, writes its next
+     * timeline entry, raises its version and publishes {@link OrderStatusChangedEvent} for delivery after commit.
+     * Every unit still on its ticket goes back to the stock of the products that track it, because nobody will
+     * make this food now.
      *
      * @param expectedVersion the version the caller proved under this transaction's lock
      * @throws ph.quickdish.api.common.web.ApiProblemException {@code 404} when the restaurant has no such order,
@@ -107,6 +111,9 @@ public class OrderAmendment {
         }
         // Before the status moves, so the status gate above is what makes this run exactly once per order.
         stockRestore.restoreRemaining(tenant, orderId);
+        // Every board's unfinished work on this order goes with it. A cancelled ticket is left out of the
+        // derivation, so no later read can resolve the order back to PREPARING.
+        tickets.cancelTickets(tenant, orderId, at);
         order.cancel(at);
         // Flushed so the event can carry the version the order has once this transaction commits.
         orders.saveAndFlush(order);

@@ -59,20 +59,25 @@ class KitchenStation implements TenantScoped {
     protected KitchenStation() {
     }
 
-    private KitchenStation(UUID restaurantId, String name, int displayPosition) {
+    private KitchenStation(UUID restaurantId, String name, int displayPosition,
+            StationDestination destination) {
         this.restaurantId = restaurantId;
         this.name = name;
         this.displayPosition = displayPosition;
+        this.destination = destination;
     }
 
-    /** Creates a station; the name must already be validated and trimmed. */
-    static KitchenStation create(TenantId tenantId, String name, int displayPosition) {
-        return new KitchenStation(Objects.requireNonNull(tenantId, "tenantId").value(), name, displayPosition);
+    /** Creates a station; the name and destination must already be validated and trimmed. */
+    static KitchenStation create(TenantId tenantId, String name, int displayPosition,
+            StationDestination destination) {
+        return new KitchenStation(Objects.requireNonNull(tenantId, "tenantId").value(), name, displayPosition,
+                Objects.requireNonNull(destination, "destination"));
     }
 
-    void update(String name, int displayPosition) {
+    void update(String name, int displayPosition, StationDestination destination) {
         this.name = name;
         this.displayPosition = displayPosition;
+        this.destination = Objects.requireNonNull(destination, "destination");
     }
 
     void softDelete() {

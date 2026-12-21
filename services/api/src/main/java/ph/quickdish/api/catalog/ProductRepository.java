@@ -29,6 +29,9 @@ interface ProductRepository extends Repository<Product, UUID> {
     /** The available, live products among the given ids; used to price an order. */
     List<Product> findByRestaurantIdAndIdInAndAvailableTrueAndDeletedAtIsNull(UUID restaurantId, Collection<UUID> ids);
 
+    /** The live products of the restaurant that override to the station; used when that station is removed. */
+    List<Product> findByRestaurantIdAndStationIdAndDeletedAtIsNull(UUID restaurantId, UUID stationId);
+
     /** Whether any product of the restaurant uses the image (a soft-deleted product never keeps one). */
     boolean existsByRestaurantIdAndImageId(UUID restaurantId, UUID imageId);
 }

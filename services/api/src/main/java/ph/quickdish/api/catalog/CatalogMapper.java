@@ -32,6 +32,7 @@ final class CatalogMapper {
                 product.getStockQuantity(), product.getLowStockThreshold(), product.isLowStock(),
                 product.isSoldOut(), imageId,
                 imageId == null ? null : ProductImageService.urlFor(imageId),
+                product.isStationOverride(), product.getStationId(),
                 groups.stream().map(CatalogMapper::toView).toList());
     }
 

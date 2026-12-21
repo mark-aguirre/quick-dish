@@ -21,9 +21,9 @@ import ph.quickdish.api.common.tenant.TenantId;
  * through {@code RefundLineQuery}.
  *
  * <p>Both methods run inside the caller's transaction, which {@link Propagation#MANDATORY} enforces, and both are
- * scoped by restaurant id. Both join {@code deleted_at is null}: a category left pointing at a removed station
- * therefore reads as no station at all, which is the default kitchen ticket, rather than printing the name of
- * something the restaurant has taken away.
+ * scoped by restaurant id. Both join {@code deleted_at is null}: a category or product left pointing at a removed
+ * station therefore reads as no station at all, which is the general kitchen ticket, rather than printing the name
+ * of something the restaurant has taken away.
  */
 @Service
 public class StationQuery {
@@ -34,40 +34,69 @@ public class StationQuery {
         this.jdbc = jdbc;
     }
 
-    /** The station a line is prepared at, by {@code order_items.id}, which is unique across the restaurant. */
-    public record StationLine(UUID stationId, String stationName) {
+    /**
+     * Where one product's line is prepared and acknowledged: the triple an order line snapshots at checkout and
+     * then keeps for good.
+     *
+     * @param destination where the work is acknowledged
+     * @param stationId the station as resolved, or null for the general kitchen ticket
+     * @param stationName that station's name as it stands now, or null for the general kitchen ticket
+     */
+    public record Routing(StationDestination destination, UUID stationId, String stationName) {
+
+        /** The general kitchen ticket: what a product with no override and no live station of its own resolves to. */
+        public static final Routing KITCHEN_TICKET = new Routing(StationDestination.KITCHEN_BOARD, null, null);
+
+        public Routing {
+            Objects.requireNonNull(destination, "destination");
+        }
     }
 
     /**
-     * The station of every line of these orders that resolves to one, in a single statement, so a board of three
-     * hundred tickets does not become three hundred queries. The joins are inner throughout, so a line whose
-     * product's category names no live station is simply absent: the caller reads a missing key as the
-     * restaurant's default station.
+     * Where each of these products is prepared, in one statement, so a checkout of fifty lines does not become
+     * fifty queries. Precedence is the product's own override first and its category second, and a product id
+     * missing from the result reads as {@link Routing#KITCHEN_TICKET}.
+     *
+     * <p>Each column is selected through a {@code case} on {@code station_override} rather than a
+     * {@code coalesce} of the two station ids: "override on, station null" means the general kitchen ticket and a
+     * {@code coalesce} would collapse it into "inherit the category", which is the one case the two columns exist
+     * to tell apart. Both station joins require {@code deleted_at is null}, so a line pointing at a removed
+     * station resolves to the general kitchen ticket rather than naming something the restaurant has taken away.
      */
     @Transactional(propagation = Propagation.MANDATORY)
-    public Map<UUID, StationLine> stationsForItems(TenantId tenant, Collection<UUID> orderIds) {
+    public Map<UUID, Routing> routingForProducts(TenantId tenant, Collection<UUID> productIds) {
         Objects.requireNonNull(tenant, "tenant");
-        Objects.requireNonNull(orderIds, "orderIds");
-        if (orderIds.isEmpty()) {
+        Objects.requireNonNull(productIds, "productIds");
+        if (productIds.isEmpty()) {
             return Map.of();
         }
-        Map<UUID, StationLine> lines = new HashMap<>();
+        Map<UUID, Routing> routing = new HashMap<>();
         jdbc.sql("""
-                select oi.id as order_item_id, s.id as station_id, s.name as station_name
-                  from order_items oi
-                  join products p on p.restaurant_id = oi.restaurant_id and p.id = oi.product_id
+                select p.id as product_id,
+                       case when p.station_override then own.destination else inherited.destination end
+                           as destination,
+                       case when p.station_override then own.id else inherited.id end as station_id,
+                       case when p.station_override then own.name else inherited.name end as station_name
+                  from products p
                   join categories c on c.restaurant_id = p.restaurant_id and c.id = p.category_id
-                  join kitchen_stations s on s.restaurant_id = c.restaurant_id and s.id = c.station_id
-                   and s.deleted_at is null
-                 where oi.restaurant_id = :tenant and oi.order_id in (:orderIds)
+                  left join kitchen_stations own on own.restaurant_id = p.restaurant_id and own.id = p.station_id
+                   and own.deleted_at is null
+                  left join kitchen_stations inherited on inherited.restaurant_id = c.restaurant_id
+                   and inherited.id = c.station_id and inherited.deleted_at is null
+                 where p.restaurant_id = :tenant and p.id in (:productIds)
                 """)
                 .param("tenant", tenant.value())
-                .param("orderIds", List.copyOf(orderIds))
-                .query((rs, row) -> Map.entry(rs.getObject("order_item_id", UUID.class),
-                        new StationLine(rs.getObject("station_id", UUID.class), rs.getString("station_name"))))
+                .param("productIds", List.copyOf(productIds))
+                .query((rs, row) -> {
+                    String destination = rs.getString("destination");
+                    return Map.entry(rs.getObject("product_id", UUID.class),
+                            destination == null ? Routing.KITCHEN_TICKET
+                                    : new Routing(StationDestination.valueOf(destination),
+                                            rs.getObject("station_id", UUID.class), rs.getString("station_name")));
+                })
                 .list()
-                .forEach(entry -> lines.put(entry.getKey(), entry.getValue()));
-        return Map.copyOf(lines);
+                .forEach(entry -> routing.put(entry.getKey(), entry.getValue()));
+        return Map.copyOf(routing);
     }
 
     /**

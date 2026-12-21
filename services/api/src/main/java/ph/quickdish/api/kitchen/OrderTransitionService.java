@@ -9,7 +9,7 @@ import ph.quickdish.api.ordering.KitchenOrderView;
 import ph.quickdish.api.ordering.OrderStatus;
 
 /**
- * The kitchen's use cases: read the board and move an order through
+ * The kitchen's use cases: read the board and move one of an order's tickets through
  * {@code NEW -> PREPARING -> COMPLETED}; historical {@code ACCEPTED} and {@code READY} orders can complete directly.
  * They are open to {@code ADMIN} and {@code KITCHEN}
  * staff (a user may hold either role; neither implies the other) and act only on the restaurant bound from the
@@ -49,12 +49,14 @@ public class OrderTransitionService {
     /**
      * @param orderId the order to move
      * @param expectedVersion the {@code version} the caller last saw
-     * @param target the next status
+     * @param stationId which of the order's tickets to move, or null to let its own tickets decide
+     * @param target the selected ticket's next status
      * @return the order after the change, with its new version
-     * @throws ph.quickdish.api.common.web.ApiProblemException {@code 404} for an order the restaurant does not have,
-     *         {@code 409} for a stale version, a lost race, an unpaid order or a status that is not the next step
+     * @throws ph.quickdish.api.common.web.ApiProblemException {@code 404} for an order the restaurant does not
+     *         have or a station it has no ticket at, {@code 409} for a stale version, a lost race, an unpaid
+     *         order, an order whose work is split with no ticket named, or a status that is not the next step
      */
-    public KitchenOrderView transition(UUID orderId, long expectedVersion, OrderStatus target) {
-        return orders.advance(orderId, expectedVersion, target);
+    public KitchenOrderView transition(UUID orderId, long expectedVersion, UUID stationId, OrderStatus target) {
+        return orders.advance(orderId, expectedVersion, stationId, target);
     }
 }

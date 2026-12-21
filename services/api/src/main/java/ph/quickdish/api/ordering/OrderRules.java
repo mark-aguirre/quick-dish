@@ -79,6 +79,25 @@ public final class OrderRules {
     }
 
     /**
+     * The request named a station this order has no work at. It is a {@code 404} for the same reason an unknown
+     * order is: the ticket the caller asked for does not exist.
+     */
+    static ApiProblemException ticketNotFound() {
+        return new ApiProblemException(HttpStatus.NOT_FOUND, "The requested resource was not found.",
+                "ticket-not-found");
+    }
+
+    /**
+     * The order's work is split across boards and the request did not say which one it moved. The caller sends the
+     * {@code stationId} of the ticket whose action was pressed and tries again.
+     */
+    static ApiProblemException ticketRequired() {
+        return new ApiProblemException(HttpStatus.CONFLICT,
+                "This order is worked on more than one board. Pick the board to move and try again.",
+                "ticket-required");
+    }
+
+    /**
      * The restaurant has paused new orders. One shared refusal so every enforcement point answers identically.
      *
      * @param note the restaurant's own diner-facing message, or null for the default one

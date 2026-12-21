@@ -103,17 +103,22 @@ class Product implements TenantScoped {
     /** Creates a product; every value must already be validated. */
     static Product create(TenantId tenantId, UUID categoryId, String name, String description, long priceCentavos,
             TaxTreatment taxTreatment, boolean statutoryDiscountEligible, int displayPosition, boolean available,
-            Integer stockQuantity, Integer lowStockThreshold, UUID imageId, LocalDate chefRecommendedOn) {
+            Integer stockQuantity, Integer lowStockThreshold, UUID imageId, LocalDate chefRecommendedOn,
+            boolean stationOverride, UUID stationId) {
         Product product = new Product(Objects.requireNonNull(tenantId, "tenantId").value());
         product.update(categoryId, name, description, priceCentavos, taxTreatment, statutoryDiscountEligible,
-                displayPosition, available, stockQuantity, lowStockThreshold, imageId, chefRecommendedOn);
+                displayPosition, available, stockQuantity, lowStockThreshold, imageId, chefRecommendedOn,
+                stationOverride, stationId);
         return product;
     }
 
     void update(UUID categoryId, String name, String description, long priceCentavos,
             TaxTreatment taxTreatment, boolean statutoryDiscountEligible, int displayPosition,
             boolean available, Integer stockQuantity, Integer lowStockThreshold, UUID imageId,
-            LocalDate chefRecommendedOn) {
+            LocalDate chefRecommendedOn, boolean stationOverride, UUID stationId) {
+        this.stationOverride = stationOverride;
+        // The database says the same thing as a check: a station may only be named while the override is on.
+        this.stationId = stationOverride ? stationId : null;
         this.categoryId = Objects.requireNonNull(categoryId, "categoryId");
         this.name = name;
         this.description = description;
@@ -130,6 +135,15 @@ class Product implements TenantScoped {
 
     void setAvailable(boolean available) {
         this.available = available;
+    }
+
+    /**
+     * Returns the product to its category's routing, which is what removing the station it overrode to leaves it
+     * at. Both columns move together, so the product can never be left overriding to nothing in particular.
+     */
+    void clearStation() {
+        this.stationOverride = false;
+        this.stationId = null;
     }
 
     /**

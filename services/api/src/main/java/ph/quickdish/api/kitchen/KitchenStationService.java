@@ -14,10 +14,12 @@ import ph.quickdish.api.audit.AuditDetails;
 import ph.quickdish.api.audit.AuditEvent;
 import ph.quickdish.api.audit.AuditTrail;
 import ph.quickdish.api.catalog.CategoryStationAssignments;
+import ph.quickdish.api.catalog.ProductStationAssignments;
 import ph.quickdish.api.common.tenant.TenantContext;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.kitchen.KitchenStationViews.StationListView;
 import ph.quickdish.api.kitchen.KitchenStationViews.StationView;
+import ph.quickdish.api.ordering.OpenTicketQuery;
 
 /**
  * The restaurant's own list of places a ticket is routed to. Reading it is open to {@code ADMIN} and
@@ -26,8 +28,9 @@ import ph.quickdish.api.kitchen.KitchenStationViews.StationView;
  *
  * <p>Every query names the restaurant bound in {@link TenantContext}, which comes from the verified access token;
  * no parameter selects another restaurant, and another restaurant's station is the same {@code 404} as an unknown
- * id. A station is soft-deleted, and the same transaction returns its categories to the default station through
- * {@link CategoryStationAssignments}, so no category is ever left naming a station that is gone.
+ * id. A station is soft-deleted, and the same transaction returns its sections to the default station through
+ * {@link CategoryStationAssignments} and its overriding products through {@link ProductStationAssignments}, so
+ * nothing is ever left naming a station that is gone.
  */
 @Service
 @PreAuthorize("hasAuthority('PERM_KITCHEN_BOARD')")
@@ -38,12 +41,16 @@ public class KitchenStationService {
 
     private final KitchenStationRepository stations;
     private final CategoryStationAssignments assignments;
+    private final ProductStationAssignments productAssignments;
+    private final OpenTicketQuery openTickets;
     private final AuditTrail audit;
 
     KitchenStationService(KitchenStationRepository stations, CategoryStationAssignments assignments,
-            AuditTrail audit) {
+            ProductStationAssignments productAssignments, OpenTicketQuery openTickets, AuditTrail audit) {
         this.stations = stations;
         this.assignments = assignments;
+        this.productAssignments = productAssignments;
+        this.openTickets = openTickets;
         this.audit = audit;
     }
 
@@ -72,6 +79,7 @@ public class KitchenStationService {
         TenantId tenant = TenantContext.requireTenantId();
         String name = KitchenStationRules.name(request.name());
         int position = KitchenStationRules.position(request.displayPosition());
+        StationDestination destination = KitchenStationRules.destination(request.destination());
         if (stations.countByRestaurantIdAndDeletedAtIsNull(tenant.value()) >= KitchenStationRules.MAX_STATIONS) {
             LOG.info("Refused a station beyond the limit of {}", KitchenStationRules.MAX_STATIONS);
             throw KitchenStationRules.limitReached();
@@ -79,7 +87,7 @@ public class KitchenStationService {
         if (stations.existsByRestaurantIdAndNameIgnoreCaseAndDeletedAtIsNull(tenant.value(), name)) {
             throw KitchenStationRules.nameTaken();
         }
-        KitchenStation created = save(KitchenStation.create(tenant, name, position));
+        KitchenStation created = save(KitchenStation.create(tenant, name, position, destination));
         audit.record(AuditEvent.KITCHEN_STATION_CREATED, created.getId(), created.getName(), AuditDetails.NONE);
         return toView(created);
     }
@@ -97,18 +105,22 @@ public class KitchenStationService {
         TenantId tenant = TenantContext.requireTenantId();
         String name = KitchenStationRules.name(request.name());
         int position = KitchenStationRules.position(request.displayPosition());
+        StationDestination destination = KitchenStationRules.destination(request.destination());
         KitchenStation station = find(tenant, id);
         if (stations.existsByRestaurantIdAndNameIgnoreCaseAndDeletedAtIsNullAndIdNot(tenant.value(), name, id)) {
             throw KitchenStationRules.nameTaken();
         }
-        List<String> changed = new ArrayList<>(2);
+        List<String> changed = new ArrayList<>(3);
         if (!name.equals(station.getName())) {
             changed.add("name");
         }
         if (position != station.getDisplayPosition()) {
             changed.add("displayPosition");
         }
-        station.update(name, position);
+        if (destination != station.getDestination()) {
+            changed.add("destination");
+        }
+        station.update(name, position, destination);
         if (!changed.isEmpty()) {
             audit.record(AuditEvent.KITCHEN_STATION_UPDATED, station.getId(), name,
                     AuditDetails.of(AuditEvent.KITCHEN_STATION_UPDATED).names("changedFields", changed).build());
@@ -117,21 +129,34 @@ public class KitchenStationService {
     }
 
     /**
-     * Removes a station and returns its categories to the default kitchen ticket, in one transaction.
+     * Removes a station and returns both its sections and the products that override to it to the default kitchen
+     * ticket, in one transaction.
+     *
+     * <p>It is refused while the station's own board still has unfinished work, because a separate-board ticket of
+     * a station that is gone becomes unreachable: the board's filter falls back to every board when the station
+     * disappears from the list, and the order would sit in {@code PREPARING} for good. The check runs before
+     * either reassignment, so a refused delete changes nothing at all.
      *
      * @throws ph.quickdish.api.common.web.ApiProblemException {@code 404} for a station the restaurant does not
-     *         have
+     *         have, {@code 409 station-has-open-tickets} while its board has a {@code NEW} or {@code PREPARING}
+     *         ticket
      */
     @PreAuthorize("hasAuthority('PERM_KITCHEN_STATION_WRITE')")
     @Transactional
     public void delete(UUID id) {
         TenantId tenant = TenantContext.requireTenantId();
         KitchenStation station = find(tenant, id);
+        if (openTickets.hasOpenTicket(tenant, station.getId())) {
+            LOG.info("Refused to remove a kitchen station with open tickets stationId={}", station.getId());
+            throw KitchenStationRules.hasOpenTickets();
+        }
         int returned = assignments.clearStation(tenant, station.getId());
+        int products = productAssignments.clearStation(tenant, station.getId());
         station.softDelete();
         audit.record(AuditEvent.KITCHEN_STATION_DELETED, station.getId(), station.getName(), AuditDetails.NONE);
         stations.saveAndFlush(station);
-        LOG.info("Removed a kitchen station categoriesReturnedToDefault={}", returned);
+        LOG.info("Removed a kitchen station sectionsReturnedToDefault={} productsReturnedToDefault={}", returned,
+                products);
     }
 
     private KitchenStation find(TenantId tenant, UUID id) {
@@ -156,6 +181,7 @@ public class KitchenStationService {
     }
 
     private static StationView toView(KitchenStation station) {
-        return new StationView(station.getId(), station.getName(), station.getDisplayPosition());
+        return new StationView(station.getId(), station.getName(), station.getDisplayPosition(),
+                station.getDestination());
     }
 }

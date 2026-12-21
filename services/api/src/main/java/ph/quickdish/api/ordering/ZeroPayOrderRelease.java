@@ -64,7 +64,7 @@ public class ZeroPayOrderRelease {
             }
             return;
         }
-        OrderPaymentRelease.Result result = release.release(tenant, orderId, order.orderNumber(), 0);
+        OrderPaymentRelease.Result result = release.release(tenant, orderId, order.orderNumber(), 0).result();
         if (result != OrderPaymentRelease.Result.RELEASED) {
             throw new IllegalStateException("A frozen zero-pay order could not be released: " + result);
         }

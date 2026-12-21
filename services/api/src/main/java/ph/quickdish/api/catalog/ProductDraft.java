@@ -26,6 +26,8 @@ record ProductDraft(
         Integer stockQuantity,
         Integer lowStockThreshold,
         UUID imageId,
+        boolean stationOverride,
+        UUID stationId,
         List<GroupDraft> groups) {
 
     record GroupDraft(UUID id, String name, int minSelections, int maxSelections, int position,
@@ -50,6 +52,13 @@ record ProductDraft(
             throw CatalogRules.invalid(
                     "lowStockThreshold needs a stockQuantity. Start tracking stock for this product first.");
         }
+        boolean stationOverride = Boolean.TRUE.equals(request.stationOverride());
+        if (request.stationId() != null && !stationOverride) {
+            // The two fields answer different questions, so a station without the override is a request that
+            // cannot be carried out rather than one to interpret: "follow the category" and "go to this station"
+            // cannot both be true.
+            throw CatalogRules.invalid("stationId may only be set when stationOverride is true.");
+        }
         return new ProductDraft(
                 request.categoryId(),
                 CatalogRules.name(request.name(), "name", CatalogRules.PRODUCT_NAME_MAX),
@@ -63,6 +72,8 @@ record ProductDraft(
                 request.stockQuantity(),
                 request.lowStockThreshold(),
                 request.imageId(),
+                stationOverride,
+                request.stationId(),
                 groups);
     }
 
