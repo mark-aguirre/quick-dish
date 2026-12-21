@@ -16,6 +16,8 @@
   .\scripts\run-e2e-live.ps1 -Spec settings  # one spec file (name filter)
   .\scripts\run-e2e-live.ps1 -ReadOnly       # skip suites that change data
   .\scripts\run-e2e-live.ps1 -Report         # open the last HTML report
+  Get-ChildItem Env:LIVE_* | Remove-Item; .\run-e2e-live.ps1 -Headed
+
 #>
 [CmdletBinding()]
 param(
