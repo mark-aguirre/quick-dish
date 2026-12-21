@@ -1,19 +1,18 @@
-import { mkdirSync } from "node:fs";
-import { chromium, expect, type FullConfig } from "@playwright/test";
+import { mkdirSync, renameSync } from "node:fs";
+import { chromium, expect, type Browser, type FullConfig } from "@playwright/test";
 import { creds, STATE_FILE } from "./helpers";
 
 const MAX_ATTEMPTS = 3;
 const BACKOFF_MS = 5_000;
+/** The saved session expires part-way through a full run, so it is renewed on this interval. */
+const REFRESH_MS = Number(process.env.LIVE_SESSION_REFRESH_MS ?? 4 * 60_000);
 
 /** Raised when the form itself rejects the sign-in; retrying would only repeat failed logins. */
 class SignInRejected extends Error {}
 
-export default async function globalSetup(config: FullConfig): Promise<void> {
-  const baseURL = config.projects[0].use.baseURL as string;
-  mkdirSync("e2e-live/.state", { recursive: true });
-  const browser = await chromium.launch();
+/** Signs in and writes the session to `target`. Retries transient failures. */
+async function signIn(browser: Browser, baseURL: string, target: string): Promise<void> {
   let firstError: unknown;
-  try {
     // The deployed site is occasionally slow or answers 502. Retry only transient failures (navigation
     // errors, 5xx, a sign-in that neither redirects nor reports an error), with a pause between attempts.
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
@@ -47,7 +46,7 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
           }
           throw error;
         }
-        await context.storageState({ path: STATE_FILE });
+        await context.storageState({ path: target });
         return;
       } catch (error) {
         firstError ??= error;
@@ -58,7 +57,33 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
       }
     }
     throw firstError;
-  } finally {
+}
+
+export default async function globalSetup(config: FullConfig): Promise<() => Promise<void>> {
+  const baseURL = config.projects[0].use.baseURL as string;
+  mkdirSync("e2e-live/.state", { recursive: true });
+  const browser = await chromium.launch();
+  try {
+    await signIn(browser, baseURL, STATE_FILE);
+  } catch (error) {
     await browser.close();
+    throw error;
   }
+  // Renew the saved session while the suite runs. Each test and beforeAll hook reads STATE_FILE when it
+  // opens a context, so later tests pick up the new session. Write to a temp file and rename it so a
+  // reader never sees a half-written file; on failure keep the current file and try again next time.
+  const tmp = `${STATE_FILE}.tmp`;
+  let refreshing = false;
+  const timer = setInterval(() => {
+    if (refreshing) return;
+    refreshing = true;
+    signIn(browser, baseURL, tmp)
+      .then(() => renameSync(tmp, STATE_FILE))
+      .catch((error) => console.warn(`Session refresh failed, keeping the previous session: ${String(error)}`))
+      .finally(() => { refreshing = false; });
+  }, REFRESH_MS);
+  return async () => {
+    clearInterval(timer);
+    await browser.close();
+  };
 }
