@@ -22,6 +22,7 @@
 @import "../styles/privacy.css";
 @import "../styles/privacy-print.css";
 @import "../styles/override.css";
+@import "../styles/help.css";
 
 :root {
   color-scheme: light;

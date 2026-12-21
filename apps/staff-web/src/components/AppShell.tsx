@@ -1,4 +1,6 @@
 import type { ReactNode } from "react";
+import { HelpLink } from "../features/help/HelpLink";
+import { HelpShortcut } from "../features/help/HelpShortcut";
 import { groupedRoutesFor } from "../lib/staff-access";
 import type { StaffProfile } from "../lib/staff-access";
 import { PrimaryNav } from "./PrimaryNav";
@@ -38,12 +40,14 @@ export function AppShell({ profile, restaurantSlug, children }: Readonly<{ profi
           <span>Happy days.</span>
         </p>
         <div className="qs-shell-actions">
+          <HelpLink />
           <UserMenu displayName={profile.displayName} email={profile.email} roles={profile.roles} restaurantSlug={restaurantSlug} />
         </div>
       </header>
       <main id="main" className="qs-main" tabIndex={-1}>
         {children}
       </main>
+      <HelpShortcut />
     </div>
   );
 }
