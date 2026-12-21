@@ -3,6 +3,18 @@ import { openPage } from "./helpers";
 
 export const filterButton = (page: Page, name: string) =>
   page.getByRole("group", { name: "Filter promotions" }).getByRole("button", { name });
+/**
+ * Selects a status filter and waits until it is applied. A click made before the page hydrates is lost
+ * (the list stays on Active), so re-click until the button reports pressed and the list has finished loading.
+ */
+export async function showStatus(page: Page, name: string) {
+  await expect(async () => {
+    const button = filterButton(page, name);
+    if ((await button.getAttribute("aria-pressed")) !== "true") await button.click();
+    await expect(button).toHaveAttribute("aria-pressed", "true", { timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
+  await expect(page.getByText(/^Loading promotions/)).toHaveCount(0, { timeout: 30_000 });
+}
 
 /**
  * Archives every promotion whose name starts with "E2E " (any status), so no E2E promotion can reach a diner.

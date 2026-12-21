@@ -40,9 +40,8 @@ $envFile = Join-Path $repoRoot "e2e-live/.env"
 if (Test-Path $envFile) {
   foreach ($line in Get-Content $envFile) {
     if ($line -match '^\s*([A-Z_][A-Z0-9_]*)\s*=\s*(.*?)\s*$' -and -not $line.TrimStart().StartsWith("#")) {
-      if (-not [Environment]::GetEnvironmentVariable($Matches[1])) {
-        [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2])
-      }
+      # e2e-live/.env wins over variables left in this PowerShell session by an earlier run or prompt.
+      [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2])
     }
   }
 }

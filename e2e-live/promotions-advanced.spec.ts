@@ -1,6 +1,6 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { openPage, requireWrites, uniqueName } from "./helpers";
-import { archiveE2EPromotions, filterButton, revealPromotion } from "./promo-cleanup";
+import { archiveE2EPromotions, filterButton, revealPromotion, showStatus } from "./promo-cleanup";
 
 // Saves one draft per reward type, then walks a promotion through publish, pause, resume and archive.
 // Every promotion is named by uniqueName() and archived in afterAll (an archived draft stays listed under Draft, labelled "Archived"; there is no hard delete).
@@ -77,7 +77,7 @@ async function pickFirstOption(page: Page, label: string) {
 async function saveDraftAndShow(page: Page, name: string) {
   await page.getByRole("button", { name: "Save draft" }).click();
   await expect(page.getByRole("heading", { name: "Create promotion" })).toHaveCount(0, { timeout: 20_000 });
-  await filterButton(page, "Draft").click();
+  await showStatus(page, "Draft");
 
   await revealPromotion(page, name);
 }
@@ -192,25 +192,25 @@ test.describe("promotions: reward types, activation, limits and lifecycle", () =
 
   test("publish schedules a future promotion, pause and resume move it, and it appears only under its status", async ({ page }) => {
     await openPromotions(page);
-    await filterButton(page, "Draft").click();
+    await showStatus(page, "Draft");
     await page.getByRole("button", { name: `Publish ${fixed}` }).click();
     await expect(page.getByText("Promotion published.")).toBeVisible();
-    await filterButton(page, "Scheduled").click();
+    await showStatus(page, "Scheduled");
     await expect(page.getByRole("button", { name: `Pause ${fixed}` })).toBeVisible();
     await page.getByRole("button", { name: `Pause ${fixed}` }).click();
     await expect(page.getByText("Promotion paused.")).toBeVisible();
-    await filterButton(page, "Paused").click();
+    await showStatus(page, "Paused");
     await expect(page.getByRole("button", { name: `Resume ${fixed}` })).toBeVisible();
     await page.getByRole("button", { name: `Resume ${fixed}` }).click();
-    await filterButton(page, "Scheduled").click();
+    await showStatus(page, "Scheduled");
     await expect(page.getByRole("button", { name: `Pause ${fixed}` })).toBeVisible();
-    await filterButton(page, "Draft").click();
+    await showStatus(page, "Draft");
     await expect(page.getByText(fixed, { exact: true })).toHaveCount(0);
   });
 
   test("results view opens for a promotion and returns to the list", async ({ page }) => {
     await openPromotions(page);
-    await filterButton(page, "Scheduled").click();
+    await showStatus(page, "Scheduled");
     await page.getByRole("button", { name: "Results" }).first().click();
     await expect(page.getByText(/No paid orders in these days|Paid orders/).first()).toBeVisible();
     await page.getByRole("button", { name: "Back to promotions" }).click();
@@ -219,13 +219,13 @@ test.describe("promotions: reward types, activation, limits and lifecycle", () =
 
   test("archive can be kept or confirmed, and the promotion ends", async ({ page }) => {
     await openPromotions(page);
-    await filterButton(page, "Scheduled").click();
+    await showStatus(page, "Scheduled");
     await page.getByRole("button", { name: `Archive ${fixed}` }).click();
     await page.getByRole("dialog", { name: `Archive ${fixed}?` }).getByRole("button", { name: "Keep promotion" }).click();
     await expect(page.getByRole("button", { name: `Pause ${fixed}` })).toBeVisible();
     await page.getByRole("button", { name: `Archive ${fixed}` }).click();
     await page.getByRole("dialog", { name: `Archive ${fixed}?` }).getByRole("button", { name: "Archive promotion" }).click();
-    await filterButton(page, "Ended").click();
+    await showStatus(page, "Ended");
     await expect(page.getByText(fixed, { exact: true }).first()).toBeVisible();
     await expect(page.getByText("Archived").first()).toBeVisible();
   });
