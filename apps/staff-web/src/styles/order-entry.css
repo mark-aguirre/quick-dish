@@ -771,9 +771,14 @@
   gap: 8px;
   align-content: start;
   min-height: 0;
-  padding: 2px 4px 2px 2px;
+  padding: 2px;
   overflow-y: auto;
   overscroll-behavior: contain;
+  /* Still scrolls by touch, wheel and keyboard focus; the bar itself only crowds the narrow sidebar. */
+  scrollbar-width: none;
+}
+.qoe-rail::-webkit-scrollbar {
+  display: none;
 }
 .qoe-rail__item {
   min-height: 52px;
