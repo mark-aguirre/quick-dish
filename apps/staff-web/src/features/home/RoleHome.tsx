@@ -1,3 +1,4 @@
+import { ChevronRight } from "lucide-react";
 import Link from "next/link";
 import { canAccessRoute } from "../../lib/staff-access";
 import type { RoleHomeId, StaffProfile, StaffRole } from "../../lib/staff-access";
@@ -11,9 +12,9 @@ const HOME_ROLE: Readonly<Record<RoleHomeId, StaffRole>> = { cashier: "CASHIER",
 
 /**
  * The whole screen a cashier and the kitchen start their shift on. It stands in for the console shell, so there is
- * no sidebar: the brand, the shift pill and the role menu sit in a top bar, one large tile per job fills the page,
- * and the lock the person leaves the terminal with sits at the bottom. Every other page still opens in the console,
- * whose navigation lists Home first.
+ * no sidebar: the brand, the shift pill and the role menu sit in a top bar, one tile per job (icon, job, hint,
+ * chevron) fills the page, and the lock the person leaves the terminal with sits at the bottom. The pages behind the
+ * tiles open in `TerminalShell`, which shares this top bar.
  *
  * The shift pill appears only for a role that may open the shift screen; the kitchen has no drawer to report.
  */
@@ -40,6 +41,7 @@ export function RoleHome({ id, profile, restaurantSlug }: Readonly<{ id: RoleHom
       </header>
       <main id="main" className="qh-home" tabIndex={-1} aria-labelledby="qh-home-title">
         <div className="qh-home__copy">
+          <p className="qh-home__eyebrow">{screen.eyebrow}</p>
           <h1 id="qh-home-title" className="qh-home__title">{screen.title}</h1>
           <p className="qh-home__subtitle">{screen.subtitle}</p>
         </div>
@@ -50,8 +52,11 @@ export function RoleHome({ id, profile, restaurantSlug }: Readonly<{ id: RoleHom
                 <span className="qh-tile__icon">
                   <TileIcon name={tile.icon} />
                 </span>
-                <span className="qh-tile__title">{tile.title}</span>
-                <span className="qh-tile__subtitle">{tile.subtitle}</span>
+                <span className="qh-tile__text">
+                  <span className="qh-tile__title">{tile.title}</span>
+                  <span className="qh-tile__subtitle">{tile.subtitle}</span>
+                </span>
+                <ChevronRight className="qh-tile__chevron" size={22} strokeWidth={2.2} aria-hidden="true" focusable="false" />
               </Link>
             </li>
           ))}

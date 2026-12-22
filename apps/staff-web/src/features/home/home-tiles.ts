@@ -1,5 +1,6 @@
 import { canAccessRoute } from "../../lib/staff-access";
 import type { RoleHomeId, StaffRole, StaffRouteId } from "../../lib/staff-access";
+import type { TileIconName } from "./TileIcon";
 
 export interface HomeTile {
   id: string;
@@ -7,8 +8,8 @@ export interface HomeTile {
   href: `/${string}`;
   title: string;
   subtitle: string;
-  /** The line icon in `public/icons` (without the extension). */
-  icon: string;
+  /** The Lucide icon drawn in the tile's icon chip. */
+  icon: TileIconName;
   /** The console area behind the tile. A tile whose area the person cannot open is left out. */
   route: StaffRouteId;
   /** The one job the shift usually starts with, drawn as the butter-yellow tile. */
@@ -17,6 +18,8 @@ export interface HomeTile {
 
 export interface RoleHomeScreen {
   id: RoleHomeId;
+  /** The small overline above the title that names the station. */
+  eyebrow: string;
   title: string;
   subtitle: string;
   tiles: readonly HomeTile[];
@@ -32,6 +35,7 @@ export interface RoleHomeScreen {
 const SCREENS: Readonly<Record<RoleHomeId, RoleHomeScreen>> = {
   cashier: {
     id: "cashier",
+    eyebrow: "Point of sale",
     title: "Cashier home",
     subtitle: "What would you like to do?",
     tiles: [
@@ -45,6 +49,7 @@ const SCREENS: Readonly<Record<RoleHomeId, RoleHomeScreen>> = {
   },
   kitchen: {
     id: "kitchen",
+    eyebrow: "Kitchen display",
     title: "Kitchen home",
     subtitle: "What would you like to do?",
     tiles: [

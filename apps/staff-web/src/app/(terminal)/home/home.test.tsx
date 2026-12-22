@@ -63,6 +63,7 @@ describe("cashier home", () => {
     setRequestCookies(sessionCookies(CASHIER_PROFILE));
     render(await RoleHomePage());
 
+    expect(screen.getByText("Point of sale")).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 1, name: "Cashier home" })).toBeInTheDocument();
     expect(screen.getByText("What would you like to do?")).toBeInTheDocument();
     expect(tiles().map((tile) => tile.textContent)).toEqual([

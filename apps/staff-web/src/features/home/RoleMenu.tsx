@@ -1,11 +1,11 @@
 "use client";
 
+import { ChevronDown, UserRound } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
 import type { FocusEvent, KeyboardEvent } from "react";
 import { STAFF_ROLE_LABELS } from "../../lib/staff-access";
 import type { StaffRole } from "../../lib/staff-access";
-import { TileIcon } from "./TileIcon";
 
 /**
  * The role button in the launcher's top bar: the role it is signed in as, with the person, restaurant code and
@@ -57,11 +57,9 @@ export function RoleMenu({ role, displayName, email, restaurantSlug }: Readonly<
   return (
     <div className="qh-role" ref={container} onKeyDown={closeOnEscape} onBlur={closeWhenFocusLeaves}>
       <button ref={trigger} type="button" className="qh-role__trigger qd-focusable" aria-label={`${STAFF_ROLE_LABELS[role]} menu for ${displayName}`} aria-expanded={open} aria-controls={open ? panelId : undefined} onClick={() => setOpen((value) => !value)}>
-        <TileIcon name="cashier" size={24} />
+        <UserRound className="qh-icon" size={22} strokeWidth={2} aria-hidden="true" focusable="false" />
         <span>{STAFF_ROLE_LABELS[role]}</span>
-        <svg className="qh-role__chevron" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-          <path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
+        <ChevronDown className="qh-role__chevron" size={18} strokeWidth={2.4} aria-hidden="true" focusable="false" />
       </button>
       {open ? (
         <div id={panelId} role="group" aria-label="Account" className="qh-role__panel">
