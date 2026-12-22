@@ -718,7 +718,10 @@
   color: var(--color-text-muted, #718a84);
   font-size: 0.875rem;
 }
-/* Tables: spacious tiles whose label may wrap to two lines, in a list that scrolls after about two rows. */
+/*
+ * Tables: tall tiles whose label may wrap to two lines, in a list that scrolls after two rows. The chosen one is
+ * mint with a green check in its corner, so it still reads as chosen to someone who cannot tell the fill apart.
+ */
 .qoe-tables__bar {
   display: flex;
   flex-wrap: wrap;
@@ -737,8 +740,9 @@
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   gap: 10px;
-  max-height: 156px;
-  padding: 2px;
+  max-height: 160px;
+  /* The extra end padding keeps the last column of tiles off the themed scrollbar once the floor overflows. */
+  padding: 2px 8px 2px 2px;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -746,10 +750,29 @@
   grid-column: 1 / -1;
 }
 .qoe-tables__option {
-  min-height: 64px;
-  padding: 8px 14px;
+  min-height: 72px;
+  /* Room on both sides for the check, so the label stays centred and never runs under it. */
+  padding: 8px 34px;
+  font-size: 1.05rem;
   line-height: 1.2;
   overflow-wrap: anywhere;
+}
+.qoe-tables__check {
+  position: absolute;
+  top: 8px;
+  inset-inline-end: 8px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: var(--color-primary, #07594a);
+  color: var(--color-background, #fffdf5);
+  pointer-events: none;
+}
+.qoe-tables__check svg {
+  width: 15px;
+  height: 15px;
 }
 
 /* The menu: the categories in a sidebar of their own, the products in the card beside it. */
@@ -1038,9 +1061,6 @@
   .qoe-menu {
     grid-template-columns: clamp(156px, 26%, 220px) minmax(0, 1fr);
   }
-  .qoe-tables__list {
-    max-height: 148px;
-  }
 }
 /* A short terminal (1280x800, 1024x768): take the height back from the padding, not from the targets. */
 @media (max-height: 820px) {
@@ -1056,16 +1076,14 @@
   .qoe-channel .qoe-tile {
     min-height: 60px;
   }
-  .qoe-tables__list {
-    max-height: 148px;
-  }
 }
 @media (max-height: 700px) {
   .qoe-channel__hint {
     display: none;
   }
+  /* One row of tables; the rest are a scroll away. */
   .qoe-tables__list {
-    max-height: 72px;
+    max-height: 76px;
   }
   .qoe-orderbar {
     min-height: 64px;

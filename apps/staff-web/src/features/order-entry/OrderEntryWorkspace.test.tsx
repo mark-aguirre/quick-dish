@@ -214,8 +214,11 @@ describe("the counter screen", () => {
     fireEvent.change(screen.getByRole("searchbox", { name: "Find a table" }), { target: { value: "37" } });
 
     expect(screen.getAllByRole("radio", { name: /^Table / })).toHaveLength(1);
+    expect(screen.queryByTestId("order-entry-table-check")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("radio", { name: "Table 37" }));
     expect(screen.getByText("Chosen: Table 37")).toBeInTheDocument();
+    // The chosen tile carries a check as well as the mint fill, and only that tile does.
+    expect(screen.getByTestId("order-entry-table-check").closest("label")).toHaveTextContent("Table 37");
   });
 
   it("keeps the table search away from a small floor", async () => {

@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronRight, Search, ShoppingBag, X } from "lucide-react";
+import { Check, ChevronRight, Search, ShoppingBag, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { ReceiptDialog } from "../orders/ReceiptDialog";
 import { AdminApiError, adminRequest } from "../shared/admin-api";
@@ -235,6 +235,12 @@ export function OrderEntryWorkspace() {
                         onChange={() => { setTableId(table.id); changed(); }}
                       />
                       <span>{table.label}</span>
+                      {/* The chosen table says so with a mark as well as the mint fill; the radio carries it for a screen reader. */}
+                      {tableId === table.id ? (
+                        <span className="qoe-tables__check" data-testid="order-entry-table-check" aria-hidden="true">
+                          <Check focusable="false" strokeWidth={3} />
+                        </span>
+                      ) : null}
                     </label>
                   ))}
                   {shownTables.length === 0 ? <p className="qoe-grid__empty">{tables.length === 0 ? "No active tables." : "No table matches that search."}</p> : null}
