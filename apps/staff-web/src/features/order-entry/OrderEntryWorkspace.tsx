@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, ChevronRight, Search, ShoppingBag, X } from "lucide-react";
+import { Check, ChevronRight, ShoppingBag, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { ReceiptDialog } from "../orders/ReceiptDialog";
 import { AdminApiError, adminRequest } from "../shared/admin-api";
@@ -44,8 +44,6 @@ type Phase =
   | { kind: "created"; order: StaffOrderCreated };
 
 const CHANNELS: readonly StaffOrderChannel[] = ["DINE_IN_STAFF", "TAKEOUT"];
-/** Past this many tables the picker offers a search, so a large floor is found by typing rather than scrolling. */
-const TABLE_SEARCH_FROM = 12;
 
 /**
  * The counter screen: a cashier or waiter builds an order from the same catalog the diner sees, and takes cash
@@ -78,7 +76,6 @@ export function OrderEntryWorkspace() {
   const [receiptOpen, setReceiptOpen] = useState(false);
   const [phase, setPhase] = useState<Phase>({ kind: "building" });
   const [orderOpen, setOrderOpen] = useState(false);
-  const [tableQuery, setTableQuery] = useState("");
 
   const load = useCallback(async (signal: AbortSignal) => {
     try {
@@ -132,7 +129,6 @@ export function OrderEntryWorkspace() {
     setPromoCode("");
     setClaim(null);
     setTableId("");
-    setTableQuery("");
     setRequestKey(undefined);
     setCollected(undefined);
     setOrderOpen(false);
@@ -168,8 +164,6 @@ export function OrderEntryWorkspace() {
   const created = phase.kind === "created" ? phase.order : undefined;
   const busy = phase.kind === "creating";
   const tableMissing = channelNeedsTable(channel) && tableId === "";
-  const tableNeedle = tableQuery.trim().toLocaleLowerCase();
-  const shownTables = tableNeedle ? tables.filter((table) => table.label.toLocaleLowerCase().includes(tableNeedle)) : tables;
   const chosenTable = tables.find((table) => table.id === tableId);
   const units = cartUnitCount(lines);
 
@@ -215,18 +209,10 @@ export function OrderEntryWorkspace() {
             {channelNeedsTable(channel) ? (
               <fieldset className="qoe-card qoe-tables" disabled={created !== undefined || busy}>
                 <legend className="qoe-card__title">Table</legend>
-                <div className="qoe-tables__bar">
-                  <p className="qoe-tables__chosen" aria-live="polite">{chosenTable ? `Chosen: ${chosenTable.label}` : `${tables.length} ${tables.length === 1 ? "table" : "tables"}`}</p>
-                  {tables.length > TABLE_SEARCH_FROM ? (
-                    <label className="qoe-search qoe-search--compact">
-                      <Search aria-hidden="true" />
-                      <span className="qd-sr-only">Find a table</span>
-                      <input type="search" placeholder="Find a table" autoComplete="off" value={tableQuery} onChange={(event) => setTableQuery(event.target.value)} />
-                    </label>
-                  ) : null}
-                </div>
+                {/* Sits on the title's line, at its far end, so the tiles get the row a second line would take. */}
+                <p className="qoe-tables__chosen" aria-live="polite">{chosenTable ? `Chosen: ${chosenTable.label}` : `${tables.length} ${tables.length === 1 ? "table" : "tables"}`}</p>
                 <div className="qoe-tables__list">
-                  {shownTables.map((table) => (
+                  {tables.map((table) => (
                     <label key={table.id} className="qoe-tile qoe-tables__option">
                       <input
                         type="radio"
@@ -243,7 +229,7 @@ export function OrderEntryWorkspace() {
                       ) : null}
                     </label>
                   ))}
-                  {shownTables.length === 0 ? <p className="qoe-grid__empty">{tables.length === 0 ? "No active tables." : "No table matches that search."}</p> : null}
+                  {tables.length === 0 ? <p className="qoe-grid__empty">No active tables.</p> : null}
                 </div>
               </fieldset>
             ) : null}

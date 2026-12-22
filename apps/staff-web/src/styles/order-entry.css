@@ -722,29 +722,38 @@
  * Tables: tall tiles whose label may wrap to two lines, in a list that scrolls after two rows. The chosen one is
  * mint with a green check in its corner, so it still reads as chosen to someone who cannot tell the fill apart.
  */
-.qoe-tables__bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 10px;
+/*
+ * "Chosen: Table 28" shares the title's line, at its far end: the title gives up its full width and the label floats
+ * right beside it on the same line height. The tile list below clears both. If a long table name cannot fit beside
+ * the title, the label wraps under it instead of overlapping.
+ */
+.qoe-tables > .qoe-card__title {
+  width: auto;
 }
-.qoe-tables__chosen {
-  margin: 0;
-  color: var(--color-text-muted, #718a84);
+.qoe-tables > .qoe-tables__chosen {
+  float: right;
+  clear: none;
+  max-width: 100%;
+  margin: 0 0 0 12px;
+  color: var(--color-text-secondary, #42645e);
   font-size: 0.9rem;
   font-weight: 700;
+  line-height: calc(1.05rem * 1.2);
+  overflow-wrap: anywhere;
 }
+/* Scrolls by touch, wheel and keyboard focus like the category sidebar, without drawing a bar beside the tiles. */
 .qoe-tables__list {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   gap: 10px;
   max-height: 160px;
-  /* The extra end padding keeps the last column of tiles off the themed scrollbar once the floor overflows. */
-  padding: 2px 8px 2px 2px;
+  padding: 2px;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+.qoe-tables__list::-webkit-scrollbar {
+  display: none;
 }
 .qoe-tables__list > .qoe-grid__empty {
   grid-column: 1 / -1;
@@ -901,7 +910,7 @@
   margin: 0;
   color: var(--color-text-secondary, #42645e);
 }
-/* Search: over the menu card, and a compact one in the table card for a large floor. */
+/* Search over the menu card. */
 .qoe-search {
   position: relative;
   display: block;
@@ -928,12 +937,6 @@
   color: var(--color-text-primary, #073f38);
   font: inherit;
   font-size: 16px;
-}
-.qoe-search--compact {
-  flex: 0 1 260px;
-}
-.qoe-search--compact input {
-  min-height: 44px;
 }
 
 /*

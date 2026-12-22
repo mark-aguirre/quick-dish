@@ -205,26 +205,21 @@ describe("the counter screen", () => {
     expect(screen.getByText("No items match that search.")).toBeInTheDocument();
   });
 
-  it("offers a table search once the floor is large", async () => {
+  it("lists every table of a large floor as a tile, with no search, and marks the chosen one", async () => {
     const floor = Array.from({ length: 40 }, (_, index) => ({ ...TABLES[0], id: `55555555-5555-4555-8555-${String(index).padStart(12, "0")}`, label: `Table ${index + 1}` }));
     await openWorkspace(PRODUCTS, floor);
     fireEvent.click(screen.getByRole("radio", { name: "Dine-in" }));
 
     expect(screen.getAllByRole("radio", { name: /^Table / })).toHaveLength(40);
-    fireEvent.change(screen.getByRole("searchbox", { name: "Find a table" }), { target: { value: "37" } });
-
-    expect(screen.getAllByRole("radio", { name: /^Table / })).toHaveLength(1);
+    expect(screen.queryByRole("searchbox", { name: "Find a table" })).not.toBeInTheDocument();
+    expect(screen.getByText("40 tables")).toBeInTheDocument();
     expect(screen.queryByTestId("order-entry-table-check")).not.toBeInTheDocument();
+
     fireEvent.click(screen.getByRole("radio", { name: "Table 37" }));
+
     expect(screen.getByText("Chosen: Table 37")).toBeInTheDocument();
     // The chosen tile carries a check as well as the mint fill, and only that tile does.
     expect(screen.getByTestId("order-entry-table-check").closest("label")).toHaveTextContent("Table 37");
-  });
-
-  it("keeps the table search away from a small floor", async () => {
-    await openWorkspace();
-    fireEvent.click(screen.getByRole("radio", { name: "Dine-in" }));
-    expect(screen.queryByRole("searchbox", { name: "Find a table" })).not.toBeInTheDocument();
   });
 
   it("makes a product with a required group choose from it before the line is added", async () => {
