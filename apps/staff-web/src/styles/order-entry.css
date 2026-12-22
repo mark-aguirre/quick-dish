@@ -1,47 +1,8 @@
 /*
  * New order: the counter screen a cashier or waiter builds an order on, and the cash tender that settles it.
- * It is the one console screen that has to work on a 1024px terminal in portrait, so the category rail becomes
- * a scroller below 900px and the dock stays on screen rather than scrolling away under the grid.
+ * What follows is the vocabulary the screen is built from: touch tiles, the product grid, the order sheet and
+ * the cash tender. The screen's own layout, which is a full-viewport terminal one, is at the end of the file.
  */
-.qoe-workspace {
-  display: grid;
-  gap: 16px;
-  align-content: start;
-}
-.qoe-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 340px;
-  gap: 16px;
-  align-items: start;
-}
-.qoe-main {
-  display: grid;
-  gap: 12px;
-  align-content: start;
-}
-.qoe-channel {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: 0;
-  padding: 12px;
-  border: 1px solid var(--qd-line);
-  border-radius: 12px;
-  background: var(--qd-surface);
-}
-.qoe-channel legend {
-  padding: 0 4px;
-  font-weight: 600;
-}
-.qoe-channel__option {
-  flex: 1 1 140px;
-}
-.qoe-channel__hint {
-  flex-basis: 100%;
-  margin: 0;
-  color: var(--qd-muted);
-  font-size: 0.88rem;
-}
 .qoe-field {
   display: grid;
   gap: 4px;
@@ -113,48 +74,6 @@
 .qoe-tile:has(> input:disabled) {
   opacity: 0.5;
   cursor: not-allowed;
-}
-.qoe-tables {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
-  gap: 8px;
-  margin: 0;
-  padding: 12px;
-  border: 1px solid var(--qd-line);
-  border-radius: 12px;
-  background: var(--qd-surface);
-}
-.qoe-tables legend {
-  padding: 0 4px;
-  font-weight: 600;
-}
-.qoe-menu {
-  display: grid;
-  grid-template-columns: 180px minmax(0, 1fr);
-  gap: 12px;
-  align-items: start;
-}
-.qoe-rail {
-  display: grid;
-  gap: 4px;
-  align-content: start;
-}
-.qoe-rail__item {
-  min-height: 44px;
-  padding: 0 12px;
-  border: 1px solid var(--qd-line);
-  border-radius: 12px;
-  background: var(--qd-surface);
-  color: var(--qd-ink);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.qoe-rail__item[aria-current="true"] {
-  border-color: var(--qd-green);
-  background: var(--qd-mint);
-  color: var(--qd-green);
-  font-weight: 600;
 }
 .qoe-grid {
   display: grid;
@@ -510,27 +429,6 @@
   justify-content: flex-end;
 }
 
-@media (max-width: 1100px) {
-  .qoe-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .qoe-dock {
-    position: static;
-  }
-}
-
-@media (max-width: 900px) {
-  .qoe-menu {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .qoe-rail {
-    grid-auto-flow: column;
-    grid-auto-columns: max-content;
-    overflow-x: auto;
-    padding-bottom: 4px;
-  }
-}
-
 /* The cash tender is two columns: what is owed and taken on the left, a touch number pad on the right. */
 .qct-body {
   display: grid;
@@ -690,10 +588,15 @@
   touch-action: manipulation;
 }
 /*
- * Full-screen counter (tablet terminal). Inside the sidebar-free terminal shell the counter screen takes the whole
- * viewport and never scrolls as a page: the menu grid, the category rail and the table list each scroll inside
- * their own area, so a long menu or a large floor stays one tap away. "This order" lives in a side sheet opened
- * from the bar along the bottom, which leaves the width to the menu.
+ * The counter screen itself (desktop POS and tablet terminal). Inside the sidebar-free terminal shell it takes the
+ * whole viewport and never scrolls as a page: the category list, the menu grid and the table list each scroll
+ * inside their own card, so a long menu or a large floor stays one tap away. It reads top to bottom like the
+ * launcher it was opened from: cream cards with a light green hairline on the warm ivory canvas, one job each,
+ * order type and table on the first row, the menu below, and the order being keyed as a butter-yellow bar pinned
+ * along the bottom. "This order" opens from that bar as a side sheet, which leaves the width to the menu.
+ *
+ * There is no visible page title: the cashier arrived by tapping "New order" and the Home link is right there, so
+ * the height goes to the menu instead. The heading is still in the DOM for a screen reader.
  */
 .qh-shell:has(.qoe-page) {
   height: 100vh;
@@ -713,7 +616,7 @@
   flex: 1;
   flex-direction: column;
   min-height: 0;
-  padding: 4px 16px 12px;
+  padding: 10px 16px 12px;
   overflow: hidden;
 }
 .qoe-page {
@@ -727,106 +630,250 @@
   flex: 1;
   flex-direction: column;
   gap: 10px;
+  width: 100%;
   min-height: 0;
-}
-.qoe-header h1 {
-  font-size: clamp(1.5rem, 2.4vw, 2rem);
-}
-.qoe-header p {
-  font-size: 0.9rem;
 }
 .qoe-layout {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-height: 0;
-}
-.qoe-main {
   display: flex;
   flex: 1;
   flex-direction: column;
   gap: 10px;
   min-height: 0;
 }
-.qoe-channel {
-  flex: none;
-  padding: 8px 12px;
+
+/*
+ * One card per job, matching the launcher's tiles: cream on the ivory canvas, a light green hairline and a 16px
+ * corner. The card title floats so the browser lays a fieldset's legend out as an ordinary first line inside the
+ * card rather than across its top border.
+ */
+.qoe-card {
+  display: block;
+  min-width: 0;
+  margin: 0;
+  padding: 12px 14px;
+  border: 1.5px solid var(--qh-border, #a9cfc2);
+  border-radius: 16px;
+  background: var(--qh-tile, #fffdf5);
 }
-.qoe-channel .qoe-tile {
-  min-height: 52px;
+.qoe-card__title {
+  float: left;
+  width: 100%;
+  margin: 0 0 10px;
+  padding: 0;
+  clear: both;
+  color: var(--color-text-primary, #073f38);
+  font-family: var(--qd-font-sans);
+  font-size: 1.05rem;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
 }
-/* Tables: compact tiles in a list that scrolls after about two rows, with a search for a large floor. */
-.qoe-tables {
+/* Everything under the title starts below it: the float would otherwise squeeze a grid or flex row beside it. */
+.qoe-card > .qoe-card__title ~ * {
+  clear: both;
+}
+/* A choice inside a card is cream with a light green edge; the chosen one is mint with the dark green edge. */
+.qoe-card .qoe-tile {
+  border-width: 1.5px;
+  border-color: var(--qh-border, #a9cfc2);
+  background: var(--color-background, #fffdf5);
+  font-weight: 700;
+}
+.qoe-card .qoe-tile:hover:not(:has(> input:disabled)) {
+  border-color: var(--qh-border-hover, #6faa96);
+  background: var(--color-surface-warm, #fff8e7);
+}
+.qoe-card .qoe-tile:has(> input:checked) {
+  border-color: var(--color-border-strong, #0b5b4c);
+  background: var(--color-surface-mint, #ddf3e4);
+  color: var(--color-primary, #07594a);
+  font-weight: 800;
+}
+
+/* Order type and table: the first row, side by side, with the table card taking the wider share. */
+.qoe-setup {
   display: grid;
   flex: none;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
-  padding: 8px 12px 12px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 10px;
+  /* Both cards end on the same line, so the row reads as one band rather than two leaning panels. */
+  align-items: stretch;
 }
+.qoe-setup:not(:has(> .qoe-tables)) > .qoe-channel {
+  grid-column: 1 / -1;
+}
+/* Dine-in and Takeout are the two biggest controls on the screen: a cashier hits them first on every order. */
+.qoe-channel__options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.qoe-channel .qoe-tile {
+  min-height: 68px;
+  font-size: 1.15rem;
+}
+.qoe-channel__hint {
+  clear: both;
+  margin: 10px 0 0;
+  color: var(--color-text-muted, #718a84);
+  font-size: 0.875rem;
+}
+/* Tables: spacious tiles whose label may wrap to two lines, in a list that scrolls after about two rows. */
 .qoe-tables__bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  margin-bottom: 10px;
 }
 .qoe-tables__chosen {
   margin: 0;
-  color: var(--qd-muted);
+  color: var(--color-text-muted, #718a84);
   font-size: 0.9rem;
-  font-weight: 600;
+  font-weight: 700;
 }
 .qoe-tables__list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+  max-height: 156px;
+  padding: 2px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.qoe-tables__list > .qoe-grid__empty {
+  grid-column: 1 / -1;
+}
+.qoe-tables__option {
+  min-height: 64px;
+  padding: 8px 14px;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+/* The menu: the categories in a sidebar of their own, the products in the card beside it. */
+.qoe-menu {
+  display: grid;
+  flex: 1;
+  grid-template-columns: clamp(176px, 22%, 264px) minmax(0, 1fr);
+  gap: 10px;
+  align-items: stretch;
+  min-height: 0;
+}
+.qoe-categories {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.qoe-rail {
+  display: grid;
   gap: 8px;
-  max-height: 124px;
+  align-content: start;
+  min-height: 0;
   padding: 2px 4px 2px 2px;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-.qoe-tables__list .qoe-tile {
-  min-height: 52px;
-  padding: 0 8px;
-}
-/* Menu: the rail and the grid share the remaining height and scroll on their own. */
-.qoe-menu {
-  flex: 1;
-  grid-template-rows: minmax(0, 1fr);
-  align-items: stretch;
-  min-height: 0;
-}
-.qoe-rail {
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding-right: 4px;
-}
 .qoe-rail__item {
-  flex: none;
-  min-height: 48px;
+  min-height: 52px;
+  padding: 8px 14px;
+  border: 1.5px solid var(--qh-border, #a9cfc2);
+  border-radius: 12px;
+  background: var(--color-background, #fffdf5);
+  color: var(--color-text-primary, #073f38);
+  font: inherit;
+  font-weight: 700;
+  line-height: 1.2;
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  touch-action: manipulation;
+}
+.qoe-rail__item:hover {
+  border-color: var(--qh-border-hover, #6faa96);
+  background: var(--color-surface-warm, #fff8e7);
+}
+.qoe-rail__item[aria-current="true"] {
+  border-color: var(--color-border-strong, #0b5b4c);
+  background: var(--color-surface-mint, #ddf3e4);
+  color: var(--color-primary, #07594a);
+  font-weight: 800;
 }
 .qoe-menu__items {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
   min-height: 0;
 }
 .qoe-grid {
+  display: grid;
   flex: 1;
-  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(158px, 1fr));
+  gap: 10px;
   align-content: start;
   min-height: 0;
-  padding: 2px 4px 8px 2px;
+  padding: 2px 4px 4px 2px;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
 .qoe-product {
   height: 100%;
-  min-height: 76px;
+  min-height: 80px;
   align-content: space-between;
+  padding: 12px 14px;
+  border: 1.5px solid var(--qh-border, #a9cfc2);
+  border-radius: 14px;
+  background: var(--color-background, #fffdf5);
 }
+.qoe-product:hover:not(:disabled) {
+  border-color: var(--qh-border-hover, #6faa96);
+  background: var(--color-surface-warm, #fff8e7);
+}
+.qoe-product__price {
+  font-weight: 700;
+}
+.qoe-menu__items > .qoe-grid__empty {
+  margin: auto;
+  padding: 24px 16px;
+  color: var(--color-text-secondary, #42645e);
+  text-align: center;
+}
+/* Nothing on the menu yet: one mint chip, the display heading and the one thing to do about it. */
+.qoe-empty {
+  display: grid;
+  flex: 1;
+  align-content: center;
+  justify-items: center;
+  gap: 12px;
+  padding: 24px 16px;
+  text-align: center;
+}
+.qoe-empty__icon {
+  display: grid;
+  place-items: center;
+  width: 72px;
+  height: 72px;
+  border-radius: 18px;
+  background: var(--color-surface-mint, #ddf3e4);
+  color: var(--color-primary, #07594a);
+}
+.qoe-empty h2 {
+  margin: 0;
+  color: var(--color-primary, #07594a);
+  font-family: var(--qs-font-display);
+  font-size: clamp(1.35rem, 2.4vw, 1.75rem);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+.qoe-empty p {
+  max-width: 46ch;
+  margin: 0;
+  color: var(--color-text-secondary, #42645e);
+}
+/* Search: over the menu card, and a compact one in the table card for a large floor. */
 .qoe-search {
   position: relative;
   display: block;
@@ -839,7 +886,7 @@
   width: 20px;
   height: 20px;
   margin: auto 0;
-  color: var(--qd-muted);
+  color: var(--color-text-muted, #718a84);
   pointer-events: none;
 }
 .qoe-search input {
@@ -847,10 +894,10 @@
   width: 100%;
   min-height: 48px;
   padding: 8px 12px 8px 42px;
-  border: 1px solid var(--qd-border-control);
+  border: 1.5px solid var(--qh-border, #a9cfc2);
   border-radius: 12px;
-  background: var(--qd-surface);
-  color: var(--qd-ink);
+  background: var(--color-background, #fffdf5);
+  color: var(--color-text-primary, #073f38);
   font: inherit;
   font-size: 16px;
 }
@@ -860,20 +907,28 @@
 .qoe-search--compact input {
   min-height: 44px;
 }
-/* The bar along the bottom: what is on the order so far, and the way into it. */
+
+/*
+ * The order being keyed, as a bar pinned along the bottom: the count and the running menu value stay in view while
+ * the cashier browses products, and the bar is the way into the sheet. Butter yellow with the dark green outline
+ * and the offset shadow the launcher's primary tile uses, so it reads as the one thing to press next.
+ */
 .qoe-orderbar {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
   display: flex;
   flex: none;
   align-items: center;
   gap: 14px;
   width: 100%;
-  min-height: 64px;
-  padding: 8px 20px;
-  border: 2px solid #0b5b4c;
+  min-height: 72px;
+  padding: 10px 20px;
+  border: 2px solid var(--color-border-strong, #0b5b4c);
   border-radius: 16px;
-  background: #ffd966;
-  box-shadow: 0 4px 0 #0b5b4c;
-  color: #073f38;
+  background: var(--color-accent, #ffd966);
+  box-shadow: 0 4px 0 var(--color-border-strong, #0b5b4c);
+  color: var(--color-text-primary, #073f38);
   font: inherit;
   text-align: left;
   cursor: pointer;
@@ -881,10 +936,11 @@
   -webkit-tap-highlight-color: transparent;
 }
 .qoe-orderbar:hover {
-  background: #f5c94e;
+  background: var(--color-accent-hover, #f5c94e);
 }
 .qoe-orderbar:active {
-  box-shadow: 0 2px 0 #0b5b4c;
+  background: var(--color-accent-pressed, #eabd3f);
+  box-shadow: 0 2px 0 var(--color-border-strong, #0b5b4c);
   transform: translateY(2px);
 }
 .qoe-orderbar > svg {
@@ -895,21 +951,37 @@
 .qoe-orderbar__label {
   display: grid;
   flex: 1;
-  font-size: 1.1rem;
+  gap: 2px;
+  min-width: 0;
+  font-size: 1.15rem;
   font-weight: 800;
 }
 .qoe-orderbar__label small {
   font-size: 0.9rem;
-  font-weight: 600;
+  font-weight: 700;
+}
+.qoe-orderbar__end {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
 }
 .qoe-orderbar__action {
-  font-size: 1.35rem;
+  font-size: 1.4rem;
   font-weight: 800;
+  font-variant-numeric: tabular-nums;
 }
+.qoe-orderbar__chevron {
+  flex: none;
+  width: 26px;
+  height: 26px;
+}
+
 /* "This order" as a side sheet over the right edge. */
 .qa-dialog.qoe-order-dialog {
   inset: 0 0 0 auto;
   transform: none;
+  align-content: start;
   width: min(480px, 100vw);
   height: 100vh;
   height: 100dvh;
@@ -917,7 +989,6 @@
   padding: 20px;
   border-width: 0 0 0 2px;
   border-radius: 20px 0 0 20px;
-  align-content: start;
 }
 .qoe-order-dialog .qoe-dock {
   position: static;
@@ -949,48 +1020,71 @@
   flex: 1 1 auto;
   min-height: 56px;
 }
-@media (max-width: 900px) {
-  .qoe-menu {
-    grid-template-rows: auto minmax(0, 1fr);
+
+/*
+ * Tablet portrait (a 768px terminal stood on its end): the height is there, the width is not, so order type and
+ * table stack full width, which makes Dine-in and Takeout the size of a hand, and the category sidebar narrows
+ * rather than turning into a scroller.
+ */
+@media (max-width: 1023px) {
+  .qoe-setup {
+    grid-template-columns: minmax(0, 1fr);
   }
-  .qoe-rail {
-    overflow-y: hidden;
+  .qoe-menu {
+    grid-template-columns: clamp(156px, 26%, 220px) minmax(0, 1fr);
+  }
+  .qoe-tables__list {
+    max-height: 148px;
+  }
+}
+/* A short terminal (1280x800, 1024x768): take the height back from the padding, not from the targets. */
+@media (max-height: 820px) {
+  .qh-shell:has(.qoe-page) > .qs-main {
+    padding-top: 8px;
+  }
+  .qoe-card {
+    padding: 10px 12px;
+  }
+  .qoe-card__title {
+    margin-bottom: 8px;
+  }
+  .qoe-channel .qoe-tile {
+    min-height: 60px;
+  }
+  .qoe-tables__list {
+    max-height: 148px;
   }
 }
 @media (max-height: 700px) {
-  .qoe-header p,
   .qoe-channel__hint {
     display: none;
+  }
+  .qoe-tables__list {
+    max-height: 72px;
+  }
+  .qoe-orderbar {
+    min-height: 64px;
+  }
+}
+/* A phone-sized window is not a terminal, but the screen still has to hold together: one column, categories across. */
+@media (max-width: 639px) {
+  .qoe-menu {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .qoe-rail {
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(136px, max-content);
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+  .qoe-orderbar {
+    gap: 10px;
+    padding: 10px 14px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
   .qoe-orderbar:active {
     transform: none;
-  }
-}
-/* Wide terminals: order type and table side by side, so the menu keeps most of the height. */
-.qoe-layout {
-  align-items: stretch;
-}
-@media (min-width: 1000px) {
-  .qoe-main {
-    display: grid;
-    grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
-    align-items: stretch;
-  }
-  .qoe-main > .qoe-menu {
-    grid-column: 1 / -1;
-  }
-  .qoe-main:not(:has(> .qoe-tables)) > .qoe-channel {
-    grid-column: 1 / -1;
-  }
-  .qoe-main > .qoe-channel {
-    align-content: center;
-  }
-}
-@media (max-height: 820px) {
-  .qoe-header p {
-    display: none;
   }
 }

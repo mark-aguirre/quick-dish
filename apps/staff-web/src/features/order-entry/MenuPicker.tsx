@@ -1,6 +1,6 @@
 "use client";
 
-import { Search } from "lucide-react";
+import { Search, Store } from "lucide-react";
 import { useState } from "react";
 import { formatPhp } from "../shared/format";
 import { productsInCategory } from "./order-entry-view";
@@ -18,11 +18,13 @@ interface MenuPickerProps {
 }
 
 /**
- * The catalog as a counter screen reads it: the categories down one rail and the products of the chosen one as a
- * grid of 44px targets. A sold-out product is shown and disabled rather than hidden, because a cashier being
- * asked for it needs to see that it is the restaurant's answer and not a missing button.
+ * The catalog as a counter screen reads it: the categories in a sidebar card of their own and the products of the
+ * chosen one as a grid of touch targets in the card beside it. A sold-out product is shown and disabled rather
+ * than hidden, because a cashier being asked for it needs to see that it is the restaurant's answer and not a
+ * missing button.
  *
- * A long menu stays usable: the rail and the grid scroll on their own, and the search looks across every category.
+ * A long menu stays usable: the sidebar and the grid scroll on their own, and the search looks across every
+ * category.
  */
 export function MenuPicker({ categories, products, categoryId, full, onCategoryChange, onPick }: Readonly<MenuPickerProps>) {
   const [query, setQuery] = useState("");
@@ -33,29 +35,32 @@ export function MenuPicker({ categories, products, categoryId, full, onCategoryC
 
   return (
     <div className="qoe-menu">
-      <nav className="qoe-rail" aria-label="Menu categories">
-        <button
-          type="button"
-          className="qoe-rail__item qd-focusable"
-          aria-current={categoryId === undefined ? "true" : undefined}
-          onClick={() => { setQuery(""); onCategoryChange(undefined); }}
-        >
-          All items
-        </button>
-        {categories.map((category) => (
+      <aside className="qoe-card qoe-categories">
+        <h2 className="qoe-card__title">Categories</h2>
+        <nav className="qoe-rail" aria-label="Menu categories">
           <button
-            key={category.id}
             type="button"
             className="qoe-rail__item qd-focusable"
-            aria-current={categoryId === category.id ? "true" : undefined}
-            onClick={() => { setQuery(""); onCategoryChange(category.id); }}
+            aria-current={categoryId === undefined ? "true" : undefined}
+            onClick={() => { setQuery(""); onCategoryChange(undefined); }}
           >
-            {category.name}
+            All items
           </button>
-        ))}
-      </nav>
+          {categories.map((category) => (
+            <button
+              key={category.id}
+              type="button"
+              className="qoe-rail__item qd-focusable"
+              aria-current={categoryId === category.id ? "true" : undefined}
+              onClick={() => { setQuery(""); onCategoryChange(category.id); }}
+            >
+              {category.name}
+            </button>
+          ))}
+        </nav>
+      </aside>
 
-      <div className="qoe-menu__items">
+      <div className="qoe-card qoe-menu__items">
       {products.length > 0 ? (
         <label className="qoe-search">
           <Search aria-hidden="true" />
@@ -64,7 +69,10 @@ export function MenuPicker({ categories, products, categoryId, full, onCategoryC
         </label>
       ) : null}
       {products.length === 0 ? (
-        <div className="qst-state" data-testid="order-entry-catalog-empty">
+        <div className="qoe-empty" data-testid="order-entry-catalog-empty">
+          <span className="qoe-empty__icon">
+            <Store size={34} strokeWidth={1.8} aria-hidden="true" focusable="false" />
+          </span>
           <h2>There is nothing on the menu yet</h2>
           <p>Add products to the menu before taking an order at the counter.</p>
         </div>

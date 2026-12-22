@@ -1,6 +1,6 @@
 "use client";
 
-import { Search, ShoppingBag, X } from "lucide-react";
+import { ChevronRight, Search, ShoppingBag, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { ReceiptDialog } from "../orders/ReceiptDialog";
 import { AdminApiError, adminRequest } from "../shared/admin-api";
@@ -175,12 +175,12 @@ export function OrderEntryWorkspace() {
 
   return (
     <section className="qoe-workspace" aria-labelledby="order-entry-title">
-      <header className="qst-header qoe-header">
-        <div>
-          <h1 id="order-entry-title" className="qd-title-accent">New order</h1>
-          <p>Build an order at the counter and take cash for it.</p>
-        </div>
-      </header>
+      {/*
+        * The screen has no visible title: a cashier who tapped "New order" on the launcher is already told where
+        * they are by the Home link beside it, and the height goes to the menu instead. The heading stays in the
+        * accessibility tree so the page still answers "what is this screen" to a screen reader.
+        */}
+      <h1 id="order-entry-title" className="qd-sr-only">New order</h1>
 
       {state === "loading" ? <p className="qst-state" role="status">Loading the menu…</p> : null}
       {state === "error" ? (
@@ -193,26 +193,28 @@ export function OrderEntryWorkspace() {
 
       {state === "ready" ? (
         <div className="qoe-layout">
-          <div className="qoe-main">
-            <fieldset className="qoe-channel" disabled={created !== undefined || busy}>
-              <legend>Order type</legend>
-              {CHANNELS.map((option) => (
-                <label key={option} className="qoe-tile qoe-channel__option">
-                  <input
-                    type="radio"
-                    name="order-channel"
-                    checked={channel === option}
-                    onChange={() => { setChannel(option); changed(); }}
-                  />
-                  <span>{CHANNEL_LABELS[option]}</span>
-                </label>
-              ))}
+          <div className="qoe-setup">
+            <fieldset className="qoe-card qoe-channel" disabled={created !== undefined || busy}>
+              <legend className="qoe-card__title">Order type</legend>
+              <div className="qoe-channel__options">
+                {CHANNELS.map((option) => (
+                  <label key={option} className="qoe-tile qoe-channel__option">
+                    <input
+                      type="radio"
+                      name="order-channel"
+                      checked={channel === option}
+                      onChange={() => { setChannel(option); changed(); }}
+                    />
+                    <span>{CHANNEL_LABELS[option]}</span>
+                  </label>
+                ))}
+              </div>
               <p className="qoe-channel__hint">{CHANNEL_HINTS[channel]}</p>
             </fieldset>
 
             {channelNeedsTable(channel) ? (
-              <fieldset className="qoe-tables" disabled={created !== undefined || busy}>
-                <legend>Table</legend>
+              <fieldset className="qoe-card qoe-tables" disabled={created !== undefined || busy}>
+                <legend className="qoe-card__title">Table</legend>
                 <div className="qoe-tables__bar">
                   <p className="qoe-tables__chosen" aria-live="polite">{chosenTable ? `Chosen: ${chosenTable.label}` : `${tables.length} ${tables.length === 1 ? "table" : "tables"}`}</p>
                   {tables.length > TABLE_SEARCH_FROM ? (
@@ -239,16 +241,16 @@ export function OrderEntryWorkspace() {
                 </div>
               </fieldset>
             ) : null}
-
-            <MenuPicker
-              categories={categories}
-              products={products}
-              categoryId={categoryId}
-              full={lines.length >= MAX_LINES}
-              onCategoryChange={setCategoryId}
-              onPick={pick}
-            />
           </div>
+
+          <MenuPicker
+            categories={categories}
+            products={products}
+            categoryId={categoryId}
+            full={lines.length >= MAX_LINES}
+            onCategoryChange={setCategoryId}
+            onPick={pick}
+          />
 
           {orderOpen ? (
           <AccessibleDialog className="qoe-order-dialog" labelledBy="order-entry-dock-title" onClose={() => setOrderOpen(false)}>
@@ -343,9 +345,12 @@ export function OrderEntryWorkspace() {
                 : `${units} ${units === 1 ? "item" : "items"}${chosenTable && channelNeedsTable(channel) ? ` · ${chosenTable.label}` : ""}`}
             </small>
           </span>
-          <strong className="qoe-orderbar__action">
-            {created ? "View order" : <span className="qo-money" data-testid="order-entry-bar-total">{formatPhp(cartPreviewCentavos(lines))}</span>}
-          </strong>
+          <span className="qoe-orderbar__end">
+            <strong className="qoe-orderbar__action">
+              {created ? "View order" : <span className="qo-money" data-testid="order-entry-bar-total">{formatPhp(cartPreviewCentavos(lines))}</span>}
+            </strong>
+            <ChevronRight className="qoe-orderbar__chevron" aria-hidden="true" focusable="false" />
+          </span>
         </button>
       ) : null}
 
