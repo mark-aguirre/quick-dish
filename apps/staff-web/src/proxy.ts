@@ -33,5 +33,8 @@ export function proxy(request: NextRequest): NextResponse {
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|assets/|favicon.ico).*)"],
+  // `auth/*.png` is the sign-in page's artwork. It is public by design and is requested by a visitor who has
+  // no session yet, so the images are exempt by file name rather than by prefix: a future `/auth/...` route
+  // would still meet the gate above.
+  matcher: ["/((?!_next/static|_next/image|assets/|auth/[^/]+\\.png|favicon.ico).*)"],
 };

@@ -53,4 +53,14 @@ describe("staff proxy", () => {
     expect(pattern.test("/assets/quickdish/brand/quickdish-mascot.webp")).toBe(false);
     expect(pattern.test("/favicon.ico")).toBe(false);
   });
+
+  it("lets a visitor with no session fetch the sign-in artwork, but nothing else under /auth", () => {
+    const pattern = new RegExp(`^${(config.matcher as string[])[0]}$`);
+    expect(pattern.test("/auth/hero-counter.png")).toBe(false);
+    expect(pattern.test("/auth/quickdish-icon.png")).toBe(false);
+    expect(pattern.test("/auth/pattern-butter.png")).toBe(false);
+    expect(pattern.test("/auth/tokens")).toBe(true);
+    expect(pattern.test("/auth/secret/report.png")).toBe(true);
+    expect(pattern.test("/api/auth/login")).toBe(true);
+  });
 });
