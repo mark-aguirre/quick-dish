@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { AppShell } from "../../components/AppShell";
+import { FullscreenButton } from "../../components/FullscreenButton";
 import { DemoBanner } from "../../components/DemoBanner";
 import { TerminalShell } from "../../components/TerminalShell";
 import { DemoProvider } from "../../features/shared/demo";
@@ -15,6 +16,7 @@ export default async function ProtectedLayout({ children }: Readonly<{ children:
     <DemoProvider isDemo={isDemo}>
       {isDemo ? <DemoBanner /> : null}
       {children}
+      <FullscreenButton />
     </DemoProvider>
   );
   // Cashier and kitchen staff work from the tile home, so their pages carry no sidebar.
@@ -31,3 +33,4 @@ export default async function ProtectedLayout({ children }: Readonly<{ children:
     </AppShell>
   );
 }
+

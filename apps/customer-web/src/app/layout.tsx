@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
 import type { ReactNode } from "react";
+import { FullscreenButton } from "../components/FullscreenButton";
 import "./globals.css";
 
 // Familjen Grotesk (SIL OFL) served from the app itself, so the font never depends on a third-party host.
@@ -33,7 +34,11 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
   return (
     <html lang="en" className={familjenGrotesk.variable}>
-      <body>{children}</body>
+      <body>
+        {children}
+        <FullscreenButton />
+      </body>
     </html>
   );
 }
+

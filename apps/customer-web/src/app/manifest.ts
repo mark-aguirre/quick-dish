@@ -8,7 +8,8 @@ export default function manifest(): MetadataRoute.Manifest {
     description: "Scan, order and pay from your table.",
     start_url: "/",
     scope: "/",
-    display: "standalone",
+    display: "fullscreen",
+    display_override: ["fullscreen", "standalone"],
     orientation: "portrait",
     background_color: "#f7faf8",
     theme_color: "#0d4b3a",
@@ -19,3 +20,4 @@ export default function manifest(): MetadataRoute.Manifest {
     ],
   };
 }
+
