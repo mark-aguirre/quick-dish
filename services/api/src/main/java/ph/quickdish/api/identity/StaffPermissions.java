@@ -10,6 +10,7 @@ import static ph.quickdish.api.identity.StaffPermission.CATALOG_WRITE;
 import static ph.quickdish.api.identity.StaffPermission.CLAIM_EVIDENCE_READ;
 import static ph.quickdish.api.identity.StaffPermission.DISCOUNT_CLAIM_DECIDE;
 import static ph.quickdish.api.identity.StaffPermission.DISCOUNT_CLAIM_READ;
+import static ph.quickdish.api.identity.StaffPermission.DSR_HANDLE;
 import static ph.quickdish.api.identity.StaffPermission.KITCHEN_BOARD;
 import static ph.quickdish.api.identity.StaffPermission.KITCHEN_STATION_WRITE;
 import static ph.quickdish.api.identity.StaffPermission.MANAGER_OVERRIDE_GRANT;
@@ -40,6 +41,7 @@ import static ph.quickdish.api.identity.StaffPermission.SHIFT_READ_Z;
 import static ph.quickdish.api.identity.StaffPermission.STAFF_READ;
 import static ph.quickdish.api.identity.StaffPermission.STAFF_WRITE;
 import static ph.quickdish.api.identity.StaffPermission.TABLE_READ;
+import static ph.quickdish.api.identity.StaffPermission.TABLE_SCENE_READ;
 import static ph.quickdish.api.identity.StaffPermission.TABLE_TOKEN_REGENERATE;
 import static ph.quickdish.api.identity.StaffPermission.TABLE_WRITE;
 import static ph.quickdish.api.identity.StaffPermission.TAB_CLOSE;
@@ -82,6 +84,48 @@ public final class StaffPermissions {
     public static final Set<StaffPermission> OVERRIDABLE = Set.of(
             ORDER_CANCEL_PAID, ORDER_REFUND, TAB_SHARE_VOID, TAB_SHARE_REFUND, PAYMENT_CASH_VOID,
             CASH_DRAWER_ADJUST);
+
+    /**
+     * Exactly what the public read-only demo visitor may reach. It is not derived from a "read" / "write" split,
+     * because several of these authorize a POST — an X-read, a Z-read, a kitchen board fetch and the privacy
+     * register are all written as POSTs — and several reads are refused anyway. The set is therefore declared as
+     * what it is: the console areas a stranger may look at.
+     *
+     * <p>Deliberately absent, and the reasons:
+     * <ul>
+     *   <li>{@code CLAIM_EVIDENCE_READ} keeps the decrypted claim holder's name out of reach. It also closes the
+     *       privacy access pack, which {@code @PreAuthorize} requires together with {@code DSR_HANDLE}, and the
+     *       two claim reads that would otherwise write a {@code CLAIM_EVIDENCE_VIEWED} audit row.</li>
+     *   <li>{@code TABLE_SCENE_READ} keeps a chair's live scene URL and printed QR out of reach, because the
+     *       public ordering API is open to whoever holds one: a visitor who could read it could place real diner
+     *       orders in the demo tenant, which is the data entry this feature forbids.</li>
+     *   <li>{@code RECEIPT_REPRINT} is a write.</li>
+     * </ul>
+     *
+     * <p>{@code DEMO_GRANTED} and {@link #DEMO_REFUSED} are declared separately rather than as a set and its
+     * complement, so a permission added later belongs to neither and {@code StaffPermissionsTest} fails until
+     * somebody decides which column it is in.
+     */
+    public static final Set<StaffPermission> DEMO_GRANTED = Set.of(
+            CATALOG_READ, TABLE_READ, KITCHEN_BOARD,
+            ORDER_READ, RECEIPT_READ, TAB_READ,
+            PAYMENT_READ, DISCOUNT_CLAIM_READ, PROMOTION_READ,
+            REPORT_READ, REPORT_EXPORT, AUDIT_READ,
+            SETTINGS_READ, SHIFT_READ_X, SHIFT_READ_Z,
+            STAFF_READ, DSR_HANDLE);
+
+    /** Everything the demo visitor is refused. Together with {@link #DEMO_GRANTED} this partitions the enum. */
+    public static final Set<StaffPermission> DEMO_REFUSED = Set.of(
+            CATALOG_WRITE, CATALOG_AVAILABILITY_WRITE,
+            TABLE_SCENE_READ, TABLE_WRITE, TABLE_TOKEN_REGENERATE, KITCHEN_STATION_WRITE,
+            ORDER_CREATE, ORDER_CANCEL_UNPAID, ORDER_CANCEL_PAID, ORDER_REFUND, RECEIPT_REPRINT,
+            TAB_CLOSE, TAB_MOVE, TAB_SHARE_VOID, TAB_SHARE_REFUND,
+            PAYMENT_CASH_COLLECT, PAYMENT_CASH_VOID, DISCOUNT_CLAIM_DECIDE, CLAIM_EVIDENCE_READ,
+            PROMOTION_WRITE,
+            SETTINGS_WRITE, SETTINGS_TAX_WRITE, PAYMENT_CREDENTIALS_WRITE, ORDERING_PAUSE,
+            STAFF_WRITE, MANAGER_OVERRIDE_GRANT,
+            SHIFT_OPEN, SHIFT_CLOSE, CASH_COUNT_SUBMIT, CASH_VARIANCE_APPROVE, CASH_DRAWER_ADJUST,
+            PRIVACY_WRITE);
 
     private static final Map<StaffRole, Set<StaffPermission>> HELD = held();
     private static final Map<StaffRole, Set<StaffPermission>> VIA_OVERRIDE = viaOverride();
@@ -142,14 +186,15 @@ public final class StaffPermissions {
      * The matrix itself. {@code ADMIN} is everything a restaurant can do; {@code MANAGER} is the shift lead, who
      * runs the floor but does not change the tax identity, the payment credentials, the promotions or anyone's
      * access; {@code CASHIER} is the counter; {@code KITCHEN} holds exactly the two permissions behind the board
-     * it works today, so the two-tap workflow neither gains nor loses anything.
+     * it works today, so the two-tap workflow neither gains nor loses anything; {@code DEMO} is
+     * {@link #DEMO_GRANTED} and nothing else.
      */
     private static Map<StaffRole, Set<StaffPermission>> held() {
         Map<StaffRole, Set<StaffPermission>> matrix = new EnumMap<>(StaffRole.class);
         matrix.put(StaffRole.ADMIN, EnumSet.allOf(StaffPermission.class));
         matrix.put(StaffRole.MANAGER, EnumSet.of(
                 CATALOG_READ, CATALOG_WRITE, CATALOG_AVAILABILITY_WRITE,
-                TABLE_READ, TABLE_WRITE, TABLE_TOKEN_REGENERATE,
+                TABLE_READ, TABLE_SCENE_READ, TABLE_WRITE, TABLE_TOKEN_REGENERATE,
                 KITCHEN_BOARD, KITCHEN_STATION_WRITE,
                 ORDER_READ, ORDER_CREATE, ORDER_CANCEL_UNPAID, ORDER_CANCEL_PAID, ORDER_REFUND,
                 RECEIPT_READ, RECEIPT_REPRINT,
@@ -161,7 +206,7 @@ public final class StaffPermissions {
                 SHIFT_OPEN, SHIFT_CLOSE, SHIFT_READ_X, SHIFT_READ_Z,
                 CASH_COUNT_SUBMIT, CASH_VARIANCE_APPROVE, CASH_DRAWER_ADJUST));
         matrix.put(StaffRole.CASHIER, EnumSet.of(
-                CATALOG_READ, TABLE_READ,
+                CATALOG_READ, TABLE_READ, TABLE_SCENE_READ,
                 ORDER_READ, ORDER_CREATE, ORDER_CANCEL_UNPAID,
                 RECEIPT_READ, RECEIPT_REPRINT,
                 TAB_READ, TAB_CLOSE, TAB_MOVE,
@@ -169,6 +214,7 @@ public final class StaffPermissions {
                 DISCOUNT_CLAIM_READ, DISCOUNT_CLAIM_DECIDE,
                 SHIFT_OPEN, SHIFT_CLOSE, SHIFT_READ_X, CASH_COUNT_SUBMIT));
         matrix.put(StaffRole.KITCHEN, EnumSet.of(KITCHEN_BOARD, ORDER_READ));
+        matrix.put(StaffRole.DEMO, EnumSet.copyOf(DEMO_GRANTED));
         matrix.replaceAll((role, permissions) -> Set.copyOf(permissions));
         return Map.copyOf(matrix);
     }

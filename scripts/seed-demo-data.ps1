@@ -15,8 +15,16 @@
       3. Is safe to re-run. Every write is matched by name/label first, so a second run updates in place and
          creates no duplicates. The demo data is namespaced by the restaurant slug (default "demo") and the
          tables/promotions carry a "Demo" prefix, so it is identifiable and removable later.
-      4. Prints a summary: restaurant slug, admin login, the customer ordering URL and one table's QR
-         ordering link (fetched from the server, so it is the authoritative scene URL).
+      4. Optionally creates the public read-only demo visitor (the account the staff console's "Explore demo"
+         button signs anonymous visitors in as) through the operator-only internal API. It runs only when a
+         visitor password is supplied, and it holds the DEMO role: read every area, write nothing.
+      5. Optionally (-WithActivity) drives the supported staff APIs as the demo ADMINISTRATOR - never as the
+         visitor - so every console area looks populated: a shift, counter orders, cash tenders, a spread across
+         the kitchen board, one cancellation, one full refund and an X-read. Cash only, so no payment-provider
+         credential is ever needed or stored. It refuses to run unless the signed-in restaurant's slug AND name
+         both match -Slug and -Name.
+      6. Prints a summary: restaurant slug, admin login, the demo visitor, the customer ordering URL and one
+         table's QR ordering link (fetched from the server, so it is the authoritative scene URL).
 
     Every secret (operator key, admin password, staff session token) is held as a SecureString or an
     in-memory variable and is never printed or logged. Secrets are sent only over HTTPS; plain HTTP is
@@ -67,6 +75,35 @@
 .PARAMETER OperatorKey
     Operator key as a SecureString. Falls back to $env:QUICKDISH_OPERATOR_KEY, then a secure prompt.
 
+.PARAMETER VisitorEmail
+    Email of the public read-only demo visitor - the account the staff console's "Explore demo" button signs
+    anonymous visitors in as. Default demo-visitor@quickdish.test. This is NOT the demo administrator
+    (-AdminEmail): the visitor holds the DEMO role, can read every console area and can write nothing.
+
+.PARAMETER VisitorDisplayName
+    Display name of the demo visitor. Default "QuickDish Demo Visitor".
+
+.PARAMETER VisitorPassword
+    The demo visitor's password as a SecureString. Falls back to $env:QUICKDISH_DEMO_VISITOR_PASSWORD. It is a
+    DIFFERENT secret from QUICKDISH_DEMO_ADMIN_PASSWORD, which belongs to the administrator above. When neither
+    is supplied the visitor step is skipped (and said so) instead of prompting, so unattended runs still work.
+    The same value must be configured as QUICKDISH_DEMO_PASSWORD in the staff-web server environment, from
+    Infisical, for the button to work. Creating the visitor needs the operator key, so the Playwright seeder
+    cannot do it: that one step is this script's alone, once per environment.
+
+.PARAMETER WithActivity
+    Also drive the supported staff APIs as the demo ADMINISTRATOR to make every area look populated: open a
+    shift, place twelve counter orders, take cash on them, move a spread across the kitchen board, cancel one
+    unpaid order, refund one paid order in full, and take an X-read. Cash only, so the demo tenant never holds a
+    payment-provider credential. It refuses to run unless the signed-in restaurant's slug AND name both match
+    -Slug and -Name, so a mistyped -ApiBaseUrl can never write into a live tenant. Idempotent: every write
+    carries a deterministic request key derived from the slug, so a re-run replays instead of doubling.
+
+.PARAMETER CloseBusinessDay
+    With -WithActivity, also close the shift and take a Z-read. Deliberately separate, because a Z-read locks its
+    business date: a shift can no longer be opened for that date, so running it in the same pass would make the
+    next -WithActivity run of the same day fail at its first step. Run it once when seeding for the day is done.
+
 .PARAMETER IdempotencyKey
     Idempotency key for the provisioning call. Defaults to "quickdish-seed-<slug>-v1" so re-runs replay the
     same restaurant and admin instead of creating a second one.
@@ -82,6 +119,13 @@
     $env:QUICKDISH_OPERATOR_KEY = 'e2e-operator-key-at-least-32-characters'
     $env:QUICKDISH_DEMO_ADMIN_PASSWORD = 'Demo-Password-123!'
     ./scripts/seed-demo-data.ps1 -ApiBaseUrl http://localhost:18080 -AllowLoopbackHttp
+
+.EXAMPLE
+    # LOCAL e2e stack, with the read-only demo visitor and a fully populated console:
+    $env:QUICKDISH_OPERATOR_KEY = 'e2e-operator-key-at-least-32-characters'
+    $env:QUICKDISH_DEMO_ADMIN_PASSWORD = 'Demo-Password-123!'
+    $env:QUICKDISH_DEMO_VISITOR_PASSWORD = 'Demo-Visitor-123!'
+    ./scripts/seed-demo-data.ps1 -ApiBaseUrl http://localhost:18080 -AllowLoopbackHttp -WithActivity
 
 .EXAMPLE
     # PRODUCTION: run ON the self-hosted server, against the internal API through a loopback proxy.
@@ -102,8 +146,13 @@ param(
     [string]$AdminDisplayName = 'QuickDish Demo Admin',
     [securestring]$AdminPassword,
     [securestring]$OperatorKey,
+    [string]$VisitorEmail = 'demo-visitor@quickdish.test',
+    [string]$VisitorDisplayName = 'QuickDish Demo Visitor',
+    [securestring]$VisitorPassword,
     [string]$IdempotencyKey,
     [string]$AssetsPath,
+    [switch]$WithActivity,
+    [switch]$CloseBusinessDay,
     [switch]$AllowLoopbackHttp
 )
 
@@ -119,16 +168,21 @@ $seed = @{
     ApiBaseUrl        = $ApiBaseUrl
     CustomerBaseUrl   = $CustomerBaseUrl.TrimEnd('/')
     StaffBaseUrl      = $StaffBaseUrl.TrimEnd('/')
-    Slug              = $Slug
-    Name              = $Name
-    AdminEmail        = $AdminEmail
-    AdminDisplayName  = $AdminDisplayName
+    Slug               = $Slug
+    Name               = $Name
+    AdminEmail         = $AdminEmail
+    AdminDisplayName   = $AdminDisplayName
+    VisitorEmail       = $VisitorEmail
+    VisitorDisplayName = $VisitorDisplayName
     IdempotencyKey    = if ([string]::IsNullOrWhiteSpace($IdempotencyKey)) { "quickdish-seed-$Slug-v1" } else { $IdempotencyKey.Trim() }
     AllowLoopbackHttp = $AllowLoopbackHttp.IsPresent
+    WithActivity      = $WithActivity.IsPresent
+    CloseBusinessDay  = $CloseBusinessDay.IsPresent
     AssetsPath        = if ([string]::IsNullOrWhiteSpace($AssetsPath)) { Join-Path (Join-Path $PSScriptRoot '..') 'e2e\assets\menu' } else { $AssetsPath }
 }
 $seedOperatorKey = $OperatorKey
 $seedAdminPassword = $AdminPassword
+$seedVisitorPassword = $VisitorPassword
 
 # Dot-source the provisioning helper so its functions are defined here WITHOUT running its interactive flow
 # (its trailing guard skips Invoke-Main when InvocationName is '.'). Reused: Resolve-ApiBaseUrl,
@@ -323,13 +377,14 @@ function Invoke-SeedProvision {
     }
 }
 
-function Get-SeedStaffToken {
+function Get-SeedStaffSession {
+    # Returns the whole session, not just the token: profile.restaurantId is what the operator-only
+    # demo-visitor route is addressed by, and it comes from the server rather than from a parameter.
     param([string]$BaseUrl, [securestring]$Password, [hashtable]$Seed)
     $plainPassword = ConvertTo-PlainText $Password
     try {
         $json = [ordered]@{ restaurantSlug = $Seed.Slug; email = $Seed.AdminEmail; password = $plainPassword } | ConvertTo-Json -Compress
-        $session = Invoke-QuickDishApi -Method 'POST' -Url "$BaseUrl/api/staff/v1/auth/login" -Headers @{} -Json $json
-        return $session.accessToken
+        return Invoke-QuickDishApi -Method 'POST' -Url "$BaseUrl/api/staff/v1/auth/login" -Headers @{} -Json $json
     } finally {
         $plainPassword = $null
         $json = $null
@@ -478,8 +533,391 @@ function Sync-Promotions {
     return @{ Created = $created }
 }
 
+# --- Demo visitor and activity stage (opt-in; see -WithActivity and the visitor parameters) ---
+
+function New-DemoSeedUuid {
+    <#
+      A deterministic UUID for one seeded write. The activity stage has no marker of its own to count — a staff
+      order carries no order-level note and the order list cannot search item notes — so convergence is built on
+      the idempotency the endpoints already implement: POST /orders, the cash tender, the cancel, the refund and
+      the shift open all answer 200 with "replayed" for a repeat of the same clientRequestId and content. Deriving
+      that key from the slug, the kind of write and its ordinal makes a re-run replay instead of double.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$Slug,
+        [Parameter(Mandatory = $true)][string]$Kind,
+        [int]$Index = 0
+    )
+    $name = 'quickdish-demo-seed:{0}:{1}:{2}' -f $Slug, $Kind, $Index
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $digest = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($name))
+    } finally {
+        $sha.Dispose()
+    }
+    $bytes = $digest[0..15]
+    # RFC 4122 version 5 and the IETF variant, so the value is a well-formed UUID the API's canonical
+    # deserializer and the console's own route guards both accept.
+    $bytes[6] = [byte](($bytes[6] -band 0x0F) -bor 0x50)
+    $bytes[8] = [byte](($bytes[8] -band 0x3F) -bor 0x80)
+    $hex = -join ($bytes | ForEach-Object { $_.ToString('x2') })
+    return '{0}-{1}-{2}-{3}-{4}' -f $hex.Substring(0, 8), $hex.Substring(8, 4), $hex.Substring(12, 4),
+        $hex.Substring(16, 4), $hex.Substring(20, 12)
+}
+
+function Invoke-SeedCall {
+    <#
+      One API call that reports its outcome instead of throwing. Every step of the activity stage is idempotent
+      and several of them have an expected "already done" answer (409 shift-already-open, 409 on replaying an
+      order that was cancelled), so the stage decides what a failure means rather than aborting the whole seed.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$Method,
+        [Parameter(Mandatory = $true)][string]$Url,
+        [Parameter(Mandatory = $true)][hashtable]$Headers,
+        [string]$Json
+    )
+    try {
+        if ($Method -eq 'GET') {
+            $value = Invoke-QuickDishGet -Url $Url -Headers $Headers
+        } else {
+            $value = Invoke-QuickDishApi -Method $Method -Url $Url -Headers $Headers -Json $Json
+        }
+        return @{ Ok = $true; Status = 200; Value = $value; Message = $null }
+    } catch {
+        $message = $_.Exception.Message
+        $status = 0
+        if ($message -match 'HTTP (\d{3})') { $status = [int]$Matches[1] }
+        return @{ Ok = $false; Status = $status; Value = $null; Message = $message }
+    }
+}
+
+function Assert-DemoTenant {
+    <#
+      The guard that makes every write below safe: the stage refuses to run unless the restaurant it is signed
+      in to really is the one the operator named. A mistyped -ApiBaseUrl that happens to accept the same
+      credentials can therefore never put demo orders, cancellations and refunds into a live tenant.
+    #>
+    param([string]$BaseUrl, [hashtable]$AuthHeaders, [hashtable]$Seed)
+    $settings = Invoke-QuickDishGet -Url "$BaseUrl/api/staff/v1/settings" -Headers $AuthHeaders
+    $slug = Get-Prop $settings 'slug'
+    $name = Get-Prop $settings 'name'
+    if ($slug -ne $Seed.Slug -or $name -ne $Seed.Name) {
+        throw ("Refusing to seed demo activity: the signed-in restaurant is '{0}' ({1}), not '{2}' ({3}). " +
+            'Check -ApiBaseUrl, -Slug and -Name.') -f $name, $slug, $Seed.Name, $Seed.Slug
+    }
+    Write-Host ("Tenant guard     : slug and name both match '{0}'" -f $Seed.Slug)
+}
+
+function Set-DemoVisitor {
+    <#
+      Creates or updates the one read-only account the public "Explore demo" button signs visitors in as. Neither
+      existing path can produce it: provisioning creates an ADMIN, and an invited member has no password until
+      they follow a mailed link, so nobody could sign a stranger in. The route is operator-only and fixes the
+      roles to exactly ["DEMO"] server-side, so it cannot be used to mint an administrator.
+    #>
+    param(
+        [string]$BaseUrl, [securestring]$OperatorKey, [securestring]$VisitorPassword, [hashtable]$Seed,
+        [string]$RestaurantId
+    )
+    $plainPassword = ConvertTo-PlainText $VisitorPassword
+    $plainOperatorKey = ConvertTo-PlainText $OperatorKey
+    try {
+        $json = [ordered]@{
+            email       = $Seed.VisitorEmail
+            displayName = $Seed.VisitorDisplayName
+            password    = $plainPassword
+        } | ConvertTo-Json -Compress
+        $visitor = Invoke-QuickDishApi -Method 'PUT' `
+            -Url "$BaseUrl/api/internal/v1/restaurants/$RestaurantId/demo-visitor" `
+            -Headers @{ 'X-Operator-Key' = $plainOperatorKey } -Json $json
+        return $visitor
+    } finally {
+        $plainPassword = $null
+        $plainOperatorKey = $null
+        $json = $null
+    }
+}
+
+function Get-DemoOrderPlan {
+    <#
+      What the activity stage sells, as a fixed list so the ordinals - and therefore the idempotency keys - never
+      move between runs. 'target' is where the order should end up: an unpaid cancellation, a paid refund, and a
+      spread across the four statuses the kitchen board actually shows (NEW, ACCEPTED, PREPARING and READY;
+      COMPLETED is not a board status, so a completed order is visible in Orders, Transactions and Reports
+      instead).
+    #>
+    return @(
+        @{ index = 1;  channel = 'TAKEOUT';       product = 'Chicken Adobo';     quantity = 2; target = 'NEW' },
+        @{ index = 2;  channel = 'TAKEOUT';       product = 'Beef Tapa';         quantity = 1; target = 'ACCEPTED' },
+        @{ index = 3;  channel = 'DINE_IN_STAFF'; product = 'Pork Sisig';        quantity = 2; target = 'PREPARING' },
+        @{ index = 4;  channel = 'DINE_IN_STAFF'; product = 'Pancit Canton';     quantity = 3; target = 'READY' },
+        @{ index = 5;  channel = 'TAKEOUT';       product = 'Lumpiang Shanghai'; quantity = 4; target = 'COMPLETED' },
+        @{ index = 6;  channel = 'DINE_IN_STAFF'; product = 'Crispy Pata';       quantity = 1; target = 'ACCEPTED' },
+        @{ index = 7;  channel = 'TAKEOUT';       product = 'Calamansi Juice';   quantity = 2; target = 'PREPARING' },
+        @{ index = 8;  channel = 'DINE_IN_STAFF'; product = 'Pancit Palabok';    quantity = 2; target = 'READY' },
+        @{ index = 9;  channel = 'TAKEOUT';       product = 'Iced Tea';          quantity = 1; target = 'CANCELLED' },
+        @{ index = 10; channel = 'TAKEOUT';       product = 'Garlic Rice';       quantity = 2; target = 'REFUNDED' },
+        @{ index = 11; channel = 'DINE_IN_STAFF'; product = 'Lomi';              quantity = 1; target = 'NEW' },
+        @{ index = 12; channel = 'TAKEOUT';       product = "Sago't Gulaman";    quantity = 2; target = 'COMPLETED' }
+    )
+}
+
+function Open-DemoShift {
+    param([string]$BaseUrl, [hashtable]$AuthHeaders, [hashtable]$Seed)
+    $current = Invoke-SeedCall -Method 'GET' -Url "$BaseUrl/api/staff/v1/shifts/current" -Headers $AuthHeaders
+    if ($current.Ok -and $current.Value) {
+        $shiftId = Get-Prop (Get-Prop $current.Value 'shift') 'id'
+        if ($shiftId) {
+            Write-Host "Shift            : already open"
+            return $shiftId
+        }
+    }
+    $body = [ordered]@{
+        clientRequestId      = (New-DemoSeedUuid -Slug $Seed.Slug -Kind 'shift-open')
+        openingFloatCentavos = 200000
+    } | ConvertTo-Json -Compress
+    $opened = Invoke-SeedCall -Method 'POST' -Url "$BaseUrl/api/staff/v1/shifts" -Headers $AuthHeaders -Json $body
+    if (-not $opened.Ok) {
+        # 409 shift-already-open or business-day-locked. Neither is an error for a seed: the drawer state the
+        # console shows is already decided, and the order steps below do not need an open shift.
+        Write-Host ("Shift            : not opened (HTTP {0}); continuing" -f $opened.Status)
+        return $null
+    }
+    Write-Host 'Shift            : opened with a PHP 2,000.00 float'
+    return (Get-Prop $opened.Value 'id')
+}
+
+function Sync-DemoOrders {
+    param([string]$BaseUrl, [hashtable]$AuthHeaders, [hashtable]$Seed, $FirstTable)
+    $catalog = Invoke-QuickDishGet -Url "$BaseUrl/api/staff/v1/products?size=100" -Headers $AuthHeaders
+    $products = @{}
+    foreach ($item in @(Get-Prop $catalog 'items')) { $products[$item.name] = $item.id }
+    $tableId = if ($FirstTable) { Get-Prop $FirstTable 'id' } else { $null }
+
+    $placed = @()
+    $created = 0
+    $replayed = 0
+    $skipped = 0
+    foreach ($plan in (Get-DemoOrderPlan)) {
+        $productId = $products[$plan.product]
+        if (-not $productId) { throw "No product id resolved for '$($plan.product)'. Run the catalog stage first." }
+        $channel = $plan.channel
+        if ($channel -eq 'DINE_IN_STAFF' -and -not $tableId) { $channel = 'TAKEOUT' }
+        $body = [ordered]@{
+            clientRequestId = (New-DemoSeedUuid -Slug $Seed.Slug -Kind 'order' -Index $plan.index)
+            channel         = $channel
+            tableId         = if ($channel -eq 'DINE_IN_STAFF') { $tableId } else { $null }
+            items           = @(
+                [ordered]@{ productId = $productId; quantity = $plan.quantity; note = $null; modifierOptionIds = @() }
+            )
+            bundles         = @()
+            promoCode       = $null
+            statutoryClaim  = $null
+        } | ConvertTo-Json -Compress -Depth 5
+
+        $result = Invoke-SeedCall -Method 'POST' -Url "$BaseUrl/api/staff/v1/orders" -Headers $AuthHeaders -Json $body
+        if (-not $result.Ok) {
+            # The one carve-out the replay cannot cover: replaying the request key of an order the restaurant
+            # cancelled is refused, because the caller would be handed an order nobody is making. That is the
+            # cancelled order from an earlier run, which is exactly the state the demo wants, so it is skipped.
+            if ($result.Status -eq 409) {
+                Write-Host ("  order {0,2}       : already placed and cancelled; left as it is" -f $plan.index)
+                $skipped++
+                continue
+            }
+            throw "Seeding order $($plan.index) failed: $($result.Message)"
+        }
+        if (Get-Prop $result.Value 'replayed') { $replayed++ } else { $created++ }
+        $placed += @{ Plan = $plan; Order = $result.Value }
+    }
+    Write-Host ("Orders           : {0} created, {1} replayed, {2} already cancelled" -f $created, $replayed, $skipped)
+    return $placed
+}
+
+function Set-DemoPayments {
+    param([string]$BaseUrl, [hashtable]$AuthHeaders, [hashtable]$Seed, [array]$Placed)
+    $collected = 0
+    $replayed = 0
+    foreach ($entry in $Placed) {
+        if ($entry.Plan.target -eq 'CANCELLED') { continue }
+        $due = [int64](Get-Prop $entry.Order 'amountDueCentavos')
+        if ($due -le 0) { continue }
+        # Cash only, deliberately: it is what keeps the demo tenant free of any payment-provider credential.
+        # Tender the next whole hundred pesos so the console shows real change due.
+        $tendered = [int64]([math]::Ceiling($due / 10000.0) * 10000)
+        $body = [ordered]@{
+            clientRequestId           = (New-DemoSeedUuid -Slug $Seed.Slug -Kind 'cash' -Index $entry.Plan.index)
+            tenderedCentavos          = $tendered
+            expectedAmountDueCentavos = $due
+        } | ConvertTo-Json -Compress
+        $orderId = Get-Prop $entry.Order 'orderId'
+        $paid = Invoke-SeedCall -Method 'POST' -Url "$BaseUrl/api/staff/v1/orders/$orderId/cash-payment" `
+            -Headers $AuthHeaders -Json $body
+        if (-not $paid.Ok) {
+            # Already paid by an earlier run under a different key, or no longer payable. Not a seed failure.
+            continue
+        }
+        if (Get-Prop $paid.Value 'replayed') { $replayed++ } else { $collected++ }
+    }
+    Write-Host ("Cash taken       : {0} collected, {1} replayed" -f $collected, $replayed)
+}
+
+function Move-DemoKitchen {
+    <#
+      Walks each paid order to the status its plan names, one transition at a time, re-reading the order's
+      version from the kitchen view before every step. A transition needs both the version the caller last saw
+      and which of the order's tickets it moves, and the board only ever shows NEW, ACCEPTED, PREPARING and
+      READY - so the two COMPLETED orders are walked past the board on purpose, to populate Orders, Transactions
+      and Reports rather than the board.
+    #>
+    param([string]$BaseUrl, [hashtable]$AuthHeaders, [array]$Placed)
+    $ladder = @('NEW', 'ACCEPTED', 'PREPARING', 'READY', 'COMPLETED')
+    $moved = 0
+    foreach ($entry in $Placed) {
+        $target = $entry.Plan.target
+        if ($ladder -notcontains $target) { continue }
+        $orderId = Get-Prop $entry.Order 'orderId'
+        for ($guard = 0; $guard -lt $ladder.Count; $guard++) {
+            $view = Invoke-SeedCall -Method 'GET' -Url "$BaseUrl/api/staff/v1/kitchen/orders/$orderId" `
+                -Headers $AuthHeaders
+            if (-not $view.Ok) { break }
+            $status = Get-Prop $view.Value 'status'
+            $at = $ladder.IndexOf([string]$status)
+            $want = $ladder.IndexOf($target)
+            if ($at -lt 0 -or $at -ge $want) { break }
+            $tickets = @(Get-Prop $view.Value 'tickets')
+            $stationId = if ($tickets.Count -gt 0) { Get-Prop $tickets[0] 'stationId' } else { $null }
+            $body = [ordered]@{
+                expectedVersion = [int64](Get-Prop $view.Value 'version')
+                stationId       = $stationId
+                targetStatus    = $ladder[$at + 1]
+            } | ConvertTo-Json -Compress
+            $step = Invoke-SeedCall -Method 'POST' `
+                -Url "$BaseUrl/api/staff/v1/kitchen/orders/$orderId/transitions" -Headers $AuthHeaders -Json $body
+            if (-not $step.Ok) { break }
+            $moved++
+        }
+    }
+    Write-Host ("Kitchen board    : {0} transitions applied" -f $moved)
+}
+
+function Stop-DemoOrder {
+    param([string]$BaseUrl, [hashtable]$AuthHeaders, [hashtable]$Seed, [array]$Placed)
+    $entry = $Placed | Where-Object { $_.Plan.target -eq 'CANCELLED' } | Select-Object -First 1
+    if (-not $entry) {
+        Write-Host "Cancellation     : already present"
+        return
+    }
+    $orderId = Get-Prop $entry.Order 'orderId'
+    $detail = Invoke-SeedCall -Method 'GET' -Url "$BaseUrl/api/staff/v1/orders/$orderId" -Headers $AuthHeaders
+    if (-not $detail.Ok) { return }
+    if ((Get-Prop $detail.Value 'status') -eq 'CANCELLED') {
+        Write-Host "Cancellation     : already cancelled"
+        return
+    }
+    $body = [ordered]@{
+        clientRequestId      = (New-DemoSeedUuid -Slug $Seed.Slug -Kind 'cancel' -Index $entry.Plan.index)
+        expectedVersion      = [int64](Get-Prop $detail.Value 'version')
+        reasonCode           = 'CUSTOMER_CANCELLED'
+        note                 = 'Demo data: cancelled so the trail shows one.'
+        managerOverrideToken = $null
+    } | ConvertTo-Json -Compress
+    $cancelled = Invoke-SeedCall -Method 'POST' -Url "$BaseUrl/api/staff/v1/orders/$orderId/cancel" `
+        -Headers $AuthHeaders -Json $body
+    Write-Host ("Cancellation     : {0}" -f $(if ($cancelled.Ok) { 'one unpaid order cancelled' } else { "skipped (HTTP $($cancelled.Status))" }))
+}
+
+function Request-DemoRefund {
+    param([string]$BaseUrl, [hashtable]$AuthHeaders, [hashtable]$Seed, [array]$Placed)
+    $entry = $Placed | Where-Object { $_.Plan.target -eq 'REFUNDED' } | Select-Object -First 1
+    if (-not $entry) {
+        Write-Host "Refund           : already present"
+        return
+    }
+    $orderId = Get-Prop $entry.Order 'orderId'
+    $detail = Invoke-SeedCall -Method 'GET' -Url "$BaseUrl/api/staff/v1/orders/$orderId" -Headers $AuthHeaders
+    if (-not $detail.Ok) { return }
+    if (@(Get-Prop $detail.Value 'refunds').Count -gt 0) {
+        Write-Host "Refund           : already refunded"
+        return
+    }
+    $body = [ordered]@{
+        clientRequestId      = (New-DemoSeedUuid -Slug $Seed.Slug -Kind 'refund' -Index $entry.Plan.index)
+        expectedVersion      = [int64](Get-Prop $detail.Value 'version')
+        reasonCode           = 'WRONG_ORDER'
+        note                 = 'Demo data: refunded so Transactions shows one.'
+        mode                 = 'FULL'
+        amountCentavos       = $null
+        lines                = @()
+        managerOverrideToken = $null
+    } | ConvertTo-Json -Compress
+    $refunded = Invoke-SeedCall -Method 'POST' -Url "$BaseUrl/api/staff/v1/orders/$orderId/refunds" `
+        -Headers $AuthHeaders -Json $body
+    Write-Host ("Refund           : {0}" -f $(if ($refunded.Ok) { 'one paid order refunded in full' } else { "skipped (HTTP $($refunded.Status))" }))
+}
+
+function Read-DemoRegister {
+    param([string]$BaseUrl, [hashtable]$AuthHeaders, [string]$ShiftId)
+    if (-not $ShiftId) {
+        Write-Host "X-read           : no open shift; skipped"
+        return
+    }
+    # An X-read stores nothing, so re-running it is free and needs no request key.
+    $read = Invoke-SeedCall -Method 'POST' -Url "$BaseUrl/api/staff/v1/shifts/$ShiftId/x-reads" `
+        -Headers $AuthHeaders -Json '{}'
+    Write-Host ("X-read           : {0}" -f $(if ($read.Ok) { 'taken' } else { "skipped (HTTP $($read.Status))" }))
+}
+
+function Close-DemoBusinessDay {
+    <#
+      Opt-in and deliberately separate from -WithActivity. A Z-read locks its business date, so a shift can no
+      longer be opened for that date: running it in the same pass would make the next -WithActivity run of the
+      same day fail at its first step. Run it once, when seeding for the day is finished; the demo then shows a
+      closed day in Z-reads and the next day's run opens a fresh drawer.
+    #>
+    param([string]$BaseUrl, [hashtable]$AuthHeaders, [hashtable]$Seed, [string]$ShiftId)
+    if (-not $ShiftId) {
+        Write-Host "Day close        : no open shift; skipped"
+        return
+    }
+    $closeBody = [ordered]@{
+        clientRequestId = (New-DemoSeedUuid -Slug $Seed.Slug -Kind 'shift-close')
+        countedCentavos = 200000
+        note            = 'Demo data: blind count entered by the seed.'
+    } | ConvertTo-Json -Compress
+    $closed = Invoke-SeedCall -Method 'POST' -Url "$BaseUrl/api/staff/v1/shifts/$ShiftId/close" `
+        -Headers $AuthHeaders -Json $closeBody
+    if (-not $closed.Ok) {
+        Write-Host ("Day close        : shift not closed (HTTP {0}); skipped" -f $closed.Status)
+        return
+    }
+    $zBody = [ordered]@{
+        clientRequestId = (New-DemoSeedUuid -Slug $Seed.Slug -Kind 'z-read')
+        businessDate    = $null
+    } | ConvertTo-Json -Compress
+    $zRead = Invoke-SeedCall -Method 'POST' -Url "$BaseUrl/api/staff/v1/z-reads" -Headers $AuthHeaders -Json $zBody
+    Write-Host ("Day close        : shift closed, Z-read {0}" -f $(if ($zRead.Ok) { 'taken' } else { "skipped (HTTP $($zRead.Status))" }))
+}
+
+function Invoke-SeedActivity {
+    param([string]$BaseUrl, [hashtable]$AuthHeaders, [hashtable]$Seed, $FirstTable, [switch]$CloseBusinessDay)
+    Assert-DemoTenant -BaseUrl $BaseUrl -AuthHeaders $AuthHeaders -Seed $Seed
+    $shiftId = Open-DemoShift -BaseUrl $BaseUrl -AuthHeaders $AuthHeaders -Seed $Seed
+    $placed = Sync-DemoOrders -BaseUrl $BaseUrl -AuthHeaders $AuthHeaders -Seed $Seed -FirstTable $FirstTable
+    Set-DemoPayments -BaseUrl $BaseUrl -AuthHeaders $AuthHeaders -Seed $Seed -Placed $placed
+    Move-DemoKitchen -BaseUrl $BaseUrl -AuthHeaders $AuthHeaders -Placed $placed
+    Stop-DemoOrder -BaseUrl $BaseUrl -AuthHeaders $AuthHeaders -Seed $Seed -Placed $placed
+    Request-DemoRefund -BaseUrl $BaseUrl -AuthHeaders $AuthHeaders -Seed $Seed -Placed $placed
+    Read-DemoRegister -BaseUrl $BaseUrl -AuthHeaders $AuthHeaders -ShiftId $shiftId
+    if ($CloseBusinessDay) {
+        Close-DemoBusinessDay -BaseUrl $BaseUrl -AuthHeaders $AuthHeaders -Seed $Seed -ShiftId $shiftId
+    }
+}
+
 function Invoke-SeedMain {
-    param([hashtable]$Seed, [securestring]$OperatorKey, [securestring]$AdminPassword)
+    param([hashtable]$Seed, [securestring]$OperatorKey, [securestring]$AdminPassword,
+        [securestring]$VisitorPassword)
 
     $baseUrl = Resolve-ApiBaseUrl -Url $Seed.ApiBaseUrl -AllowLoopback $Seed.AllowLoopbackHttp
     Write-Host "Target API       : $baseUrl"
@@ -490,8 +928,9 @@ function Invoke-SeedMain {
         Write-Host ("Restaurant '{0}' ready. id={1} admin={2}" -f $restaurant.slug, $restaurant.id, $restaurant.admin.email)
     }
 
-    $token = Get-SeedStaffToken -BaseUrl $baseUrl -Password $AdminPassword -Seed $Seed
-    $authHeaders = @{ Authorization = "Bearer $token" }
+    $session = Get-SeedStaffSession -BaseUrl $baseUrl -Password $AdminPassword -Seed $Seed
+    $authHeaders = @{ Authorization = "Bearer $($session.accessToken)" }
+    $restaurantId = $session.profile.restaurantId
 
     $categoryResult = Sync-Categories -BaseUrl $baseUrl -AuthHeaders $authHeaders
     Write-Host ("Categories       : {0} created, {1} updated" -f $categoryResult.Created, $categoryResult.Updated)
@@ -504,6 +943,25 @@ function Invoke-SeedMain {
 
     $promotionResult = Sync-Promotions -BaseUrl $baseUrl -AuthHeaders $authHeaders
     Write-Host ("Promotions       : {0} published" -f $promotionResult.Created)
+
+    # The read-only visitor account the public "Explore demo" button uses. It needs the operator key, so the
+    # Playwright seeder - which deliberately has none - cannot create it; that one step is this script's alone.
+    $visitor = $null
+    if ($VisitorPassword -and $VisitorPassword.Length -gt 0) {
+        Assert-DemoTenant -BaseUrl $baseUrl -AuthHeaders $authHeaders -Seed $Seed
+        $visitor = Set-DemoVisitor -BaseUrl $baseUrl -OperatorKey $OperatorKey -VisitorPassword $VisitorPassword `
+            -Seed $Seed -RestaurantId $restaurantId
+        Write-Host ("Demo visitor     : {0} roles={1}" -f $visitor.email, ($visitor.roles -join ','))
+    } else {
+        Write-Host 'Demo visitor     : skipped (no -VisitorPassword and no QUICKDISH_DEMO_VISITOR_PASSWORD)'
+    }
+
+    if ($Seed.WithActivity) {
+        Write-Host ''
+        Write-Host '--- Activity stage (orders, cash, kitchen, cancellation, refund, X-read) ---'
+        Invoke-SeedActivity -BaseUrl $baseUrl -AuthHeaders $authHeaders -Seed $Seed `
+            -FirstTable $tableResult.FirstTable -CloseBusinessDay:$Seed.CloseBusinessDay
+    }
 
     $orderingUrl = $null
     $qrTableLabel = $null
@@ -522,6 +980,9 @@ function Invoke-SeedMain {
     Write-Host '=== Demo data ready ==='
     Write-Host ("Restaurant slug  : {0}" -f $Seed.Slug)
     Write-Host ("Admin login      : {0}  at  {1}/login" -f $Seed.AdminEmail, $Seed.StaffBaseUrl)
+    if ($visitor) {
+        Write-Host ("Demo visitor     : {0} (read-only; the Explore demo button signs in as this account)" -f $visitor.email)
+    }
     Write-Host ("Customer app     : {0}" -f $Seed.CustomerBaseUrl)
     if ($orderingUrl) {
         Write-Host ("QR ordering link : {0}  ({1})" -f $orderingUrl, $qrTableLabel)
@@ -533,4 +994,17 @@ function Invoke-SeedMain {
 $operatorKeySecret = Resolve-SeedSecret -Provided $seedOperatorKey -EnvName 'QUICKDISH_OPERATOR_KEY' -Prompt 'Operator key'
 $adminPasswordSecret = Resolve-SeedSecret -Provided $seedAdminPassword -EnvName 'QUICKDISH_DEMO_ADMIN_PASSWORD' -Prompt 'Admin password (12-128 characters)' -Confirm
 
-Invoke-SeedMain -Seed $seed -OperatorKey $operatorKeySecret -AdminPassword $adminPasswordSecret
+# The visitor password is NOT prompted for: it is optional, and an unattended run that has not been given one
+# should seed the catalog and the activity and say the visitor was skipped, rather than block on a prompt. Note
+# the name: QUICKDISH_DEMO_VISITOR_PASSWORD is the public visitor's, and is a different secret from
+# QUICKDISH_DEMO_ADMIN_PASSWORD, which belongs to the demo administrator this script signs in as.
+$visitorPasswordSecret = $seedVisitorPassword
+if (-not ($visitorPasswordSecret -and $visitorPasswordSecret.Length -gt 0)) {
+    $fromEnv = [Environment]::GetEnvironmentVariable('QUICKDISH_DEMO_VISITOR_PASSWORD')
+    if (-not [string]::IsNullOrWhiteSpace($fromEnv)) {
+        $visitorPasswordSecret = ConvertTo-SecureString $fromEnv -AsPlainText -Force
+    }
+}
+
+Invoke-SeedMain -Seed $seed -OperatorKey $operatorKeySecret -AdminPassword $adminPasswordSecret `
+    -VisitorPassword $visitorPasswordSecret

@@ -20,6 +20,13 @@ public enum StaffPermission {
 
     // -------------------------------------------------------------------------------------- tables and stations
     TABLE_READ,
+    /**
+     * Reading a chair's live scene URL or its printed QR code. It is split out of {@code TABLE_READ} because
+     * those two reads hand the caller a working ordering credential: the public ordering API is open to anyone
+     * who holds a scene token, so a role that can read the code can place diner orders in that restaurant. Every
+     * role that reads tables at the counter or on the floor holds it; the read-only demo visitor does not.
+     */
+    TABLE_SCENE_READ,
     TABLE_WRITE,
     TABLE_TOKEN_REGENERATE,
     KITCHEN_BOARD,

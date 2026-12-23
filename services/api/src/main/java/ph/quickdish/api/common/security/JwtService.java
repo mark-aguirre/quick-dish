@@ -12,6 +12,7 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 import java.util.stream.IntStream;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 import org.springframework.beans.factory.annotation.Value;
@@ -33,6 +34,7 @@ import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.stereotype.Service;
 import ph.quickdish.api.common.tenant.TenantId;
+import ph.quickdish.api.identity.StaffRole;
 
 /**
  * Issues and verifies staff access tokens: HS256-signed JWTs that live 15 minutes and carry the user
@@ -54,10 +56,12 @@ public class JwtService {
     private static final int MIN_DISTINCT_BYTES = 16;
     private static final String ENV_NAME = "QUICKDISH_JWT_SECRET";
     private static final Duration CLOCK_SKEW = Duration.ofSeconds(5);
-    // The decoder refuses a token carrying an unknown role name, so this list has to grow in the same change as
-    // the StaffRole enum and the staff_users.roles check constraint: otherwise a MANAGER would be minted and then
-    // refused on their next request.
-    private static final List<String> ALLOWED_ROLES = List.of("ADMIN", "MANAGER", "CASHIER", "KITCHEN");
+    // The decoder refuses a token carrying an unknown role name. It is read from the StaffRole enum rather than
+    // repeated as a literal list: a hand-kept copy drifted once already, and the symptom is the worst kind —
+    // a token minted successfully and then refused on its holder's next request. The one remaining thing that
+    // still has to change in the same commit as the enum is the staff_users.roles check constraint.
+    private static final List<String> ALLOWED_ROLES =
+            Stream.of(StaffRole.values()).map(StaffRole::name).toList();
 
     private final Clock clock;
     private final String issuer;

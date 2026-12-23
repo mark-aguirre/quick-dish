@@ -42,6 +42,11 @@ import ph.quickdish.api.testing.StaffTestTokens;
  * {@code 404} (which would disclose that the route exists and the id does not), and that a role the matrix admits
  * is never refused by the chain — including a cashier reaching an overridable act, who must reach the service so
  * it can answer {@code override-required} and the console can open the manager prompt.
+ *
+ * <p>It covers the four working roles. {@code DEMO} is deliberately excluded: {@code DemoReadOnlyFilter} refuses
+ * every unsafe method for it before authorization is consulted, so its refusals carry
+ * {@code urn:quickdish:problem:demo-read-only} rather than {@code forbidden} and say nothing about matcher order.
+ * {@link DemoReadOnlyIT} asserts that behaviour against this same route table.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("test")
@@ -54,8 +59,13 @@ class StaffPermissionMatrixIT {
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(DockerImageName.parse("postgres:17-alpine"));
 
     /** A path variable that is a well-formed id of nothing, so every route reaches its own authorization rule. */
-    private static final String NOTHING = "00000000-0000-4000-8000-000000000000";
-    private static final String EMPTY_BODY = "{}";
+    static final String NOTHING = "00000000-0000-4000-8000-000000000000";
+    static final String EMPTY_BODY = "{}";
+
+    /** The roles a restaurant actually staffs. {@code DEMO} has its own suite; see the class javadoc. */
+    private static final List<StaffRole> WORKING_ROLES = Stream.of(StaffRole.values())
+            .filter(StaffRole::isAssignableByATenant)
+            .toList();
 
     @Autowired
     private JwtService jwt;
@@ -81,7 +91,7 @@ class StaffPermissionMatrixIT {
         jdbc.update("insert into restaurants (id, slug, name, active) values (?, ?, 'Casa Verde', true)",
                 casa, "casa-verde-" + casa);
         tokens.clear();
-        for (StaffRole role : StaffRole.values()) {
+        for (StaffRole role : WORKING_ROLES) {
             tokens.put(role, StaffTestTokens.issueFor(jwt, jdbc, casa, List.of(role.name())));
         }
     }
@@ -91,7 +101,7 @@ class StaffPermissionMatrixIT {
      * set a caller may satisfy outright; {@code viaOverride} is the set whose override form the same rule admits,
      * so the service can answer {@code override-required} instead of the chain refusing first.
      */
-    private record Route(String method, String path, Set<StaffPermission> held,
+    record Route(String method, String path, Set<StaffPermission> held,
             Set<StaffPermission> viaOverride, String body) {
 
         static Route get(String path, StaffPermission... held) {
@@ -117,7 +127,7 @@ class StaffPermissionMatrixIT {
         }
     }
 
-    private static List<Route> routes() {
+    static List<Route> routes() {
         return List.of(
                 // --------------------------------------------------------------- phase 1: the trail and grants
                 Route.get("/api/staff/v1/audit-events?from=2026-01-01&to=2026-01-31", StaffPermission.AUDIT_READ),
@@ -158,6 +168,14 @@ class StaffPermissionMatrixIT {
                 Route.post("/api/staff/v1/products/" + NOTHING + "/restock",
                         StaffPermission.CATALOG_AVAILABILITY_WRITE),
                 Route.get("/api/staff/v1/tables", StaffPermission.TABLE_READ),
+                Route.get("/api/staff/v1/tables/" + NOTHING + "/chairs", StaffPermission.TABLE_READ),
+                // A scene URL and a printed QR are an ordering credential, not a table read, so they sit above
+                // the table-read rule and name their own permission.
+                Route.get("/api/staff/v1/tables/" + NOTHING + "/qr.svg", StaffPermission.TABLE_SCENE_READ),
+                Route.get("/api/staff/v1/tables/" + NOTHING + "/chairs/" + NOTHING + "/qr.svg",
+                        StaffPermission.TABLE_SCENE_READ),
+                Route.get("/api/staff/v1/tables/" + NOTHING + "/chairs/" + NOTHING + "/ordering-link",
+                        StaffPermission.TABLE_SCENE_READ),
                 Route.post("/api/staff/v1/tables", StaffPermission.TABLE_WRITE),
                 Route.post("/api/staff/v1/tables/" + NOTHING + "/regenerate-token",
                         StaffPermission.TABLE_TOKEN_REGENERATE),
@@ -207,7 +225,7 @@ class StaffPermissionMatrixIT {
     private static Stream<org.junit.jupiter.params.provider.Arguments> routesByRole() {
         List<org.junit.jupiter.params.provider.Arguments> cases = new ArrayList<>();
         for (Route route : routes()) {
-            for (StaffRole role : StaffRole.values()) {
+            for (StaffRole role : WORKING_ROLES) {
                 cases.add(org.junit.jupiter.params.provider.Arguments.of(route, role));
             }
         }
@@ -251,7 +269,7 @@ class StaffPermissionMatrixIT {
     void askingAManagerToAuthoriseAnActIsOpenToEverySignedInMember() {
         // Deliberately not permission-gated: the service judges the manager's credentials and permissions, and a
         // member the chain refused here could never be approved for anything.
-        for (StaffRole role : StaffRole.values()) {
+        for (StaffRole role : WORKING_ROLES) {
             Response response = http.post("/api/staff/v1/overrides", tokens.get(role), EMPTY_BODY);
 
             assertThat(response.status()).as(role.name()).isNotIn(401, 403);

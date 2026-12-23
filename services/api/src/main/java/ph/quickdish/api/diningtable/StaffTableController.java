@@ -118,13 +118,15 @@ class StaffTableController {
                 .body(chairs.regenerateToken(tableId, chairId, request));
     }
 
-    @PreAuthorize("hasAuthority('PERM_TABLE_READ')")
+    // The three scene reads below hand the caller a working ordering credential, so they name
+    // TABLE_SCENE_READ rather than TABLE_READ: anyone holding a scene token can order on the public API.
+    @PreAuthorize("hasAuthority('PERM_TABLE_SCENE_READ')")
     @GetMapping("/{tableId}/chairs/{chairId}/qr.svg")
     ResponseEntity<String> downloadChairQr(@PathVariable UUID tableId, @PathVariable UUID chairId) {
         return qrResponse(chairs.qr(tableId, chairId));
     }
 
-    @PreAuthorize("hasAuthority('PERM_TABLE_READ')")
+    @PreAuthorize("hasAuthority('PERM_TABLE_SCENE_READ')")
     @GetMapping("/{tableId}/chairs/{chairId}/ordering-link")
     ResponseEntity<OrderingLink> chairOrderingLink(@PathVariable UUID tableId, @PathVariable UUID chairId) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(chairs.orderingLink(tableId, chairId));
@@ -137,7 +139,7 @@ class StaffTableController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(tables.regenerateToken(tableId, request));
     }
 
-    @PreAuthorize("hasAuthority('PERM_TABLE_READ')")
+    @PreAuthorize("hasAuthority('PERM_TABLE_SCENE_READ')")
     @GetMapping("/{tableId}/qr.svg")
     ResponseEntity<String> downloadQr(@PathVariable UUID tableId) {
         return qrResponse(tables.qr(tableId));

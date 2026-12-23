@@ -76,6 +76,7 @@ public class StaffDirectoryService {
             "Reactivate this person before you invite them again.";
     private static final String DEACTIVATED_RESET_DETAIL =
             "Reactivate this person before you send them a reset link.";
+    private static final String DEMO_ROLE_DETAIL = "DEMO is not a role you can assign.";
     private static final String INVITE_RATE_DETAIL =
             "You've sent several invites to this person recently. Try again later.";
     private static final String RESET_RATE_DETAIL =
@@ -156,6 +157,7 @@ public class StaffDirectoryService {
     @Transactional
     public StaffMemberView invite(InviteRequest request) {
         Objects.requireNonNull(request, "request");
+        requireAssignableRoles(request.roles());
         TenantId tenant = TenantContext.requireTenantId();
         lockStaff(tenant);
         CurrentStaff actor = CurrentStaff.current();
@@ -219,6 +221,7 @@ public class StaffDirectoryService {
      */
     @Transactional
     public StaffMemberView setRoles(UUID staffId, Set<StaffRole> roles) {
+        requireAssignableRoles(roles);
         TenantId tenant = TenantContext.requireTenantId();
         lockStaff(tenant);
         CurrentStaff actor = CurrentStaff.current();
@@ -347,6 +350,24 @@ public class StaffDirectoryService {
             LOG.debug("Staff member not found in this restaurant");
             return new ApiProblemException(HttpStatus.NOT_FOUND, NOT_FOUND_DETAIL);
         });
+    }
+
+    /**
+     * Refuses a role a restaurant may not grant. Only {@code DEMO} is such a role, and the check has to live here
+     * rather than in the request record: Jackson binds {@code "DEMO"} the moment the enum has it, so without this
+     * any administrator could mint a read-everything account in a live tenant, or append {@code DEMO} to a real
+     * administrator and silently disable every write that person makes.
+     */
+    private static void requireAssignableRoles(Set<StaffRole> roles) {
+        if (roles == null) {
+            return;
+        }
+        for (StaffRole role : roles) {
+            if (!role.isAssignableByATenant()) {
+                LOG.info("Staff role change refused: {} is not an assignable role", role);
+                throw invalid(DEMO_ROLE_DETAIL);
+            }
+        }
     }
 
     private static void requireNotSelf(CurrentStaff actor, StaffUser member) {

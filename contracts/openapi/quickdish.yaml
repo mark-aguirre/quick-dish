@@ -54,6 +54,20 @@ info:
     restaurant, `MANAGER` runs a shift, `CASHIER` works the counter, `KITCHEN` works the board — and no role
     implies another. Every staff operation names the permission it needs and the roles that hold it; the mapping
     from role to permission is fixed in the server, identical in every restaurant, and not editable through the API.
+
+    **The read-only demo session.** There is a fifth role name, `DEMO`, which a restaurant cannot assign: it
+    belongs to the one public visitor account of the demo restaurant, created only by `putDemoVisitor`, and the
+    staff directory refuses it on an invitation and on a role change. A `DEMO` session may read the console areas
+    listed in `StaffProfile.roles` and write nothing at all. The guarantee is by HTTP method and not by route:
+    **every** `POST`, `PUT`, `PATCH` and `DELETE` under any path is answered `403`
+    `urn:quickdish:problem:demo-read-only` with the detail "The demo account is read-only.", before authorization
+    is consulted, so an endpoint added later is refused without anyone having to remember this. Signing out and
+    refreshing are unaffected, because both are public operations that carry their token in the body rather than
+    in an `Authorization` header. Three reads are refused as well, because they are credentials rather than
+    views: a table's or chair's QR (`downloadTableQr`, `downloadChairQr`) and a chair's ordering link
+    (`getChairOrderingLink`) all carry a live scene token that the public ordering routes accept without any
+    staff token, so they need `TABLE_SCENE_READ`, which `DEMO` does not hold. The privacy access pack and the
+    claim-evidence reads need `CLAIM_EVIDENCE_READ`, which it does not hold either.
     Six acts are **overridable**: `ORDER_CANCEL_PAID`, `ORDER_REFUND`, `TAB_SHARE_VOID`, `TAB_SHARE_REFUND`,
     `PAYMENT_CASH_VOID` and `CASH_DRAWER_ADJUST`. A `CASHIER` may perform one only under a manager's authority. The
     protocol: the cashier sends the request without a token and the API answers `403`
@@ -189,8 +203,10 @@ tags:
       `staff-invite-not-pending` (409, that person already set a password),
       `staff-member-deactivated` (409, the action needs an active or invited member),
       `staff-invitation-invalid` (401, the invitation link is unknown, expired, used or withdrawn),
-      `staff-reset-invalid` (401, the reset link is unknown, expired, used or revoked), and
-      `session-ended` (401, the access token's account is no longer active or its roles changed).
+      `staff-reset-invalid` (401, the reset link is unknown, expired, used or revoked),
+      `session-ended` (401, the access token's account is no longer active or its roles changed), and
+      `demo-read-only` (403, the session is the public read-only demo and the request would change something).
+      `DEMO` is not an assignable role: naming it in an invitation or a role change is `400`.
   - name: Reports
     description: >-
       Read-only sales, payment and statutory reporting for a bounded date range, and a server-generated CSV export of
@@ -356,6 +372,57 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PaymentCredentialsStatus'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/internal/v1/restaurants/{restaurantId}/demo-visitor:
+    put:
+      tags: [Internal]
+      operationId: putDemoVisitor
+      summary: Create or update a restaurant's public read-only demo visitor
+      description: |
+        Creates, or updates in place, the one staff account the public "Explore demo" button signs visitors in
+        as. The account is active and holds roles exactly `["DEMO"]`; the roles are **not** a field of the body,
+        they are fixed by the server, so this route cannot mint an administrator.
+
+        It exists because neither existing path can produce this account: provisioning creates an `ADMIN`, and an
+        invited member has no password until they follow a mailed link, so nobody could sign a stranger in.
+
+        Idempotent by email: a repeat sets the password again and leaves the account active, so re-running the
+        seed converges. An email that already belongs to an account holding any other role is `409`
+        `urn:quickdish:problem:demo-visitor-conflict` — the operator picks another address rather than have a
+        real member silently turned into a read-only visitor.
+
+        Point it only at the demo restaurant. A `DEMO` account in a live tenant could read that tenant's orders,
+        payments, reports, audit log and settings; `scripts/seed-demo-data.ps1` therefore refuses to call this
+        unless the target restaurant's slug **and** name both match what the operator asked for.
+      security:
+        - OperatorKey: []
+      parameters:
+        - name: restaurantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DemoVisitorRequest'
+      responses:
+        '200':
+          description: The demo visitor as stored. Never carries the password.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StaffAccount'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -1389,6 +1456,11 @@ paths:
       tags: [Tables]
       operationId: downloadChairQr
       summary: Download one chair's labeled QR card as SVG
+      description: |
+        Requires `TABLE_SCENE_READ` (`ADMIN`, `MANAGER`, `CASHIER`), not `TABLE_READ`. The code encodes a working
+        scene token and the public ordering routes accept one with no staff token at all, so this read hands the
+        caller a way to place diner orders; it is therefore its own permission, and a role that may only look at
+        the console (`DEMO`) is refused it.
       security: [{ StaffBearer: [] }]
       responses:
         '200':
@@ -1414,6 +1486,10 @@ paths:
       tags: [Tables]
       operationId: getChairOrderingLink
       summary: Copy one chair's opaque guest ordering link
+      description: |
+        Requires `TABLE_SCENE_READ` (`ADMIN`, `MANAGER`, `CASHIER`), not `TABLE_READ`, for the same reason as
+        `downloadChairQr`: the URL carries a live scene token and the public ordering routes accept one without a
+        staff token, so reading it is a write path in disguise. `DEMO` is refused.
       security: [{ StaffBearer: [] }]
       responses:
         '200':
@@ -1485,7 +1561,10 @@ paths:
       operationId: downloadTableQr
       summary: Download the table's QR code as SVG
       description: |
-        Requires `TABLE_READ` (`ADMIN`, `MANAGER`, `CASHIER`). Returns a self-contained SVG of the table's current
+        Requires `TABLE_SCENE_READ` (`ADMIN`, `MANAGER`, `CASHIER`), not `TABLE_READ`: the code carries a live
+        scene token that the public ordering routes accept with no staff token, so this read is an ordering
+        credential and a read-only role such as `DEMO` is refused it.
+        Returns a self-contained SVG of the table's current
         token. The QR code encodes exactly `{CUSTOMER_BASE_URL}/t/{scene}` at the highest error-correction level
         (H); the address holds no restaurant or table identifier. The human table label is printed under the code
         and is not part of the encoded content. The SVG contains no script, style sheet or external reference. The
@@ -6972,9 +7051,35 @@ components:
           type: string
         roles:
           type: array
+          description: |
+            Every role name the server can store. It is deliberately wider than `StaffRoleName`, which is what a
+            restaurant may assign: `DEMO` appears here because the operator-only demo-visitor route returns it,
+            and is absent there because no administrator can grant it.
           items:
             type: string
-            enum: [ADMIN, KITCHEN]
+            enum: [ADMIN, MANAGER, CASHIER, KITCHEN, DEMO]
+    DemoVisitorRequest:
+      type: object
+      additionalProperties: false
+      required: [email, displayName, password]
+      description: |
+        The demo visitor's sign-in details. There is no roles field on purpose: `DEMO` is fixed by the server, so
+        this request can never be used to create an account with any other access.
+      properties:
+        email:
+          type: string
+          maxLength: 254
+        displayName:
+          type: string
+          maxLength: 120
+        password:
+          type: string
+          writeOnly: true
+          minLength: 12
+          maxLength: 128
+          description: >-
+            Held only in the operator's secret store and in the staff-web server process. It is never returned,
+            never logged and never sent to a browser.
     PaymentCredentialsRequest:
       type: object
       additionalProperties: false
@@ -7134,9 +7239,12 @@ components:
           type: string
         roles:
           type: array
+          description: |
+            The roles the signed-in session actually holds. Wider than `StaffRoleName` for the same reason as
+            `StaffAccount.roles`: a public demo session carries exactly `["DEMO"]`, which no restaurant assigns.
           items:
             type: string
-            enum: [ADMIN, KITCHEN]
+            enum: [ADMIN, MANAGER, CASHIER, KITCHEN, DEMO]
     CategoryRequest:
       type: object
       additionalProperties: false
@@ -10146,6 +10254,10 @@ components:
         approval needed for money that goes back.
         KITCHEN works the order board and nothing else.
         No role implies another.
+        These four are the roles a restaurant may assign. There is a fifth name the server can store, DEMO, the
+        public read-only visitor of the demo restaurant; it is deliberately absent here, because the staff
+        directory refuses it on an invitation and on a role change, so a console role picker must never offer it.
+        It appears only in StaffAccount.roles and StaffProfile.roles, which report what a session actually holds.
     StaffRoleNames:
       type: array
       minItems: 1

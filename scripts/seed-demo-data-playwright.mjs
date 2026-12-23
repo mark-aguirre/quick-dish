@@ -33,13 +33,23 @@
  *   --display-name  QUICKDISH_DEMO_ADMIN_NAME default "QuickDish Demo Admin"
  *   --password      QUICKDISH_DEMO_ADMIN_PASSWORD default "Demo-Password-123!"
  *   --headed        run with a visible browser (default headless)
+ *   --with-activity also seed orders, cash, kitchen transitions, one cancellation, one refund and an X-read
+ *
+ * NOTE on the "Explore demo" feature: this seeder cannot create the public read-only demo visitor. That account
+ * is minted only by the operator-only PUT /api/internal/v1/restaurants/{id}/demo-visitor route, and this script
+ * deliberately holds no operator key. Run scripts/seed-demo-data.ps1 with a visitor password once per
+ * environment for that one step; everything else here works without it.
+ *
+ * NOTE on the variable names: QUICKDISH_DEMO_EMAIL and QUICKDISH_DEMO_ADMIN_PASSWORD above are the demo
+ * ADMINISTRATOR's. The public visitor has its own pair, QUICKDISH_DEMO_VISITOR_EMAIL and
+ * QUICKDISH_DEMO_VISITOR_PASSWORD, which are different secrets and are never used here.
  */
 
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 const require = createRequire(import.meta.url);
 /** @type {{ chromium: import("playwright-core").BrowserType }} */
@@ -64,6 +74,7 @@ const config = {
   email: option("email", "QUICKDISH_DEMO_EMAIL", "demo-admin@quickdish.test"),
   displayName: option("display-name", "QUICKDISH_DEMO_ADMIN_NAME", "QuickDish Demo Admin"),
   headed: process.argv.includes("--headed"),
+  withActivity: process.argv.includes("--with-activity"),
 };
 
 // Only localhost may fall back to a well-known dev password. A real target must supply its own,
@@ -275,6 +286,201 @@ async function seedPromotions(page) {
   console.log(`  promotions: ${created} published, ${PROMOTIONS.length - created} already present`);
 }
 
+/* ------------------------------------------------------------------ activity stage (--with-activity) -----
+ *
+ * Makes every console area look populated by driving the same console endpoints a real restaurant uses, signed
+ * in as the demo ADMINISTRATOR. Cash only, so no payment-provider credential is ever needed or stored.
+ *
+ * It cannot create the read-only demo visitor: that account is minted by the operator-only
+ * PUT /api/internal/v1/restaurants/{id}/demo-visitor route, and this seeder deliberately holds no operator key.
+ * Run scripts/seed-demo-data.ps1 once per environment for that one step.
+ */
+
+/** What the stage sells, as a fixed list so the ordinals - and therefore the request keys - never move. */
+const ACTIVITY = [
+  { index: 1, channel: "TAKEOUT", product: "Chicken Adobo", quantity: 2, target: "NEW" },
+  { index: 2, channel: "TAKEOUT", product: "Beef Tapa", quantity: 1, target: "ACCEPTED" },
+  { index: 3, channel: "DINE_IN_STAFF", product: "Pork Sisig", quantity: 2, target: "PREPARING" },
+  { index: 4, channel: "DINE_IN_STAFF", product: "Pancit Canton", quantity: 3, target: "READY" },
+  { index: 5, channel: "TAKEOUT", product: "Lumpiang Shanghai", quantity: 4, target: "COMPLETED" },
+  { index: 6, channel: "TAKEOUT", product: "Calamansi Juice", quantity: 2, target: "PREPARING" },
+  { index: 7, channel: "DINE_IN_STAFF", product: "Garlic Rice", quantity: 2, target: "READY" },
+  { index: 8, channel: "TAKEOUT", product: "Iced Tea", quantity: 1, target: "CANCELLED" },
+  { index: 9, channel: "TAKEOUT", product: "Chicken Adobo", quantity: 1, target: "REFUNDED" },
+];
+
+/** The statuses the kitchen board shows, in order. COMPLETED is past the board on purpose: it is not one. */
+const LADDER = ["NEW", "ACCEPTED", "PREPARING", "READY", "COMPLETED"];
+
+/**
+ * A deterministic request key for one seeded write. There is no marker to count — a staff order carries no
+ * order-level note and the order list cannot search item notes — so convergence rests on the idempotency the
+ * endpoints already implement: a repeat of the same clientRequestId and content is answered 200 "replayed".
+ */
+function seedRequestId(kind, index = 0) {
+  const digest = createHash("sha256").update(`quickdish-demo-seed:${config.slug}:${kind}:${index}`).digest();
+  const bytes = Uint8Array.prototype.slice.call(digest, 0, 16);
+  // RFC 4122 version 5 and the IETF variant, so the value is a well-formed UUID the API and the console's own
+  // route guards both accept.
+  bytes[6] = (bytes[6] & 0x0f) | 0x50;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Buffer.from(bytes).toString("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+/**
+ * The guard that makes every write below safe: the stage refuses to run unless the restaurant it is signed in
+ * to really is the one that was asked for, so a mistyped --staff-url that happens to accept the same
+ * credentials can never put demo orders, cancellations and refunds into a live tenant.
+ */
+async function assertDemoTenant(page) {
+  const res = await api(page, "GET", "/api/settings/current");
+  if (res.status !== 200 || !res.json) die(`could not read the settings to confirm the tenant (${res.status})`, res.json);
+  if (res.json.slug !== config.slug || res.json.name !== config.name) {
+    die(`refusing to seed activity: signed in to "${res.json.name}" (${res.json.slug}), not "${config.name}" (${config.slug})`);
+  }
+  console.log(`  tenant guard: slug and name both match "${config.slug}"`);
+}
+
+async function openShift(page) {
+  const current = await api(page, "GET", "/api/shifts/current");
+  if (current.status === 200 && current.json?.shift?.id) {
+    console.log("  shift: already open");
+    return current.json.shift.id;
+  }
+  const opened = await api(page, "POST", "/api/shifts", {
+    clientRequestId: seedRequestId("shift-open"),
+    openingFloatCentavos: 200000,
+  });
+  if (opened.status !== 201 && opened.status !== 200) {
+    // 409 shift-already-open or business-day-locked. Neither is an error for a seed, and the order steps below
+    // do not need an open shift.
+    console.log(`  shift: not opened (${opened.status}); continuing`);
+    return null;
+  }
+  console.log("  shift: opened with a PHP 2,000.00 float");
+  return opened.json?.id ?? null;
+}
+
+async function seedActivity(page, firstTable) {
+  await assertDemoTenant(page);
+  const shiftId = await openShift(page);
+
+  const products = new Map((await listItems(page, "/api/catalog/products?size=100")).map((p) => [p.name, p.id]));
+  const tableId = firstTable?.id ?? null;
+  const placed = [];
+  let created = 0;
+  let replayed = 0;
+  let cancelledAlready = 0;
+
+  for (const plan of ACTIVITY) {
+    const productId = products.get(plan.product);
+    if (!productId) die(`no product id for "${plan.product}" — run the catalog stage first`);
+    const channel = plan.channel === "DINE_IN_STAFF" && !tableId ? "TAKEOUT" : plan.channel;
+    const res = await api(page, "POST", "/api/orders/create", {
+      clientRequestId: seedRequestId("order", plan.index),
+      channel,
+      tableId: channel === "DINE_IN_STAFF" ? tableId : null,
+      items: [{ productId, quantity: plan.quantity, note: null, modifierOptionIds: [] }],
+      bundles: [],
+      promoCode: null,
+      statutoryClaim: null,
+    });
+    if (res.status === 409) {
+      // The one carve-out a replay cannot cover: replaying the key of an order the restaurant cancelled is
+      // refused, because the caller would be handed an order nobody is making. That is the cancelled order from
+      // an earlier run, which is the state the demo wants, so it is left alone.
+      cancelledAlready++;
+      continue;
+    }
+    if (res.status !== 201 && res.status !== 200) die(`order ${plan.index} failed (${res.status})`, res.json);
+    if (res.json.replayed) replayed++;
+    else created++;
+    placed.push({ plan, order: res.json });
+  }
+  console.log(`  orders: ${created} created, ${replayed} replayed, ${cancelledAlready} already cancelled`);
+
+  let collected = 0;
+  for (const { plan, order } of placed) {
+    if (plan.target === "CANCELLED") continue;
+    const due = order.amountDueCentavos;
+    if (!due || due <= 0) continue;
+    const tendered = Math.ceil(due / 10000) * 10000;
+    const paid = await api(page, "POST", `/api/orders/${order.orderId}/cash-payment`, {
+      clientRequestId: seedRequestId("cash", plan.index),
+      tenderedCentavos: tendered,
+      expectedAmountDueCentavos: due,
+    });
+    if (paid.status === 201) collected++;
+  }
+  console.log(`  cash taken: ${collected} collected (the rest were already paid)`);
+
+  let moved = 0;
+  for (const { plan, order } of placed) {
+    const want = LADDER.indexOf(plan.target);
+    if (want < 0) continue;
+    for (let guard = 0; guard < LADDER.length; guard++) {
+      const view = await api(page, "GET", `/api/kitchen/orders/${order.orderId}`);
+      if (view.status !== 200) break;
+      const at = LADDER.indexOf(view.json.status);
+      if (at < 0 || at >= want) break;
+      const step = await api(page, "POST", `/api/kitchen/orders/${order.orderId}/transitions`, {
+        expectedVersion: view.json.version,
+        stationId: view.json.tickets?.[0]?.stationId ?? null,
+        targetStatus: LADDER[at + 1],
+      });
+      if (step.status !== 200) break;
+      moved++;
+    }
+  }
+  console.log(`  kitchen board: ${moved} transitions applied`);
+
+  await actOnOrder(page, placed, "CANCELLED", "cancel", (detail, plan) => ({
+    clientRequestId: seedRequestId("cancel", plan.index),
+    expectedVersion: detail.version,
+    reasonCode: "CUSTOMER_CANCELLED",
+    note: "Demo data: cancelled so the trail shows one.",
+    managerOverrideToken: null,
+  }));
+  await actOnOrder(page, placed, "REFUNDED", "refunds", (detail, plan) => ({
+    clientRequestId: seedRequestId("refund", plan.index),
+    expectedVersion: detail.version,
+    reasonCode: "WRONG_ORDER",
+    note: "Demo data: refunded so Transactions shows one.",
+    mode: "FULL",
+    amountCentavos: null,
+    lines: [],
+    managerOverrideToken: null,
+  }));
+
+  if (shiftId) {
+    // An X-read stores nothing, so re-running it is free and needs no request key.
+    const read = await api(page, "POST", `/api/shifts/${shiftId}/x-reads`, {});
+    console.log(`  X-read: ${read.status === 201 ? "taken" : `skipped (${read.status})`}`);
+  }
+}
+
+/** Cancels or refunds the one order the plan reserved for it, and says so when an earlier run already did. */
+async function actOnOrder(page, placed, target, action, body) {
+  const entry = placed.find((p) => p.plan.target === target);
+  if (!entry) {
+    console.log(`  ${action}: already present from an earlier run`);
+    return;
+  }
+  const detail = await api(page, "GET", `/api/orders/${entry.order.orderId}`);
+  if (detail.status !== 200) return;
+  if (target === "CANCELLED" && detail.json.status === "CANCELLED") {
+    console.log("  cancel: already cancelled");
+    return;
+  }
+  if (target === "REFUNDED" && (detail.json.refunds ?? []).length > 0) {
+    console.log("  refunds: already refunded");
+    return;
+  }
+  const res = await api(page, "POST", `/api/orders/${entry.order.orderId}/${action}`, body(detail.json, entry.plan));
+  console.log(`  ${action}: ${res.status < 300 ? "done" : `skipped (${res.status})`}`);
+}
+
 async function orderingLink(page, table) {
   if (!table?.id || !Array.isArray(table.chairs) || table.chairs.length === 0) return null;
   const chairId = table.chairs[0].id;
@@ -297,6 +503,10 @@ async function main() {
     await seedProducts(page, categoryIds);
     const firstTable = await seedTables(page);
     await seedPromotions(page);
+    if (config.withActivity) {
+      console.log("  --- activity stage (orders, cash, kitchen, cancellation, refund, X-read) ---");
+      await seedActivity(page, firstTable);
+    }
     const link = await orderingLink(page, firstTable);
 
     console.log("\nDone.");

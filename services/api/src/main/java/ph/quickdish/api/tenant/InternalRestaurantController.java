@@ -58,6 +58,18 @@ class InternalRestaurantController {
                 .body(body);
     }
 
+    /**
+     * Creates or updates the restaurant's public read-only demo visitor. Idempotent by email: a repeat sets the
+     * password again and leaves the account active with roles exactly {@code [DEMO]}. The roles are not a field
+     * of the body — they are fixed by the identity service — so this route cannot mint an administrator.
+     */
+    @PutMapping("/{restaurantId}/demo-visitor")
+    DemoVisitorResponse putDemoVisitor(
+            @PathVariable UUID restaurantId, @Valid @RequestBody DemoVisitorRequest request) {
+        return DemoVisitorResponse.from(provisioning.upsertDemoVisitor(
+                restaurantId, request.email(), request.displayName(), request.password()));
+    }
+
     @PutMapping("/{restaurantId}/paymongo-credentials")
     PaymentCredentialsResponse storeCredentials(
             @PathVariable UUID restaurantId, @Valid @RequestBody PaymentCredentialsRequest request) {
@@ -82,6 +94,18 @@ class InternalRestaurantController {
         @Override
         public String toString() {
             return "AdminRequest[email=%s, password=<redacted>]".formatted(email);
+        }
+    }
+
+    /** The demo visitor's sign-in details. There is no roles field: {@code DEMO} is fixed by the server. */
+    record DemoVisitorRequest(
+            @NotBlank @Size(max = 254) String email,
+            @NotBlank @Size(max = 120) String displayName,
+            @NotBlank @Size(min = 12, max = 128) String password) {
+
+        @Override
+        public String toString() {
+            return "DemoVisitorRequest[email=%s, password=<redacted>]".formatted(email);
         }
     }
 
@@ -112,6 +136,14 @@ class InternalRestaurantController {
 
         static AdminResponse from(StaffAccount account) {
             return new AdminResponse(account.id(), account.email(), account.displayName(), account.roles());
+        }
+    }
+
+    /** What the operator gets back: the account as stored, and never the password. */
+    record DemoVisitorResponse(UUID id, String email, String displayName, List<String> roles) {
+
+        static DemoVisitorResponse from(StaffAccount account) {
+            return new DemoVisitorResponse(account.id(), account.email(), account.displayName(), account.roles());
         }
     }
 

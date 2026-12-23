@@ -13,7 +13,27 @@ It creates:
 - six dining tables, each with four chairs, so QR ordering codes are generated;
 - two automatic merchant promotions (a 10% discount and a PHP 50 fixed-amount discount), published.
 
-Sample orders, payments and kitchen actions are intentionally out of scope (production-unsafe).
+Two further stages are opt-in, both added for the "Explore demo" feature:
+
+- **the demo visitor** — the public read-only account the staff console's **Explore demo** button signs
+  anonymous visitors in as. It runs only when a visitor password is supplied, and needs the operator key.
+- **`-WithActivity`** — sample orders, cash tenders, kitchen transitions, one cancellation, one full refund and
+  an X-read, so Orders, Kitchen, Transactions, Reports, Shifts and the audit log all read real rows.
+
+### Two different demo accounts, two different secrets
+
+Keep these apart. Mixing them up is the one mistake that breaks the feature in a confusing way.
+
+| | Demo **administrator** | Demo **visitor** |
+| --- | --- | --- |
+| What it is | the restaurant's owner account the seed signs in as to write the data | the public read-only account the Explore demo button uses |
+| Roles | `ADMIN` | `DEMO` — reads every area, writes nothing |
+| Email | `-AdminEmail`, default `demo-admin@quickdish.test` | `-VisitorEmail`, default `demo-visitor@quickdish.test` |
+| Password variable | `QUICKDISH_DEMO_ADMIN_PASSWORD` | `QUICKDISH_DEMO_VISITOR_PASSWORD` |
+| Who else needs it | nobody; it stays with the operator | staff-web, as the same `QUICKDISH_DEMO_VISITOR_PASSWORD`, from Infisical |
+
+`QUICKDISH_DEMO_EMAIL` and `QUICKDISH_DEMO_SLUG`, which `seed-demo-data-playwright.mjs` already reads, are the
+**administrator's** email and the restaurant slug. They are not the visitor's; the visitor has its own pair.
 
 ## Where to point `-ApiBaseUrl`
 The operator/internal API and the staff API are **not** reachable through the public `api.<domain>` host: the
@@ -39,12 +59,54 @@ are never fetched.
 | `-AdminDisplayName` | `QuickDish Demo Admin` | Demo administrator display name. |
 | `-AdminPassword` | prompt | SecureString; falls back to `$env:QUICKDISH_DEMO_ADMIN_PASSWORD`. Re-runs must use the same value. |
 | `-OperatorKey` | prompt | SecureString; falls back to `$env:QUICKDISH_OPERATOR_KEY`. |
+| `-VisitorEmail` | `demo-visitor@quickdish.test` | The public read-only visitor's email. **Not** the administrator. |
+| `-VisitorDisplayName` | `QuickDish Demo Visitor` | The visitor's display name. |
+| `-VisitorPassword` | none (step skipped) | SecureString; falls back to `$env:QUICKDISH_DEMO_VISITOR_PASSWORD`. Never prompted: without it the visitor step is skipped and says so, so unattended runs still work. |
+| `-WithActivity` | off | Also seed orders, cash, kitchen transitions, one cancellation, one refund and an X-read. |
+| `-CloseBusinessDay` | off | With `-WithActivity`, also close the shift and take a Z-read. See the warning below. |
 | `-IdempotencyKey` | `quickdish-seed-<slug>-v1` | Provisioning idempotency key; the default replays the same restaurant. |
 | `-AssetsPath` | `e2e/assets/menu` | Directory holding the product image PNGs. |
 | `-AllowLoopbackHttp` | off | Permit `http://` for loopback only; required when `-ApiBaseUrl` is `http://`. |
 
 Secrets are held as SecureString and converted to plaintext only at the HTTP boundary. Nothing secret (operator
-key, admin password, staff token) is printed or logged, and cross-origin redirects are refused.
+key, admin password, visitor password, staff token) is printed or logged, and cross-origin redirects are refused.
+
+## The two guards that keep this off a live tenant
+
+Both the visitor step and `-WithActivity` refuse to run unless the restaurant the script is signed in to really
+is the one that was named: it reads `GET /api/staff/v1/settings` and compares the **slug and the name** against
+`-Slug` and `-Name`. A mistyped `-ApiBaseUrl` that happens to accept the same credentials is therefore stopped
+before anything is written, and a `DEMO` account can never be created in a live tenant by accident.
+
+The second guard is in the API: `DEMO` is not an assignable role. A restaurant's own administrator naming it in
+an invitation or a role change is answered `400`, and the role picker in the console never offers it, so the
+only way a `DEMO` account exists is the operator-only route this script calls.
+
+## The activity stage (`-WithActivity`)
+
+It drives the supported staff APIs as the demo **administrator**, never as the visitor, in this order:
+
+1. open a shift with a PHP 2,000.00 float (skipped, with a note, when one is already open);
+2. place twelve counter orders — a mix of takeout and dine-in — through `POST /api/staff/v1/orders`;
+3. take **cash** on all but one, tendering the next whole hundred pesos so the console shows real change due.
+   Cash only is deliberate: it is what keeps the demo tenant free of any payment-provider credential;
+4. walk a spread of paid orders across the kitchen board, one transition at a time, re-reading the order's
+   version before each step. The board shows `NEW`, `ACCEPTED`, `PREPARING` and `READY`; `COMPLETED` is not a
+   board status, so the two completed orders appear in Orders, Transactions and Reports instead;
+5. cancel one unpaid order and refund one paid order in full, so both appear in Transactions and the audit log;
+6. take an X-read, which stores nothing and is free to repeat.
+
+**Idempotency.** There is no marker to count: a staff order carries no order-level note and the order list
+cannot search item notes. Convergence rests on the idempotency the endpoints already implement — every write
+carries a request key derived deterministically from the slug, the kind of write and its ordinal, so a repeat is
+answered `200 replayed` and creates nothing. The one carve-out: replaying the key of an order that was
+**cancelled** is refused by design (the caller would be handed an order nobody is making), so the stage treats
+that `409` as "already cancelled" and leaves it alone.
+
+**`-CloseBusinessDay` is separate on purpose.** A Z-read locks its business date, after which a shift can no
+longer be opened for that date — so taking one in the same pass would make the next `-WithActivity` run of the
+same day fail at step 1. Run it once, when seeding for the day is finished; the demo then shows a closed day
+under Z-reads, and the next day's run opens a fresh drawer.
 
 ## Local invocation (verified)
 The e2e api service reads `QUICKDISH_OPERATOR_KEY` from the environment. Determine the key in effect
@@ -63,6 +125,19 @@ $env:QUICKDISH_DEMO_ADMIN_PASSWORD = 'Demo-Password-123!'
 ./scripts/seed-demo-data.ps1 -ApiBaseUrl http://localhost:18080 -AllowLoopbackHttp
 ```
 
+With the read-only visitor and a fully populated console (what the Explore demo button needs):
+
+```powershell
+$env:QUICKDISH_OPERATOR_KEY = 'e2e-operator-key-at-least-32-characters'
+$env:QUICKDISH_DEMO_ADMIN_PASSWORD = 'Demo-Password-123!'
+$env:QUICKDISH_DEMO_VISITOR_PASSWORD = 'Demo-Visitor-123!'
+./scripts/seed-demo-data.ps1 -ApiBaseUrl http://localhost:18080 -AllowLoopbackHttp -WithActivity
+```
+
+The summary then names the visitor account. Give staff-web the **same**
+`QUICKDISH_DEMO_VISITOR_PASSWORD` and set `QUICKDISH_DEMO_LOGIN_ENABLED=true`; see
+[`explore-demo.md`](explore-demo.md).
+
 Verify from the summary, from the staff API (`/api/staff/v1/categories|products|tables|promotions`) or from the
 staff console `https://app.localtest.me:8443`, and open the printed QR ordering link
 (`https://order.localtest.me:8443/t/<scene>`) in the customer app. Re-running the same command creates no
@@ -76,10 +151,16 @@ environment, recreate the private API, and start the loopback proxy to `http://1
 ```powershell
 $env:QUICKDISH_OPERATOR_KEY = '<operator key from the server .env / secret store>'
 $env:QUICKDISH_DEMO_ADMIN_PASSWORD = '<demo admin password>'
+$env:QUICKDISH_DEMO_VISITOR_PASSWORD = '<demo visitor password from Infisical>'
 ./scripts/seed-demo-data.ps1 `
   -ApiBaseUrl http://127.0.0.1:18080 -AllowLoopbackHttp `
-  -CustomerBaseUrl https://order.quickdishhub.app -StaffBaseUrl https://quickdishhub.app
+  -CustomerBaseUrl https://order.quickdishhub.app -StaffBaseUrl https://quickdishhub.app `
+  -WithActivity
 ```
+
+Only the demo tenant is ever touched: the slug-and-name guard above stops the run otherwise. The visitor
+password is read from Infisical on the server, never written into this repo or into a shell history file that
+is kept.
 
 Never point `-ApiBaseUrl` at `https://api.<domain>`: public Caddy 404s everything but the PayMongo webhooks.
 When finished, close the maintenance path (stop the proxy, remove `QUICKDISH_OPERATOR_KEY`, recreate the API)
@@ -100,8 +181,16 @@ slug, and reuses the eight bundled images in `e2e/assets/menu`. It runs on plain
 if the browser is missing).
 
 Options (flag or environment variable): `--staff-url`/`E2E_STAFF_URL`, `--customer-url`/`E2E_CUSTOMER_URL`,
-`--slug`, `--name`, `--email`, `--display-name`, `--password`/`QUICKDISH_DEMO_ADMIN_PASSWORD`, `--headed`. For
-any non-local target the admin password must be supplied; no default password is shipped for live sites.
+`--slug`/`QUICKDISH_DEMO_SLUG`, `--name`, `--email`/`QUICKDISH_DEMO_EMAIL`, `--display-name`,
+`--password`/`QUICKDISH_DEMO_ADMIN_PASSWORD`, `--with-activity`, `--headed`. For any non-local target the admin
+password must be supplied; no default password is shipped for live sites.
+
+`--with-activity` runs the same stage as `-WithActivity` above, through the console's own endpoints, with the
+same slug-and-name guard and the same deterministic request keys.
+
+**It cannot create the demo visitor.** That account is minted only by the operator-only
+`PUT /api/internal/v1/restaurants/{id}/demo-visitor` route, and this seeder deliberately holds no operator key.
+Run the PowerShell script once per environment for that one step; everything else here works without it.
 
 ### First-time setup on a new machine
 The script runs on plain Node, but the repo's dependencies and the Chromium browser must be installed once.

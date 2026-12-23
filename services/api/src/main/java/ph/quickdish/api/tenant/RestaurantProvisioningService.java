@@ -5,6 +5,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -109,6 +110,32 @@ public class RestaurantProvisioningService {
         LOG.info("Replayed restaurant provisioning");
         return new ProvisionedRestaurant(
                 restaurant.getId(), restaurant.getSlug(), restaurant.getName(), restaurant.isActive(), admin, true);
+    }
+
+    /**
+     * Creates or updates one restaurant's public demo visitor: a staff account with roles exactly {@code [DEMO]},
+     * active, holding the password the operator supplies. Idempotent by email, so re-running the seed converges.
+     *
+     * <p>This is operator work, not tenant work. It is reachable only through the operator-key API, the role set
+     * is fixed by the identity service rather than read from the request, and no restaurant's administrators can
+     * assign {@code DEMO} themselves. The caller still has to point it at the right restaurant: the seed tool
+     * refuses to run unless the target's slug and name both match what was asked for, and the staff-web route
+     * that signs visitors in checks the session it receives really is a demo one.
+     *
+     * @throws RestaurantNotFoundException when no restaurant has that id
+     * @throws InvalidProvisioningRequestException when the email, display name or password is not acceptable
+     * @throws ph.quickdish.api.common.web.ApiProblemException 409 when that email already belongs to an account
+     *         holding some other role
+     */
+    @Transactional
+    public StaffAccount upsertDemoVisitor(UUID restaurantId, String email, String displayName, String password) {
+        Restaurant restaurant = restaurants.findById(Objects.requireNonNull(restaurantId, "restaurantId"))
+                .orElseThrow(RestaurantNotFoundException::new);
+        try {
+            return accounts.upsertDemoVisitor(restaurant.tenantId(), email, displayName, password);
+        } catch (IllegalArgumentException | NullPointerException e) {
+            throw new InvalidProvisioningRequestException(clientMessage(e));
+        }
     }
 
     private static String requireIdempotencyKey(String key) {

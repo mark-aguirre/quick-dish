@@ -42,7 +42,9 @@ import ph.quickdish.api.identity.StaffPermissions;
  *
  * <p>A verified token is not the last word: {@link StaffAccountStateFilter} also checks that the account behind
  * it is still active and still holds the roles it was signed with, so a deactivation or a role change takes
- * effect on the member's next request instead of when their fifteen-minute token expires.
+ * effect on the member's next request instead of when their fifteen-minute token expires. {@link DemoReadOnlyFilter}
+ * then refuses every unsafe HTTP method for a public demo session, by method rather than by route, so a write
+ * endpoint added without its own rule here is still refused for a demo visitor.
  */
 @Configuration(proxyBeanMethods = false)
 @EnableMethodSecurity
@@ -185,6 +187,15 @@ class SecurityConfiguration {
                         .requestMatchers(HttpMethod.POST, "/api/staff/v1/tables/*/regenerate-token",
                                 "/api/staff/v1/tables/*/chairs/*/regenerate-token")
                         .hasAuthority(perm(StaffPermission.TABLE_TOKEN_REGENERATE))
+                        // A chair's live scene URL and its printed QR are an ordering credential, not a table
+                        // read: the public ordering API is open to whoever holds a scene token, so a role that
+                        // can read the code can place diner orders in that restaurant. They are their own
+                        // permission above the table-read rule they narrow, which is what keeps the read-only
+                        // demo visitor out of the public write path.
+                        .requestMatchers(HttpMethod.GET, "/api/staff/v1/tables/*/qr.svg",
+                                "/api/staff/v1/tables/*/chairs/*/qr.svg",
+                                "/api/staff/v1/tables/*/chairs/*/ordering-link")
+                        .hasAuthority(perm(StaffPermission.TABLE_SCENE_READ))
                         .requestMatchers(HttpMethod.GET, "/api/staff/v1/tables/**")
                         .hasAuthority(perm(StaffPermission.TABLE_READ))
                         .requestMatchers("/api/staff/v1/tables/**").hasAuthority(perm(StaffPermission.TABLE_WRITE))
@@ -304,7 +315,13 @@ class SecurityConfiguration {
                         BearerTokenAuthenticationFilter.class)
                 // After the limiter, so a flood of requests carrying a revoked token spends the caller's budget
                 // rather than the database's time, and still before authorization.
-                .addFilterAfter(new StaffAccountStateFilter(staffAccess), RateLimitFilter.class);
+                .addFilterAfter(new StaffAccountStateFilter(staffAccess), RateLimitFilter.class)
+                // After the account check, so a demo refusal is only ever written for a token whose account is
+                // still live, and still before authorization: the read-only rule is by HTTP method and needs no
+                // route of its own, which is what makes a write endpoint added later refused on the day it is
+                // written. This registration must stay after the StaffAccountStateFilter one above, which is
+                // what puts that class in the order registry.
+                .addFilterAfter(new DemoReadOnlyFilter(), StaffAccountStateFilter.class);
         return http.build();
     }
 

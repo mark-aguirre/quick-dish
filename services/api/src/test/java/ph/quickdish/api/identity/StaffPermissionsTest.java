@@ -23,7 +23,10 @@ import static ph.quickdish.api.identity.StaffPermission.SETTINGS_TAX_WRITE;
 import static ph.quickdish.api.identity.StaffPermission.SHIFT_OPEN;
 import static ph.quickdish.api.identity.StaffPermission.SHIFT_READ_X;
 import static ph.quickdish.api.identity.StaffPermission.SHIFT_READ_Z;
+import static ph.quickdish.api.identity.StaffPermission.STAFF_READ;
 import static ph.quickdish.api.identity.StaffPermission.STAFF_WRITE;
+import static ph.quickdish.api.identity.StaffPermission.TABLE_READ;
+import static ph.quickdish.api.identity.StaffPermission.TABLE_SCENE_READ;
 import static ph.quickdish.api.identity.StaffPermission.TAB_SHARE_REFUND;
 import static ph.quickdish.api.identity.StaffPermission.TAB_SHARE_VOID;
 
@@ -80,6 +83,45 @@ class StaffPermissionsTest {
     void theKitchenHoldsExactlyTheBoardItWorksToday() {
         assertThat(StaffPermissions.of(StaffRole.KITCHEN)).containsExactlyInAnyOrder(KITCHEN_BOARD, ORDER_READ);
         assertThat(StaffPermissions.overridableFor(StaffRole.KITCHEN)).isEmpty();
+    }
+
+    @Test
+    void theDemoVisitorHoldsWhatTheDemoColumnSaysAndNothingElse() {
+        Set<StaffPermission> demo = StaffPermissions.of(StaffRole.DEMO);
+
+        assertThat(demo).containsExactlyInAnyOrderElementsOf(StaffPermissions.DEMO_GRANTED);
+        assertThat(demo).as("a public visitor writes nothing and unseals nothing")
+                .doesNotContain(CATALOG_WRITE, ORDER_REFUND, PAYMENT_CASH_COLLECT, STAFF_WRITE, SETTINGS_TAX_WRITE,
+                        PAYMENT_CREDENTIALS_WRITE, PROMOTION_WRITE, PRIVACY_WRITE, CLAIM_EVIDENCE_READ,
+                        TABLE_SCENE_READ);
+        assertThat(demo).as("but every console area the sidebar offers is readable")
+                .contains(CATALOG_READ, ORDER_READ, KITCHEN_BOARD, AUDIT_READ, DSR_HANDLE, STAFF_READ, SHIFT_READ_Z);
+        assertThat(StaffPermissions.overridableFor(StaffRole.DEMO))
+                .as("no manager grant can widen a role nobody in the restaurant can assign").isEmpty();
+        assertThat(StaffRole.DEMO.isAssignableByATenant()).isFalse();
+    }
+
+    @Test
+    void theTwoDemoColumnsPartitionEveryPermissionSoANewOneHasToBeClassified() {
+        Set<StaffPermission> union = EnumSet.copyOf(StaffPermissions.DEMO_GRANTED);
+        union.addAll(StaffPermissions.DEMO_REFUSED);
+
+        assertThat(union).containsExactlyInAnyOrderElementsOf(EnumSet.allOf(StaffPermission.class));
+        assertThat(EnumSet.copyOf(StaffPermissions.DEMO_GRANTED)
+                .removeAll(StaffPermissions.DEMO_REFUSED))
+                .as("no permission is both granted to and refused the demo visitor").isFalse();
+    }
+
+    @Test
+    void readingAChairsSceneUrlIsTheCountersOwnPermissionAndNotEveryTableReaders() {
+        // Whoever holds a scene token can order on the public API with no staff token at all, so the reads that
+        // disclose one are split out of TABLE_READ. Every role that read them before still does.
+        for (StaffRole role : List.of(StaffRole.ADMIN, StaffRole.MANAGER, StaffRole.CASHIER)) {
+            assertThat(StaffPermissions.of(role)).as(role.name()).contains(TABLE_SCENE_READ);
+        }
+        assertThat(StaffPermissions.of(StaffRole.KITCHEN)).doesNotContain(TABLE_SCENE_READ, TABLE_READ);
+        assertThat(StaffPermissions.of(StaffRole.DEMO)).contains(TABLE_READ).doesNotContain(TABLE_SCENE_READ);
+        assertThat(StaffPermissions.isOverridable(TABLE_SCENE_READ)).isFalse();
     }
 
     @Test
