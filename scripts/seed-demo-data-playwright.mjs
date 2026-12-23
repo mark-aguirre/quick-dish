@@ -57,7 +57,10 @@ const { chromium } = require("@playwright/test");
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(here, "..");
-const imageDir = join(repoRoot, "e2e", "assets", "menu");
+// Real food photographs, one file per product; see scripts/demo-assets/menu/SOURCES.md for the licences.
+// This seeder only creates products it cannot find, so it never replaces an image a product already has:
+// run scripts/seed-demo-data.ps1 -ReplaceImages for that.
+const imageDir = join(repoRoot, "scripts", "demo-assets", "menu");
 
 function option(flag, envName, fallback) {
   const hit = process.argv.find((a) => a.startsWith(`--${flag}=`));

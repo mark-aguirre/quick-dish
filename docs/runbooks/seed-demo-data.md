@@ -9,7 +9,8 @@ identifiable and removable later.
 It creates:
 - one restaurant (`QuickDish Demo`, slug `demo`) and its first administrator;
 - four menu categories (Mains, Noodles, Sides, Drinks) and sixteen products with prices, descriptions and PNG
-  images (one image per product, uploaded from `e2e/assets/menu`);
+  images — one real food photograph per product, uploaded from `scripts/demo-assets/menu`
+  ([`SOURCES.md`](../../scripts/demo-assets/menu/SOURCES.md) lists each photo's page, photographer and licence);
 - six dining tables, each with four chairs, so QR ordering codes are generated;
 - two automatic merchant promotions (a 10% discount and a PHP 50 fixed-amount discount), published.
 
@@ -65,7 +66,8 @@ are never fetched.
 | `-WithActivity` | off | Also seed orders, cash, kitchen transitions, one cancellation, one refund and an X-read. |
 | `-CloseBusinessDay` | off | With `-WithActivity`, also close the shift and take a Z-read. See the warning below. |
 | `-IdempotencyKey` | `quickdish-seed-<slug>-v1` | Provisioning idempotency key; the default replays the same restaurant. |
-| `-AssetsPath` | `e2e/assets/menu` | Directory holding the product image PNGs. |
+| `-AssetsPath` | `scripts/demo-assets/menu` | Directory holding the product image PNGs, one per product, named as `$script:DemoProducts` expects. |
+| `-ReplaceImages` | off | Also replace the image of a product that already has one. See below. |
 | `-AllowLoopbackHttp` | off | Permit `http://` for loopback only; required when `-ApiBaseUrl` is `http://`. |
 
 Secrets are held as SecureString and converted to plaintext only at the HTTP boundary. Nothing secret (operator
@@ -73,14 +75,42 @@ key, admin password, visitor password, staff token) is printed or logged, and cr
 
 ## The two guards that keep this off a live tenant
 
-Both the visitor step and `-WithActivity` refuse to run unless the restaurant the script is signed in to really
-is the one that was named: it reads `GET /api/staff/v1/settings` and compares the **slug and the name** against
-`-Slug` and `-Name`. A mistyped `-ApiBaseUrl` that happens to accept the same credentials is therefore stopped
+The visitor step, `-ReplaceImages` and `-WithActivity` all refuse to run unless the restaurant the script is
+signed in to really is the one that was named: it reads `GET /api/staff/v1/settings` and compares the **slug and
+the name** against `-Slug` and `-Name`. A mistyped `-ApiBaseUrl` that happens to accept the same credentials is therefore stopped
 before anything is written, and a `DEMO` account can never be created in a live tenant by accident.
 
 The second guard is in the API: `DEMO` is not an assignable role. A restaurant's own administrator naming it in
 an invitation or a role change is answered `400`, and the role picker in the console never offers it, so the
 only way a `DEMO` account exists is the operator-only route this script calls.
+
+## Menu photos and `-ReplaceImages`
+
+The sixteen images live in `scripts/demo-assets/menu`, one 512x512 PNG per product, each a real food photograph
+from Pexels used under the Pexels License. `SOURCES.md` in that folder records every photo's page, photographer
+and licence, and how the files were produced. They are separate from `e2e/assets/menu`, which belongs to the e2e
+tests and must not be changed.
+
+A product that already carries an image keeps it, so an ordinary re-run uploads nothing and prints
+`16 updated (0 images uploaded, 0 replaced)`. That is what makes the seed converge, and it is also why changing
+the files in this folder has no effect on a tenant that was already seeded.
+
+`-ReplaceImages` is the way to push new photos onto an existing tenant. For every product it uploads the file
+from `-AssetsPath` and then updates the product to point at the new image; the API releases the image it
+replaced once that update commits, so it is upload-then-set, never delete-then-upload, and a failed upload
+leaves the product with the image it already had. It is still idempotent in the sense that matters — each run
+ends with exactly one image per product — but it does re-upload all sixteen files every time, so use it when the
+photos actually changed:
+
+```powershell
+./scripts/seed-demo-data.ps1 -ApiBaseUrl http://127.0.0.1:18080 -AllowLoopbackHttp -ReplaceImages
+```
+
+To use your own photos instead, keep the file names (`$script:DemoProducts` maps each product to its file by
+name), or point `-AssetsPath` at another folder that uses the same names. The API accepts JPEG, PNG and WebP up
+to 5 MiB, at most 12,000 px a side and 50 megapixels, and it inspects the bytes: the declared type must match
+the real format, and metadata carrying markup or executable signatures is rejected. Re-encoding an image (which
+drops its EXIF and XMP) is the simplest way to satisfy that.
 
 ## The activity stage (`-WithActivity`)
 
@@ -158,6 +188,16 @@ $env:QUICKDISH_DEMO_VISITOR_PASSWORD = '<demo visitor password from Infisical>'
   -WithActivity
 ```
 
+On a tenant that was seeded before, add `-ReplaceImages` to put the current photos on all sixteen products
+(`-AssetsPath` defaults to `scripts/demo-assets/menu`, so pass it only to use another folder):
+
+```powershell
+./scripts/seed-demo-data.ps1 `
+  -ApiBaseUrl http://127.0.0.1:18080 -AllowLoopbackHttp `
+  -CustomerBaseUrl https://order.quickdishhub.app -StaffBaseUrl https://quickdishhub.app `
+  -ReplaceImages
+```
+
 Only the demo tenant is ever touched: the slug-and-name guard above stops the run otherwise. The visitor
 password is read from Infisical on the server, never written into this repo or into a shell history file that
 is kept.
@@ -176,7 +216,9 @@ live site.
 
 Use this when you cannot or would rather not open the server maintenance path; use the PowerShell script above
 when you are already on the server. It is re-runnable (matches by name/label), namespaces data under the demo
-slug, and reuses the eight bundled images in `e2e/assets/menu`. It runs on plain Node — no pnpm — but
+slug, and uploads eight of the bundled photos in `scripts/demo-assets/menu`. It creates only the products it
+cannot find, so it never replaces an image a product already has: use the PowerShell script with
+`-ReplaceImages` for that. It runs on plain Node — no pnpm — but
 `@playwright/test` and the chromium browser must be installed (`node_modules/.bin/playwright install chromium`
 if the browser is missing).
 

@@ -109,7 +109,15 @@
     same restaurant and admin instead of creating a second one.
 
 .PARAMETER AssetsPath
-    Directory holding the product image PNGs. Defaults to the repository's e2e/assets/menu folder.
+    Directory holding the product image PNGs. Defaults to the repository's scripts/demo-assets/menu folder,
+    which holds one real food photograph per product (see its SOURCES.md for the photo pages and licences).
+
+.PARAMETER ReplaceImages
+    Also replace the image of a product that already has one. Without it a re-run keeps whatever image an
+    earlier run attached, so nothing is uploaded; with it every product gets a freshly uploaded image from
+    -AssetsPath and the image it replaces is released by the server. Use it after the files in -AssetsPath
+    changed. It still refuses to touch anything unless the signed-in restaurant's slug AND name both match
+    -Slug and -Name, so the wrong -ApiBaseUrl cannot overwrite a live tenant's menu photos.
 
 .PARAMETER AllowLoopbackHttp
     Permit http:// for loopback addresses only (localhost, 127.0.0.1, ::1). Required for the local e2e stack.
@@ -126,6 +134,10 @@
     $env:QUICKDISH_DEMO_ADMIN_PASSWORD = 'Demo-Password-123!'
     $env:QUICKDISH_DEMO_VISITOR_PASSWORD = 'Demo-Visitor-123!'
     ./scripts/seed-demo-data.ps1 -ApiBaseUrl http://localhost:18080 -AllowLoopbackHttp -WithActivity
+
+.EXAMPLE
+    # Re-run against a tenant that is already seeded, to put the current photos on every product:
+    ./scripts/seed-demo-data.ps1 -ApiBaseUrl http://127.0.0.1:18080 -AllowLoopbackHttp -ReplaceImages
 
 .EXAMPLE
     # PRODUCTION: run ON the self-hosted server, against the internal API through a loopback proxy.
@@ -151,6 +163,7 @@ param(
     [securestring]$VisitorPassword,
     [string]$IdempotencyKey,
     [string]$AssetsPath,
+    [switch]$ReplaceImages,
     [switch]$WithActivity,
     [switch]$CloseBusinessDay,
     [switch]$AllowLoopbackHttp
@@ -178,7 +191,8 @@ $seed = @{
     AllowLoopbackHttp = $AllowLoopbackHttp.IsPresent
     WithActivity      = $WithActivity.IsPresent
     CloseBusinessDay  = $CloseBusinessDay.IsPresent
-    AssetsPath        = if ([string]::IsNullOrWhiteSpace($AssetsPath)) { Join-Path (Join-Path $PSScriptRoot '..') 'e2e\assets\menu' } else { $AssetsPath }
+    ReplaceImages     = $ReplaceImages.IsPresent
+    AssetsPath        = if ([string]::IsNullOrWhiteSpace($AssetsPath)) { Join-Path (Join-Path $PSScriptRoot 'demo-assets') 'menu' } else { $AssetsPath }
 }
 $seedOperatorKey = $OperatorKey
 $seedAdminPassword = $AdminPassword
@@ -292,7 +306,7 @@ function Get-Prop {
     return $property.Value
 }
 
-# --- Demo dataset (ASCII only; images reused across similar items, uploaded once each) ---
+# --- Demo dataset (ASCII only; one image file per product, from -AssetsPath) ---
 
 $script:DemoCategories = @(
     @{ name = 'Mains';   position = 1 },
@@ -305,22 +319,22 @@ $script:DemoProducts = @(
     @{ category = 'Mains';   name = 'Chicken Adobo';     description = 'Chicken braised in soy, vinegar and garlic.';        priceCentavos = 25000; position = 1; imageFile = 'chicken-adobo.png' },
     @{ category = 'Mains';   name = 'Beef Tapa';         description = 'Sweet-savory cured beef served with garlic rice.';   priceCentavos = 28000; position = 2; imageFile = 'beef-tapa.png' },
     @{ category = 'Mains';   name = 'Pork Sisig';        description = 'Sizzling chopped pork with calamansi and chilies.';  priceCentavos = 29500; position = 3; imageFile = 'pork-sisig.png' },
-    @{ category = 'Mains';   name = 'Crispy Pata';       description = 'Deep-fried pork knuckle with a crackling skin.';     priceCentavos = 48000; position = 4; imageFile = 'pork-sisig.png' },
+    @{ category = 'Mains';   name = 'Crispy Pata';       description = 'Deep-fried pork knuckle with a crackling skin.';     priceCentavos = 48000; position = 4; imageFile = 'crispy-pata.png' },
 
     @{ category = 'Noodles'; name = 'Pancit Canton';     description = 'Stir-fried egg noodles with pork and vegetables.';   priceCentavos = 22000; position = 1; imageFile = 'pancit-canton.png' },
-    @{ category = 'Noodles'; name = 'Pancit Bihon';      description = 'Thin rice noodles tossed with vegetables.';          priceCentavos = 21000; position = 2; imageFile = 'pancit-canton.png' },
-    @{ category = 'Noodles'; name = 'Pancit Palabok';    description = 'Rice noodles in shrimp sauce with toppings.';        priceCentavos = 23500; position = 3; imageFile = 'pancit-canton.png' },
-    @{ category = 'Noodles'; name = 'Lomi';              description = 'Thick noodle soup with pork and egg.';               priceCentavos = 20000; position = 4; imageFile = 'pancit-canton.png' },
+    @{ category = 'Noodles'; name = 'Pancit Bihon';      description = 'Thin rice noodles tossed with vegetables.';          priceCentavos = 21000; position = 2; imageFile = 'pancit-bihon.png' },
+    @{ category = 'Noodles'; name = 'Pancit Palabok';    description = 'Rice noodles in shrimp sauce with toppings.';        priceCentavos = 23500; position = 3; imageFile = 'pancit-palabok.png' },
+    @{ category = 'Noodles'; name = 'Lomi';              description = 'Thick noodle soup with pork and egg.';               priceCentavos = 20000; position = 4; imageFile = 'lomi.png' },
 
     @{ category = 'Sides';   name = 'Lumpiang Shanghai'; description = 'Crisp pork spring rolls with sweet chili dip.';      priceCentavos = 16000; position = 1; imageFile = 'lumpiang-shanghai.png' },
     @{ category = 'Sides';   name = 'Garlic Rice';       description = 'Fragrant rice tossed with toasted garlic.';          priceCentavos = 6000;  position = 2; imageFile = 'garlic-rice.png' },
-    @{ category = 'Sides';   name = 'Steamed Rice';      description = 'Freshly steamed white rice.';                        priceCentavos = 4000;  position = 3; imageFile = 'garlic-rice.png' },
-    @{ category = 'Sides';   name = 'Chicharon';         description = 'Crunchy pork cracklings with a vinegar dip.';        priceCentavos = 12000; position = 4; imageFile = 'lumpiang-shanghai.png' },
+    @{ category = 'Sides';   name = 'Steamed Rice';      description = 'Freshly steamed white rice.';                        priceCentavos = 4000;  position = 3; imageFile = 'steamed-rice.png' },
+    @{ category = 'Sides';   name = 'Chicharon';         description = 'Crunchy pork cracklings with a vinegar dip.';        priceCentavos = 12000; position = 4; imageFile = 'chicharon.png' },
 
     @{ category = 'Drinks';  name = 'Calamansi Juice';   description = 'A bright Philippine citrus cooler over ice.';        priceCentavos = 9000;  position = 1; imageFile = 'calamansi-juice.png' },
     @{ category = 'Drinks';  name = 'Iced Tea';          description = 'Chilled black tea with lemon.';                      priceCentavos = 8000;  position = 2; imageFile = 'iced-tea.png' },
-    @{ category = 'Drinks';  name = 'Buko Juice';        description = 'Fresh young coconut water with tender strips.';      priceCentavos = 10000; position = 3; imageFile = 'calamansi-juice.png' },
-    @{ category = 'Drinks';  name = "Sago't Gulaman";    description = 'A sweet drink with tapioca pearls and jelly.';       priceCentavos = 9500;  position = 4; imageFile = 'iced-tea.png' }
+    @{ category = 'Drinks';  name = 'Buko Juice';        description = 'Fresh young coconut water with tender strips.';      priceCentavos = 10000; position = 3; imageFile = 'buko-juice.png' },
+    @{ category = 'Drinks';  name = "Sago't Gulaman";    description = 'A sweet drink with tapioca pearls and jelly.';       priceCentavos = 9500;  position = 4; imageFile = 'sagot-gulaman.png' }
 )
 
 $script:DemoTables = @(
@@ -414,23 +428,35 @@ function Sync-Categories {
 }
 
 function Sync-Products {
-    param([string]$BaseUrl, [hashtable]$AuthHeaders, [hashtable]$CategoryIds, [string]$AssetsPath)
+    <#
+      Creates or updates every demo product and attaches its image.
+
+      By default a product that already carries an image keeps it, so a re-run uploads nothing and converges.
+      With -ReplaceImages a fresh image is uploaded for every product and the update swaps it in: the server
+      releases the image it replaced once the update commits (CatalogService releases the previous image when
+      imageId changes), so "replace" is upload-then-set, never delete-then-upload, and a failed upload leaves
+      the product with the image it already had.
+    #>
+    param([string]$BaseUrl, [hashtable]$AuthHeaders, [hashtable]$CategoryIds, [string]$AssetsPath,
+        [switch]$ReplaceImages)
     $existing = Invoke-QuickDishGet -Url "$BaseUrl/api/staff/v1/products?size=100" -Headers $AuthHeaders
     $items = @(Get-Prop $existing 'items')
     $created = 0
     $updated = 0
     $uploaded = 0
+    $replaced = 0
     foreach ($product in $script:DemoProducts) {
         $current = $items | Where-Object { $_.name -eq $product.name } | Select-Object -First 1
         $currentImageId = Get-Prop $current 'imageId'
 
         $imageId = $null
-        if ($currentImageId) {
+        if ($currentImageId -and -not $ReplaceImages) {
             # Keep the image a previous run already attached, so re-runs upload nothing.
             $imageId = $currentImageId
         } else {
+            if ($currentImageId) { $replaced++ }
             # Each product needs its own image row: the server rejects attaching one imageId to two products,
-            # so the same source file is uploaded once per product (identical bytes, distinct ids).
+            # so every product's file is uploaded for that product alone.
             $filePath = Join-Path $AssetsPath $product.imageFile
             if (-not (Test-Path -LiteralPath $filePath)) { throw "Image asset not found: $filePath" }
             $image = Invoke-QuickDishUpload -Url "$BaseUrl/api/staff/v1/product-images" -Headers $AuthHeaders -FilePath $filePath
@@ -461,7 +487,7 @@ function Sync-Products {
             $created++
         }
     }
-    return @{ Created = $created; Updated = $updated; Uploaded = $uploaded }
+    return @{ Created = $created; Updated = $updated; Uploaded = $uploaded; Replaced = $replaced }
 }
 
 function Sync-Tables {
@@ -935,8 +961,16 @@ function Invoke-SeedMain {
     $categoryResult = Sync-Categories -BaseUrl $baseUrl -AuthHeaders $authHeaders
     Write-Host ("Categories       : {0} created, {1} updated" -f $categoryResult.Created, $categoryResult.Updated)
 
-    $productResult = Sync-Products -BaseUrl $baseUrl -AuthHeaders $authHeaders -CategoryIds $categoryResult.Ids -AssetsPath $Seed.AssetsPath
-    Write-Host ("Products         : {0} created, {1} updated ({2} images uploaded)" -f $productResult.Created, $productResult.Updated, $productResult.Uploaded)
+    # Replacing images rewrites menu photos a tenant already has, so it goes through the same guard the
+    # activity stage uses: the signed-in restaurant must be the one that was asked for, by slug AND name.
+    if ($Seed.ReplaceImages) {
+        Assert-DemoTenant -BaseUrl $baseUrl -AuthHeaders $authHeaders -Seed $Seed
+    }
+
+    $productResult = Sync-Products -BaseUrl $baseUrl -AuthHeaders $authHeaders -CategoryIds $categoryResult.Ids `
+        -AssetsPath $Seed.AssetsPath -ReplaceImages:$Seed.ReplaceImages
+    Write-Host ("Products         : {0} created, {1} updated ({2} images uploaded, {3} replaced)" -f `
+            $productResult.Created, $productResult.Updated, $productResult.Uploaded, $productResult.Replaced)
 
     $tableResult = Sync-Tables -BaseUrl $baseUrl -AuthHeaders $authHeaders
     Write-Host ("Tables           : {0} created" -f $tableResult.Created)
