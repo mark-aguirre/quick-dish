@@ -12,8 +12,11 @@ const SERVER_ONLY = ["lib/backend-proxy", "lib/staff-session", "lib/staff-auth",
  * station filter) and the printed-ticket list are facts about a single tablet, not session or tenant data:
  * nothing identifying is written, nothing read from here is trusted by the server, and a cleared store only
  * costs the device its defaults. Everything else still fails this check, so the next use needs its own review.
+ *
+ * The owner onboarding tour stores one "done" flag per staff user id (an opaque UUID, no name, email or token).
+ * The server never reads it, and a cleared store only shows the tour once more.
  */
-const BROWSER_STORAGE_ALLOWED = ["features/kitchen/kitchen-prefs.ts"];
+const BROWSER_STORAGE_ALLOWED = ["features/kitchen/kitchen-prefs.ts", "features/onboarding/owner-tour.ts"];
 
 function sourceFiles(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {

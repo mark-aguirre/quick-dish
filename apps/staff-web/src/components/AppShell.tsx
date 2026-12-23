@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { HelpLink } from "../features/help/HelpLink";
 import { HelpShortcut } from "../features/help/HelpShortcut";
+import { OwnerTour } from "../features/onboarding/OwnerTour";
 import { groupedRoutesFor } from "../lib/staff-access";
 import type { StaffProfile } from "../lib/staff-access";
 import { PrimaryNav } from "./PrimaryNav";
@@ -50,6 +51,7 @@ export function AppShell({ profile, restaurantSlug, children }: Readonly<{ profi
         {children}
       </main>
       <HelpShortcut />
+      <OwnerTour userId={profile.id} roles={profile.roles} />
     </div>
   );
 }

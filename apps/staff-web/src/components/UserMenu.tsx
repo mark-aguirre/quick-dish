@@ -5,6 +5,7 @@ import { Settings } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
 import type { FocusEvent, KeyboardEvent } from "react";
+import { REPLAY_TOUR_EVENT } from "../features/onboarding/owner-tour";
 import { STAFF_ROLE_LABELS } from "../lib/staff-access";
 import type { StaffRole } from "../lib/staff-access";
 
@@ -54,6 +55,11 @@ export function UserMenu({ displayName, email, roles, restaurantSlug }: Readonly
     if (next instanceof Node && !event.currentTarget.contains(next)) setOpen(false);
   }
 
+  function replayTour() {
+    setOpen(false);
+    window.dispatchEvent(new CustomEvent(REPLAY_TOUR_EVENT));
+  }
+
   async function signOut() {
     setSigningOut(true);
     setFailed(false);
@@ -95,6 +101,11 @@ export function UserMenu({ displayName, email, roles, restaurantSlug }: Readonly
             <p className="qs-user__error" role="alert">
               Couldn&apos;t sign out. Check your connection and try again.
             </p>
+          ) : null}
+          {roles.includes("ADMIN") ? (
+            <Button variant="secondary" onClick={replayTour}>
+              Replay tour
+            </Button>
           ) : null}
           <Button variant="secondary" loading={signingOut} onClick={signOut}>
             Sign out
