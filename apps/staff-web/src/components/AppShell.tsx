@@ -5,7 +5,6 @@ import { OwnerTour } from "../features/onboarding/OwnerTour";
 import { groupedRoutesFor } from "../lib/staff-access";
 import type { StaffProfile } from "../lib/staff-access";
 import { PrimaryNav } from "./PrimaryNav";
-import { SidebarToggle } from "./SidebarToggle";
 import { UserMenu } from "./UserMenu";
 
 /**
@@ -46,7 +45,6 @@ export function AppShell({ profile, restaurantSlug, children }: Readonly<{ profi
           <UserMenu displayName={profile.displayName} email={profile.email} roles={profile.roles} restaurantSlug={restaurantSlug} />
         </div>
       </header>
-      <SidebarToggle />
       <main id="main" className="qs-main" tabIndex={-1}>
         {children}
       </main>
