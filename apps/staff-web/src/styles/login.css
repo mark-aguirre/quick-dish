@@ -1,0 +1,318 @@
+/*
+ * Staff sign-in presentation. Scoped under `.qs-signin` so the `.qs-login` rules in staff.css keep serving
+ * /forgot-password, /invite, /reset-password and /signup unchanged.
+ */
+.qs-signin {
+  --qs-signin-green: #0f4d3a;
+  --qs-signin-butter: #f9d96a;
+  --qs-signin-pale: #fff4c9;
+  --qs-signin-mint: #ddf2e3;
+  --qs-signin-cream: #fffdf8;
+  --qs-signin-peach: #f9b49a;
+  --qs-signin-orange: #f57c1f;
+  --qs-signin-inset: 16px;
+
+  display: grid;
+  box-sizing: border-box;
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: var(--qs-signin-cream);
+  color: var(--qs-signin-green);
+}
+.qs-signin *,
+.qs-signin *::before,
+.qs-signin *::after {
+  box-sizing: border-box;
+}
+
+/* Brand panel */
+.qs-signin__panel {
+  position: relative;
+  display: none;
+  overflow: hidden;
+  background: var(--qs-signin-pale);
+}
+.qs-signin__pattern {
+  position: absolute;
+  inset: 0;
+  background-image: url("/auth/pattern-butter.png");
+  background-size: 320px 320px;
+  background-repeat: repeat;
+  opacity: 0.12;
+  pointer-events: none;
+}
+.qs-signin__brand {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--qd-space-2);
+  margin: 0;
+  color: var(--qs-signin-green);
+  font-family: var(--qs-font-display);
+  font-size: 1.5rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+.qs-signin__brand img {
+  display: block;
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+}
+.qs-signin__hero {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--qd-space-3);
+  text-align: center;
+}
+.qs-signin__hero img {
+  display: block;
+  width: auto;
+  max-width: min(100%, 380px);
+  height: auto;
+  max-height: 46vh;
+  object-fit: contain;
+}
+.qs-signin__headline {
+  margin: 0;
+  color: var(--qs-signin-green);
+  font-family: var(--qs-font-display);
+  font-size: clamp(1.75rem, 2.6vw, 2.25rem);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+.qs-signin__tagline {
+  max-width: 32ch;
+  margin: 0;
+  color: var(--qs-signin-green);
+  font-size: 1rem;
+}
+
+/* Sign-in column */
+.qs-signin__pane {
+  display: grid;
+  place-items: center;
+  padding: 24px 20px;
+  background: var(--qs-signin-cream);
+}
+.qs-signin__column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--qd-space-4);
+  width: 100%;
+  max-width: 380px;
+}
+.qs-signin__pill {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  margin: 0;
+  padding: var(--qd-space-1) var(--qd-space-3);
+  border: 1px solid var(--qs-signin-green);
+  border-radius: 999px;
+  background: var(--qs-signin-mint);
+  color: var(--qs-signin-green);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+}
+.qs-signin__title {
+  margin: 0;
+  color: var(--qs-signin-green);
+  font-family: var(--qs-font-display);
+  font-size: clamp(1.75rem, 4vw, 2.25rem);
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+  text-wrap: balance;
+}
+.qs-signin__subtitle {
+  margin: calc(-1 * var(--qd-space-2)) 0 0;
+  color: var(--qs-signin-green);
+  font-size: 1rem;
+}
+
+/* Fields, buttons and links inside the column */
+.qs-signin .qd-field__label,
+.qs-signin .qd-field__hint,
+.qs-signin .qs-demo-start__divider,
+.qs-signin .qs-demo-start__note,
+.qs-signin .qs-auth-switch {
+  color: var(--qs-signin-green);
+}
+.qs-signin .qd-field__input {
+  min-height: 48px;
+  border: 1.5px solid #9ccdb0;
+  border-radius: 12px;
+  background: #ffffff;
+  color: var(--qs-signin-green);
+}
+.qs-signin .qd-field__input::placeholder {
+  color: #5d7d6e;
+  opacity: 1;
+}
+.qs-signin .qd-focusable:focus-visible,
+.qs-signin a:focus-visible {
+  outline: 2px solid var(--qs-signin-green);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.qs-signin .qs-form {
+  gap: var(--qd-space-4);
+}
+.qs-signin .qd-button {
+  width: 100%;
+  min-height: 48px;
+}
+.qs-signin .qd-button--primary {
+  border: 2px solid var(--qs-signin-green);
+  background: var(--qs-signin-butter);
+  box-shadow: 0 2px 0 var(--qs-signin-green);
+  color: var(--qs-signin-green);
+}
+.qs-signin .qd-button--primary:hover:not(:disabled, [aria-disabled="true"]) {
+  background: #f6d152;
+}
+.qs-signin .qd-button--secondary {
+  border: 2px solid var(--qs-signin-green);
+  background: var(--qs-signin-mint);
+  color: var(--qs-signin-green);
+}
+.qs-signin .qd-button--secondary:hover:not(:disabled, [aria-disabled="true"]) {
+  background: #cfead8;
+}
+.qs-signin .qs-demo-start__divider::before,
+.qs-signin .qs-demo-start__divider::after {
+  background: #cbe3d3;
+}
+.qs-signin .qs-link {
+  color: var(--qs-signin-green);
+  text-decoration-color: var(--qs-signin-orange);
+}
+.qs-signin .qs-notice {
+  border: 1px solid var(--qs-signin-green);
+  background: var(--qs-signin-mint);
+  color: var(--qs-signin-green);
+}
+.qs-signin .qs-alert {
+  border: 2px solid #9b2c1b;
+  background: #fbe9e5;
+  color: #9b2c1b;
+}
+
+/* Password reveal */
+.qs-signin__password {
+  position: relative;
+}
+.qs-signin__reveal {
+  position: absolute;
+  top: 30px;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--qs-signin-green);
+  cursor: pointer;
+}
+.qs-signin__reveal:hover {
+  background: var(--qs-signin-mint);
+}
+.qs-signin__password .qd-field__input {
+  padding-right: 52px;
+}
+
+/* Forgot link, right aligned above the submit */
+.qs-signin__forgot {
+  display: flex;
+  justify-content: flex-end;
+  margin: calc(-1 * var(--qd-space-2)) 0 0;
+}
+.qs-signin__forgot .qs-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--qd-target-min);
+  margin: 0;
+}
+
+/* Footer */
+.qs-signin__footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--qd-space-1);
+  margin: 0;
+  color: var(--qs-signin-green);
+  text-align: center;
+}
+.qs-signin__footer .qs-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--qd-target-min);
+  margin: 0;
+  font-weight: 800;
+}
+
+/* Below 1024px: slim brand header above one centred column. */
+.qs-signin__header {
+  display: flex;
+  align-items: center;
+  gap: var(--qd-space-2);
+  padding: var(--qd-space-3) 20px;
+  border-bottom: 1px solid #ecdca4;
+  background: var(--qs-signin-pale);
+}
+.qs-signin__header img {
+  display: block;
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+}
+.qs-signin__header .qs-signin__brand {
+  font-size: 1.25rem;
+}
+
+@media (min-width: 1024px) {
+  .qs-signin {
+    grid-template-columns: 46% 54%;
+    padding: var(--qs-signin-inset);
+    gap: var(--qs-signin-inset);
+    height: 100dvh;
+    overflow: hidden;
+  }
+  .qs-signin__header {
+    display: none;
+  }
+  .qs-signin__panel {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: var(--qd-space-4);
+    padding: 32px;
+    border-radius: 26px;
+  }
+  .qs-signin__hero {
+    flex: 1;
+    justify-content: center;
+    padding-bottom: var(--qd-space-4);
+  }
+  .qs-signin__pane {
+    padding: var(--qd-space-4);
+    overflow-y: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qs-signin .qd-button,
+  .qs-signin__reveal {
+    transition: none;
+  }
+}

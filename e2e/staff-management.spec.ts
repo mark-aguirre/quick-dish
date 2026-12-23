@@ -137,7 +137,7 @@ test("an administrator invites a cook, who joins, is promoted, resets their pass
       joiningPage.getByRole("button", { name: "Sign out" }).click(),
     ]);
     await joiningPage.getByLabel("Restaurant code").fill(tenantA.slug);
-    await joiningPage.getByRole("link", { name: "Forgot your password?" }).click();
+    await joiningPage.getByRole("link", { name: "Forgot password?" }).click();
     await joiningPage.waitForURL(/\/forgot-password\?code=/);
     await expect(joiningPage.getByLabel("Restaurant code")).toHaveValue(tenantA.slug);
     await noCriticalAxeViolations(joiningPage, "forgot password page");

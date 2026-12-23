@@ -1,0 +1,83 @@
+# QuickDish Staff Sign-in Redesign Implementation Plan
+
+> **For agentic workers:** Steps use checkbox (`- [ ]`) syntax for tracking. Implement in order; each task leaves the app buildable.
+
+**Goal:** Re-present `apps/staff-web/src/app/login` as a two-column brand/sign-in split with the supplied artwork, without touching authentication behavior.
+
+**Architecture:** Presentation only. `page.tsx` keeps its session redirect, `searchParams` handling and demo gating; `LoginForm.tsx` keeps its state, validation and `POST /api/auth/login`; `ExploreDemoButton.tsx` is not modified at all and is restyled from CSS. New styling lives in a new `src/styles/login.css` scoped under a new `.qs-signin` root, so the `.qs-login` rules shared by `/forgot-password`, `/invite`, `/reset-password` and `/signup` keep working unchanged.
+
+**Tech stack:** Next 16 App Router, React 19, plain BEM-ish CSS in `apps/staff-web/src/styles/*` imported from `src/app/globals.css`, tokens from `@quickdish/ui/tokens.css`, `next/image`, `lucide-react` (already a dependency), Vitest + Testing Library, Playwright for the browser checks.
+
+## Preserved contracts (do not change)
+
+- `POST /api/auth/login` with body `{ restaurantSlug, email, password }`, `credentials: "same-origin"`, success -> `router.replace("/")` + `router.refresh()`; status-to-message map in `LoginForm.tsx` (`400/401`, `403`, `429`, default).
+- Field `name` attributes `restaurantSlug`, `email`, `password`; `required`; `type="email"` / `type="password"`; `autoComplete` `username` / `current-password`; `autoCapitalize="none"`, `spellCheck={false}`; `<form method="post" noValidate>`.
+- Client validation: empty-trim check before fetch, per-field messages from `REQUIRED_MESSAGES`, focus the first missing field, clear a field error on change.
+- `initialValues` prefill from `staffLoginDefaults()`/`?code=`, the `?session=ended` and `?welcome=1`/`?reset=1` notices, the signed-in redirect via `getStaffSession()` + `homePathFor()`, and `demoLoginEnabled()` gating the demo button server-side.
+- Accessible names used by E2E: button `Sign in`, labels `Restaurant code` / `Email` / `Password`, button `Explore demo`, link `Create a restaurant account` -> `/signup`, forgot link href `/forgot-password[?code=…]`, failure surfaced as `role="alert"`.
+- `@quickdish/ui` `Button`/`Field` and `packages/ui/src/styles/tokens.css` stay untouched (the ui package has its own contrast tests); the brief's colors are added as local custom properties inside `.qs-signin`.
+
+**Deliberate copy/selector changes** (presentation, so the matching assertions move with them): H1 `Sign in to QuickDish Staff` -> `Sign in to QuickDish`; forgot link `Forgot your password?` -> `Forgot password?`; busy button label `Signing in` -> `Signing in...`; brand image `quickdish-mascot.webp` -> `/auth/quickdish-icon.png`. The busy button keeps `aria-busy`/`aria-disabled` (the shared `Button` deliberately avoids `disabled` to keep focus) — that is the "disabled loading state" as implemented here.
+
+**Asset mapping** (`.data/Login`, all 1024x1024 PNG) into `apps/staff-web/public/auth/` (the app's Next `public/` root; URL stays `/auth/...`):
+
+| Source | Destination | Use | Alt |
+| --- | --- | --- | --- |
+| `Designer (4).png` | `quickdish-icon.png` | wordmark mark | `alt=""` (decorative, next to the word "QuickDish") |
+| `Designer (5).png` | `hero-counter.png` | left-panel hero | informative, e.g. "QuickDish mascot at the pass counter" |
+| `Designer (6).png` | `pattern-butter.png` | left-panel tile | CSS `background-image` on a decorative layer |
+
+---
+
+- [ ] 1. Copy the three supplied PNGs into `apps/staff-web/public/auth/` under their mapped names (binary copy, no re-encoding).
+      Files: `apps/staff-web/public/auth/quickdish-icon.png`, `apps/staff-web/public/auth/hero-counter.png`, `apps/staff-web/public/auth/pattern-butter.png`
+      Verify: `pnpm --filter @quickdish/staff-web build` still succeeds and the three files are 1024x1024 PNGs at the paths above.
+
+- [ ] 2. Create `apps/staff-web/src/styles/login.css` and add one `@import "../styles/login.css";` line to `globals.css` after the existing style imports.
+      Scope everything under a new `.qs-signin` root: local custom properties (`#0F4D3A`, `#F9D96A`, `#FFF4C9`, `#DDF2E3`, `#FFFDF8`, peach `#F9B49A`, orange `#F57C1F`), the >=1024px `46% / 54%` grid with `100dvh` and ~16px inset, the pale-yellow panel (24-28px radius, `pattern-butter.png` as a low-opacity decorative layer), the cream right pane with a 380px max-width centered column, the mint `STAFF PORTAL` pill, 48px / 12px-radius / 1.5px mint-border inputs with a 2px dark-green focus ring plus offset, the butter-yellow primary and mint secondary button overrides (`.qs-signin .qd-button--primary` / `--secondary`), the `OR` divider (uppercase the existing `.qs-demo-start__divider` text with `text-transform`), the password-toggle button (>=44px target), a below-1024px single column with 20-24px side padding and the panel collapsed to a slim header, and a `@media (prefers-reduced-motion: reduce)` block for any transition added here. Do not edit the `.qs-login` rules in `staff.css`.
+      Files: `apps/staff-web/src/styles/login.css`, `apps/staff-web/src/app/globals.css`
+      Verify: `pnpm --filter @quickdish/staff-web lint` and `pnpm --filter @quickdish/staff-web build` pass.
+
+- [ ] 3. Rewrite the markup of `LoginPage` (its server logic above the `return` stays byte-identical): a `.qs-signin` main holding the left brand panel (wordmark with `next/image` `quickdish-icon.png` 40x40 `alt=""` + "QuickDish", centered `hero-counter.png` with explicit width/height and informative alt, headline "Ready for service?" and "Orders, tables, and kitchen updates in one place.") and the right column in order: mint `STAFF PORTAL` pill, `<h1>Sign in to QuickDish</h1>`, subheading "Enter your details to open your restaurant workspace.", `<LoginForm …>` with the same props, the `demoLoginEnabled()`-gated `<ExploreDemoButton />`, and the footer "New to QuickDish? Create a restaurant account" linking to `/signup`. Drop the `no-img-element` eslint-disable with the old `<img>`.
+      Files: `apps/staff-web/src/app/login/page.tsx`
+      Verify: `pnpm --filter @quickdish/staff-web typecheck` and `pnpm --filter @quickdish/staff-web lint` pass.
+
+- [ ] 4. Update `LoginForm` presentation only: add the three placeholders ("e.g. casa-verde", "you@restaurant.com", "Enter your password"), wrap the password `Field` in a relative container with a `type="button"` toggle carrying `aria-label` ("Show password" / "Hide password") and `aria-pressed`, switching the input between `password` and `text` via local state and rendering `Eye`/`EyeOff` from `lucide-react` with `aria-hidden="true" focusable="false"` (the `DemoBanner.tsx` pattern); move the "Forgot password?" link above the submit button, right-aligned; change the busy label to "Signing in...". Keep `values`, `fieldErrors`, `failure`, `submitting`, the fetch call, the focus handling and the `forgotHref` computation exactly as they are.
+      Files: `apps/staff-web/src/components/LoginForm.tsx`
+      Verify: `pnpm --filter @quickdish/staff-web test -- src/components/LoginForm.test.tsx` — the unchanged behavior tests still pass except the two renamed-copy assertions fixed in task 5.
+
+- [ ] 5. Move the presentation assertions and add the new interaction coverage: in `LoginForm.test.tsx` update the busy-state name to "Signing in..." and the forgot link name to "Forgot password?", and add tests for the password toggle (initial `type="password"` and `aria-pressed="false"`, after click `type="text"` and `aria-pressed="true"`, accessible label present) and for the three placeholders; in `page.test.tsx` expect `img[src*="quickdish-icon"]`, heading `Sign in to QuickDish`, the "STAFF PORTAL" pill and the subheading, keeping the redirect, prefill, notice and no-credentials tests untouched.
+      Files: `apps/staff-web/src/components/LoginForm.test.tsx`, `apps/staff-web/src/app/login/page.test.tsx`
+      Verify: `pnpm --filter @quickdish/staff-web test` — whole staff-web suite green.
+
+- [ ] 6. Update the one E2E selector that names the old link copy: `page.getByRole("link", { name: "Forgot your password?" })` becomes "Forgot password?".
+      Files: `e2e/staff-management.spec.ts` (line 140)
+      Verify: `npx tsc --noEmit -p tsconfig.json` is not wired for `e2e/`; instead confirm no other occurrence remains — `Select-String -Path e2e\*.ts,e2e-live\*.ts -Pattern 'Forgot your password'` returns nothing — then run task 7's E2E check.
+
+- [ ] 7. Run the repository gate and the browser checks, then write the changed-file summary.
+      Files: none (verification only)
+      Verify, in order: `pnpm --filter @quickdish/staff-web lint`; `pnpm --filter @quickdish/staff-web typecheck`; `pnpm --filter @quickdish/staff-web test`; `pnpm --filter @quickdish/staff-web build`; `pnpm scan:secrets`. Then start the app (`pnpm --filter @quickdish/staff-web dev`, or the Compose E2E stack per README "Development") and open `/login` with Playwright at 1440x900, 1366x768, 1024x768 and 390x844: at >=1024px assert the two-column split with no vertical scrolling at 1366x768, at 390px assert a single centered column with the panel collapsed and every control >=44px tall, and in both assert visible focus walking the tab order (code -> email -> password -> toggle -> forgot -> Sign in -> Explore demo -> create account), the toggle flipping the field type, the submit showing "Signing in..." with `aria-busy="true"`, and an empty submit producing the three inline `aria-describedby` errors. If the Compose stack is available, also run `pnpm e2e -- e2e/staff-management.spec.ts --project=chromium` (it exercises `/login` and runs axe); if it is not, record that as a limitation rather than skipping the manual viewport pass.
+
+## Digest
+
+| File | Block to change | Covered by | Verified today |
+| --- | --- | --- | --- |
+| `apps/staff-web/src/app/login/page.tsx` (57 lines) | `export default async function LoginPage({ searchParams })` — keep lines 14-29 (session redirect, `searchParams`, `staffLoginDefaults`, `initialValues`, `confirmation`), replace the JSX at lines 30-56 | `src/app/login/page.test.tsx` | read in full; suite commands below |
+| `apps/staff-web/src/components/LoginForm.tsx` (169 lines) | JSX `return` at lines 97-168 (`<Field>` x3, `<Button type="submit" loading={submitting}>`, `.qs-auth-switch` forgot link) plus one `useState` for password visibility; lines 1-96 (constants, `messageFor`, state, `update`, `submit`, `forgotHref`) unchanged | `src/components/LoginForm.test.tsx` | read in full |
+| `apps/staff-web/src/components/ExploreDemoButton.tsx` | not modified — restyled through `.qs-demo-start`, `.qs-demo-start__divider` (aria-hidden "or", uppercased in CSS), `.qs-demo-start__note` | no test file today | read in full |
+| `apps/staff-web/src/app/globals.css` | the `@import` list, lines 1-26 — add `login.css` | — | read in full |
+| `apps/staff-web/src/styles/login.css` | new file | — | — |
+| `apps/staff-web/src/styles/staff.css` (67 KB) | leave as is; `.qs-login` (line 303), the themed override block (line 2216) and the `max-width: 720px` block (line 2619) are shared with `/forgot-password`, `/invite`, `/reset-password`, `/signup`; theme tokens live at lines 692-755 (`--qs-font-display: "Baloo 2"`, `--qd-font-sans: "Nunito"`, `--color-*`) | the other auth pages' tests | read the three `.qs-login` regions and the token block |
+| `apps/staff-web/public/auth/*.png` | three new files copied from `.data/Login` | — | sources confirmed 1024x1024 PNG and visually identified |
+| `apps/staff-web/src/app/login/page.test.tsx` (82 lines) | first test (mascot `img` src, H1 name) | itself | read in full |
+| `apps/staff-web/src/components/LoginForm.test.tsx` (169 lines) | "shows a busy state…" (button name `Signing in`) and "carries the typed restaurant code…" (link name `Forgot your password?`) | itself | read in full |
+| `e2e/staff-management.spec.ts` | line 140 link name | Playwright, needs the Compose stack | grepped every `e2e`/`e2e-live` login selector: only this one names the forgot link |
+
+Commands discovered (README "Development" / root `package.json`): `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build`, `pnpm scan:secrets`, `pnpm e2e` (needs `docker compose --profile e2e up -d --build` and `pnpm e2e:install`); per package, `pnpm --filter @quickdish/staff-web <lint|typecheck|test|build>` (Vitest + jsdom, config at `apps/staff-web/vitest.config.ts`). `pnpm` resolves on PATH (12.21.0). No screenshot/visual-regression harness exists; `scripts/marketing/record-ad-footage.mjs` is the only Playwright screenshot code and it targets the marketing flow, so the viewport pass in task 7 is a manual/ad-hoc Playwright check.
+
+## Limitations and non-goals
+
+- `public/auth/` resolves to `apps/staff-web/public/auth/`; there is no repository-root `public/`.
+- The favicon fallback mentioned in the asset notes is out of scope: `apps/staff-web/src/app/layout.tsx` metadata is untouched.
+- The supplied PNGs are 1.3-1.8 MB each and are shipped as delivered; `next/image` optimizes them on request and no image-processing dependency is added.
+- The `Restaurant code` hint ("The short code your restaurant uses, such as casa-verde.") stays, so its `aria-describedby` wiring and the existing accessible-description assertions keep working.

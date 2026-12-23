@@ -42,6 +42,33 @@ describe("LoginForm", () => {
     expect(container.querySelector("form")).toHaveAttribute("method", "post");
   });
 
+  it("guides each field with a placeholder", () => {
+    render(<LoginForm />);
+    expect(screen.getByLabelText(/Restaurant code/)).toHaveAttribute("placeholder", "e.g. casa-verde");
+    expect(screen.getByLabelText(/^Email/)).toHaveAttribute("placeholder", "you@restaurant.com");
+    expect(screen.getByLabelText(/^Password/)).toHaveAttribute("placeholder", "Enter your password");
+  });
+
+  it("reveals and hides the password from a labelled toggle without touching the value", () => {
+    render(<LoginForm />);
+    const password = screen.getByLabelText(/^Password/);
+    fireEvent.change(password, { target: { value: "correct horse" } });
+    const toggle = screen.getByRole("button", { name: "Show password" });
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    expect(password).toHaveAttribute("type", "password");
+
+    fireEvent.click(toggle);
+
+    expect(screen.getByLabelText(/^Password/)).toHaveAttribute("type", "text");
+    const hide = screen.getByRole("button", { name: "Hide password" });
+    expect(hide).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByLabelText(/^Password/)).toHaveValue("correct horse");
+
+    fireEvent.click(hide);
+
+    expect(screen.getByLabelText(/^Password/)).toHaveAttribute("type", "password");
+  });
+
   it("prefills local E2E defaults without writing them to storage", () => {
     render(<LoginForm initialValues={{ restaurantSlug: "e2e-a-mwy9yfl5", email: "admin-a-mwy9yfl5@quickdish.test", password: "E2e-Password-Only-123!" }} />);
 
@@ -83,7 +110,7 @@ describe("LoginForm", () => {
     render(<LoginForm />);
     fill();
     submit();
-    const button = await screen.findByRole("button", { name: "Signing in" });
+    const button = await screen.findByRole("button", { name: "Signing in..." });
     expect(button).toHaveAttribute("aria-busy", "true");
     fireEvent.click(button);
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -137,7 +164,7 @@ describe("LoginForm", () => {
 
   it("carries the typed restaurant code to the forgot-password page so it is not typed twice", () => {
     render(<LoginForm />);
-    const forgot = () => screen.getByRole("link", { name: "Forgot your password?" });
+    const forgot = () => screen.getByRole("link", { name: "Forgot password?" });
 
     expect(forgot()).toHaveAttribute("href", "/forgot-password");
 

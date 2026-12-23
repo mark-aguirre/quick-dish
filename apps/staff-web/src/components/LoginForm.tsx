@@ -1,6 +1,7 @@
 "use client";
 
 import { Button, Field } from "@quickdish/ui";
+import { Eye, EyeOff } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -48,6 +49,7 @@ export function LoginForm({ sessionEnded = false, confirmation, initialValues }:
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<FieldName, string>>>({});
   const [failure, setFailure] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [passwordShown, setPasswordShown] = useState(false);
   const inputs = useRef<Partial<Record<FieldName, HTMLInputElement | null>>>({});
   const alert = useRef<HTMLDivElement>(null);
 
@@ -117,6 +119,7 @@ export function LoginForm({ sessionEnded = false, confirmation, initialValues }:
         }}
         label="Restaurant code"
         name="restaurantSlug"
+        placeholder="e.g. casa-verde"
         hint="The short code your restaurant uses, such as casa-verde."
         autoComplete="off"
         autoCapitalize="none"
@@ -134,6 +137,7 @@ export function LoginForm({ sessionEnded = false, confirmation, initialValues }:
         label="Email"
         name="email"
         type="email"
+        placeholder="you@restaurant.com"
         autoComplete="username"
         autoCapitalize="none"
         spellCheck={false}
@@ -142,26 +146,40 @@ export function LoginForm({ sessionEnded = false, confirmation, initialValues }:
         error={fieldErrors.email}
         onChange={(event) => update("email", event.target.value)}
       />
-      <Field
-        ref={(node) => {
-          inputs.current.password = node;
-        }}
-        label="Password"
-        name="password"
-        type="password"
-        autoComplete="current-password"
-        required
-        value={values.password}
-        error={fieldErrors.password}
-        onChange={(event) => update("password", event.target.value)}
-      />
-      <Button type="submit" loading={submitting}>
-        {submitting ? "Signing in" : "Sign in"}
-      </Button>
-      <p className="qs-auth-switch">
+      <div className="qs-signin__password">
+        <Field
+          ref={(node) => {
+            inputs.current.password = node;
+          }}
+          label="Password"
+          name="password"
+          type={passwordShown ? "text" : "password"}
+          placeholder="Enter your password"
+          autoComplete="current-password"
+          required
+          value={values.password}
+          error={fieldErrors.password}
+          onChange={(event) => update("password", event.target.value)}
+        />
+        <button
+          type="button"
+          className="qs-signin__reveal qd-focusable"
+          aria-label={passwordShown ? "Hide password" : "Show password"}
+          aria-pressed={passwordShown}
+          onClick={() => setPasswordShown((shown) => !shown)}
+        >
+          {passwordShown
+            ? <EyeOff size={20} aria-hidden="true" focusable="false" />
+            : <Eye size={20} aria-hidden="true" focusable="false" />}
+        </button>
+      </div>
+      <p className="qs-signin__forgot">
         {/* The code the person has already typed carries over, so they do not type it twice. */}
-        <Link className="qs-link" href={forgotHref}>Forgot your password?</Link>
+        <Link className="qs-link" href={forgotHref}>Forgot password?</Link>
       </p>
+      <Button type="submit" loading={submitting}>
+        {submitting ? "Signing in..." : "Sign in"}
+      </Button>
     </form>
   );
 }

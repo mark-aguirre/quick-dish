@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Image from "next/image";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { ExploreDemoButton } from "../../components/ExploreDemoButton";
@@ -27,23 +28,38 @@ export default async function LoginPage({ searchParams }: Readonly<{ searchParam
       ? "Your password has changed. Sign in with your new password."
       : undefined;
   return (
-    <main className="qs-login">
-      <div className="qs-login__panel">
-        <p className="qs-brand qs-brand--light">
-          <span className="qs-brand__mark" aria-hidden="true">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/assets/quickdish/brand/quickdish-mascot.webp" width="64" height="64" alt="" />
-          </span>
-          <span className="qs-brand__name">QuickDish</span>
-          <span className="qs-brand__product">Staff</span>
+    <main className="qs-signin">
+      {/* Below 1024px the brand panel collapses to this slim header; above it, the panel takes over. */}
+      <header className="qs-signin__header">
+        <p className="qs-signin__brand">
+          <Image src="/auth/quickdish-icon.png" width={32} height={32} alt="" priority />
+          QuickDish
         </p>
-        <h1 className="qs-login__title">Sign in to QuickDish Staff</h1>
-        <LoginForm sessionEnded={reason === "ended"} confirmation={confirmation} initialValues={initialValues} />
-        {/* Server-side check: a deployment with the demo off ships no markup and no hint that it exists. */}
-        {demoLoginEnabled() ? <ExploreDemoButton /> : null}
-        <p className="qs-auth-switch">
-          New to QuickDish? <Link className="qs-link" href="/signup">Create a restaurant account</Link>
+      </header>
+      <section className="qs-signin__panel" aria-labelledby="qs-signin-headline">
+        <span className="qs-signin__pattern" aria-hidden="true" />
+        <p className="qs-signin__brand">
+          <Image src="/auth/quickdish-icon.png" width={40} height={40} alt="" priority />
+          QuickDish
         </p>
+        <div className="qs-signin__hero">
+          <Image src="/auth/hero-counter.png" width={420} height={420} alt="The QuickDish mascot plating an order at the pass counter" priority />
+          <h2 className="qs-signin__headline" id="qs-signin-headline">Ready for service?</h2>
+          <p className="qs-signin__tagline">Orders, tables, and kitchen updates in one place.</p>
+        </div>
+      </section>
+      <div className="qs-signin__pane">
+        <div className="qs-signin__column">
+          <p className="qs-signin__pill">STAFF PORTAL</p>
+          <h1 className="qs-signin__title">Sign in to QuickDish</h1>
+          <p className="qs-signin__subtitle">Enter your details to open your restaurant workspace.</p>
+          <LoginForm sessionEnded={reason === "ended"} confirmation={confirmation} initialValues={initialValues} />
+          {/* Server-side check: a deployment with the demo off ships no markup and no hint that it exists. */}
+          {demoLoginEnabled() ? <ExploreDemoButton /> : null}
+          <p className="qs-signin__footer">
+            New to QuickDish? <Link className="qs-link" href="/signup">Create a restaurant account</Link>
+          </p>
+        </div>
       </div>
     </main>
   );

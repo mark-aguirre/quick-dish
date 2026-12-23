@@ -21,8 +21,10 @@ const props = (search: Record<string, string> = {}) => ({ searchParams: Promise.
 describe("Staff sign-in page", () => {
   it("identifies QuickDish and asks for the restaurant code, email and password", async () => {
     const { container } = render(await LoginPage(props()));
-    expect(container.querySelector('img[src="/assets/quickdish/brand/quickdish-mascot.webp"]')).toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 1, name: "Sign in to QuickDish Staff" })).toBeInTheDocument();
+    expect(container.querySelector('img[src*="quickdish-icon"]')).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Sign in to QuickDish" })).toBeInTheDocument();
+    expect(screen.getByText("STAFF PORTAL")).toBeInTheDocument();
+    expect(screen.getByText("Enter your details to open your restaurant workspace.")).toBeInTheDocument();
     expect(screen.getByLabelText(/Restaurant code/)).toBeInTheDocument();
     expect(screen.getByLabelText(/^Email/)).toBeInTheDocument();
     expect(screen.getByLabelText(/^Password/)).toBeInTheDocument();
