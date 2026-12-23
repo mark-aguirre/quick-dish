@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { ExploreDemoButton } from "../../components/ExploreDemoButton";
 import { LoginForm } from "../../components/LoginForm";
 import { homePathFor } from "../../lib/staff-access";
+import { demoLoginEnabled } from "../../lib/staff-demo";
 import { staffLoginDefaults } from "../../lib/staff-env";
 import { getStaffSession } from "../../lib/staff-session";
 
@@ -37,6 +39,8 @@ export default async function LoginPage({ searchParams }: Readonly<{ searchParam
         </p>
         <h1 className="qs-login__title">Sign in to QuickDish Staff</h1>
         <LoginForm sessionEnded={reason === "ended"} confirmation={confirmation} initialValues={initialValues} />
+        {/* Server-side check: a deployment with the demo off ships no markup and no hint that it exists. */}
+        {demoLoginEnabled() ? <ExploreDemoButton /> : null}
         <p className="qs-auth-switch">
           New to QuickDish? <Link className="qs-link" href="/signup">Create a restaurant account</Link>
         </p>

@@ -1,3 +1,4 @@
+import { DEMO_READ_ONLY_CODE, DEMO_READ_ONLY_MESSAGE } from "../../lib/staff-access";
 import type { components } from "@quickdish/api-client";
 import { formatPhp } from "../shared/format";
 
@@ -117,6 +118,7 @@ export function refundFailureSentence(failureCode: string | null): string | unde
 export const REFUSAL_FALLBACK = "Something went wrong. Refresh and try again.";
 
 export function refusalSentence(code: string | undefined, detail: Detail): string {
+  if (code === DEMO_READ_ONLY_CODE) return DEMO_READ_ONLY_MESSAGE;
   switch (code) {
     case "override-required":
       return "A manager has to approve this one.";

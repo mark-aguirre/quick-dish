@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { AdminApiError, adminRequest } from "../shared/admin-api";
+import { AdminApiError, DEMO_READ_ONLY_MESSAGE, adminRequest, isDemoReadOnly } from "../shared/admin-api";
 import { orderingStateSchema, restaurantSettingsSchema } from "../shared/admin-schemas";
 import { privacyNoticeStateSchema } from "../privacy/privacy-schema";
 import { OpeningHoursEditor } from "./OpeningHoursEditor";
@@ -9,6 +9,7 @@ import { OrderingModeCard } from "./OrderingModeCard";
 import { OrderingSwitchCard } from "./OrderingSwitchCard";
 import { PaymentMethodsCard } from "./PaymentMethodsCard";
 import { PrivacyCard } from "./PrivacyCard";
+import { demoControlProps, useIsDemo } from "../shared/demo";
 import { RestaurantProfileCard } from "./RestaurantProfileCard";
 import { ServiceChargeCard } from "./ServiceChargeCard";
 import { StationsCard } from "./StationsCard";
@@ -35,6 +36,7 @@ type Notice = { tone: "status" | "alert"; text: string };
 
 /** What the administrator reads when a save is refused. Backend wording is never shown. */
 function saveFailureMessage(error: unknown): string {
+  if (isDemoReadOnly(error)) return DEMO_READ_ONLY_MESSAGE;
   if (error instanceof AdminApiError) {
     // A period outside its bounds is refused by the database as well as by this form, so it has a code of its own.
     if (error.code === "retention-period-invalid") return "A retention period is outside the range the law allows. Check the highlighted field.";
@@ -59,6 +61,11 @@ export function SettingsWorkspace() {
   const [note, setNote] = useState("");
   const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
   const [busy, setBusy] = useState(false);
+  // Every card already threads "busy" into its own fields, so one flag here makes the whole form read-only
+  // for a demo session — no card has to learn about the demo, and a card added later is covered too.
+  const isDemo = useIsDemo();
+  const demo = demoControlProps(isDemo);
+  const locked = busy || isDemo;
   const [publishing, setPublishing] = useState(false);
   const [notice, setNotice] = useState<Notice>();
 
@@ -166,7 +173,7 @@ export function SettingsWorkspace() {
         {draft && (
           <div className="qst-header__actions">
             {dirty && <button className="qst-button" type="button" disabled={busy} onClick={() => settings && apply(settings)}>Discard changes</button>}
-            <button className="qst-button qst-button--primary" type="button" disabled={busy || !dirty} onClick={() => void save()}>{busy ? "Saving…" : "Save changes"}</button>
+            <button className="qst-button qst-button--primary" type="button" disabled={busy || !dirty} {...demo} onClick={() => void save()}>{busy ? "Saving…" : "Save changes"}</button>
           </div>
         )}
       </header>
@@ -187,7 +194,7 @@ export function SettingsWorkspace() {
           <OrderingSwitchCard
             ordering={settings.ordering}
             note={note}
-            busy={busy}
+            busy={locked}
             onNoteChange={(value) => { setNote(value); setNotice(undefined); }}
             onPause={() => void switchOrdering("pause")}
             onResume={() => void switchOrdering("resume")}
@@ -196,32 +203,32 @@ export function SettingsWorkspace() {
             name={draft.name}
             slug={settings.slug}
             logoImageId={draft.logoImageId}
-            busy={busy}
+            busy={locked}
             onNameChange={(name) => updateDraft({ name })}
             onLogoChange={(logoImageId) => updateDraft({ logoImageId })}
           />
-          <OrderingModeCard mode={draft.orderingMode} busy={busy} onChange={(orderingMode) => updateDraft({ orderingMode })} />
-          <OpeningHoursEditor hours={draft.hours} openNow={settings.openNow} busy={busy} onChange={(hours) => updateDraft({ hours })} />
+          <OrderingModeCard mode={draft.orderingMode} busy={locked} onChange={(orderingMode) => updateDraft({ orderingMode })} />
+          <OpeningHoursEditor hours={draft.hours} openNow={settings.openNow} busy={locked} onChange={(hours) => updateDraft({ hours })} />
           <PaymentMethodsCard
             supported={settings.paymentMethods.supported}
             selected={selectedMethods(draft, settings)}
-            busy={busy}
+            busy={locked}
             onChange={(paymentMethods: PaymentMethod[]) => updateDraft({ paymentMethods })}
           />
-          <ServiceChargeCard percent={draft.serviceChargePercent} busy={busy} onChange={(serviceChargePercent) => updateDraft({ serviceChargePercent })} />
+          <ServiceChargeCard percent={draft.serviceChargePercent} busy={locked} onChange={(serviceChargePercent) => updateDraft({ serviceChargePercent })} />
           <StationsCard />
           <TaxSettingsCard
             tax={draft.tax}
             official={settings.tax?.official ?? false}
             seriesLocked={settings.tax?.invoiceSeriesLocked ?? false}
             seriesExhausted={settings.tax?.invoiceSeriesExhausted ?? false}
-            busy={busy}
+            busy={locked}
             onChange={(tax: TaxDraft) => updateDraft({ tax })}
           />
           <PrivacyCard
             privacy={draft.privacy}
             state={settings.privacy}
-            busy={busy}
+            busy={locked}
             publishing={publishing}
             onChange={(privacy: PrivacyDraft) => updateDraft({ privacy })}
             onPublish={() => void publishNotice()}

@@ -1,3 +1,4 @@
+import { DEMO_READ_ONLY_CODE, DEMO_READ_ONLY_MESSAGE } from "../../lib/staff-access";
 import type { components } from "@quickdish/api-client";
 import type { StaffRole } from "../../lib/staff-access";
 
@@ -185,6 +186,7 @@ export function normalizeNote(note: string): string | null {
 
 /** This console's own sentence for a refused shift act. Backend prose is never shown. */
 export function shiftRefusal(code: string | undefined): string {
+  if (code === DEMO_READ_ONLY_CODE) return DEMO_READ_ONLY_MESSAGE;
   switch (code) {
     case "shift-already-open":
       return "A shift is already open on this drawer. Close it before opening another.";
@@ -209,6 +211,7 @@ export function shiftRefusal(code: string | undefined): string {
 
 /** This console's own sentence for a refused read. */
 export function readRefusal(code: string | undefined): string {
+  if (code === DEMO_READ_ONLY_CODE) return DEMO_READ_ONLY_MESSAGE;
   switch (code) {
     case "shift-open":
       return "A shift is still open. Count and close it before closing the day.";

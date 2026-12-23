@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AccessibleDialog } from "../shared/AccessibleDialog";
 import { AdminApiError, adminRequest, adminVoid } from "../shared/admin-api";
+import { useDemoControlProps } from "../shared/demo";
 import { kitchenStationListSchema, kitchenStationSchema } from "../kitchen/kitchen-schema";
 import type { KitchenStation, StationDestination } from "../kitchen/kitchen-schema";
 
@@ -50,6 +51,7 @@ function positionError(raw: string): string | undefined {
  * screen looks exactly as it did before anyone opened this card.
  */
 export function StationsCard() {
+  const demo = useDemoControlProps();
   const [stations, setStations] = useState<readonly KitchenStation[]>([]);
   const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
   const [newName, setNewName] = useState("");
@@ -252,6 +254,7 @@ export function StationsCard() {
                     className="qst-button"
                     type="button"
                     disabled={busyId !== undefined}
+                    {...demo}
                     onClick={() => void save(station)}
                   >
                     Save station
@@ -260,6 +263,7 @@ export function StationsCard() {
                     className="qst-button qst-button--danger"
                     type="button"
                     disabled={busyId !== undefined}
+                    {...demo}
                     onClick={() => { setNotice(undefined); setDeleting(station); }}
                   >
                     Delete station
@@ -306,6 +310,7 @@ export function StationsCard() {
               className="qst-button qst-button--primary"
               type="button"
               disabled={busyId !== undefined}
+              {...demo}
               onClick={() => void add()}
             >
               Add station
@@ -329,6 +334,7 @@ export function StationsCard() {
               className="qst-button qst-button--danger"
               type="button"
               disabled={busyId === deleting.id}
+              {...demo}
               onClick={() => void remove(deleting)}
             >
               Delete station

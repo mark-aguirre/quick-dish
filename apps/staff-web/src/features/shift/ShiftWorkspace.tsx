@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { StaffRole } from "../../lib/staff-access";
 import { AdminApiError, adminRequest, adminRequestOrNone } from "../shared/admin-api";
 import { AccessibleDialog } from "../shared/AccessibleDialog";
+import { useDemoControlProps } from "../shared/demo";
 import { formatManilaDate, formatManilaDateTime, formatPhp } from "../shared/format";
 import { CashCountDialog } from "./CashCountDialog";
 import { DrawerMovementDialog } from "./DrawerMovementDialog";
@@ -47,6 +48,7 @@ type Dialog =
  * and appears only once a count has been submitted, which is the whole reason a count means anything.
  */
 export function ShiftWorkspace({ roles }: Readonly<ShiftWorkspaceProps>) {
+  const demo = useDemoControlProps();
   const [current, setCurrent] = useState<CurrentShiftView>();
   const [shifts, setShifts] = useState<readonly ShiftView[]>([]);
   const [zReads, setZReads] = useState<readonly ZRead[]>([]);
@@ -184,9 +186,9 @@ export function ShiftWorkspace({ roles }: Readonly<ShiftWorkspaceProps>) {
                 <p className="qsh-hint">Count the drawer before you read what it should hold. The expected total is shown with your count.</p>
 
                 <div className="qsh-actions">
-                  <button type="button" className="qsh-button" disabled={busy} onClick={() => setDialog({ kind: "movement", shiftId: shift.id })}>Record money in or out</button>
-                  <button type="button" className="qsh-button" disabled={busy} aria-busy={busy} onClick={() => void takeXRead(shift.id)}>Take X-read</button>
-                  <button type="button" className="qsh-button qsh-button--primary" disabled={busy} onClick={() => setDialog({ kind: "count", shiftId: shift.id })}>Count and close</button>
+                  <button type="button" className="qsh-button" disabled={busy} {...demo} onClick={() => setDialog({ kind: "movement", shiftId: shift.id })}>Record money in or out</button>
+                  <button type="button" className="qsh-button" disabled={busy} aria-busy={busy} {...demo} onClick={() => void takeXRead(shift.id)}>Take X-read</button>
+                  <button type="button" className="qsh-button qsh-button--primary" disabled={busy} {...demo} onClick={() => setDialog({ kind: "count", shiftId: shift.id })}>Count and close</button>
                 </div>
 
                 <h3 className="qsh-subhead">Drawer movements</h3>
@@ -210,7 +212,7 @@ export function ShiftWorkspace({ roles }: Readonly<ShiftWorkspaceProps>) {
               <>
                 <p className="qsh-empty" data-testid="shift-none-open">No shift is open. Cash can only be taken or returned against an open drawer.</p>
                 <div className="qsh-actions">
-                  <button type="button" className="qsh-button qsh-button--primary" disabled={busy} onClick={() => setDialog({ kind: "open-shift" })}>Open a shift</button>
+                  <button type="button" className="qsh-button qsh-button--primary" disabled={busy} {...demo} onClick={() => setDialog({ kind: "open-shift" })}>Open a shift</button>
                 </div>
               </>
             )}
@@ -248,6 +250,7 @@ export function ShiftWorkspace({ roles }: Readonly<ShiftWorkspaceProps>) {
                   className="qsh-button qsh-button--primary"
                   disabled={busy || businessDate === "" || shift !== undefined}
                   aria-busy={busy}
+                  {...demo}
                   onClick={() => void takeZRead()}
                 >
                   Take Z-read

@@ -1,3 +1,4 @@
+import { DEMO_READ_ONLY_CODE, DEMO_READ_ONLY_MESSAGE } from "../../lib/staff-access";
 import type { components } from "@quickdish/api-client";
 
 export type Category = components["schemas"]["Category"];
@@ -147,6 +148,7 @@ export function productsInCategory(products: readonly Product[], categoryId: str
 
 /** What staff read when a counter order is refused. Backend wording is never shown. */
 export function orderEntryRefusal(code: string | undefined): string {
+  if (code === DEMO_READ_ONLY_CODE) return DEMO_READ_ONLY_MESSAGE;
   switch (code) {
     case "staff-order-not-available":
       return "This restaurant runs table tabs, so a dine-in order goes on the table's tab. Takeout still works here.";

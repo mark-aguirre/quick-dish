@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { clientAddress, isSameOriginMutation, parseRetryAfter, problemResponse, readBoundedBody, safeRequestId } from "./request-guards";
 import { refreshSession, withValidSessionRefreshLease } from "./session-refresh";
 import type { SessionRefreshLease } from "./session-refresh";
+import { DEMO_READ_ONLY_CODE, DEMO_READ_ONLY_MESSAGE, isDemoRole } from "./staff-access";
 import type { StaffRole } from "./staff-access";
 import { StaffConfigError, staffApiBaseUrl } from "./staff-env";
 import { ACCESS_COOKIE, REFRESH_COOKIE, clearSessionCookies, readCookie, readRequestSession, setSessionCookies } from "./staff-session";
@@ -436,7 +437,15 @@ export async function backendProxy(request: Request, allowedOperation: StaffOper
   }
   const refreshToken = readCookie(request, REFRESH_COOKIE);
   if (!session || !refreshToken) return unauthorized(requestId);
-  if (!spec.roles.some((role) => session.profile.roles.includes(role))) {
+  // The public demo session reads every area and writes nothing. Deciding that by method, here, rather than by
+  // adding "DEMO" to the sixty-odd `roles` lists below, is what keeps an operation added next month covered:
+  // a new write is refused the day it is written, and a new read needs no edit. The API enforces the same rule
+  // independently in `DemoReadOnlyFilter`, and its permission matrix still decides what may actually be read.
+  if (isDemoRole(session.profile.roles)) {
+    if (spec.method !== "get") {
+      return problemResponse(403, DEMO_READ_ONLY_CODE, DEMO_READ_ONLY_MESSAGE, requestId);
+    }
+  } else if (!spec.roles.some((role) => session.profile.roles.includes(role))) {
     return problemResponse(403, "forbidden", "Your account can't do this.", requestId);
   }
 

@@ -1,3 +1,4 @@
+import { DEMO_READ_ONLY_CODE, DEMO_READ_ONLY_MESSAGE } from "../../lib/staff-access";
 import type { components } from "@quickdish/api-client";
 
 export type AuditEvent = components["schemas"]["AuditEvent"];
@@ -185,6 +186,7 @@ export function detailLabel(key: string): string {
 
 /** What staff read when the trail cannot be loaded. Backend wording is never shown. */
 export function auditRefusalSentence(code: string | undefined, status: number): string {
+  if (code === DEMO_READ_ONLY_CODE) return DEMO_READ_ONLY_MESSAGE;
   if (code === "audit-range-invalid") return `Choose a start date on or before the end date, and a range of ${MAX_RANGE_DAYS} days or fewer.`;
   if (status === 403) return "Your account can't read the audit log.";
   if (status === 429) return "That's too many requests just now. Try again in a moment.";

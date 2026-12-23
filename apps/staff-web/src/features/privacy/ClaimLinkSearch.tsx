@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { AdminApiError, adminRequest } from "../shared/admin-api";
+import { useDemoControlProps } from "../shared/demo";
 import { claimTypeLabel } from "../discounts/discount-view";
 import { formatManilaDate } from "../shared/format";
 import { claimSearchPageSchema } from "./privacy-schema";
@@ -35,6 +36,8 @@ function aYearAgoInManila(): string {
  * they ate. Linking is what binds a request to the records it is about, and it cannot be undone.
  */
 export function ClaimLinkSearch({ linkedClaimIds, busy, onLink }: Readonly<ClaimLinkSearchProps>) {
+  // Searching is a read the demo may do; linking the result to a request is the write it may not.
+  const demo = useDemoControlProps();
   const [from, setFrom] = useState(aYearAgoInManila);
   const [to, setTo] = useState(todayInManila);
   const [maskedReference, setMaskedReference] = useState("");
@@ -98,7 +101,7 @@ export function ClaimLinkSearch({ linkedClaimIds, busy, onLink }: Readonly<Claim
         <button type="button" className="qpv-button" disabled={busy || searching || !usable} onClick={() => void search()}>
           {searching ? "Searching…" : "Search claims"}
         </button>
-        <button type="button" className="qpv-button qpv-button--primary" disabled={busy || chosen.length === 0} onClick={() => onLink(chosen)}>
+        <button type="button" className="qpv-button qpv-button--primary" disabled={busy || chosen.length === 0} {...demo} onClick={() => onLink(chosen)}>
           Link {chosen.length === 1 ? "1 claim" : `${chosen.length} claims`}
         </button>
       </div>

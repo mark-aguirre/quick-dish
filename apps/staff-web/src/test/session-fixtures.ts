@@ -19,6 +19,8 @@ export const KITCHEN_PROFILE: StaffProfile = { ...ADMIN_PROFILE, id: "1c2d3e4f-0
 export const MANAGER_PROFILE: StaffProfile = { ...ADMIN_PROFILE, id: "2d3e4f50-0000-4000-8000-00000000bcde", email: "lead@casa-verde.test", displayName: "Cris Lim", roles: ["MANAGER"] };
 
 export const CASHIER_PROFILE: StaffProfile = { ...ADMIN_PROFILE, id: "3e4f5061-0000-4000-8000-00000000cdef", email: "counter@casa-verde.test", displayName: "Dina Santos", roles: ["CASHIER"] };
+/** The public read-only demo visitor. Its roles are exactly `["DEMO"]`; the sign-in route refuses anything else. */
+export const DEMO_PROFILE: StaffProfile = { ...ADMIN_PROFILE, id: "4f506172-0000-4000-8000-00000000def0", email: "demo-visitor@quickdish.test", displayName: "Demo visitor", roles: ["DEMO"] };
 
 export const ACCESS_TOKEN = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhZG1pbiJ9.access-signature-value";
 export const REFRESH_TOKEN = "refresh_token_value_0123456789_ABCDEFGHIJKLMN";

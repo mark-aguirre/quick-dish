@@ -3,6 +3,7 @@
 import { ArrowRight, Ellipsis, EyeOff, Pencil } from "lucide-react";
 import Link from "next/link";
 import type { MouseEvent } from "react";
+import { useDemoControlProps } from "../shared/demo";
 import { CategoryArtwork } from "./CategoryArtwork";
 import { productCountLabel, type CategoryView } from "./category-view";
 import { ProductPreviewList } from "./ProductPreviewList";
@@ -24,6 +25,7 @@ interface CategoryCardProps {
  * Deleting sits in the overflow menu, never on the face of the card.
  */
 export function CategoryCard({ category, countKnown, busy, productsHref, onEdit, onToggleVisibility, onDelete }: CategoryCardProps) {
+  const demo = useDemoControlProps();
   const titleId = `category-${category.id}-name`;
 
   function closeMenu(event: MouseEvent<HTMLButtonElement>) {
@@ -47,6 +49,7 @@ export function CategoryCard({ category, countKnown, busy, productsHref, onEdit,
             <button
               type="button"
               disabled={busy}
+              {...demo}
               onClick={(event) => {
                 closeMenu(event);
                 onToggleVisibility();
@@ -58,6 +61,7 @@ export function CategoryCard({ category, countKnown, busy, productsHref, onEdit,
               className="qc-card__menu-danger"
               type="button"
               disabled={busy}
+              {...demo}
               onClick={(event) => {
                 closeMenu(event);
                 onDelete();
@@ -92,6 +96,7 @@ export function CategoryCard({ category, countKnown, busy, productsHref, onEdit,
           className="qc-button qc-button--mint qc-card__edit qd-focusable"
           type="button"
           disabled={busy}
+          {...demo}
           onClick={onEdit}
         >
           <Pencil aria-hidden="true" />

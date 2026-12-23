@@ -3,6 +3,7 @@
 import { X } from "lucide-react";
 import { StaffStatusBadge } from "../../components/StaffStatusBadge";
 import { AccessibleDialog } from "../shared/AccessibleDialog";
+import { useDemoControlProps } from "../shared/demo";
 import { formatManilaDateTime, formatPhp } from "../shared/format";
 import {
   balanceCentavos,
@@ -31,6 +32,7 @@ interface TabDetailPanelProps {
 
 /** One tab in full: what it owes, the rounds the kitchen has, and the shares the money hangs off. */
 export function TabDetailPanel({ detail, busy, onClose, onCloseTab, onMoveTab, onVoidShare, onTakeCash, onRefundShare, onViewReceipt }: Readonly<TabDetailPanelProps>) {
+  const demo = useDemoControlProps();
   const balance = balanceCentavos(detail);
   const statutory = statutoryDiscountCentavos(detail);
   const closed = detail.status === "CLOSED";
@@ -105,14 +107,14 @@ export function TabDetailPanel({ detail, busy, onClose, onCloseTab, onMoveTab, o
                     <span className="qo-money">{formatPhp(share.amountDueCentavos)}</span>
                     <span className="qtb-shares__actions">
                       {canTakeCashForShare(share) ? (
-                        <button className="qst-button qst-button--primary" type="button" disabled={busy} data-testid="share-take-cash" onClick={() => onTakeCash(share)}>Take cash</button>
+                        <button className="qst-button qst-button--primary" type="button" disabled={busy} {...demo} data-testid="share-take-cash" onClick={() => onTakeCash(share)}>Take cash</button>
                       ) : null}
                       {canVoidShare(share) ? (
-                        <button className="qst-button" type="button" disabled={busy} onClick={() => onVoidShare(share)}>Void share</button>
+                        <button className="qst-button" type="button" disabled={busy} {...demo} onClick={() => onVoidShare(share)}>Void share</button>
                       ) : null}
                       {canRefundShare(share) ? (
                         <>
-                          <button className="qst-button" type="button" disabled={busy} onClick={() => onRefundShare(share)}>Refund share</button>
+                          <button className="qst-button" type="button" disabled={busy} {...demo} onClick={() => onRefundShare(share)}>Refund share</button>
                           {share.receiptAvailable ? (
                             <button className="qst-button" type="button" disabled={busy} onClick={() => onViewReceipt(share)}>View receipt</button>
                           ) : null}
@@ -128,8 +130,8 @@ export function TabDetailPanel({ detail, busy, onClose, onCloseTab, onMoveTab, o
 
         {closed ? null : (
           <div className="qtb-detail__actions">
-            <button className="qst-button" type="button" disabled={busy} onClick={onMoveTab}>Move tab</button>
-            <button className="qst-button qst-button--primary" type="button" disabled={busy} onClick={onCloseTab}>Close tab</button>
+            <button className="qst-button" type="button" disabled={busy} {...demo} onClick={onMoveTab}>Move tab</button>
+            <button className="qst-button qst-button--primary" type="button" disabled={busy} {...demo} onClick={onCloseTab}>Close tab</button>
           </div>
         )}
       </div>

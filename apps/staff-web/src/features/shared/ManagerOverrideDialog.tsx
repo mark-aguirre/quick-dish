@@ -1,5 +1,7 @@
 "use client";
 
+import { DEMO_READ_ONLY_CODE, DEMO_READ_ONLY_MESSAGE } from "../../lib/staff-access";
+
 import type { components } from "@quickdish/api-client";
 import { X } from "lucide-react";
 import { useState } from "react";
@@ -33,6 +35,7 @@ const APPROVES: Readonly<Record<OverridablePermission, string>> = {
 
 /** The console's own sentence for a refused approval. The API never says which manager failed which check. */
 function refusalSentence(code: string | undefined, status: number): string {
+  if (code === DEMO_READ_ONLY_CODE) return DEMO_READ_ONLY_MESSAGE;
   if (code === "override-not-overridable") return "A manager can't approve this one. Ask an administrator.";
   if (status === 401) return "That email and password don't match a manager here. Check them and try again.";
   if (status === 403) return "That person can't approve this. Ask a manager or an administrator.";

@@ -11,6 +11,49 @@ import { TileIcon } from "./TileIcon";
 const HOME_ROLE: Readonly<Record<RoleHomeId, StaffRole>> = { cashier: "CASHIER", kitchen: "KITCHEN" };
 
 /**
+ * One launcher's copy and tiles, without any page chrome. Separate from {@link RoleHome} so a screen that shows
+ * more than one launcher — the read-only demo, which belongs to neither station and is offered both — can stack
+ * them inside a single `main` and a single heading outline, instead of nesting two complete pages.
+ *
+ * `headingId` and `headingLevel` are the caller's, because only the caller knows the outline the section lands in.
+ */
+export function RoleHomeTiles({ id, roles, headingId = "qh-home-title", headingLevel = 1 }: Readonly<{
+  id: RoleHomeId;
+  roles: readonly StaffRole[];
+  headingId?: string;
+  headingLevel?: 1 | 2;
+}>) {
+  const screen = roleHomeScreen(id, roles);
+  const Heading = headingLevel === 1 ? "h1" : "h2";
+
+  return (
+    <section className="qh-home__section" aria-labelledby={headingId}>
+      <div className="qh-home__copy">
+        <p className="qh-home__eyebrow">{screen.eyebrow}</p>
+        <Heading id={headingId} className="qh-home__title">{screen.title}</Heading>
+        <p className="qh-home__subtitle">{screen.subtitle}</p>
+      </div>
+      <ul className="qh-tiles">
+        {screen.tiles.map((tile) => (
+          <li key={tile.id}>
+            <Link className={`qh-tile qd-focusable${tile.primary ? " qh-tile--primary" : ""}`} href={tile.href}>
+              <span className="qh-tile__icon">
+                <TileIcon name={tile.icon} />
+              </span>
+              <span className="qh-tile__text">
+                <span className="qh-tile__title">{tile.title}</span>
+                <span className="qh-tile__subtitle">{tile.subtitle}</span>
+              </span>
+              <ChevronRight className="qh-tile__chevron" size={22} strokeWidth={2.2} aria-hidden="true" focusable="false" />
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/**
  * The whole screen a cashier and the kitchen start their shift on. It stands in for the console shell, so there is
  * no sidebar: the brand, the shift pill and the role menu sit in a top bar, one tile per job (icon, job, hint,
  * chevron) fills the page, and the lock the person leaves the terminal with sits at the bottom. The pages behind the
@@ -19,7 +62,6 @@ const HOME_ROLE: Readonly<Record<RoleHomeId, StaffRole>> = { cashier: "CASHIER",
  * The shift pill appears only for a role that may open the shift screen; the kitchen has no drawer to report.
  */
 export function RoleHome({ id, profile, restaurantSlug }: Readonly<{ id: RoleHomeId; profile: StaffProfile; restaurantSlug: string }>) {
-  const screen = roleHomeScreen(id, profile.roles);
   const role = HOME_ROLE[id];
 
   return (
@@ -40,27 +82,7 @@ export function RoleHome({ id, profile, restaurantSlug }: Readonly<{ id: RoleHom
         </div>
       </header>
       <main id="main" className="qh-home" tabIndex={-1} aria-labelledby="qh-home-title">
-        <div className="qh-home__copy">
-          <p className="qh-home__eyebrow">{screen.eyebrow}</p>
-          <h1 id="qh-home-title" className="qh-home__title">{screen.title}</h1>
-          <p className="qh-home__subtitle">{screen.subtitle}</p>
-        </div>
-        <ul className="qh-tiles">
-          {screen.tiles.map((tile) => (
-            <li key={tile.id}>
-              <Link className={`qh-tile qd-focusable${tile.primary ? " qh-tile--primary" : ""}`} href={tile.href}>
-                <span className="qh-tile__icon">
-                  <TileIcon name={tile.icon} />
-                </span>
-                <span className="qh-tile__text">
-                  <span className="qh-tile__title">{tile.title}</span>
-                  <span className="qh-tile__subtitle">{tile.subtitle}</span>
-                </span>
-                <ChevronRight className="qh-tile__chevron" size={22} strokeWidth={2.2} aria-hidden="true" focusable="false" />
-              </Link>
-            </li>
-          ))}
-        </ul>
+        <RoleHomeTiles id={id} roles={profile.roles} />
         <footer className="qh-home__footer">
           <LockScreenButton />
         </footer>

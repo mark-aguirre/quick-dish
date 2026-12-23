@@ -1,4 +1,7 @@
 import { z } from "zod";
+import { DEMO_READ_ONLY_CODE, DEMO_READ_ONLY_MESSAGE } from "../../lib/staff-access";
+
+export { DEMO_READ_ONLY_MESSAGE };
 
 /** One failing field as the BFF reports it. The message names the field, never the rejected value. */
 export interface AdminFieldError {
@@ -18,6 +21,15 @@ export class AdminApiError extends Error {
   ) {
     super("Admin request failed");
   }
+}
+
+/**
+ * True when a request was refused because this is the read-only demo session. Every screen that writes maps
+ * this to {@link DEMO_READ_ONLY_MESSAGE}, so a write that slips past a disabled control — a stale page, a
+ * keyboard submit — explains itself instead of showing "Your account can't do this."
+ */
+export function isDemoReadOnly(error: unknown): boolean {
+  return error instanceof AdminApiError && error.code === DEMO_READ_ONLY_CODE;
 }
 
 const PROBLEM_TYPE_PREFIX = "urn:quickdish:problem:";

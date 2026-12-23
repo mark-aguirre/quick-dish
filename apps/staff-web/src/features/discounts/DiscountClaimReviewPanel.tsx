@@ -1,5 +1,8 @@
+"use client";
+
 import type { components } from "@quickdish/api-client";
 import { Money } from "@quickdish/ui";
+import { useDemoControlProps } from "../shared/demo";
 import { claimPreferenceLabel, claimTypeLabel, claimantLabel, selectedOptionLabel, selectionReasonLabel } from "./discount-view";
 
 type Detail = components["schemas"]["DiscountClaimDetail"];
@@ -11,6 +14,7 @@ export function DiscountClaimReviewPanel({ claim, busy, onBack, onVerify, onReje
   onVerify: () => void;
   onReject: () => void;
 }>) {
+  const demo = useDemoControlProps();
   const label = claimTypeLabel(claim.type);
   return <section className="qd-discounts__review" role="region" aria-label="Claim review">
     <button type="button" className="qd-discounts__back qd-focusable" onClick={onBack}>Back to claims</button>
@@ -25,7 +29,7 @@ export function DiscountClaimReviewPanel({ claim, busy, onBack, onVerify, onReje
       <div><dt>Amount due</dt><dd><Money centavos={claim.calculation.payableCentavos} /></dd></div>
     </dl></section>
     <SelectionSummary selection={claim.calculation.selection} />
-    <div className="qd-discounts__actions"><button type="button" className="qd-discounts__reject qd-focusable" disabled={busy} onClick={onReject}>Reject claim</button><button type="button" className="qd-discounts__verify qd-focusable" disabled={busy} onClick={onVerify}>{busy ? "Saving…" : "Verify claim"}</button></div>
+    <div className="qd-discounts__actions"><button type="button" className="qd-discounts__reject qd-focusable" disabled={busy} {...demo} onClick={onReject}>Reject claim</button><button type="button" className="qd-discounts__verify qd-focusable" disabled={busy} {...demo} onClick={onVerify}>{busy ? "Saving…" : "Verify claim"}</button></div>
   </section>;
 }
 

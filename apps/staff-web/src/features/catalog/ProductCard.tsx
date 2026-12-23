@@ -3,6 +3,7 @@
 import type { components } from "@quickdish/api-client";
 import { useState } from "react";
 import { AccessibleDialog } from "../shared/AccessibleDialog";
+import { useDemoControlProps } from "../shared/demo";
 import { formatPhp } from "../shared/format";
 import { AvailabilityToggle } from "./AvailabilityToggle";
 import { staffProductImageUrl } from "./product-image-url";
@@ -51,6 +52,7 @@ function MoreIcon() {
 }
 
 export function ProductCard({ product, categoryName, busy, onEdit, onToggle, onDelete, onRestock }: ProductCardProps) {
+  const demo = useDemoControlProps();
   const [failedImageUrls, setFailedImageUrls] = useState<ReadonlySet<string>>(() => new Set());
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [restocking, setRestocking] = useState(false);
@@ -96,6 +98,7 @@ export function ProductCard({ product, categoryName, busy, onEdit, onToggle, onD
                 type="button"
                 aria-label={`Restock ${product.name}`}
                 disabled={busy}
+                {...demo}
                 onClick={(event) => {
                   event.currentTarget.closest("details")?.removeAttribute("open");
                   setAddQuantity("10");
@@ -109,6 +112,7 @@ export function ProductCard({ product, categoryName, busy, onEdit, onToggle, onD
               type="button"
               aria-label={`Delete ${product.name}`}
               disabled={busy}
+              {...demo}
               onClick={(event) => {
                 event.currentTarget.closest("details")?.removeAttribute("open");
                 setConfirmDelete(true);
@@ -134,7 +138,7 @@ export function ProductCard({ product, categoryName, busy, onEdit, onToggle, onD
 
       <div className="qm-card__footer">
         <AvailabilityToggle name={product.name} available={product.available} busy={busy} onChange={onToggle} />
-        <button className="qm-card__edit qd-focusable" type="button" disabled={busy} onClick={onEdit}>
+        <button className="qm-card__edit qd-focusable" type="button" disabled={busy} {...demo} onClick={onEdit}>
           <PencilIcon />
           Edit
         </button>

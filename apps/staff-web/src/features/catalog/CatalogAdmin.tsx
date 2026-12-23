@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AccessibleDialog } from "../shared/AccessibleDialog";
 import { adminRequest } from "../shared/admin-api";
 import { categoryPageSchema } from "../shared/admin-schemas";
+import { useDemoControlProps } from "../shared/demo";
 import { ProductForm } from "./ProductForm";
 import { ProductTable } from "./ProductTable";
 
@@ -33,6 +34,7 @@ interface CatalogAdminProps {
 }
 
 export function CatalogAdmin({ initialCategoryId }: CatalogAdminProps = {}) {
+  const demo = useDemoControlProps();
   const [categories, setCategories] = useState<Category[]>([]);
   const [categoryTotal, setCategoryTotal] = useState(0);
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
@@ -83,6 +85,7 @@ export function CatalogAdmin({ initialCategoryId }: CatalogAdminProps = {}) {
                 setEditing(undefined);
                 setShowForm(true);
               }}
+              {...demo}
             >
               <AddIcon />
               Add product

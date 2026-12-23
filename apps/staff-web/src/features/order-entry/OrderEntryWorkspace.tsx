@@ -8,6 +8,7 @@ import { categoryPageSchema, productPageSchema, tablePageSchema } from "../share
 import { AccessibleDialog } from "../shared/AccessibleDialog";
 import { CashTenderDialog } from "../shared/CashTenderDialog";
 import type { CashPaymentView } from "../shared/CashTenderDialog";
+import { useDemoControlProps } from "../shared/demo";
 import { formatPhp } from "../shared/format";
 import { ClaimEntryDialog } from "./ClaimEntryDialog";
 import type { StatutoryClaim } from "./ClaimEntryDialog";
@@ -55,6 +56,9 @@ const CHANNELS: readonly StaffOrderChannel[] = ["DINE_IN_STAFF", "TAKEOUT"];
  * the next order is started, and no part of a customer's identification is written to browser storage.
  */
 export function OrderEntryWorkspace() {
+  // The counter screen is worth seeing, so the demo browses the menu and builds a cart; only the two
+  // controls that would write — creating the order and taking cash for it — are out of reach.
+  const demo = useDemoControlProps();
   const [categories, setCategories] = useState<readonly Category[]>([]);
   const [products, setProducts] = useState<readonly Product[]>([]);
   const [tables, setTables] = useState<readonly Table[]>([]);
@@ -284,7 +288,7 @@ export function OrderEntryWorkspace() {
                   ) : (
                     <>
                       <button type="button" className="qst-button" onClick={startAnother}>Start another order</button>
-                      <button type="button" className="qst-button qst-button--primary" onClick={() => setTendering(true)}>Take cash</button>
+                      <button type="button" className="qst-button qst-button--primary" {...demo} onClick={() => setTendering(true)}>Take cash</button>
                     </>
                   )}
                 </div>
@@ -313,6 +317,7 @@ export function OrderEntryWorkspace() {
                     className="qst-button qst-button--primary"
                     disabled={lines.length === 0 || tableMissing || busy}
                     aria-busy={busy}
+                    {...demo}
                     onClick={() => void create()}
                   >
                     {busy ? "Creating…" : "Create order"}

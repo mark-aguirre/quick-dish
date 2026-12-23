@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AccessibleDialog } from "../shared/AccessibleDialog";
 import { PromotionAnalytics } from "./PromotionAnalytics";
 import { PromotionBuilder } from "./PromotionBuilder";
+import { useDemoControlProps } from "../shared/demo";
 import { PromotionDashboard } from "./PromotionDashboard";
 import type { PromotionUpsertPayload } from "./promotion-form";
 import { promotionPageSchema, promotionProblemSchema, promotionSchema } from "./promotion-schemas";
@@ -43,6 +44,7 @@ async function promotionRequest<T>(path: string, schema: z.ZodType<T>, init: Req
 }
 
 export function PromotionWorkspace() {
+  const demo = useDemoControlProps();
   const [filter, setFilter] = useState<PromotionStatus>("ACTIVE");
   const [items, setItems] = useState<Promotion[]>([]);
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
@@ -183,7 +185,7 @@ export function PromotionWorkspace() {
     {archiveTarget ? <AccessibleDialog labelledBy="qp-archive-title" onClose={() => setArchiveTarget(undefined)} className="qp-archive-dialog">
       <h2 id="qp-archive-title">Archive {archiveTarget.name}?</h2>
       <p>Guests will no longer receive this promotion. Its revision history remains available.</p>
-      <div className="qp-dialog-actions"><button type="button" className="qp-button qp-button--quiet" onClick={() => setArchiveTarget(undefined)}>Keep promotion</button><button type="button" className="qp-button qp-button--danger" onClick={() => { const target = archiveTarget; setArchiveTarget(undefined); void lifecycle(target, "archive"); }}>Archive promotion</button></div>
+      <div className="qp-dialog-actions"><button type="button" className="qp-button qp-button--quiet" onClick={() => setArchiveTarget(undefined)}>Keep promotion</button><button type="button" className="qp-button qp-button--danger" {...demo} onClick={() => { const target = archiveTarget; setArchiveTarget(undefined); void lifecycle(target, "archive"); }}>Archive promotion</button></div>
     </AccessibleDialog> : null}
   </>;
 }

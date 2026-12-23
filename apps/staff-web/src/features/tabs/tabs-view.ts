@@ -1,3 +1,4 @@
+import { DEMO_READ_ONLY_CODE, DEMO_READ_ONLY_MESSAGE } from "../../lib/staff-access";
 import type { components } from "@quickdish/api-client";
 import { formatPhp } from "../shared/format";
 
@@ -111,6 +112,7 @@ export function refundableShareCentavos(share: Pick<StaffTabShare, "amountDueCen
 
 /** What staff read when a share refund is refused. Backend wording is never shown. */
 export function shareRefundRefusal(code: string | undefined): string {
+  if (code === DEMO_READ_ONLY_CODE) return DEMO_READ_ONLY_MESSAGE;
   switch (code) {
     case "override-required":
       return "A manager has to approve this one.";
@@ -148,6 +150,7 @@ export function canVoidShare(share: Pick<StaffTabShare, "status">): boolean {
 
 /** What staff read when an act on a tab is refused. Backend wording is never shown. */
 export function tabRefusalSentence(code: string | undefined): string {
+  if (code === DEMO_READ_ONLY_CODE) return DEMO_READ_ONLY_MESSAGE;
   switch (code) {
     case "override-required":
       return "A manager has to approve this one.";

@@ -1,3 +1,6 @@
+"use client";
+
+import { useDemoControlProps } from "../shared/demo";
 import type { Promotion, PromotionStatus } from "./promotion-schemas";
 
 const FILTERS: readonly { value: PromotionStatus; label: string }[] = [
@@ -126,8 +129,9 @@ function draftNote(promotion: Promotion): string {
 }
 
 export function PromotionDashboard({ filter, items, state, busyId, hasMore, loadingMore, onFilter, onCreate, onEdit, onAction, onArchive, onViewResults, onLoadMore, onRetry }: Props) {
+  const demo = useDemoControlProps();
   return <section className="qp-dashboard" aria-labelledby="qp-title">
-    <header className="qp-header"><div><h1 id="qp-title" className="qd-title-accent">Promotions</h1><p>Plan restaurant offers without changing statutory discount rules.</p></div><button type="button" className="qp-button qp-button--primary" onClick={onCreate}>Create promotion</button></header>
+    <header className="qp-header"><div><h1 id="qp-title" className="qd-title-accent">Promotions</h1><p>Plan restaurant offers without changing statutory discount rules.</p></div><button type="button" className="qp-button qp-button--primary" {...demo} onClick={onCreate}>Create promotion</button></header>
     <div className="qp-filters" role="group" aria-label="Filter promotions">{FILTERS.map(({ value, label }) => <button type="button" key={value} aria-pressed={filter === value} onClick={() => onFilter(value)}>{label}</button>)}</div>
     {state === "loading" ? <p className="qp-state" role="status">Loading promotions…</p> : null}
     {state === "error" ? <section className="qp-state" role="alert"><h2>Promotions could not load</h2><p>Check the connection and try again.</p><button type="button" className="qp-button qp-button--quiet" onClick={onRetry}>Try again</button></section> : null}
@@ -155,12 +159,12 @@ export function PromotionDashboard({ filter, items, state, busyId, hasMore, load
               {/* Results exist only once diners could order under a published revision, so a draft has nothing to show. */}
               {promotion.publishedRevision != null ? <button type="button" disabled={busy} aria-label={`Results for ${promotion.name}`} onClick={() => onViewResults(promotion)}>Results</button> : null}
               {archived ? <span className="qp-read-only">Archived</span> : <>
-                <button type="button" disabled={busy} aria-label={`Edit ${promotion.name}`} onClick={() => onEdit(promotion)}>Edit</button>
-                {promotion.lifecycle === "DRAFT" ? <button type="button" disabled={busy || limitReached} aria-label={`Publish ${promotion.name}`} onClick={() => onAction(promotion, "publish")}>Publish</button> : null}
-                {hasDraftChanges ? <button type="button" disabled={busy || limitReached} aria-label={`Publish changes to ${promotion.name}`} onClick={() => onAction(promotion, "publish")}>Publish changes</button> : null}
-                {promotion.lifecycle === "PUBLISHED" ? <button type="button" disabled={busy} aria-label={`Pause ${promotion.name}`} onClick={() => onAction(promotion, "pause")}>Pause</button> : null}
-                {promotion.lifecycle === "PAUSED" ? <button type="button" disabled={busy || limitReached} aria-label={`Resume ${promotion.name}`} onClick={() => onAction(promotion, "resume")}>Resume</button> : null}
-                <button type="button" disabled={busy} className="qp-action--danger" aria-label={`Archive ${promotion.name}`} onClick={() => onArchive(promotion)}>Archive</button>
+                <button type="button" disabled={busy} {...demo} aria-label={`Edit ${promotion.name}`} onClick={() => onEdit(promotion)}>Edit</button>
+                {promotion.lifecycle === "DRAFT" ? <button type="button" disabled={busy || limitReached} {...demo} aria-label={`Publish ${promotion.name}`} onClick={() => onAction(promotion, "publish")}>Publish</button> : null}
+                {hasDraftChanges ? <button type="button" disabled={busy || limitReached} {...demo} aria-label={`Publish changes to ${promotion.name}`} onClick={() => onAction(promotion, "publish")}>Publish changes</button> : null}
+                {promotion.lifecycle === "PUBLISHED" ? <button type="button" disabled={busy} {...demo} aria-label={`Pause ${promotion.name}`} onClick={() => onAction(promotion, "pause")}>Pause</button> : null}
+                {promotion.lifecycle === "PAUSED" ? <button type="button" disabled={busy || limitReached} {...demo} aria-label={`Resume ${promotion.name}`} onClick={() => onAction(promotion, "resume")}>Resume</button> : null}
+                <button type="button" disabled={busy} className="qp-action--danger" {...demo} aria-label={`Archive ${promotion.name}`} onClick={() => onArchive(promotion)}>Archive</button>
                 {limitReached ? <small className="qp-limit-note">Raise the limit to run this promotion again.</small> : null}
               </>}
             </div>

@@ -44,7 +44,7 @@ export function OrderingSwitchCard({ ordering, note, busy, onNoteChange, onPause
           <p className="qst-ordering__state">You&apos;re accepting orders.</p>
           <div className="qst-field">
             <label htmlFor="qst-note">Message for diners</label>
-            <input id="qst-note" value={note} maxLength={MAX_PAUSE_NOTE_LENGTH} placeholder="We're catching up on orders. Back in 15 minutes." aria-invalid={error ? true : undefined} aria-describedby={error ? "qst-note-error" : "qst-note-hint"} onChange={(event) => onNoteChange(event.target.value)} />
+            <input id="qst-note" value={note} maxLength={MAX_PAUSE_NOTE_LENGTH} disabled={busy} placeholder="We're catching up on orders. Back in 15 minutes." aria-invalid={error ? true : undefined} aria-describedby={error ? "qst-note-error" : "qst-note-hint"} onChange={(event) => onNoteChange(event.target.value)} />
             <p className="qst-hint" id="qst-note-hint">Diners see this instead of the default message.</p>
             {error && <p className="qst-error" id="qst-note-error" role="alert">{error}</p>}
           </div>

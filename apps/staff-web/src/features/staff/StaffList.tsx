@@ -1,6 +1,7 @@
 "use client";
 
 import { StaffStatusBadge } from "../../components/StaffStatusBadge";
+import { useDemoControlProps } from "../shared/demo";
 import { accessBlockedReason, actionsFor, inviteDetail, roleLabels } from "./staff-view";
 import type { StaffAction, StaffMember } from "./staff-view";
 
@@ -28,6 +29,7 @@ const ACCESS_ACTIONS: ReadonlySet<StaffAction> = new Set<StaffAction>(["roles", 
  * stylesheet turns the list into a table, so there is one DOM and one source of truth for a row's actions.
  */
 export function StaffList({ members, signedInId, busyMemberId, onAction }: StaffListProps) {
+  const demo = useDemoControlProps();
   return (
     <ul className="qsm-list">
       <li className="qsm-list__head" aria-hidden="true">
@@ -65,6 +67,7 @@ export function StaffList({ members, signedInId, busyMemberId, onAction }: Staff
                     type="button"
                     disabled={busy || unavailable}
                     title={unavailable ? blocked : undefined}
+                    {...demo}
                     aria-describedby={unavailable ? `qsm-blocked-${member.id}` : undefined}
                     onClick={() => onAction(action, member)}
                   >

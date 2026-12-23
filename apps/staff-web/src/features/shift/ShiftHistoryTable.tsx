@@ -1,5 +1,6 @@
 "use client";
 
+import { useDemoControlProps } from "../shared/demo";
 import { formatManilaDate, formatManilaDateTime, formatPhp } from "../shared/format";
 import { shiftStatusLabel, varianceTone, varianceWording } from "./shift-view";
 import type { ShiftView } from "./shift-view";
@@ -20,6 +21,7 @@ interface ShiftHistoryTableProps {
  * the three, because none of them exists until it is counted.
  */
 export function ShiftHistoryTable({ shifts, canApprove, busy, onApprove, onRead }: Readonly<ShiftHistoryTableProps>) {
+  const demo = useDemoControlProps();
   if (shifts.length === 0) return <p className="qsh-empty">No shift has been opened yet.</p>;
 
   return (
@@ -57,12 +59,12 @@ export function ShiftHistoryTable({ shifts, canApprove, busy, onApprove, onRead 
                   )}
                   {needsApproval ? (
                     canApprove
-                      ? <button type="button" className="qsh-button qd-focusable" disabled={busy} onClick={() => onApprove(shift.id)}>Approve</button>
+                      ? <button type="button" className="qsh-button qd-focusable" disabled={busy} {...demo} onClick={() => onApprove(shift.id)}>Approve</button>
                       : <small>Waiting for a manager</small>
                   ) : null}
                 </td>
                 <td>
-                  <button type="button" className="qsh-button qd-focusable" disabled={busy} onClick={() => onRead(shift.id)}>X-read</button>
+                  <button type="button" className="qsh-button qd-focusable" disabled={busy} {...demo} onClick={() => onRead(shift.id)}>X-read</button>
                 </td>
               </tr>
             );

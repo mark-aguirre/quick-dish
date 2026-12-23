@@ -5,6 +5,7 @@ import { ArrowRight, Armchair, Banknote, Clock3, ReceiptText, TriangleAlert, Und
 import { useState } from "react";
 import { AccessibleDialog } from "../shared/AccessibleDialog";
 import { CashTenderDialog } from "../shared/CashTenderDialog";
+import { useDemoControlProps } from "../shared/demo";
 import { formatManilaDateTime, formatPhp } from "../shared/format";
 import { OrderStatusBadge } from "./OrderStatusBadge";
 import { ReceiptDialog } from "./ReceiptDialog";
@@ -50,6 +51,7 @@ const CANCELLABLE: ReadonlySet<Detail["status"]> = new Set(["AWAITING_PAYMENT", 
 const REASON_LABELS: Readonly<Record<string, string>> = Object.fromEntries(REASON_OPTIONS);
 
 export function OrderDetailsDialog({ detail, onClose, onRefreshed }: Readonly<{ detail: Detail; onClose(): void; onRefreshed?(): void }>) {
+  const demo = useDemoControlProps();
   const [intent, setIntent] = useState<RefundIntent>();
   const [receiptOpen, setReceiptOpen] = useState(false);
   const [tendering, setTendering] = useState(false);
@@ -178,7 +180,7 @@ export function OrderDetailsDialog({ detail, onClose, onRefreshed }: Readonly<{ 
         {canCancel || canRefund || canViewReceipt || canTakeCash ? (
           <footer className="qo-detail__actions">
             {canTakeCash ? (
-              <button type="button" className="qo-detail__action qo-detail__action--primary qd-focusable" data-testid="order-take-cash" onClick={() => setTendering(true)}>
+              <button type="button" className="qo-detail__action qo-detail__action--primary qd-focusable" data-testid="order-take-cash" {...demo} onClick={() => setTendering(true)}>
                 <Banknote aria-hidden="true" />Take cash
               </button>
             ) : null}
@@ -187,13 +189,14 @@ export function OrderDetailsDialog({ detail, onClose, onRefreshed }: Readonly<{ 
                 <ReceiptText aria-hidden="true" />View receipt
               </button>
             ) : null}
-            {canCancel ? <button type="button" className="qo-detail__action qd-focusable" onClick={() => setIntent("cancel")}>Cancel order</button> : null}
+            {canCancel ? <button type="button" className="qo-detail__action qd-focusable" {...demo} onClick={() => setIntent("cancel")}>Cancel order</button> : null}
             {canRefund ? (
               <button
                 type="button"
                 className="qo-detail__action qo-detail__action--primary qd-focusable"
                 disabled={unavailable !== undefined}
                 title={unavailable ? REFUNDS_UNAVAILABLE_SENTENCES[unavailable] : undefined}
+                {...demo}
                 onClick={() => setIntent("refund")}
               >
                 <Undo2 aria-hidden="true" />Refund…

@@ -1,3 +1,4 @@
+import { DEMO_READ_ONLY_CODE, DEMO_READ_ONLY_MESSAGE } from "../../lib/staff-access";
 import type { components } from "@quickdish/api-client";
 import { STAFF_ROLE_LABELS } from "../../lib/staff-access";
 import type { StaffRole } from "../../lib/staff-access";
@@ -65,6 +66,7 @@ export function inviteDetail(member: StaffMember, now = new Date()): string | un
 
 /** What an administrator reads when a change is refused. Backend wording is never shown. */
 export function refusalMessage(code: string | undefined, status: number): string {
+  if (code === DEMO_READ_ONLY_CODE) return DEMO_READ_ONLY_MESSAGE;
   switch (code) {
     case "staff-email-taken":
       return "Someone with that email is already on your team.";

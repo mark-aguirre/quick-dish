@@ -2861,3 +2861,125 @@
     padding-top: 56px;
   }
 }
+
+/* ---------------------------------------------------------------------------
+ * Explore demo: the read-only banner, and the control states a demo session sees.
+ * Mango on deep ink reads as "notice", not "error", and both pairs clear WCAG 2.2 AA.
+ * ------------------------------------------------------------------------- */
+.qs-demo-banner {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--qd-space-2) var(--qd-space-4);
+  margin: 0 0 var(--qd-space-4);
+  padding: var(--qd-space-2) var(--qd-space-4);
+  border: 1.5px solid var(--qh-yellow-border, #e4bb45);
+  border-radius: var(--qd-radius-card);
+  background: var(--qd-warning-bg);
+  color: var(--qd-warning-fg);
+}
+
+.qs-demo-banner__copy {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--qd-space-2);
+  min-width: 0;
+  margin: 0;
+}
+
+.qs-demo-banner__icon {
+  flex: none;
+  margin-top: 2px;
+}
+
+.qs-demo-banner__title {
+  display: block;
+  font-weight: 800;
+}
+
+.qs-demo-banner__detail {
+  display: block;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.qs-demo-banner__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--qd-space-2);
+}
+
+.qs-demo-banner__link,
+.qs-demo-banner__signout {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--qd-target-min);
+  padding: 0 var(--qd-space-3);
+  border: 1.5px solid currentcolor;
+  border-radius: var(--qd-radius-control);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.qs-demo-banner__signout {
+  text-decoration: none;
+}
+
+.qs-demo-banner__link:hover,
+.qs-demo-banner__signout:hover:not(:disabled) {
+  background: rgb(107 71 0 / 8%);
+}
+
+.qs-demo-banner__signout:disabled {
+  cursor: progress;
+  opacity: 0.7;
+}
+
+.qs-demo-banner__error {
+  flex-basis: 100%;
+  margin: 0;
+  font-weight: 700;
+}
+
+/* The sign-in page's demo entry point, under the form and behind a hairline "or". */
+.qs-demo-start {
+  display: flex;
+  flex-direction: column;
+  gap: var(--qd-space-3);
+}
+
+.qs-demo-start__divider {
+  display: flex;
+  align-items: center;
+  gap: var(--qd-space-3);
+  margin: 0;
+  color: var(--qd-muted);
+  font-size: 0.875rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+}
+
+.qs-demo-start__divider::before,
+.qs-demo-start__divider::after {
+  flex: 1;
+  height: 1px;
+  background: var(--color-border, var(--qd-line));
+  content: "";
+}
+
+.qs-demo-start__note {
+  margin: 0;
+  color: var(--qd-muted);
+  font-size: 0.875rem;
+  text-align: center;
+}

@@ -1,6 +1,7 @@
 "use client";
 
 import { Ellipsis, Pencil } from "lucide-react";
+import { useDemoControlProps } from "../shared/demo";
 import { TableIllustration } from "./TableIllustration";
 import { TableStatusBadge } from "./TableStatusBadge";
 import { chairSummary, type TableView } from "./table-view";
@@ -15,6 +16,7 @@ interface TableCardProps {
 }
 
 export function TableCard({ table, selected, busy, onSelect, onEdit, onToggleService }: TableCardProps) {
+  const demo = useDemoControlProps();
   const titleId = `table-${table.id}-name`;
   return (
     <article className="qt-card" data-selected={selected ? "true" : undefined} data-status={table.status} aria-labelledby={titleId} aria-busy={busy || undefined}>
@@ -28,10 +30,10 @@ export function TableCard({ table, selected, busy, onSelect, onEdit, onToggleSer
       <details className="qt-card__menu">
         <summary className="qt-card__more qd-focusable" aria-label={`More actions for ${table.label}`}><Ellipsis aria-hidden="true" /></summary>
         <div className="qt-card__menu-panel">
-          <button type="button" disabled={busy} onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); onEdit(); }}>
+          <button type="button" disabled={busy} {...demo} onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); onEdit(); }}>
             <Pencil aria-hidden="true" /> Edit table
           </button>
-          <button type="button" disabled={busy} onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); onToggleService(); }}>
+          <button type="button" disabled={busy} {...demo} onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); onToggleService(); }}>
             {table.active ? "Take table out of service" : "Return table to service"}
           </button>
         </div>

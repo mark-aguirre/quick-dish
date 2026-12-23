@@ -123,10 +123,11 @@ describe("staff route access policy", () => {
     expect(homePathFor(["CASHIER"])).toBe("/home");
   });
 
-  it("names all four roles the API issues", () => {
-    const roles: readonly StaffRole[] = ["ADMIN", "MANAGER", "CASHIER", "KITCHEN"];
+  it("names every role the API issues, the demo visitor included", () => {
+    // DEMO is last on purpose: it is not a job in a restaurant, it is the public read-only session.
+    const roles: readonly StaffRole[] = ["ADMIN", "MANAGER", "CASHIER", "KITCHEN", "DEMO"];
 
     expect(Object.keys(STAFF_ROLE_LABELS)).toEqual([...roles]);
-    expect(roles.map((role) => STAFF_ROLE_LABELS[role])).toEqual(["Administrator", "Manager", "Cashier", "Kitchen staff"]);
+    expect(roles.map((role) => STAFF_ROLE_LABELS[role])).toEqual(["Administrator", "Manager", "Cashier", "Kitchen staff", "Demo (read-only)"]);
   });
 });

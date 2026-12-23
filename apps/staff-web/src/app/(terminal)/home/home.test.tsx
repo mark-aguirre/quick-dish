@@ -1,7 +1,7 @@
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { homePathFor, roleHomeFor } from "../../../lib/staff-access";
-import { ADMIN_PROFILE, CASHIER_PROFILE, KITCHEN_PROFILE, MANAGER_PROFILE, sessionCookies, useStaffEnvironment } from "../../../test/session-fixtures";
+import { ADMIN_PROFILE, CASHIER_PROFILE, DEMO_PROFILE, KITCHEN_PROFILE, MANAGER_PROFILE, sessionCookies, useStaffEnvironment } from "../../../test/session-fixtures";
 import { ForbiddenSignal, navigation, setRequestCookies } from "../../../test/next-mocks";
 import RoleHomePage from "./page";
 
@@ -85,6 +85,47 @@ describe("cashier home", () => {
 
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("No shift open"));
     expect(fetchMock.mock.calls[0][0]).toBe("/api/shifts/current");
+  });
+});
+
+describe("demo home", () => {
+  /**
+   * The launcher is one of the areas the demo must reach, and the demo belongs to neither station, so it is
+   * offered both. The two tile sets share one `main` and one heading outline: stacking two complete launchers
+   * would duplicate `id="main"` and the page heading, and break the skip link.
+   */
+  it("offers both launchers in one outline, with the read-only banner and a way back", async () => {
+    setRequestCookies(sessionCookies(DEMO_PROFILE));
+    render(await RoleHomePage());
+
+    expect(screen.getAllByRole("main")).toHaveLength(1);
+    expect(screen.getAllByRole("heading", { level: 1 }).map((heading) => heading.textContent)).toEqual(["Cashier home"]);
+    expect(screen.getByRole("heading", { level: 2, name: "Kitchen home" })).toBeInTheDocument();
+    expect(new Set(document.querySelectorAll("[id]")).size).toBe(document.querySelectorAll("[id]").length);
+
+    expect(screen.getByText("Demo (read-only)")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Back to the console" })).toHaveAttribute("href", "/orders");
+  });
+
+  it("shows every tile of both stations, because the demo is granted every area", async () => {
+    setRequestCookies(sessionCookies(DEMO_PROFILE));
+    render(await RoleHomePage());
+
+    const hrefs = screen.getAllByRole("list").flatMap((list) => within(list).getAllByRole("link").map((tile) => tile.getAttribute("href")));
+    expect(hrefs).toEqual([
+      "/order-entry", "/tabs", "/orders", "/payments", "/discounts", "/shift",
+      "/kitchen", "/kitchen#column-new", "/kitchen#column-preparing",
+    ]);
+  });
+
+  it("leaves out the terminal chrome a station needs and a visitor does not", async () => {
+    setRequestCookies(sessionCookies(DEMO_PROFILE));
+    render(await RoleHomePage());
+
+    expect(screen.queryByRole("button", { name: "Lock screen" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /menu for/ })).not.toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
 

@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { AdminApiError, adminRequest } from "../shared/admin-api";
 import { staffMemberPageSchema, staffMemberSchema } from "../shared/admin-schemas";
+import { useDemoControlProps } from "../shared/demo";
 import { DeactivateStaffDialog } from "./DeactivateStaffDialog";
 import { InviteStaffDialog } from "./InviteStaffDialog";
 import { RoleEditorDialog } from "./RoleEditorDialog";
@@ -26,6 +27,7 @@ const PAGE = "/api/staff/members?page=0&size=50";
  * visible.
  */
 export function StaffWorkspace({ signedInId }: Readonly<{ signedInId: string }>) {
+  const demo = useDemoControlProps();
   const [members, setMembers] = useState<StaffMember[]>();
   const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
   const [busyMemberId, setBusyMemberId] = useState<string>();
@@ -148,7 +150,7 @@ export function StaffWorkspace({ signedInId }: Readonly<{ signedInId: string }>)
           <p>Invite your team, set what they can open, and remove access when someone leaves.</p>
         </div>
         {loadState === "ready" && (
-          <button className="qsm-button qsm-button--primary" type="button" disabled={busy} onClick={() => setDialog({ kind: "invite" })}>
+          <button className="qsm-button qsm-button--primary" type="button" disabled={busy} {...demo} onClick={() => setDialog({ kind: "invite" })}>
             Invite staff
           </button>
         )}

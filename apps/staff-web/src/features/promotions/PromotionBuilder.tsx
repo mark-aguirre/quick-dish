@@ -4,6 +4,7 @@ import type { components } from "@quickdish/api-client";
 import { useEffect, useState } from "react";
 import { tablePageSchema, categoryPageSchema, productPageSchema } from "../shared/admin-schemas";
 import { adminRequest } from "../shared/admin-api";
+import { useDemoControlProps } from "../shared/demo";
 import { CombinationSection } from "./CombinationSection";
 import { ComplianceSection } from "./ComplianceSection";
 import { ConditionsSection } from "./ConditionsSection";
@@ -36,6 +37,7 @@ async function loadAllPages<T>(loadPage: (page: number) => Promise<Page<T>>): Pr
 }
 
 export function PromotionBuilder({ promotion, initialError, onCancel, onSave }: Props) {
+  const demo = useDemoControlProps();
   const [draft, setDraft] = useState<PromotionDraft>(() => initialPromotionDraft(promotion));
   const recoveredNotice = promotion?.lifecycle === "DRAFT";
   const [categories, setCategories] = useState<Category[]>([]);
@@ -98,7 +100,7 @@ export function PromotionBuilder({ promotion, initialError, onCancel, onSave }: 
       <CombinationSection draft={draft} update={update} />
       <ComplianceSection draft={draft} update={update} />
       <ReviewSection draft={draft} />
-      <div className="qp-builder__actions"><button type="button" className="qp-button qp-button--quiet" onClick={onCancel}>Cancel</button><button type="submit" className="qp-button qp-button--primary" disabled={saving}>{saving ? "Saving…" : promotion ? "Save changes" : "Save draft"}</button></div>
+      <div className="qp-builder__actions"><button type="button" className="qp-button qp-button--quiet" onClick={onCancel}>Cancel</button><button type="submit" className="qp-button qp-button--primary" disabled={saving} {...demo}>{saving ? "Saving…" : promotion ? "Save changes" : "Save draft"}</button></div>
     </form>
   </section>;
 }

@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), "..");
-const SERVER_ONLY = ["lib/backend-proxy", "lib/staff-session", "lib/staff-auth", "lib/staff-env", "lib/staff-guard", "lib/session-refresh", "lib/request-guards"];
+const SERVER_ONLY = ["lib/backend-proxy", "lib/staff-session", "lib/staff-auth", "lib/staff-env", "lib/staff-guard", "lib/session-refresh", "lib/request-guards", "lib/staff-demo", "lib/demo-throttle"];
 
 /**
  * The one approved use of browser storage. Kitchen preferences (sound, volume, auto-print, paper size, the

@@ -1,3 +1,5 @@
+"use client";
+
 import {
   ChefHat,
   CircleCheck,
@@ -9,6 +11,7 @@ import {
   ShoppingBag,
   Utensils,
 } from "lucide-react";
+import { useDemoControlProps } from "../shared/demo";
 import { ALL_STATIONS, type StationFilter } from "./kitchen-prefs";
 import type { KitchenOrder } from "./kitchen-schema";
 import { isTakeaway, itemsForStation, orderRelativeTime, ticketActionsFor, transitionKey } from "./kitchen-view";
@@ -40,6 +43,7 @@ export function OrderTicket({
   board = ALL_STATIONS,
   onAdvance,
 }: OrderTicketProps) {
+  const demo = useDemoControlProps();
   const actions = ticketActionsFor(order, board);
   const items = itemsForStation(order, board);
   const fulfillmentIsTakeaway = isTakeaway(order);
@@ -124,6 +128,7 @@ export function OrderTicket({
               type="button"
               className={`qk-action qk-action--${action.target === "PREPARING" ? "new" : "preparing"}`}
               disabled={busy || transitionsDisabled}
+              {...demo}
               data-order-action={order.id}
               data-ticket-action={action.stationId ?? "default"}
               onClick={() => onAdvance(order, action.target, action.stationId)}

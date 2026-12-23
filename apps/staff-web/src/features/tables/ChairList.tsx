@@ -1,6 +1,7 @@
 "use client";
 
 import { ArrowDown, ArrowUp, Pencil, QrCode } from "lucide-react";
+import { useDemoControlProps } from "../shared/demo";
 import type { Chair } from "./table-view";
 
 interface ChairListProps {
@@ -13,6 +14,7 @@ interface ChairListProps {
 }
 
 export function ChairList({ tableLabel, chairs, selectedId, onSelect, onEdit, onMove }: ChairListProps) {
+  const demo = useDemoControlProps();
   return (
     <ul className="qt-chair-list" role="list" aria-label={`Chairs at ${tableLabel}`}>
       {chairs.map((chair, index) => (
@@ -24,9 +26,9 @@ export function ChairList({ tableLabel, chairs, selectedId, onSelect, onEdit, on
           </button>
           <div className="qt-chair-row__actions">
             <button className="qd-focusable" type="button" onClick={() => onSelect(chair)} aria-label={`View QR for ${chair.label}`}><QrCode aria-hidden="true" /><span>View QR</span></button>
-            <button className="qd-focusable" type="button" onClick={() => onEdit(chair)} aria-label={`Edit ${chair.label}`}><Pencil aria-hidden="true" /><span>Edit</span></button>
-            <button className="qd-focusable" type="button" disabled={index === 0} onClick={() => onMove(index, -1)} aria-label={`Move ${chair.label} up`}><ArrowUp aria-hidden="true" /></button>
-            <button className="qd-focusable" type="button" disabled={index === chairs.length - 1} onClick={() => onMove(index, 1)} aria-label={`Move ${chair.label} down`}><ArrowDown aria-hidden="true" /></button>
+            <button className="qd-focusable" type="button" {...demo} onClick={() => onEdit(chair)} aria-label={`Edit ${chair.label}`}><Pencil aria-hidden="true" /><span>Edit</span></button>
+            <button className="qd-focusable" type="button" disabled={index === 0} {...demo} onClick={() => onMove(index, -1)} aria-label={`Move ${chair.label} up`}><ArrowUp aria-hidden="true" /></button>
+            <button className="qd-focusable" type="button" disabled={index === chairs.length - 1} {...demo} onClick={() => onMove(index, 1)} aria-label={`Move ${chair.label} down`}><ArrowDown aria-hidden="true" /></button>
           </div>
         </li>
       ))}

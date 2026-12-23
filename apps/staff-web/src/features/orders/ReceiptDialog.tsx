@@ -4,6 +4,7 @@ import { Printer, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { AdminApiError, adminRequest } from "../shared/admin-api";
 import { AccessibleDialog } from "../shared/AccessibleDialog";
+import { useDemoControlProps } from "../shared/demo";
 import { formatManilaDate, formatManilaDateTime, formatPhp } from "../shared/format";
 import { receiptPrintSchema, staffReceiptSchema } from "./receipt-schema";
 import type { StaffReceipt } from "./receipt-schema";
@@ -55,6 +56,8 @@ interface ReceiptDialogProps {
  * before.
  */
 export function ReceiptDialog({ orderId, orderNumber, receiptPath, printsPath, eyebrow, onClose, print }: Readonly<ReceiptDialogProps>) {
+  // Reading the receipt is fine; printing it records a reprint in the receipt trail, which is a write.
+  const demo = useDemoControlProps();
   const [state, setState] = useState<LoadState>({ kind: "loading" });
   const [printing, setPrinting] = useState(false);
   const [printFailed, setPrintFailed] = useState(false);
@@ -118,7 +121,7 @@ export function ReceiptDialog({ orderId, orderNumber, receiptPath, printsPath, e
         </div>
         <div className="qo-receipt__actions">
           {receipt ? (
-            <button type="button" className="qo-detail__action qo-detail__action--primary qd-focusable" data-testid="staff-receipt-print" aria-busy={printing} disabled={printing} onClick={() => void recordThenPrint()}>
+            <button type="button" className="qo-detail__action qo-detail__action--primary qd-focusable" data-testid="staff-receipt-print" aria-busy={printing} disabled={printing} {...demo} onClick={() => void recordThenPrint()}>
               <Printer aria-hidden="true" />{printing ? "Printing…" : "Print"}
             </button>
           ) : null}

@@ -51,7 +51,7 @@ export function RestaurantProfileCard({ name, slug, logoImageId, busy, onNameCha
       <div className="qst-profile">
         <div className="qst-field">
           <label htmlFor="qst-name">Restaurant name</label>
-          <input id="qst-name" value={name} maxLength={MAX_NAME_LENGTH} autoComplete="organization" aria-invalid={error ? true : undefined} aria-describedby={error ? "qst-name-error" : "qst-slug"} onChange={(event) => onNameChange(event.target.value)} />
+          <input id="qst-name" value={name} maxLength={MAX_NAME_LENGTH} disabled={busy} autoComplete="organization" aria-invalid={error ? true : undefined} aria-describedby={error ? "qst-name-error" : "qst-slug"} onChange={(event) => onNameChange(event.target.value)} />
           <p className="qst-hint" id="qst-slug">Your ordering code stays {slug}, so printed QR codes keep working.</p>
           {error && <p className="qst-error" id="qst-name-error" role="alert">{error}</p>}
         </div>

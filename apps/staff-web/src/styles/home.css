@@ -183,6 +183,14 @@
 .qh-home:focus {
   outline: none;
 }
+/* One launcher inside the page. The read-only demo stacks two of these, so the section carries the same
+ * column layout and gap the main region used to apply to the copy and the tiles directly. */
+.qh-home__section {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
+}
 .qh-home__copy {
   display: grid;
   gap: var(--qd-space-1);

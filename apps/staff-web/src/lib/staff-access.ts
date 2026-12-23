@@ -1,5 +1,11 @@
-/** Roles the QuickDish API issues to staff (`StaffProfile.roles` in the contract). */
-export type StaffRole = "ADMIN" | "MANAGER" | "CASHIER" | "KITCHEN";
+/**
+ * Roles the QuickDish API issues to staff (`StaffProfile.roles` in the contract).
+ *
+ * `DEMO` is the public read-only demo visitor. It is not assignable by a restaurant — the API answers `400` to
+ * an invitation or role change naming it, and it is absent from the contract's `StaffRoleName` so no role
+ * picker offers it. The only `DEMO` account is the one the operator-only seed route creates in the demo tenant.
+ */
+export type StaffRole = "ADMIN" | "MANAGER" | "CASHIER" | "KITCHEN" | "DEMO";
 
 /** The non-secret profile the console shows. It is only ever read from the verified session cookie. */
 export interface StaffProfile {
@@ -78,9 +84,34 @@ export const STAFF_ROLE_LABELS: Readonly<Record<StaffRole, string>> = {
   MANAGER: "Manager",
   CASHIER: "Cashier",
   KITCHEN: "Kitchen staff",
+  DEMO: "Demo (read-only)",
 };
 
+/** True when these roles are the public read-only demo visitor's. */
+export function isDemoRole(roles: readonly StaffRole[]): boolean {
+  return roles.includes("DEMO");
+}
+
+/**
+ * The problem slug the API and the BFF both answer a demo write with, and the one sentence every console
+ * screen maps it to. Kept beside the role so the refusal and its wording cannot drift apart.
+ */
+export const DEMO_READ_ONLY_CODE = "demo-read-only";
+export const DEMO_READ_ONLY_MESSAGE = "Demo is read-only. Create a restaurant account to make changes.";
+
+/**
+ * Where a demo visitor lands. It must be an area inside the console shell, so the first screen of the demo
+ * carries the sidebar, the account menu and the read-only banner. Orders is the one every demo tenant has
+ * something to show on.
+ */
+export const DEMO_HOME_PATH = "/orders";
+
 function holdsAny(held: readonly StaffRole[], allowed: readonly StaffRole[]): boolean {
+  // The demo session reads every area. Stating that once here, rather than adding "DEMO" to all seventeen
+  // rows of STAFF_ROUTES, is what keeps a route added next month reachable without anyone remembering this
+  // feature — the same reason the API refuses writes by method rather than by an allowlist of paths. What a
+  // demo session may actually read is still the API's decision, through the permission matrix.
+  if (isDemoRole(held)) return true;
   return held.some((role) => allowed.includes(role));
 }
 
@@ -103,6 +134,9 @@ export function canAccessRoute(roles: readonly StaffRole[], id: StaffRouteId): b
 
 /** Where a person lands after signing in, or `null` when no role grants any area. */
 export function homePathFor(roles: readonly StaffRole[]): string | null {
+  // A demo visitor is granted every route, so the first one in declaration order would be the tile launcher
+  // at /home — a screen with no sidebar and no way back into the console. Name their landing area instead.
+  if (isDemoRole(roles)) return DEMO_HOME_PATH;
   return routesFor(roles)[0]?.href ?? null;
 }
 
@@ -111,6 +145,9 @@ export function homePathFor(roles: readonly StaffRole[]): string | null {
  * cooks gets the cashier launcher, because it is the larger of the two jobs and the kitchen board is one tap away.
  */
 export function roleHomeFor(roles: readonly StaffRole[]): RoleHomeId | null {
+  // A demo visitor may open the launcher, but does not belong to either station: they work the console, with
+  // its sidebar, and visit /home to see what the two terminals look like.
+  if (isDemoRole(roles)) return null;
   if (!canAccessRoute(roles, "home")) return null;
   return roles.includes("CASHIER") ? "cashier" : "kitchen";
 }

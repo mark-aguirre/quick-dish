@@ -1,4 +1,5 @@
 import type { components } from "@quickdish/api-client";
+import { DEMO_READ_ONLY_CODE, DEMO_READ_ONLY_MESSAGE } from "../../lib/staff-access";
 
 export type DataSubjectKind = components["schemas"]["DataSubjectKind"];
 export type DataSubjectRequestKind = components["schemas"]["DataSubjectRequestKind"];
@@ -154,7 +155,8 @@ export function isUsableSearchRange(from: string, to: string): boolean {
 }
 
 /** What an administrator reads when the register refuses a call. Backend wording is never shown. */
-export function privacyRefusalSentence(code: string | undefined, status: number): string {
+export function privacyRefusalSentence(code: string | undefined, status: number, isDemo = false): string {
+  if (code === DEMO_READ_ONLY_CODE) return DEMO_READ_ONLY_MESSAGE;
   switch (code) {
     case "dsr-state-invalid":
       return "This request has already been answered. Record a new one instead.";
@@ -170,7 +172,9 @@ export function privacyRefusalSentence(code: string | undefined, status: number)
       break;
   }
   if (status === 400) return "Check the highlighted details and try again.";
-  if (status === 403) return "Your account can't handle data-subject requests.";
+  // The access pack is a GET, so a demo session reaches the API and is refused there for the evidence
+  // permission it does not hold. Naming the demo is clearer than naming an account the visitor does not have.
+  if (status === 403) return isDemo ? "The demo can't open an access pack." : "Your account can't handle data-subject requests.";
   if (status === 404) return "That request is no longer in the register.";
   if (status === 429) return "That's too many requests just now. Try again in a moment.";
   return "The privacy register could not be reached. Check the connection and try again.";

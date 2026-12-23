@@ -1,5 +1,7 @@
 "use client";
 
+import { useDemoControlProps } from "../shared/demo";
+
 interface AvailabilityToggleProps {
   name: string;
   available: boolean;
@@ -20,11 +22,13 @@ export function AvailabilityToggle({
   stateLabels = { on: "Available", off: "Unavailable" },
   actionLabel,
 }: AvailabilityToggleProps) {
+  const demo = useDemoControlProps();
   return (
     <button
       className="qm-availability qd-focusable"
       type="button"
       disabled={busy}
+      {...demo}
       aria-pressed={available}
       aria-label={actionLabel ?? `${available ? "Mark" : "Make"} ${name} ${available ? "unavailable" : "available"}`}
       onClick={onChange}

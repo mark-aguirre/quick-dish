@@ -1,6 +1,7 @@
 "use client";
 
 import { ArrowRight, ListOrdered } from "lucide-react";
+import { useDemoControlProps } from "../shared/demo";
 import type { CategoryView } from "./category-view";
 
 interface CategoryOrderPanelProps {
@@ -10,6 +11,7 @@ interface CategoryOrderPanelProps {
 
 /** The running order of the menu, written out the way a guest meets it. */
 export function CategoryOrderPanel({ categories, onChangeOrder }: CategoryOrderPanelProps) {
+  const demo = useDemoControlProps();
   return (
     <section className="qc-order" aria-labelledby="qc-order-title">
       <div className="qc-order__copy">
@@ -30,7 +32,7 @@ export function CategoryOrderPanel({ categories, onChangeOrder }: CategoryOrderP
         ))}
       </ol>
 
-      <button className="qc-button qc-button--outline qd-focusable" type="button" onClick={onChangeOrder}>
+      <button className="qc-button qc-button--outline qd-focusable" type="button" {...demo} onClick={onChangeOrder}>
         <ListOrdered aria-hidden="true" />
         Change order
       </button>

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AdminApiError, adminRequest } from "../shared/admin-api";
 import { staffMemberPageSchema } from "../shared/admin-schemas";
 import { formatManilaDate, formatManilaDateTime } from "../shared/format";
+import { demoControlProps, useIsDemo } from "../shared/demo";
 import { AccessPackDocument } from "./AccessPackDocument";
 import { ClaimLinkSearch } from "./ClaimLinkSearch";
 import { FulfilmentPanel } from "./FulfilmentPanel";
@@ -45,6 +46,9 @@ const OPEN_STATES: readonly DataSubjectRequestState[] = ["RECEIVED", "IDENTITY_V
  * by design, and no row can be changed once it is closed.
  */
 export function PrivacyWorkspace() {
+  // The register itself reads fine for a demo session; only the panels that answer a request are locked.
+  const isDemo = useIsDemo();
+  const demo = demoControlProps(isDemo);
   const [state, setState] = useState<DataSubjectRequestState | "">("");
   const [subjectKind, setSubjectKind] = useState<DataSubjectKind | "">("");
   const [page, setPage] = useState(0);
@@ -94,8 +98,8 @@ export function PrivacyWorkspace() {
 
   const refuseWith = useCallback((error: unknown) => {
     const status = error instanceof AdminApiError ? error.status : 500;
-    setNotice({ tone: "alert", text: privacyRefusalSentence(error instanceof AdminApiError ? error.code : undefined, status) });
-  }, []);
+    setNotice({ tone: "alert", text: privacyRefusalSentence(error instanceof AdminApiError ? error.code : undefined, status, isDemo) });
+  }, [isDemo]);
 
   async function act<T>(run: () => Promise<T>, onDone?: (value: T) => void) {
     if (busy) return;
@@ -184,12 +188,12 @@ export function PrivacyWorkspace() {
           <h1 className="qd-title-accent">Privacy</h1>
           <p>Requests from diners and your own team about the personal data this restaurant holds.</p>
         </div>
-        {!intake && <button type="button" className="qpv-button qpv-button--primary" disabled={busy} onClick={() => { setIntake(true); setSelected(undefined); }}>Record a request</button>}
+        {!intake && <button type="button" className="qpv-button qpv-button--primary" disabled={busy} {...demo} onClick={() => { setIntake(true); setSelected(undefined); }}>Record a request</button>}
       </header>
 
       {notice && <p className={`qpv-notice qpv-notice--${notice.tone}`} role={notice.tone}>{notice.text}</p>}
 
-      {intake && <RequestIntakeForm team={team} busy={busy} onCancel={() => setIntake(false)} onSubmit={record} />}
+      {intake && <RequestIntakeForm team={team} busy={busy || isDemo} onCancel={() => setIntake(false)} onSubmit={record} />}
 
       <section className="qpv-filters" aria-label="Register filters">
         <label className="qpv-field">
@@ -286,7 +290,7 @@ export function PrivacyWorkspace() {
 
           <IdentityVerificationCard
             request={selected}
-            busy={busy}
+            busy={busy || isDemo}
             onVerify={(method, verificationNote) => step("identity", { verificationMethod: method, note: verificationNote }, "The identity check is recorded.")}
           />
 
@@ -298,7 +302,7 @@ export function PrivacyWorkspace() {
             />
           )}
 
-          {selected.state === "IDENTITY_VERIFIED" && <FulfilmentPanel request={selected} busy={busy} onFulfil={fulfil} onClose={close} />}
+          {selected.state === "IDENTITY_VERIFIED" && <FulfilmentPanel request={selected} busy={busy || isDemo} onFulfil={fulfil} onClose={close} />}
 
           {!OPEN_STATES.includes(selected.state) && (
             <p className="qpv-detail__closed">

@@ -1,3 +1,4 @@
+import { DEMO_READ_ONLY_CODE, DEMO_READ_ONLY_MESSAGE } from "../../lib/staff-access";
 import { formatPhp } from "./format";
 
 /**
@@ -41,6 +42,7 @@ export function tenderHint(amountDueCentavos: number, tenderedCentavos: number |
  * amounts and states a cashier has no use for, and nothing from the backend is ever shown as prose.
  */
 export function cashRefusalSentence(code: string | undefined): string {
+  if (code === DEMO_READ_ONLY_CODE) return DEMO_READ_ONLY_MESSAGE;
   switch (code) {
     case "cash-tender-invalid":
       return "Check the tender. It has to cover the amount due and can't be more than ₱10,000 above it.";

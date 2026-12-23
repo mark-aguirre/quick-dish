@@ -18,8 +18,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { kitchenBoardSchema, kitchenStationListSchema } from "../kitchen/kitchen-schema";
 import type { KitchenStation } from "../kitchen/kitchen-schema";
 import { AccessibleDialog } from "../shared/AccessibleDialog";
-import { AdminApiError, adminRequest, adminVoid } from "../shared/admin-api";
+import { AdminApiError, DEMO_READ_ONLY_MESSAGE, adminRequest, adminVoid, isDemoReadOnly } from "../shared/admin-api";
 import { categoryPageSchema, categorySchema, productPageSchema } from "../shared/admin-schemas";
+import { useDemoControlProps } from "../shared/demo";
 import { CategoryCard } from "./CategoryCard";
 import { CategoryFormDialog } from "./CategoryFormDialog";
 import { CategoryOrderPanel } from "./CategoryOrderPanel";
@@ -65,6 +66,7 @@ function LoadingCategories() {
  * the API's rule, so deleting a category can never take products with it.
  */
 export function CategoriesWorkspace() {
+  const demo = useDemoControlProps();
   const [categories, setCategories] = useState<Category[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [productsKnown, setProductsKnown] = useState(true);
@@ -166,8 +168,8 @@ export function CategoriesWorkspace() {
         tone: "status",
         text: `${saved.name} is now ${saved.available ? "visible to guests" : "hidden from guests"}. Its products are unchanged.`,
       });
-    } catch {
-      setNotice({ tone: "alert", text: "We couldn't change that category's visibility. Try again." });
+    } catch (error) {
+      setNotice({ tone: "alert", text: isDemoReadOnly(error) ? DEMO_READ_ONLY_MESSAGE : "We couldn't change that category's visibility. Try again." });
     } finally {
       setBusyId(undefined);
     }
@@ -253,6 +255,7 @@ export function CategoriesWorkspace() {
           <button
             className="qc-button qc-button--primary qd-focusable"
             type="button"
+            {...demo}
             onClick={() => {
               setNotice(undefined);
               setEditing({});
@@ -352,6 +355,7 @@ export function CategoriesWorkspace() {
                 className="qc-button qc-button--outline qd-focusable"
                 type="button"
                 disabled={views.length < 2}
+                {...demo}
                 onClick={() => {
                   setNotice(undefined);
                   setReordering(true);
@@ -370,7 +374,7 @@ export function CategoriesWorkspace() {
               <span className="qc-empty__mark" aria-hidden="true"><LayoutGrid /></span>
               <h2>No categories yet</h2>
               <p>Add your first category, then add products to it from the Menu page.</p>
-              <button className="qc-button qc-button--primary qd-focusable" type="button" onClick={() => setEditing({})}>
+              <button className="qc-button qc-button--primary qd-focusable" type="button" {...demo} onClick={() => setEditing({})}>
                 <Plus aria-hidden="true" />
                 Add category
               </button>
