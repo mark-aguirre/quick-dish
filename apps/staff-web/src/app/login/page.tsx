@@ -44,7 +44,8 @@ export default async function LoginPage({ searchParams }: Readonly<{ searchParam
         </p>
         <div className="qs-signin__hero">
           <Image src="/auth/hero-counter.png" width={420} height={420} alt="The QuickDish mascot plating an order at the pass counter" priority />
-          <h2 className="qs-signin__headline" id="qs-signin-headline">Ready for service?</h2>
+          {/* Styled as a headline but not a heading: the page's first heading has to be the h1 below. */}
+          <p className="qs-signin__headline" id="qs-signin-headline">Ready for service?</p>
           <p className="qs-signin__tagline">Orders, tables, and kitchen updates in one place.</p>
         </div>
       </section>

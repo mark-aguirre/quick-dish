@@ -36,11 +36,12 @@
   position: absolute;
   inset: 0;
   /*
-   * The tile goes through Next's image optimizer rather than the raw 1024px PNG: a CSS background cannot use
-   * next/image, and the supplied file ships byte-identical at /auth/pattern-butter.png, so the optimizer URL
-   * is how this layer gets a 384px-wide optimized copy instead of a 1.8 MB download.
+   * A CSS background cannot use next/image, so this layer points at a tile pre-scaled to the 320px it renders
+   * at instead of the 1024px source. Referencing /_next/image by hand would couple the stylesheet to an
+   * internal endpoint and to the default imageSizes list; the supplied file still ships byte-identical at
+   * /auth/pattern-butter.png.
    */
-  background-image: url("/_next/image?url=%2Fauth%2Fpattern-butter.png&w=384&q=75");
+  background-image: url("/auth/pattern-butter-320.png");
   background-size: 320px 320px;
   background-repeat: repeat;
   opacity: 0.45;
@@ -149,7 +150,9 @@
 }
 .qs-signin .qd-field__input {
   min-height: 48px;
-  border: 1.5px solid #9ccdb0;
+  /* Mint-green, darkened to 3.62:1 on the white fill: the input's fill is ~1.01:1 against the cream pane, so
+     this border is the field's only visual boundary and has to meet WCAG 1.4.11. */
+  border: 1.5px solid #5e9179;
   border-radius: 12px;
   background: #ffffff;
   color: var(--qs-signin-green);
@@ -208,7 +211,10 @@
 
 /*
  * Password reveal. The field lays itself out as rows of this grid (`display: contents`) so the button can sit
- * in the input's own cell: its position tracks the input box, not a measured label height.
+ * in the input's own cell: its position tracks the input box, not a measured label height. This relies on
+ * @quickdish/ui's Field rendering label, input, hint and error as direct children of `.qd-field` (see the
+ * layout contract noted in packages/ui/src/Field.tsx); if that ever wraps the input, swap this grid for a
+ * relative-positioned wrapper around the field.
  */
 .qs-signin__password {
   display: grid;
@@ -315,11 +321,19 @@
     gap: var(--qd-space-4);
     padding: 32px;
     border-radius: 26px;
+    /* The hero shrinks first; if the copy still outgrows the viewport (raised root font size on a wide
+       display) the panel scrolls rather than clipping its own tagline. */
+    overflow: hidden auto;
   }
   .qs-signin__hero {
-    flex: 1;
+    flex: 1 1 auto;
+    min-height: 0;
     justify-content: center;
     padding-bottom: var(--qd-space-4);
+  }
+  .qs-signin__hero img {
+    flex: 0 1 auto;
+    min-height: 0;
   }
   .qs-signin__pane {
     padding: var(--qd-space-4);

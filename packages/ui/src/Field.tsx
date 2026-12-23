@@ -10,7 +10,13 @@ export interface FieldProps extends ComponentPropsWithRef<"input"> {
   error?: ReactNode;
 }
 
-/** A labelled text input whose hint and error are programmatically tied to the control. */
+/**
+ * A labelled text input whose hint and error are programmatically tied to the control.
+ *
+ * Layout contract: the label, input, hint and error stay direct children of `.qd-field`. Callers place
+ * adornments (such as the staff sign-in password reveal) by making `.qd-field` take part in their own grid,
+ * so wrapping the input in another element would break their positioning.
+ */
 export function Field({ label, hint, error, id, className, required, "aria-describedby": describedBy, "aria-invalid": ariaInvalid, ...rest }: FieldProps) {
   const generatedId = useId();
   const inputId = id ?? generatedId;

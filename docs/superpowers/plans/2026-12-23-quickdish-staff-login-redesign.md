@@ -101,6 +101,31 @@ Commands discovered (README "Development" / root `package.json`): `pnpm lint`, `
    with and without the error shown).
 6. `apps/staff-web/next-env.d.ts` restored; it is generated churn that flips between the `dev` and build variants.
 
+## Review round 2 fixes
+
+1. Input border darkened from `#9ccdb0` to `#5e9179` (3.62:1 on the white fill, 3.58:1 on the cream pane), so the
+   field's only visual boundary meets WCAG 1.4.11. Still reads as mint-green.
+2. Favicon fallback added as `apps/staff-web/src/app/icon.png`, a 64px copy of the supplied pot icon; Next emits the
+   `<link rel="icon">` itself, so `layout.tsx` metadata stays untouched. A 1.4 MB `metadata.icons` entry pointing at the
+   source PNG was rejected as the alternative.
+3. The brand panel's `Ready for service?` is a styled `<p class="qs-signin__headline">` instead of an `<h2>`, so the
+   first heading in DOM order is the page `<h1>`. The section's `aria-labelledby` still points at it (a `<p>` is a valid
+   label target).
+4. `.qs-signin__pattern` references `/auth/pattern-butter-320.png`, a tile pre-scaled to the 320px it renders at,
+   instead of a hand-written `/_next/image?...` URL. No coupling to an internal endpoint or to the default `imageSizes`.
+5. The hero may shrink (`flex: 0 1 auto; min-height: 0`) and the panel is `overflow: hidden auto` above 1024px, so an
+   enlarged root font size on a wide display can no longer clip the tagline with no scroll path.
+6. The `display: contents` dependency on `@quickdish/ui`'s `Field` markup is now documented on both sides: a layout
+   contract in `Field.tsx`'s doc comment and a pointer to it in `login.css`.
+
+### Findings not actioned
+
+- **Downscaling the three supplied PNGs** (4.47 MB) conflicts with the standing instruction to copy the supplied assets
+  byte-identically under their required names. They ship as delivered; `next/image` still optimizes delivery, and the
+  pattern tile — the only one a CSS background had to download whole — now has a 135 KB pre-scaled copy alongside it.
+- **Commit history** — the earlier UI commit (`dfae21c`, message `-`, bundled with unrelated user work) is already on
+  `origin/main` and cannot be rewritten safely. This round lands as its own labelled commit.
+
 ## Limitations and non-goals
 
 - `public/auth/` resolves to `apps/staff-web/public/auth/`; there is no repository-root `public/`.
