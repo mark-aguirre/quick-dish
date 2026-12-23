@@ -1,37 +1,134 @@
-/* First-login owner tour ("qa-tour"): step label and button row inside the shared .qa-dialog. */
+/*
+ * Onboarding coach marks. `.qa-pop` is the reusable popover: a small card beside the element it explains,
+ * with an arrow pointing at it. The component writes `left`, `top`, `data-placement` and `--qa-pop-arrow`
+ * (the arrow's offset along the facing edge); everything below only reacts to those. `.qa-tour__*` is the
+ * owner tour's content inside it.
+ */
+.qa-pop {
+  position: fixed;
+  z-index: 45;
+  display: grid;
+  box-sizing: border-box;
+  gap: var(--qd-space-3);
+  width: min(340px, calc(100vw - 24px));
+  padding: var(--qd-space-4);
+  border: 2px solid var(--qd-green);
+  border-radius: 14px;
+  background: var(--qd-surface);
+  color: var(--qd-ink);
+  box-shadow: 0 10px 28px rgb(23 35 30 / 0.18);
+}
+/* No target to point at: the step sits in the middle and the arrow is hidden. */
+.qa-pop[data-placement="center"] {
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+.qa-pop[data-placement="center"] .qa-pop__arrow {
+  display: none;
+}
+.qa-pop__arrow {
+  position: absolute;
+  z-index: 1;
+  width: 14px;
+  height: 14px;
+  border: 0 solid var(--qd-green);
+  background: var(--qd-surface);
+  transform: rotate(45deg);
+}
+/* A square turned 45 degrees: the two edges kept are the ones that meet at the corner facing the target. */
+.qa-pop[data-placement="right"] .qa-pop__arrow {
+  top: var(--qa-pop-arrow, 50%);
+  left: -8px;
+  margin-top: -7px;
+  border-width: 0 0 2px 2px;
+}
+.qa-pop[data-placement="left"] .qa-pop__arrow {
+  top: var(--qa-pop-arrow, 50%);
+  right: -8px;
+  margin-top: -7px;
+  border-width: 2px 2px 0 0;
+}
+.qa-pop[data-placement="bottom"] .qa-pop__arrow {
+  top: -8px;
+  left: var(--qa-pop-arrow, 50%);
+  margin-left: -7px;
+  border-width: 2px 0 0 2px;
+}
+.qa-pop[data-placement="top"] .qa-pop__arrow {
+  bottom: -8px;
+  left: var(--qa-pop-arrow, 50%);
+  margin-left: -7px;
+  border-width: 0 2px 2px 0;
+}
+/*
+ * The element the current step explains. It stays in place, fully visible and clickable; the pale yellow
+ * fill and the teal ring are the only change, so no dimming layer is needed over the console.
+ */
+.qa-tour-target {
+  position: relative;
+  z-index: 41;
+  border-radius: 10px;
+  background: var(--qd-warning-bg);
+  outline: 2px solid var(--qd-green);
+  outline-offset: 2px;
+}
+.qs-nav__link.qa-tour-target,
+.qs-nav__link.qa-tour-target:hover {
+  background: var(--qd-warning-bg);
+  color: var(--qd-ink);
+}
+/* Owner tour content: step label, title, body and the button row. */
 .qa-tour__step {
   display: grid;
   gap: var(--qd-space-2);
 }
 .qa-tour__progress {
   margin: 0;
-  font-size: 0.875rem;
+  color: var(--qd-muted);
+  font-size: 0.8125rem;
   font-weight: 700;
 }
 .qa-tour__title {
   margin: 0;
-  font-size: 1.375rem;
+  font-size: 1.125rem;
   outline: none;
 }
 .qa-tour__body {
   margin: 0;
+  font-size: 0.9375rem;
 }
 .qa-tour__actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
-  gap: var(--qd-space-3);
+  gap: var(--qd-space-2);
 }
 .qa-tour__skip {
   min-height: var(--qd-target-min);
   margin-right: auto;
-  padding: 0 var(--qd-space-2);
+  padding: 0;
   border: 0;
   background: none;
-  color: inherit;
+  color: var(--qd-green);
   font: inherit;
   font-weight: 700;
   text-decoration: underline;
   cursor: pointer;
+}
+/* Brand pairing for the footer: mint for Back, mango for Next and Done. */
+.qa-tour .qd-button {
+  padding: 0 var(--qd-space-3);
+}
+.qa-tour .qd-button--secondary:not(:disabled) {
+  background: var(--qd-mint);
+}
+.qa-tour .qd-button--primary {
+  border-color: var(--qd-mango-strong);
+  background: var(--qd-mango);
+  color: var(--qd-ink);
+}
+.qa-tour .qd-button--primary:hover:not(:disabled, [aria-disabled="true"]) {
+  background: var(--qd-mango-strong);
 }

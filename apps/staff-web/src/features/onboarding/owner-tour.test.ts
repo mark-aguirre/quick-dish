@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { STAFF_ROUTES } from "../../lib/staff-access";
 import { OWNER_TOUR_STEPS, isOwner, markTourSeen, readTourSeen, resetTourSession, tourStorageKey } from "./owner-tour";
 
 beforeEach(() => {
@@ -12,6 +13,15 @@ describe("owner tour storage", () => {
     expect(OWNER_TOUR_STEPS).toHaveLength(6);
     expect(isOwner(["ADMIN"])).toBe(true);
     expect(isOwner(["MANAGER", "CASHIER", "KITCHEN"])).toBe(false);
+  });
+
+  it("points each nav step at a real console area", () => {
+    const targeted = OWNER_TOUR_STEPS.filter((step) => step.target?.startsWith(".qs-nav__link"));
+    expect(targeted.map((step) => step.id)).toEqual(["menu", "tables", "payments", "staff"]);
+    for (const step of targeted) {
+      const href = step.target?.match(/href="([^"]+)"/)?.[1];
+      expect(STAFF_ROUTES.some((route) => route.href === href), `${step.id} points at ${href}`).toBe(true);
+    }
   });
 
   it("remembers completion per user", () => {

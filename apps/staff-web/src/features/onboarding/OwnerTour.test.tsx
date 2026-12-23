@@ -10,12 +10,35 @@ vi.mock("next/navigation", async () => (await import("../../test/next-mocks")).n
 const seen = (id: string) => localStorage.getItem(tourStorageKey(id));
 const dialog = () => screen.queryByRole("dialog", { hidden: true });
 const renderTour = (profile = ADMIN_PROFILE) => render(<OwnerTour userId={profile.id} roles={profile.roles} />);
+const placement = () => dialog()?.dataset.placement;
+
+/** jsdom lays nothing out, so a step's target needs a rect before the popover can point at it. */
+function stubRect(element: HTMLElement, rect: { top: number; left: number; width: number; height: number }) {
+  element.getBoundingClientRect = () => ({ ...rect, right: rect.left + rect.width, bottom: rect.top + rect.height, x: rect.left, y: rect.top, toJSON: () => ({}) }) as DOMRect;
+}
+
+/** A stand-in for a rail nav row; jsdom cannot follow the link, so the click never navigates. */
+function navLink(href: string) {
+  const link = document.createElement("a");
+  link.className = "qs-nav__link";
+  link.setAttribute("href", href);
+  link.addEventListener("click", (event) => event.preventDefault());
+  document.body.append(link);
+  return link;
+}
+
+const goToStep = (index: number) => {
+  for (let step = 1; step <= index; step += 1) fireEvent.click(screen.getByRole("button", { name: "Next", hidden: true }));
+};
 
 beforeEach(() => {
   localStorage.clear();
   resetTourSession();
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  document.body.querySelectorAll(".qs-nav__link").forEach((link) => link.remove());
+});
 
 describe("OwnerTour", () => {
   it("shows the first step to an owner on first login", () => {
@@ -113,5 +136,73 @@ describe("OwnerTour", () => {
     render(<AppShell profile={MANAGER_PROFILE} restaurantSlug="casa-verde"><p>Page</p></AppShell>);
     fireEvent.click(screen.getByRole("button", { name: /Open settings for/ }));
     expect(screen.queryByRole("button", { name: "Replay tour" })).toBeNull();
+  });
+
+  it("shows the welcome step centred, because it points at nothing", () => {
+    renderTour();
+    expect(placement()).toBe("center");
+  });
+
+  it("points the popover at the step's target and highlights it", () => {
+    renderTour();
+    const tables = navLink("/tables");
+    stubRect(tables, { top: 300, left: 12, width: 236, height: 44 });
+    goToStep(2);
+    act(() => { window.dispatchEvent(new Event("resize")); });
+    expect(screen.getByText("Step 3 of 6")).toBeTruthy();
+    expect(tables.classList.contains("qa-tour-target")).toBe(true);
+    expect(placement()).toBe("right");
+    expect(dialog()!.style.left).toBe("262px"); // 12 + 236 + the arrow gap
+  });
+
+  it("drops the highlight when the step moves on", () => {
+    renderTour();
+    const tables = navLink("/tables");
+    goToStep(2);
+    expect(tables.classList.contains("qa-tour-target")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Next", hidden: true }));
+    expect(tables.classList.contains("qa-tour-target")).toBe(false);
+  });
+
+  it("stays centred and keeps working when the target is not in the page", () => {
+    renderTour();
+    goToStep(2);
+    expect(placement()).toBe("center");
+    fireEvent.click(screen.getByRole("button", { name: "Next", hidden: true }));
+    expect(screen.getByText("Step 4 of 6")).toBeTruthy();
+  });
+
+  it("picks the target up once it appears", () => {
+    vi.useFakeTimers();
+    try {
+      renderTour();
+      goToStep(2);
+      expect(placement()).toBe("center");
+      const tables = navLink("/tables");
+      stubRect(tables, { top: 300, left: 12, width: 236, height: 44 });
+      act(() => { vi.advanceTimersByTime(300); });
+      expect(tables.classList.contains("qa-tour-target")).toBe(true);
+      expect(placement()).toBe("right");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("advances when the owner opens the highlighted area", () => {
+    renderTour();
+    const tables = navLink("/tables");
+    goToStep(2);
+    fireEvent.click(tables);
+    expect(screen.getByText("Step 4 of 6")).toBeTruthy();
+  });
+
+  it("closes on Esc while the owner is on the highlighted target", () => {
+    renderTour();
+    const tables = navLink("/tables");
+    goToStep(2);
+    tables.focus();
+    fireEvent.keyDown(tables, { key: "Escape" });
+    expect(dialog()).toBeNull();
+    expect(seen(ADMIN_PROFILE.id)).toBe("done");
   });
 });
