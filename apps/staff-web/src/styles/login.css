@@ -35,10 +35,15 @@
 .qs-signin__pattern {
   position: absolute;
   inset: 0;
-  background-image: url("/auth/pattern-butter.png");
+  /*
+   * The tile goes through Next's image optimizer rather than the raw 1024px PNG: a CSS background cannot use
+   * next/image, and the supplied file ships byte-identical at /auth/pattern-butter.png, so the optimizer URL
+   * is how this layer gets a 384px-wide optimized copy instead of a 1.8 MB download.
+   */
+  background-image: url("/_next/image?url=%2Fauth%2Fpattern-butter.png&w=384&q=75");
   background-size: 320px 320px;
   background-repeat: repeat;
-  opacity: 0.12;
+  opacity: 0.45;
   pointer-events: none;
 }
 .qs-signin__brand {
@@ -157,7 +162,6 @@
 .qs-signin a:focus-visible {
   outline: 2px solid var(--qs-signin-green);
   outline-offset: 2px;
-  border-radius: 4px;
 }
 .qs-signin .qs-form {
   gap: var(--qd-space-4);
@@ -202,14 +206,24 @@
   color: #9b2c1b;
 }
 
-/* Password reveal */
+/*
+ * Password reveal. The field lays itself out as rows of this grid (`display: contents`) so the button can sit
+ * in the input's own cell: its position tracks the input box, not a measured label height.
+ */
 .qs-signin__password {
-  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: var(--qd-space-1);
+}
+.qs-signin__password .qd-field {
+  display: contents;
 }
 .qs-signin__reveal {
-  position: absolute;
-  top: 30px;
-  right: 4px;
+  grid-row: 2;
+  grid-column: 1;
+  justify-self: end;
+  align-self: center;
+  margin-right: 2px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -226,6 +240,8 @@
   background: var(--qs-signin-mint);
 }
 .qs-signin__password .qd-field__input {
+  grid-row: 2;
+  grid-column: 1;
   padding-right: 52px;
 }
 
@@ -282,7 +298,8 @@
 
 @media (min-width: 1024px) {
   .qs-signin {
-    grid-template-columns: 46% 54%;
+    /* The 16px gap is taken out of the tracks so 46% + 54% + gap still fits the padded content box. */
+    grid-template-columns: calc(46% - (var(--qs-signin-inset) / 2)) calc(54% - (var(--qs-signin-inset) / 2));
     padding: var(--qs-signin-inset);
     gap: var(--qs-signin-inset);
     height: 100dvh;

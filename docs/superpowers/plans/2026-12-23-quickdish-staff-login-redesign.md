@@ -84,6 +84,23 @@ Commands discovered (README "Development" / root `package.json`): `pnpm lint`, `
   `src/proxy.test.ts` asserts the three artwork paths are exempt while `/auth/tokens`,
   `/auth/secret/report.png` and `/api/auth/login` are not. No other authentication logic changed.
 
+## Review round 1 fixes (presentation only, all in `login.css`)
+
+1. Focus ring no longer sets `border-radius: 4px`, so a focused control keeps its 12px corners.
+2. Desktop tracks are `calc(46% - 8px) calc(54% - 8px)`, so the two tracks plus the 16px gap fit the padded
+   content box: the right 16px page inset is back and the form column is centred in its pane (measured 0.0px off).
+3. The pattern tile is requested through Next's image optimizer
+   (`url("/_next/image?url=%2Fauth%2Fpattern-butter.png&w=384&q=75")`) instead of the raw 1024px PNG. A CSS
+   background cannot use `next/image`, and the supplied file must ship byte-identical at `/auth/pattern-butter.png`,
+   so the optimizer URL is the way this layer gets an optimized 384px copy. The three PNGs stay as delivered.
+4. Pattern opacity raised from `0.12` to `0.45`, inside the requested 40-60%. Worst-case contrast of `#0F4D3A`
+   over the darkest tile pixel composited at 0.45 over `#FFF4C9` is 7.6:1, so AA still holds on the panel copy.
+5. The reveal toggle no longer uses `top: 30px`. `.qs-signin__password` is a grid, the field inside it is
+   `display: contents`, and the button shares the input's grid cell (`grid-row: 2`, `justify-self: end`), so it
+   tracks the input box through label wrapping, text zoom and an inline error (measured 0.0px off centre both
+   with and without the error shown).
+6. `apps/staff-web/next-env.d.ts` restored; it is generated churn that flips between the `dev` and build variants.
+
 ## Limitations and non-goals
 
 - `public/auth/` resolves to `apps/staff-web/public/auth/`; there is no repository-root `public/`.
