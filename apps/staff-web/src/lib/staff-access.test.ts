@@ -4,10 +4,9 @@ import { STAFF_ROLE_LABELS, STAFF_ROUTE_GROUPS, STAFF_ROUTES, canAccessRoute, gr
 import type { StaffRole, StaffRouteId } from "./staff-access";
 
 describe("staff route access policy", () => {
-  it("shows an administrator every area, banded by group", () => {
+  it("shows an administrator every band except Operations", () => {
     expect(groupedRoutesFor(["ADMIN"]).map((group) => [group.label, group.routes.map((route) => route.label)])).toEqual([
       ["Setup", ["Menu", "Categories", "Tables & QR"]],
-      ["Operations", ["New order", "Shift", "Orders", "Tabs", "Kitchen"]],
       ["Sales", ["Discount claims", "Promotions", "Payments", "Reports"]],
       ["Administration", ["Audit log", "Privacy", "Staff", "Settings"]],
     ]);

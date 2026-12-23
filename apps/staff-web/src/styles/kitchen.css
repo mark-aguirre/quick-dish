@@ -1113,3 +1113,132 @@
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
+
+/* Kitchen settings live in a dialog so the header stays one slim row and the order columns get the screen. */
+.qk-header {
+  align-items: center;
+}
+
+.qk-header__copy {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--qd-space-1) var(--qd-space-3);
+}
+
+.qk-header h1 {
+  font-size: 1.5rem;
+  letter-spacing: -0.02em;
+}
+
+.qk-header h1::before,
+.qk-header h1::after {
+  display: none;
+}
+
+.qk-header__copy p {
+  margin: 0;
+  font-size: 0.8125rem;
+}
+
+.qk-live {
+  min-height: 32px;
+  font-size: 0.75rem;
+}
+
+.qk-header .qk-icon-button {
+  min-width: 36px;
+  min-height: 36px;
+  width: 36px;
+}
+
+.qk-settings {
+  width: min(92vw, 420px);
+  padding: var(--qd-space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--qd-radius-control);
+  background: var(--color-surface);
+  color: var(--color-text-primary);
+}
+
+.qk-settings::backdrop {
+  background: rgb(0 0 0 / 0.4);
+}
+
+.qk-settings__heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--qd-space-3);
+}
+
+.qk-settings__heading h2 {
+  margin: 0;
+  font-size: 1.125rem;
+}
+
+.qk-settings__body {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--qd-space-3);
+  margin-top: var(--qd-space-3);
+}
+
+.qk-settings .qk-tool-field {
+  justify-content: space-between;
+}
+
+.qk-settings .qk-tool-hint {
+  flex-basis: auto;
+}
+
+.qk-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--qd-space-2);
+  margin-top: var(--qd-space-1);
+}
+
+.qk-controls .qk-summary {
+  flex: none;
+  width: auto;
+  margin: 0;
+  display: flex;
+  gap: var(--qd-space-2);
+}
+
+.qk-controls .qk-summary__item {
+  grid-template-columns: 20px auto auto;
+  min-height: 36px;
+  padding: 0 var(--qd-space-3);
+}
+
+.qk-controls .qk-summary__item svg { width: 18px; height: 18px; }
+.qk-controls .qk-summary__item strong { font-size: 1rem; }
+.qk-controls .qk-summary__item span { font-size: 0.8125rem; }
+
+.qk-controls .qk-toolbar {
+  flex: 1 1 320px;
+  margin: 0;
+}
+
+.qk-controls .qk-search input {
+  min-height: 36px;
+  padding-block: 0;
+  padding-left: 38px;
+  font-size: 0.9375rem;
+}
+
+.qk-controls .qk-search > svg {
+  left: var(--qd-space-3);
+  width: 17px;
+  height: 17px;
+}
+
+.qk-controls .qk-filters button {
+  min-height: 36px;
+  padding: 0 var(--qd-space-3);
+  font-size: 0.8125rem;
+}

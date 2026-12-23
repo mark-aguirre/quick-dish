@@ -104,6 +104,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+async function inSettings() {
+  if (!screen.queryByRole("dialog", { name: "Kitchen settings" })) {
+    fireEvent.click(await screen.findByRole("button", { name: "Kitchen settings" }));
+  }
+  return screen;
+}
+
 it("renders the operational kitchen workspace with summary, search, filters, and stage guidance", async () => {
   fetchMock.mockImplementation(() => response(board([
     order("NEW", { orderNumber: "QD-1046", tableNumber: "Table 03" }),
@@ -585,7 +592,7 @@ it("reuses one opted-in audio context for later new-order notifications and clos
   render(<KitchenBoard />);
   await screen.findByText(/No new orders/);
 
-  fireEvent.click(screen.getByRole("button", { name: "Sound off" }));
+  fireEvent.click((await inSettings()).getByRole("button", { name: "Sound off" }));
   await waitFor(() => expect(resume).toHaveBeenCalledOnce());
   act(() => Events.instance.emit("order-released"));
   await screen.findByRole("button", { name: /Start order/ });
@@ -809,7 +816,7 @@ it("states that alerts are muted, and remembers the sound preference on this dev
 
   expect(screen.getByText("Alerts muted")).toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole("button", { name: "Sound off" }));
+  fireEvent.click((await inSettings()).getByRole("button", { name: "Sound off" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Sound on" })).toBeInTheDocument());
   expect(JSON.parse(window.localStorage.getItem("qd.kitchen.prefs.v1") ?? "{}")).toMatchObject({ sound: true });
   // No AudioContext in this environment, so the honest state is that the browser is blocking the chime.
@@ -845,7 +852,7 @@ it("filters the board to one station's own board and keeps the choice on this de
   render(<KitchenBoard />);
   await screen.findByText("Order #20261123-SPLIT");
 
-  fireEvent.change(await screen.findByLabelText("Board"), { target: { value: BAR } });
+  fireEvent.change(await (await inSettings()).findByLabelText("Board"), { target: { value: BAR } });
 
   expect(screen.getByRole("heading", { name: "Bar" })).toBeInTheDocument();
   expect(screen.getByText("Order #20261123-SPLIT")).toBeInTheDocument();
@@ -876,7 +883,7 @@ it("keeps a station whose work stays on the kitchen board as a filter of that bo
 
   // Every live station is pickable; only one that needs no ticket is left out, because no order reaches a cook
   // under it. The option says which kind of board picking it gives.
-  const picker = await screen.findByLabelText("Board");
+  const picker = await (await inSettings()).findByLabelText("Board");
   expect(Array.from(picker.querySelectorAll("option")).map((option) => option.textContent))
     .toEqual(["All boards", "Kitchen board", "Bar (kitchen board)"]);
 
@@ -942,7 +949,7 @@ it("keeps a split order on the kitchen board when the bar completes its own tick
     .mockImplementationOnce(() => response(barDone))
     .mockImplementation(() => response(board([barDone])));
   render(<KitchenBoard />);
-  fireEvent.change(await screen.findByLabelText("Board"), { target: { value: BAR } });
+  fireEvent.change(await (await inSettings()).findByLabelText("Board"), { target: { value: BAR } });
 
   vi.useFakeTimers();
   fireEvent.click(screen.getByRole("button", { name: /Complete order/ }));
@@ -982,7 +989,7 @@ it("restores a bar ticket when its queued completion is undone", async () => {
     ],
   })])));
   render(<KitchenBoard />);
-  fireEvent.change(await screen.findByLabelText("Board"), { target: { value: BAR } });
+  fireEvent.change(await (await inSettings()).findByLabelText("Board"), { target: { value: BAR } });
 
   vi.useFakeTimers();
   fireEvent.click(screen.getByRole("button", { name: /Complete order/ }));
@@ -1005,7 +1012,7 @@ it("flushes a bar-board completion with its station when the board unmounts", as
     })])))
     .mockImplementationOnce(() => response({}));
   const view = render(<KitchenBoard />);
-  fireEvent.change(await screen.findByLabelText("Board"), { target: { value: BAR } });
+  fireEvent.change(await (await inSettings()).findByLabelText("Board"), { target: { value: BAR } });
 
   vi.useFakeTimers();
   fireEvent.click(screen.getByRole("button", { name: /Complete order/ }));

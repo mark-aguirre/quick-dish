@@ -612,6 +612,7 @@ export function KitchenBoard() {
 
       {state === "ready" && (
         <>
+          <div className="qk-controls">
           <KitchenSummary counts={counts} selectedStage={selectedStage} onSelectStage={selectStage} />
 
           <div className="qk-toolbar" role="search">
@@ -642,6 +643,7 @@ export function KitchenBoard() {
                 </button>
               ))}
             </div>
+          </div>
           </div>
 
           <div className="qk-stage-tabs" role="tablist" aria-label="Kitchen stages">

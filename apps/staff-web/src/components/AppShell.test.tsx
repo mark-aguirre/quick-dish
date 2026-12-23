@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ADMIN_PROFILE, KITCHEN_PROFILE } from "../test/session-fixtures";
+import { ADMIN_PROFILE, KITCHEN_PROFILE, MANAGER_PROFILE } from "../test/session-fixtures";
 import { navigation } from "../test/next-mocks";
 import { AppShell } from "./AppShell";
 
@@ -79,9 +79,9 @@ describe("AppShell", () => {
   it("offers an administrator the sixteen areas in order and marks the current one", () => {
     renderShell();
     const links = within(screen.getByRole("navigation", { name: "Primary" })).getAllByRole("link");
-    expect(links.map((link) => link.textContent)).toEqual(["Menu", "Categories", "Tables & QR", "New order", "Shift", "Orders", "Tabs", "Kitchen", "Discount claims", "Promotions", "Payments", "Reports", "Audit log", "Privacy", "Staff", "Settings"]);
-    expect(links.map((link) => link.getAttribute("href"))).toEqual(["/menu", "/categories", "/tables", "/order-entry", "/shift", "/orders", "/tabs", "/kitchen", "/discounts", "/promotions", "/payments", "/reports", "/audit", "/privacy", "/staff", "/settings"]);
-    expect(screen.getByRole("link", { name: "Orders" })).toHaveAttribute("aria-current", "page");
+    expect(links.map((link) => link.textContent)).toEqual(["Menu", "Categories", "Tables & QR", "Discount claims", "Promotions", "Payments", "Reports", "Audit log", "Privacy", "Staff", "Settings"]);
+    expect(links.map((link) => link.getAttribute("href"))).toEqual(["/menu", "/categories", "/tables", "/discounts", "/promotions", "/payments", "/reports", "/audit", "/privacy", "/staff", "/settings"]);
+    expect(screen.queryByRole("link", { name: "Orders" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Menu" })).not.toHaveAttribute("aria-current");
   });
 
@@ -90,12 +90,11 @@ describe("AppShell", () => {
     const lists = within(screen.getByRole("navigation", { name: "Primary" })).getAllByRole("list");
     expect(lists.map((list) => list.getAttribute("aria-label") ?? list.getAttribute("aria-labelledby"))).toEqual([
       "qs-nav-group-setup",
-      "qs-nav-group-operations",
       "qs-nav-group-sales",
       "qs-nav-group-administration",
     ]);
-    expect(lists.map((list) => within(list).getAllByRole("link").length)).toEqual([3, 5, 4, 4]);
-    for (const heading of ["Setup", "Operations", "Sales", "Administration"]) {
+    expect(lists.map((list) => within(list).getAllByRole("link").length)).toEqual([3, 4, 4]);
+    for (const heading of ["Setup", "Sales", "Administration"]) {
       expect(screen.getByText(heading)).toBeInTheDocument();
     }
   });
@@ -147,11 +146,6 @@ describe("AppShell", () => {
       "Menu",
       "Categories",
       "Tables & QR",
-      "New order",
-      "Shift",
-      "Orders",
-      "Tabs",
-      "Kitchen",
       "Discount claims",
       "Promotions",
       "Payments",
@@ -161,14 +155,14 @@ describe("AppShell", () => {
       "Staff",
       "Settings",
     ]);
-    expect(container.querySelectorAll(".qs-nav__icon svg[aria-hidden='true']")).toHaveLength(16);
+    expect(container.querySelectorAll(".qs-nav__icon svg[aria-hidden='true']")).toHaveLength(11);
     expect(within(navigationLandmark).queryAllByRole("img")).toHaveLength(0);
   });
   it("shows actionable navigation counts and refreshes them from live events", async () => {
     let counts = { orders: 6, kitchen: 3, discounts: 5 };
     fetchMock.mockImplementation((input, init) => navigationFetch(input, init, counts));
 
-    renderShell();
+    renderShell(MANAGER_PROFILE);
 
     expect(await screen.findByLabelText("6 new orders")).toHaveTextContent("6");
     expect(screen.getByLabelText("3 kitchen orders")).toHaveTextContent("3");
@@ -184,7 +178,7 @@ describe("AppShell", () => {
 
   it("hides zero counters and caps large discount counts", async () => {
     fetchMock.mockImplementation((input, init) => navigationFetch(input, init, { orders: 0, kitchen: 0, discounts: 120 }));
-    renderShell();
+    renderShell(MANAGER_PROFILE);
     expect(await screen.findByLabelText("120 pending discount claims")).toHaveTextContent("99+");
     expect(screen.queryByLabelText("0 new orders")).toBeNull();
     expect(screen.queryByLabelText("0 kitchen orders")).toBeNull();
