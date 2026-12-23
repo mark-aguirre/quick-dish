@@ -1124,6 +1124,20 @@
   font-weight: 700;
 }
 
+/*
+ * The last dish row drops its own rule, so a total placed straight after the list read as one more line of
+ * food. It takes the separator the row gave up, and stacked totals keep a step between them.
+ */
+.cm-co__lines + .cm-cart__total {
+  margin-top: var(--cm-row);
+  padding-top: var(--cm-row);
+  border-top: 1px solid var(--qd-line);
+}
+
+.cm-cart__total + .cm-cart__total {
+  margin-top: var(--cm-tight);
+}
+
 /* Loading skeleton */
 .cm-skeleton {
   border-radius: 10px;
@@ -2178,6 +2192,8 @@
 }
 .cm-timeline__marker {
   display: grid;
+  position: relative;
+  z-index: 1;
   place-items: center;
   box-sizing: border-box;
   width: 22px;
@@ -2189,6 +2205,26 @@
   font-size: 14px;
   font-weight: 800;
   line-height: 1;
+}
+
+/*
+ * The rail between markers. Four loose circles read as a checklist of separate facts; joined, they read as
+ * one route with a position on it, and the filled part of the rail says how far the order has come.
+ */
+.cm-timeline__step {
+  position: relative;
+}
+.cm-timeline__step:not(:last-child)::before {
+  position: absolute;
+  top: 50%;
+  bottom: calc(-50% - var(--cm-tight));
+  left: 11px;
+  width: 2px;
+  background: var(--qd-line);
+  content: "";
+}
+.cm-timeline__step--done:not(:last-child)::before {
+  background: var(--qd-green);
 }
 .cm-timeline__step--done {
   color: var(--qd-ink);

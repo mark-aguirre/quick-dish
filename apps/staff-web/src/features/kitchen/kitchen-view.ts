@@ -189,10 +189,22 @@ function elapsedMinutes(iso: string | null, now: number): number | null {
   return Math.max(0, Math.floor((now - timestamp) / 60_000));
 }
 
+/**
+ * How long a ticket has been waiting, in the units a cook counts in. Past the hour it rolls over, because a
+ * raw minute count stops being a number anyone reads: an order left open overnight printed "38407 min ago".
+ */
 export function orderRelativeTime(order: KitchenOrder, now: number): string {
   const minutes = elapsedMinutes(order.releasedAt, now);
   if (minutes === null) return "Received time unavailable";
-  return minutes < 1 ? "just now" : `${minutes} min ago`;
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) {
+    const remainder = minutes % 60;
+    return remainder === 0 ? `${hours}h ago` : `${hours}h ${remainder}m ago`;
+  }
+  const days = Math.floor(hours / 24);
+  return `${days}d ${hours % 24}h ago`;
 }
 
 export function lastUpdatedLabel(lastUpdatedAt: number | null, now: number): string {

@@ -1321,6 +1321,30 @@
     font-weight: 800;
   }
 
+  /*
+   * The order number is the card's title rather than one more labelled field, and the View button already
+   * names its own action, so neither carries a column heading. Two labels fewer per card, and a card you
+   * can find by scanning instead of reading.
+   */
+  .qo-table-wrap td:first-child,
+  .qo-table-wrap td:last-child {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .qo-table-wrap td:first-child {
+    background: var(--color-surface-warm);
+  }
+
+  .qo-table-wrap td:first-child::before,
+  .qo-table-wrap td:last-child::before {
+    display: none;
+  }
+
+  .qo-table-wrap td:first-child .qo-cell {
+    font-size: 0.95rem;
+    font-weight: 800;
+  }
+
   .qo-table-wrap td:last-child {
     border-bottom: 0;
   }
@@ -1355,15 +1379,18 @@
     font-size: 2.15rem;
   }
 
+  /* Two counts to a row rather than three stacked bars: a count and its one-word label need about 150px. */
   .qo-summary__chips {
     display: grid;
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: repeat(auto-fit, minmax(146px, 1fr));
+    gap: var(--qd-space-2);
   }
 
   .qo-summary__chip {
     justify-content: flex-start;
     width: 100%;
     box-sizing: border-box;
+    padding: 0 10px;
   }
 
   .qo-filters__dates {

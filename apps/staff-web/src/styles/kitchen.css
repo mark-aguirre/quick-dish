@@ -459,6 +459,11 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* The dish is what a cook reads off the ticket, so it carries the weight the quantity beside it already has. */
+.qk-item__line > span + span {
+  font-weight: 700;
+}
+
 /* Units a refund took back. The strike-through is decoration; the words carry the meaning on their own. */
 .qk-item__cancelled {
   grid-column: 3;
@@ -1114,9 +1119,15 @@
   letter-spacing: 0.04em;
 }
 
-/* Kitchen settings live in a dialog so the header stays one slim row and the order columns get the screen. */
-.qk-header {
-  align-items: center;
+/*
+ * Kitchen settings live in a dialog so the header stays one slim row and the order columns get the screen.
+ * Only the one-row shape is centred: from 900px down the header stacks, and centring it there pulled the
+ * title and the status chips into the middle of a page whose every other element is flush left.
+ */
+@media (min-width: 901px) {
+  .qk-header {
+    align-items: center;
+  }
 }
 
 .qk-header__copy {
@@ -1131,11 +1142,6 @@
   letter-spacing: -0.02em;
 }
 
-.qk-header h1::before,
-.qk-header h1::after {
-  display: none;
-}
-
 .qk-header__copy p {
   margin: 0;
   font-size: 0.8125rem;
@@ -1144,12 +1150,6 @@
 .qk-live {
   min-height: 32px;
   font-size: 0.75rem;
-}
-
-.qk-header .qk-icon-button {
-  min-width: 36px;
-  min-height: 36px;
-  width: 36px;
 }
 
 .qk-settings {

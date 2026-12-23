@@ -655,34 +655,13 @@
   .qa-actions > * { flex: 1 1 auto; }
 }
 
-/* Live kitchen board */
-.qk-board { width: 100%; min-width: 0; }
-.qk-heading { display: flex; align-items: end; justify-content: space-between; gap: var(--qd-space-3); flex-wrap: wrap; }
-.qk-heading p { margin: var(--qd-space-1) 0 0; color: var(--qd-muted); }
-.qk-heading button,
-.qk-action { min-height: var(--qd-target-min); padding: var(--qd-space-2) var(--qd-space-3); border: 1px solid var(--qd-green); border-radius: var(--qd-radius-control); background: var(--qd-green); color: var(--qd-on-green); font: inherit; font-weight: 700; cursor: pointer; }
-.qk-columns { display: grid; grid-template-columns: repeat(3, minmax(240px, 1fr)); gap: var(--qd-space-3); width: 100%; margin-top: var(--qd-space-4); overflow-x: auto; padding-bottom: var(--qd-space-2); }
-.qk-column { min-width: 0; padding: var(--qd-space-3); border: 1px solid var(--qd-line); border-radius: var(--qd-radius-card); background: var(--qd-background); }
-.qk-column__header { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--qd-space-3); }
-.qk-column__header h2 { margin: 0; font-size: 1.2rem; }
-.qk-column__header span { min-width: 28px; padding: var(--qd-space-1); border-radius: 999px; background: var(--qd-mint); color: var(--qd-green); text-align: center; font-weight: 700; }
-.qk-stack { display: grid; gap: var(--qd-space-3); }
-.qk-ticket { padding: var(--qd-space-3); border: 1px solid var(--qd-line); border-radius: var(--qd-radius-card); background: var(--qd-surface); }
-.qk-ticket header { display: flex; align-items: start; justify-content: space-between; gap: var(--qd-space-2); }
-.qk-ticket h3,
-.qk-ticket p { margin: 0; }
-.qk-ticket ul { display: grid; gap: var(--qd-space-2); margin: var(--qd-space-3) 0; padding: 0; list-style: none; }
-.qk-ticket li { display: grid; gap: var(--qd-space-1); padding-top: var(--qd-space-2); border-top: 1px solid var(--qd-line); }
-.qk-ticket li span,
-.qk-ticket li em,
-.qk-time { color: var(--qd-muted); font-size: 0.875rem; }
-.qk-status { font-weight: 700; }
-.qk-total { display: flex; justify-content: space-between; padding: var(--qd-space-2) 0; }
-.qk-action { width: 100%; }
-.qk-action:disabled { cursor: wait; opacity: 0.6; }
-.qk-column__empty { color: var(--qd-muted); }
-.qk-warning,
-.qk-reconnect { width: 100%; box-sizing: border-box; margin: var(--qd-space-3) 0 0; padding: var(--qd-space-3); border-radius: var(--qd-radius-control); background: var(--qd-info-bg); color: var(--qd-info-fg); font-weight: 600; }
+/*
+ * The kitchen board owns its own styles in kitchen.css. An earlier first-pass board used to be styled here
+ * as well, on element selectors (`.qk-ticket li`, `.qk-ticket ul`, `.qk-ticket li span`) that outrank the
+ * class selectors the current board uses, so those rules were still greying out dish names, stacking each
+ * modifier onto two lines and drawing a rule above every nested list item. They are gone; kitchen.css is
+ * the one place a ticket is described.
+ */
 
 @media (prefers-reduced-motion: reduce) {
   .qs-user__chevron {
@@ -712,7 +691,8 @@
 
   --color-text-primary: #073f38;
   --color-text-secondary: #42645e;
-  --color-text-muted: #718a84;
+  /* Darkened from #718a84, which reached only 3.65:1 on the cream page and 3.71:1 on white. 4.6:1 / 4.7:1. */
+  --color-text-muted: #5c7a73;
   --color-text-on-dark: #ffffff;
 
   --color-border: #bdd8cf;
@@ -1042,11 +1022,16 @@
   margin-top: var(--qd-space-1);
 }
 
+/*
+ * Five counts, so a fixed three-column box left a half-empty second row on every desk and five full-width
+ * bars on every phone. They size themselves now: one row of five on a desk, two or three per row as the
+ * screen narrows, and never a 390px-wide bar holding the word "Available".
+ */
 .qm-summary {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(152px, 1fr));
   gap: 10px;
-  width: min(100%, 560px);
+  width: min(100%, 880px);
 }
 
 .qm-stat {
@@ -1925,8 +1910,8 @@
 }
 
 .qm-loading__summary {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  width: min(100%, 560px);
+  grid-template-columns: repeat(auto-fit, minmax(152px, 1fr));
+  width: min(100%, 880px);
 }
 
 .qm-loading__summary span {
@@ -2114,12 +2099,26 @@
 
   .qm-summary,
   .qm-loading__summary {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(auto-fit, minmax(136px, 1fr));
+    gap: var(--qd-space-2);
     width: 100%;
   }
 
   .qm-stat {
-    grid-template-columns: 32px auto 1fr;
+    grid-template-columns: 26px auto minmax(0, 1fr);
+    gap: var(--qd-space-1);
+    min-height: 46px;
+    padding: var(--qd-space-1) var(--qd-space-2);
+  }
+
+  .qm-stat__icon {
+    width: 26px;
+    height: 26px;
+  }
+
+  .qm-stat__icon svg {
+    width: 20px;
+    height: 20px;
   }
 
   .qm-grid--list .qm-card {
@@ -2150,21 +2149,33 @@
     justify-content: flex-start;
   }
 
+  /* A status reads as a status, not a control: it keeps its pill width while "Add product" takes the row. */
   .qm-catalog-status {
-    justify-content: center;
+    justify-self: start;
   }
 
   .qm-add {
     width: 100%;
   }
 
+  /*
+   * Two cards to a row on a phone. One full-width card spent 208px of a 390px screen on a 16/9 photo band,
+   * so eight dishes ran to nearly 2000px of scrolling; paired cards with a 4/3 band fit four dishes a screen
+   * and still show the photo, the price, the availability switch and Edit.
+   */
   .qm-grid--grid,
   .qm-loading__grid {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .qm-card__media {
-    aspect-ratio: 16 / 9;
+    aspect-ratio: 4 / 3;
+  }
+
+  .qm-card__initial {
+    width: 44px;
+    height: 44px;
+    font-size: 1.3rem;
   }
 
   .qm-empty,

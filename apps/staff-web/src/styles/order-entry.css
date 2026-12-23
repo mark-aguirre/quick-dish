@@ -720,10 +720,27 @@
   min-height: 52px;
   font-size: 1.05rem;
 }
+/*
+ * The chosen order type carries a check, the way a chosen table tile already does. A mint fill and green text
+ * were the only marks of "this one", and a fill alone is not a state a cashier can read at a glance under
+ * counter lighting or without colour vision.
+ */
+.qoe-channel__option::before {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border: 2px solid var(--color-input-border);
+  border-radius: 50%;
+  content: "";
+}
+.qoe-channel__option:has(> input:checked)::before {
+  border-color: var(--color-primary);
+  background: var(--color-primary) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ffffff' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 13 4.5 4.5L19 7'/%3E%3C/svg%3E") center / 14px no-repeat;
+}
 .qoe-channel__hint {
   clear: both;
   margin: 6px 0 0;
-  color: var(--color-text-muted, #718a84);
+  color: var(--color-text-muted, #5c7a73);
   font-size: 0.8rem;
   line-height: 1.3;
 }
@@ -935,7 +952,7 @@
   width: 20px;
   height: 20px;
   margin: auto 0;
-  color: var(--color-text-muted, #718a84);
+  color: var(--color-text-muted, #5c7a73);
   pointer-events: none;
 }
 .qoe-search input {
