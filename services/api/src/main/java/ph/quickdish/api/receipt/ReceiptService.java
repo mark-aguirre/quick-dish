@@ -2,6 +2,7 @@ package ph.quickdish.api.receipt;
 
 import java.time.Clock;
 import java.time.temporal.ChronoUnit;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -115,7 +116,14 @@ public class ReceiptService {
         TenantId tenant = TenantContext.requireTenantId();
         requireOrder(tenant, orderId);
         PaidPayment payment = paidPayment(tenant, orderId);
-        Receipt receipt = receiptOf(tenant, orderId, payment);
+        return record(tenant, receiptOf(tenant, orderId, payment));
+    }
+
+    /**
+     * Writes one print of one receipt, whether it is an order's or a share's. The trail is insert-only and the
+     * mark is derived from it, so the second copy of either document reads as a reprint.
+     */
+    private PrintView record(TenantId tenant, Receipt receipt) {
         CurrentStaff staff = CurrentStaff.current();
         boolean reprint = documents.printed(tenant, receipt.getId());
         // The display name is denormalized onto the trail: it is the one render input of a receipt that can still
@@ -130,8 +138,35 @@ public class ReceiptService {
                         .text("receiptNumber", receipt.getReceiptNumber())
                         .flag("reprint", reprint)
                         .build());
-        LOG.info("Receipt print recorded order={} reprint={}", orderId, reprint);
+        LOG.info("Receipt print recorded receipt={} reprint={}", receipt.getId(), reprint);
         return PrintView.of(print);
+    }
+
+    /**
+     * Records that the restaurant printed one share's receipt, and says whether the copy is a reprint. It closes
+     * the gap an order's receipt has not had since {@code V28}: a share receipt is an ordinary receipt row, so a
+     * print of it is recorded the same way, insert-only, with the second and later copies marked as reprints.
+     *
+     * @throws ApiProblemException 404 when this restaurant has no such share; 409 when it was never paid
+     */
+    @PreAuthorize("hasAuthority('PERM_RECEIPT_REPRINT')")
+    @Transactional
+    public PrintView recordSharePrint(UUID shareId) {
+        TenantId tenant = TenantContext.requireTenantId();
+        requireShare(tenant, shareId);
+        PaidPayment payment = paidSharePayment(tenant, shareId);
+        return record(tenant, receiptOfShare(tenant, shareId, payment));
+    }
+
+    /**
+     * The number of one of this restaurant's receipts, or empty when the id names none. It issues nothing: the
+     * printing paths ask it to prove a job names a document that exists, and a print queue must not allocate a
+     * gap-free receipt number as a side effect.
+     */
+    public Optional<String> issuedReceiptNumber(TenantId tenant, UUID receiptId) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(receiptId, "receiptId");
+        return receipts.findByRestaurantIdAndId(tenant.value(), receiptId).map(Receipt::getReceiptNumber);
     }
 
     /**

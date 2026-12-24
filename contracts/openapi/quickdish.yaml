@@ -13352,8 +13352,14 @@ components:
       description: >-
         The receipt as the restaurant reads it: the diner's document, the prints already recorded, whether this copy
         is a reprint, and the claim holder's name.
-      required: [receipt, prints, reprint]
+      required: [receiptId, receipt, prints, reprint]
       properties:
+        receiptId:
+          type: string
+          format: uuid
+          description: >-
+            The issued receipt row this document is, which a print job names as the document it prints. The diner's
+            own copy does not carry it: a receipt number is what a diner quotes, and this is an internal id.
         receipt:
           $ref: '#/components/schemas/Receipt'
         statutoryCustomerName:

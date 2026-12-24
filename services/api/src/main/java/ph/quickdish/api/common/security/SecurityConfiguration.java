@@ -172,6 +172,23 @@ class SecurityConfiguration {
                         .hasAuthority(perm(StaffPermission.REGISTER_READ))
                         .requestMatchers(HttpMethod.POST, "/api/staff/v1/registers")
                         .hasAuthority(perm(StaffPermission.REGISTER_WRITE))
+                        // The printers a drawer has, and the documents sent to them. Everyone at the counter
+                        // reads the pairings, because the receipt path has to know whether a device is there at
+                        // all; pairing one is floor configuration. Queueing admits both printing permissions —
+                        // the service holds the one the chosen kind actually needs, a receipt copy being the act
+                        // an auditor asks about and a ticket being kitchen work. Reporting an outcome produces no
+                        // document and takes no money, so it is held wherever printing is.
+                        .requestMatchers(HttpMethod.GET, "/api/staff/v1/registers/*/printers")
+                        .hasAuthority(perm(StaffPermission.PRINTER_READ))
+                        .requestMatchers(HttpMethod.POST, "/api/staff/v1/registers/*/printers")
+                        .hasAuthority(perm(StaffPermission.PRINTER_WRITE))
+                        .requestMatchers(HttpMethod.POST, "/api/staff/v1/print-jobs/*/retry")
+                        .hasAuthority(perm(StaffPermission.PRINT_JOB_RETRY))
+                        .requestMatchers(HttpMethod.POST, "/api/staff/v1/print-jobs/*/result")
+                        .hasAuthority(perm(StaffPermission.PRINTER_READ))
+                        .requestMatchers(HttpMethod.POST, "/api/staff/v1/print-jobs")
+                        .hasAnyAuthority(perm(StaffPermission.RECEIPT_REPRINT),
+                                perm(StaffPermission.KITCHEN_BOARD))
                         .requestMatchers(HttpMethod.POST, "/api/staff/v1/shifts")
                         .hasAuthority(perm(StaffPermission.SHIFT_OPEN))
                         .requestMatchers(HttpMethod.POST, "/api/staff/v1/shifts/*/close")
@@ -279,6 +296,11 @@ class SecurityConfiguration {
                                 viaOverride(StaffPermission.PAYMENT_CASH_VOID))
                         .requestMatchers(HttpMethod.POST, "/api/staff/v1/tabs/*/shares/*/cash-payment")
                         .hasAuthority(perm(StaffPermission.PAYMENT_CASH_COLLECT))
+                        // Recording a print of a share's receipt, which is the same act on the same kind of row
+                        // as an order's reprint and is held under the same permission. It stands above the
+                        // share-receipt read it sits beside, because the read is a GET and this is a write.
+                        .requestMatchers(HttpMethod.POST, "/api/staff/v1/tabs/*/shares/*/receipt/prints")
+                        .hasAuthority(perm(StaffPermission.RECEIPT_REPRINT))
                         .requestMatchers(HttpMethod.GET, "/api/staff/v1/tabs/*/shares/*/receipt")
                         .hasAuthority(perm(StaffPermission.RECEIPT_READ))
                         // Serving a table from the counter: open or join its tab, key a round on it, prepare its

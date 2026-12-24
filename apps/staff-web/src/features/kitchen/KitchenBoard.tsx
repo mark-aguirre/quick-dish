@@ -23,6 +23,7 @@ import type {
   KitchenStation,
   KitchenTicketOrder,
 } from "./kitchen-schema";
+import { usePrintQueue } from "../printing/print-queue";
 import { KitchenSummary } from "./KitchenSummary";
 import { KitchenWorkspaceHeader } from "./KitchenWorkspaceHeader";
 import { OrderColumn } from "./OrderColumn";
@@ -43,9 +44,6 @@ import { useKitchenAlerts } from "./useKitchenAlerts";
 import { useKitchenEvents } from "./useKitchenEvents";
 
 type ViewState = "loading" | "ready" | "error";
-
-/** How long one auto-printed ticket keeps the print frame before the next job may load. */
-const PRINT_SETTLE_MS = 4_000;
 
 /** Units a refund has taken back across the whole order; a rise in this is what the cancellation alert reads. */
 function cancelledUnits(order: KitchenOrder): number {
@@ -105,7 +103,6 @@ export function KitchenBoard() {
   const [state, setState] = useState<ViewState>("loading");
   const [busyKey, setBusyKey] = useState<string>();
   const [stations, setStations] = useState<readonly KitchenStation[]>([]);
-  const [printJob, setPrintJob] = useState<{ id: number; src: string }>();
   const [query, setQuery] = useState("");
   const [fulfillment, setFulfillment] = useState<FulfillmentFilter>("all");
   const [selectedStage, setSelectedStage] = useState<KitchenStage>("new");
@@ -127,9 +124,6 @@ export function KitchenBoard() {
   const loadInFlight = useRef<Promise<KitchenBoardSnapshot | undefined> | null>(null);
   const loadDirty = useRef(false);
   const inFlight = useRef(new Set<string>());
-  const printQueue = useRef<string[]>([]);
-  const nextPrintJobId = useRef(0);
-  const printing = useRef(false);
   const recentTimer = useRef<number | undefined>(undefined);
   const commitCompletionRef = useRef<(completion: PendingCompletion) => void>(() => undefined);
   const pendingCompletionsRef = useRef<readonly PendingCompletion[]>([]);
@@ -199,40 +193,21 @@ export function KitchenBoard() {
 
   useEffect(() => () => {
     if (recentTimer.current) window.clearTimeout(recentTimer.current);
-    printQueue.current = [];
-    printing.current = false;
   }, []);
 
   /**
-   * Auto-print, one order at a time. Each job loads the ticket route in a hidden frame, which prints itself;
-   * a queue stops five arrivals from stacking five dialogs. Without the browser's kiosk printing mode a
-   * dialog always appears, which the header's hint says rather than pretending otherwise.
+   * Auto-print, one order at a time, through the one print queue this console has. Each job loads the ticket
+   * route in a hidden frame, which prints itself; the queue stops five arrivals from stacking five dialogs and
+   * holds the frame for a few seconds after it loads, because the browser tells a page nothing about its own
+   * print dialog. Without the browser's kiosk printing mode a dialog always appears, which the header's hint says
+   * rather than pretending otherwise.
    */
-  const pumpPrintQueue = useCallback(() => {
-    if (printing.current) return;
-    const next = printQueue.current.shift();
-    if (!next) return;
-    printing.current = true;
-    nextPrintJobId.current += 1;
-    setPrintJob({ id: nextPrintJobId.current, src: next });
-  }, []);
+  const { frame: printJob, enqueue: enqueuePrintTask, release: releasePrintSlot } = usePrintQueue();
+  const frameSrc = printJob?.task.transport === "BROWSER" ? printJob.task.src : undefined;
 
   const enqueuePrint = useCallback((src: string) => {
-    printQueue.current.push(src);
-    pumpPrintQueue();
-  }, [pumpPrintQueue]);
-
-  /**
-   * The next job waits for the frame that is printing. The browser tells a page nothing about its own print
-   * dialog, so the frame keeps its slot for a few seconds after it loads rather than being replaced under an
-   * open dialog.
-   */
-  const releasePrintSlot = useCallback(() => {
-    window.setTimeout(() => {
-      printing.current = false;
-      pumpPrintQueue();
-    }, PRINT_SETTLE_MS);
-  }, [pumpPrintQueue]);
+    enqueuePrintTask({ transport: "BROWSER", src });
+  }, [enqueuePrintTask]);
 
   const enqueuePrints = useCallback((arrivals: readonly KitchenOrder[]) => {
     const { autoPrint, stationId, paper } = prefsSnapshot();
@@ -553,13 +528,13 @@ export function KitchenBoard() {
         }}
       />
 
-      {printJob && (
+      {printJob && frameSrc && (
         <iframe
           key={printJob.id}
           className="qk-print-frame"
           title="Kitchen ticket being printed"
           aria-hidden="true"
-          src={printJob.src}
+          src={frameSrc}
           onLoad={() => releasePrintSlot()}
         />
       )}

@@ -169,6 +169,9 @@ export const receiptPrintSchema: z.ZodType<ReceiptPrint> = z.object({
  * restaurant that verified the ID may read.
  */
 export const staffReceiptSchema: z.ZodType<StaffReceipt> = z.object({
+  // The issued row this document is, which a print job names as the document it prints. The diner's own copy
+  // does not carry it: a receipt number is what a diner quotes, and this is an internal id.
+  receiptId: uuid,
   receipt: receiptSchema,
   statutoryCustomerName: z.string().max(200).nullable().optional(),
   prints: z.array(receiptPrintSchema).max(50),

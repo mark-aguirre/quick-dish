@@ -12,6 +12,11 @@ final class PrintRules {
     private PrintRules() {
     }
 
+    /** A request the routes cannot act on at all, such as one that names no document and no drawer. */
+    static ApiProblemException invalid(String message) {
+        return new ApiProblemException(HttpStatus.BAD_REQUEST, message);
+    }
+
     /** A job of another restaurant, and an unknown id, look exactly alike. */
     static ApiProblemException notFound() {
         return new ApiProblemException(HttpStatus.NOT_FOUND, "The requested resource was not found.");
@@ -32,5 +37,27 @@ final class PrintRules {
     static ApiProblemException requestKeyReused() {
         return new ApiProblemException(HttpStatus.CONFLICT,
                 "This request key was already used for a different document.", "request-key-reused");
+    }
+
+    /** A job whose named document does not match its kind, or a receipt nobody has issued yet. */
+    static ApiProblemException printSubjectInvalid(String message) {
+        return new ApiProblemException(HttpStatus.CONFLICT, message, "print-subject-invalid");
+    }
+
+    /** This register already has a live printer for that role and station; repair that one instead. */
+    static ApiProblemException printerSlotTaken() {
+        return new ApiProblemException(HttpStatus.CONFLICT,
+                "This register already has a printer for that work. Change that one instead.",
+                "printer-slot-taken");
+    }
+
+    /** Only a kitchen printer takes a station, and the station has to be a live one of this restaurant. */
+    static ApiProblemException printerStationInvalid(String message) {
+        return new ApiProblemException(HttpStatus.CONFLICT, message, "printer-station-invalid");
+    }
+
+    /** A label the column would refuse, said as a sentence rather than as a constraint violation. */
+    static ApiProblemException printerLabelInvalid(String message) {
+        return new ApiProblemException(HttpStatus.BAD_REQUEST, message, "printer-label-invalid");
     }
 }

@@ -3,6 +3,11 @@
 import type { components } from "@quickdish/api-client";
 import { X } from "lucide-react";
 import { useState } from "react";
+import { autoPrintReceipt } from "../printing/auto-print";
+import { usePrintQueue } from "../printing/print-queue";
+import { printStateLabel } from "../printing/print-view";
+import type { PrintJobState } from "../printing/print-view";
+import { useReceiptPrinter } from "../printing/useReceiptPrinter";
 import { AdminApiError, adminRequest } from "./admin-api";
 import { cashAllocationViewSchema, cashPaymentViewSchema } from "./admin-schemas";
 import { AccessibleDialog } from "./AccessibleDialog";
@@ -50,6 +55,12 @@ interface CashTenderDialogProps {
    * the subject's new status.
    */
   onAllocated?: (view: CashAllocationView) => void;
+  /**
+   * Where this sale's receipt and its print trail live, for a counter that prints receipts on a paired printer.
+   * Given them, a settled sale prints itself; without them the cashier opens the receipt and prints it, which is
+   * what every caller did before a printer could be paired.
+   */
+  receiptPaths?: { document: string; prints: string };
   onClose: () => void;
 }
 
@@ -77,8 +88,12 @@ type Phase =
  * `cash-amount-changed` is surfaced by reading the subject again and drawing the new figure — never by retrying
  * against an amount the cashier has not been shown.
  */
-export function CashTenderDialog({ amountDueCentavos, tenderPath, subject, settlement, onAmountChanged, onCollected, onAllocated, onClose }: Readonly<CashTenderDialogProps>) {
+export function CashTenderDialog({ amountDueCentavos, tenderPath, subject, settlement, onAmountChanged, onCollected, onAllocated, receiptPaths, onClose }: Readonly<CashTenderDialogProps>) {
   const [clientRequestId] = useState(() => crypto.randomUUID());
+  const printer = useReceiptPrinter();
+  const device = printer.device;
+  const { enqueue } = usePrintQueue(device ? (document) => device.send(document) : undefined);
+  const [printState, setPrintState] = useState<PrintJobState>();
   const [amountDue, setAmountDue] = useState(settlement?.remainingCentavos ?? amountDueCentavos);
   const [tender, setTender] = useState("");
   const [allocation, setAllocation] = useState("");
@@ -126,6 +141,14 @@ export function CashTenderDialog({ amountDueCentavos, tenderPath, subject, settl
         remainingCentavos: undefined,
       } });
       onCollected(payment);
+      // The sale is settled, so the receipt exists: a counter with a paired printer gets it without anyone
+      // opening a dialog. A print that cannot be recorded is not made, which is why this runs after the tender
+      // and never blocks the change the cashier is counting out.
+      if (receiptPaths) {
+        void autoPrintReceipt({ documentPath: receiptPaths.document, printsPath: receiptPaths.prints, printer, enqueue })
+          .then(setPrintState)
+          .catch(() => setPrintState("FAILED"));
+      }
     } catch (error) {
       const code = error instanceof AdminApiError ? error.code : undefined;
       if (code === "cash-amount-changed") {
@@ -165,6 +188,13 @@ export function CashTenderDialog({ amountDueCentavos, tenderPath, subject, settl
               <div><dt>Still to pay</dt><dd className="qo-money" data-testid="cash-remaining">{formatPhp(taken.remainingCentavos)}</dd></div>
             )}
           </dl>
+          {printState ? (
+            <p className={printState === "PRINTED" ? "qo-detail__eyebrow" : "qct-error"} role="status" data-testid="cash-print-state">
+              {printState === "PRINTED"
+                ? "The receipt printed."
+                : `${printStateLabel(printState)}. Open the receipt to print it again.`}
+            </p>
+          ) : null}
           <div className="qct-actions">
             <button type="button" className="qct-button qct-button--primary qd-focusable" data-dialog-initial-focus onClick={onClose}>Done</button>
           </div>

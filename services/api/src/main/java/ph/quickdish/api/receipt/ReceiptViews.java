@@ -183,8 +183,8 @@ public final class ReceiptViews {
      *        null when the order has no claim
      * @param reprint true when a print of this receipt was already recorded
      */
-    public record StaffReceiptView(ReceiptView receipt, String statutoryCustomerName, List<PrintView> prints,
-            boolean reprint) {
+    public record StaffReceiptView(UUID receiptId, ReceiptView receipt, String statutoryCustomerName,
+            List<PrintView> prints, boolean reprint) {
     }
 
     /** One recorded print, from the insert-only trail. */

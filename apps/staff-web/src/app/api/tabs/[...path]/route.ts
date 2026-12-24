@@ -24,8 +24,9 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
 }
 
 /**
- * The eight acts staff take on a tab: open or join a table's, add a round to it, prepare its bill, close it,
- * move it to another table, void an unpaid share, take cash for one and refund a paid one. Every shape is
+ * The nine acts staff take on a tab: open or join a table's, add a round to it, prepare its bill, close it,
+ * move it to another table, void an unpaid share, take cash for one, refund a paid one and record a print of a
+ * share's receipt. Every shape is
  * dispatched explicitly; anything else is this app's own 404, so a path from the browser can never choose a
  * backend operation the console has no screen for.
  */
@@ -43,6 +44,11 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
     if (path[3] === "void") return backendProxy(request, "voidTabShare", { pathParams });
     if (path[3] === "refunds") return backendProxy(request, "refundTabShare", { pathParams });
     if (path[3] === "cash-payment") return backendProxy(request, "collectShareCash", { pathParams });
+  }
+  // Recording a print of a share's receipt, which the receipt dialog does before it prints anything.
+  if (path.length === 5 && UUID.test(path[0]!) && path[1] === "shares" && UUID.test(path[2]!)
+    && path[3] === "receipt" && path[4] === "prints") {
+    return backendProxy(request, "recordShareReceiptPrint", { pathParams: { tabId: path[0]!, shareId: path[2]! } });
   }
   return notFound(request);
 }

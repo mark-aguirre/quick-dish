@@ -131,6 +131,16 @@ export const STAFF_OPERATIONS = {
   // naming, renaming and retiring one is floor configuration, so it stops at the shift lead.
   listRegisters: operation({ method: "get", path: "/api/staff/v1/registers", roles: COUNTER, body: "none", response: "json" }),
   saveRegister: operation({ method: "post", path: "/api/staff/v1/registers", roles: ADMIN_OR_MANAGER, body: "json", response: "json" }),
+  // Which printers a drawer has, and the documents sent to them. Everyone at the counter reads the pairings,
+  // because a receipt path has to know whether a device is there at all; pairing one is floor configuration.
+  // Queueing is admitted for every station — the API holds RECEIPT_REPRINT for a receipt copy and KITCHEN_BOARD
+  // for a ticket, and decides which the body asked for — while reporting an outcome and retrying stay at the
+  // counter, which is where the printers are.
+  listRegisterPrinters: operation({ method: "get", path: "/api/staff/v1/registers/{registerId}/printers", roles: COUNTER, body: "none", response: "json" }),
+  saveRegisterPrinter: operation({ method: "post", path: "/api/staff/v1/registers/{registerId}/printers", roles: ADMIN_OR_MANAGER, body: "json", response: "json" }),
+  queuePrintJob: operation({ method: "post", path: "/api/staff/v1/print-jobs", roles: ANY_STAFF, body: "json", response: "json" }),
+  reportPrintJobResult: operation({ method: "post", path: "/api/staff/v1/print-jobs/{printJobId}/result", roles: COUNTER, body: "json", response: "json" }),
+  retryPrintJob: operation({ method: "post", path: "/api/staff/v1/print-jobs/{printJobId}/retry", roles: COUNTER, body: "json", response: "json" }),
   openShift: operation({ method: "post", path: "/api/staff/v1/shifts", roles: COUNTER, body: "json", response: "json" }),
   listShifts: operation({ method: "get", path: "/api/staff/v1/shifts", roles: COUNTER, body: "none", response: "json" }),
   getCurrentShift: operation({ method: "get", path: "/api/staff/v1/shifts/current", roles: COUNTER, body: "none", response: "json" }),
@@ -154,6 +164,7 @@ export const STAFF_OPERATIONS = {
   refundTabShare: operation({ method: "post", path: "/api/staff/v1/tabs/{tabId}/shares/{shareId}/refunds", roles: COUNTER, body: "json", response: "json" }),
   collectShareCash: operation({ method: "post", path: "/api/staff/v1/tabs/{tabId}/shares/{shareId}/cash-payment", roles: COUNTER, body: "json", response: "json" }),
   getStaffShareReceipt: operation({ method: "get", path: "/api/staff/v1/tabs/{tabId}/shares/{shareId}/receipt", roles: COUNTER, body: "none", response: "json" }),
+  recordShareReceiptPrint: operation({ method: "post", path: "/api/staff/v1/tabs/{tabId}/shares/{shareId}/receipt/prints", roles: COUNTER, body: "json", response: "json" }),
   listPromotions: operation({ method: "get", path: "/api/staff/v1/promotions", roles: ADMIN_OR_MANAGER, body: "none", response: "json" }),
   createPromotion: operation({ method: "post", path: "/api/staff/v1/promotions", roles: ADMIN, body: "json", response: "json" }),
   getPromotion: operation({ method: "get", path: "/api/staff/v1/promotions/{promotionId}", roles: ADMIN_OR_MANAGER, body: "none", response: "json" }),

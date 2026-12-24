@@ -21,6 +21,7 @@ import ph.quickdish.api.payment.RefundOutcome;
 import ph.quickdish.api.payment.RefundRequestCommand;
 import ph.quickdish.api.payment.RefundService;
 import ph.quickdish.api.receipt.ReceiptService;
+import ph.quickdish.api.receipt.ReceiptViews.PrintView;
 import ph.quickdish.api.receipt.ReceiptViews.StaffReceiptView;
 import ph.quickdish.api.tab.TabRequests.CloseTabRequest;
 import ph.quickdish.api.tab.TabRequests.CreateSplitRequest;
@@ -159,6 +160,20 @@ class StaffTabController {
     ResponseEntity<StaffReceiptView> shareReceipt(@PathVariable UUID tabId, @PathVariable UUID shareId) {
         tabs.requireShareOfTab(tabId, shareId);
         return noStore(receipts.forStaffShare(shareId));
+    }
+
+    /**
+     * Records a print of a paid share's receipt. It closes the gap that an order's receipt has had a print trail
+     * since {@code V28} while a share's receipt had none: a share receipt is an ordinary receipt row, so it is
+     * recorded the same way, and the print is recorded before anything is printed, so an unrecorded print never
+     * happened. No {@code Location} header: a print has no URL of its own, and the receipt's own GET lists them.
+     */
+    @PreAuthorize("hasAuthority('PERM_RECEIPT_REPRINT')")
+    @PostMapping("/{tabId}/shares/{shareId}/receipt/prints")
+    ResponseEntity<PrintView> recordSharePrint(@PathVariable UUID tabId, @PathVariable UUID shareId) {
+        tabs.requireShareOfTab(tabId, shareId);
+        return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore())
+                .body(receipts.recordSharePrint(shareId));
     }
 
     /**

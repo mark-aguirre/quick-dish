@@ -7522,6 +7522,11 @@ export interface components {
         };
         /** @description The receipt as the restaurant reads it: the diner's document, the prints already recorded, whether this copy is a reprint, and the claim holder's name. */
         StaffReceipt: {
+            /**
+             * Format: uuid
+             * @description The issued receipt row this document is, which a print job names as the document it prints. The diner's own copy does not carry it: a receipt number is what a diner quotes, and this is an internal id.
+             */
+            receiptId: string;
             receipt: components["schemas"]["Receipt"];
             /** @description The claim holder's name, decrypted for the restaurant that verified the ID. Staff-only; null when the order has no verified claim. The diner's own copy never carries it, because the order token is a bearer capability anyone holding the order link may have. */
             statutoryCustomerName?: string | null;

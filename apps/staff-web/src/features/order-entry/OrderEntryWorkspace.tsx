@@ -616,6 +616,7 @@ export function OrderEntryWorkspace({ tabId, openHeldCarts = false }: Readonly<O
           amountDueCentavos={created.amountDueCentavos}
           tenderPath={`/api/orders/${created.orderId}/cash-payment`}
           subject={`Order ${created.orderNumber}`}
+          receiptPaths={{ document: `/api/orders/${created.orderId}/receipt`, prints: `/api/orders/${created.orderId}/receipt/prints` }}
           onCollected={setCollected}
           onClose={() => setTendering(false)}
         />

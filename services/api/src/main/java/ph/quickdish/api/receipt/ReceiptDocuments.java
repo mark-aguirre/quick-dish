@@ -91,7 +91,7 @@ class ReceiptDocuments {
         String customerName = claims.findForOrder(tenant, receipt.getOrderId())
                 .map(StatutoryDiscountService.ClaimView::customerName)
                 .orElse(null);
-        return new StaffReceiptView(document, customerName, recorded, !recorded.isEmpty());
+        return new StaffReceiptView(receipt.getId(), document, customerName, recorded, !recorded.isEmpty());
     }
 
     /** One share's document, as the diner who paid it reads it. */
@@ -112,7 +112,7 @@ class ReceiptDocuments {
         String customerName = claims.findForShare(tenant, receipt.getTabShareId())
                 .map(StatutoryDiscountService.ClaimView::customerName)
                 .orElse(null);
-        return new StaffReceiptView(document, customerName, recorded, !recorded.isEmpty());
+        return new StaffReceiptView(receipt.getId(), document, customerName, recorded, !recorded.isEmpty());
     }
 
     /**

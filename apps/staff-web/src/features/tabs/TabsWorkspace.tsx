@@ -226,6 +226,7 @@ export function TabsWorkspace({ initialTabId }: Readonly<TabsWorkspaceProps> = {
           amountDueCentavos={tendering.amountDueCentavos}
           tenderPath={`/api/tabs/${detail.id}/shares/${tendering.id}/cash-payment`}
           subject={`Tab ${detail.tabNumber} · ${tendering.label}`}
+          receiptPaths={{ document: `/api/tabs/${detail.id}/shares/${tendering.id}/receipt`, prints: `/api/tabs/${detail.id}/shares/${tendering.id}/receipt/prints` }}
           {...(tenderingBill ? { settlement: tenderingBill } : {})}
           onAmountChanged={async () => {
             if (!openId.current) return undefined;
@@ -277,7 +278,7 @@ export function TabsWorkspace({ initialTabId }: Readonly<TabsWorkspaceProps> = {
         <ReceiptDialog
           orderNumber={receiptShare.paymentReference}
           receiptPath={`/api/tabs/${detail.id}/shares/${receiptShare.id}/receipt`}
-          printsPath={null}
+          printsPath={`/api/tabs/${detail.id}/shares/${receiptShare.id}/receipt/prints`}
           eyebrow={`Tab ${detail.tabNumber} · ${receiptShare.label}`}
           onClose={() => setReceiptShare(undefined)}
         />

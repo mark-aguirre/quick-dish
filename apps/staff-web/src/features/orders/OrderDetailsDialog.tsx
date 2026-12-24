@@ -230,6 +230,7 @@ export function OrderDetailsDialog({ detail, onClose, onRefreshed }: Readonly<{ 
           amountDueCentavos={detail.totalCentavos}
           tenderPath={`/api/orders/${detail.id}/cash-payment`}
           subject={`Order ${detail.orderNumber}`}
+          receiptPaths={{ document: `/api/orders/${detail.id}/receipt`, prints: `/api/orders/${detail.id}/receipt/prints` }}
           {...(bill ? { settlement: bill } : {})}
           onCollected={() => onRefreshed?.()}
           onAllocated={() => onRefreshed?.()}

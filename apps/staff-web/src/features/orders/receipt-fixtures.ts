@@ -117,6 +117,7 @@ export function creditNote(overrides: Partial<Receipt["creditNotes"][number]> = 
 
 export function staffReceipt(overrides: Partial<StaffReceipt> = {}): StaffReceipt {
   return {
+    receiptId: "5f3b0f4e-6a1c-4b2e-9d7a-2c8e4f1b9a60",
     receipt: receipt(),
     statutoryCustomerName: null,
     prints: [],

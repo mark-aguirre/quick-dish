@@ -6,6 +6,11 @@ import { AdminApiError, adminRequest } from "../shared/admin-api";
 import { AccessibleDialog } from "../shared/AccessibleDialog";
 import { useDemoControlProps } from "../shared/demo";
 import { formatManilaDate, formatManilaDateTime, formatPhp } from "../shared/format";
+import { queueReceiptJob, reportPrintJob, retryPrintJob } from "../printing/print-api";
+import { usePrintQueue } from "../printing/print-queue";
+import { printFailureSentence, printStateLabel, receiptDocument } from "../printing/print-view";
+import type { PrintJob, PrintJobState } from "../printing/print-view";
+import { useReceiptPrinter } from "../printing/useReceiptPrinter";
 import { receiptPrintSchema, staffReceiptSchema } from "./receipt-schema";
 import type { StaffReceipt } from "./receipt-schema";
 import {
@@ -40,10 +45,10 @@ interface ReceiptDialogProps {
    */
   receiptPath?: string;
   /**
-   * Where to record a print before printing, or null when this kind of receipt has no print trail. A share
-   * receipt has none yet, and the dialog says so rather than printing as though one had been kept.
+   * Where to record a print before printing. Every kind of receipt has a print trail — a share receipt is an
+   * ordinary receipt row — so this only ever names a different route, never the absence of one.
    */
-  printsPath?: string | null;
+  printsPath?: string;
   /** What the header calls this document. Defaults to the order it belongs to. */
   eyebrow?: string;
   onClose(): void;
@@ -62,9 +67,13 @@ export function ReceiptDialog({ orderId, orderNumber, receiptPath, printsPath, e
   const [state, setState] = useState<LoadState>({ kind: "loading" });
   const [printing, setPrinting] = useState(false);
   const [printFailed, setPrintFailed] = useState(false);
+  const [job, setJob] = useState<PrintJob>();
+  const [printState, setPrintState] = useState<PrintJobState>();
+  const printer = useReceiptPrinter();
+  const device = printer.device;
+  const { enqueue } = usePrintQueue(device ? (document) => device.send(document) : undefined);
   const documentPath = receiptPath ?? `/api/orders/${orderId}/receipt`;
-  // Undefined means the order's own print trail; null means this kind of receipt has none to write to.
-  const printPath = printsPath === undefined ? `/api/orders/${orderId}/receipt/prints` : printsPath;
+  const printPath = printsPath ?? `/api/orders/${orderId}/receipt/prints`;
 
   const load = useCallback(async (signal: AbortSignal) => {
     try {
@@ -84,23 +93,66 @@ export function ReceiptDialog({ orderId, orderNumber, receiptPath, printsPath, e
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [load]);
 
-  async function recordThenPrint() {
-    if (printing || state.kind !== "ready") return;
-    // A receipt with no print trail is printed by the browser alone; the header says so, so nobody reads a
-    // missing record as a print that was kept.
-    if (printPath === null) {
-      (print ?? (() => window.print()))();
+  /**
+   * Sends the document to the paired printer, or to the browser's own dialog when this terminal has no device.
+   * The job's outcome is reported either way, so a receipt that never left the printer no longer looks exactly
+   * like one nobody asked for.
+   */
+  const send = useCallback((document: StaffReceipt, jobId?: string) => {
+    const report = (state: "PRINTED" | "FAILED" | "OFFLINE", errorCode?: string) => {
+      setPrintState(state);
+      if (jobId) void reportPrintJob(jobId, state, errorCode).catch(() => undefined);
+    };
+    if (printer.device) {
+      enqueue({
+        transport: "DEVICE",
+        document: receiptDocument(document, printer.paper),
+        onSettled: (result) => report(result.state, result.errorCode),
+      });
       return;
     }
+    (print ?? (() => window.print()))();
+    // A register paired to a real device that this browser cannot reach is offline, not failed: the document is
+    // still printable once the device returns. A register whose declared transport is the browser printed fine.
+    report(printer.printer && printer.printer.transport !== "BROWSER" ? "OFFLINE" : "PRINTED");
+  }, [enqueue, print, printer.device, printer.paper, printer.printer]);
+
+  async function recordThenPrint() {
+    if (printing || state.kind !== "ready") return;
     setPrinting(true);
     setPrintFailed(false);
     try {
+      // Recorded first, always: an unrecorded print never happened, and the second copy of any receipt — an
+      // order's or a share's — is marked a reprint by the trail itself.
       const recorded = await adminRequest(printPath, receiptPrintSchema, { method: "POST", body: "{}" });
-      setState({
-        kind: "ready",
-        staffReceipt: { ...state.staffReceipt, prints: [recorded, ...state.staffReceipt.prints], reprint: true },
-      });
-      (print ?? (() => window.print()))();
+      const printed: StaffReceipt = {
+        ...state.staffReceipt,
+        prints: [recorded, ...state.staffReceipt.prints],
+        reprint: true,
+      };
+      setState({ kind: "ready", staffReceipt: printed });
+      const queued = printer.registerId
+        ? await queueReceiptJob(printer.registerId, printed.receiptId).catch(() => undefined)
+        : undefined;
+      setJob(queued);
+      setPrintState(queued?.state ?? "QUEUED");
+      send(printed, queued?.id);
+    } catch {
+      setPrintFailed(true);
+    } finally {
+      setPrinting(false);
+    }
+  }
+
+  /** Sends a failed or offline document again. It records no second print: the document is the one recorded. */
+  async function retry() {
+    if (printing || state.kind !== "ready" || !job) return;
+    setPrinting(true);
+    try {
+      const requeued = await retryPrintJob(job.id);
+      setJob(requeued);
+      setPrintState("QUEUED");
+      send(state.staffReceipt, requeued.id);
     } catch {
       setPrintFailed(true);
     } finally {
@@ -118,7 +170,9 @@ export function ReceiptDialog({ orderId, orderNumber, receiptPath, printsPath, e
         <div>
           <h2 id="receipt-dialog-title">{receipt ? receiptHeading(receipt.official) : "Receipt"}</h2>
           <p className="qo-detail__eyebrow">{eyebrow ?? `Order ${orderNumber}`}</p>
-          {printPath === null ? <p className="qo-detail__eyebrow">QuickDish does not record prints of share receipts yet.</p> : null}
+          {printer.printer ? (
+            <p className="qo-detail__eyebrow" data-testid="staff-receipt-printer">{printer.printer.deviceLabel} · {printer.printer.paper}</p>
+          ) : null}
         </div>
         <div className="qo-receipt__actions">
           {receipt ? (
@@ -138,6 +192,17 @@ export function ReceiptDialog({ orderId, orderNumber, receiptPath, printsPath, e
       ) : null}
       {state.kind === "error" ? <p className="qo-detail__notice qo-detail__notice--danger" role="alert"><span>We couldn&apos;t open this receipt. Try again.</span></p> : null}
       {printFailed ? <p className="qo-detail__notice qo-detail__notice--danger" role="alert" data-testid="staff-receipt-print-failed"><span>We couldn&apos;t record this print, so nothing was printed. Try again.</span></p> : null}
+      {printState === "FAILED" || printState === "OFFLINE" ? (
+        <p className="qo-detail__notice qo-detail__notice--warning" role="alert" data-testid="staff-receipt-print-state">
+          <span>{printStateLabel(printState)}. {printFailureSentence(job?.lastErrorCode)}</span>
+          {job ? (
+            <button type="button" className="qo-detail__action qd-focusable" disabled={printing} {...demo} onClick={() => void retry()}>Retry</button>
+          ) : null}
+        </p>
+      ) : null}
+      {printState === "PRINTED" ? (
+        <p className="qo-detail__notice" role="status" data-testid="staff-receipt-print-state"><span>{printStateLabel(printState)}.</span></p>
+      ) : null}
 
       {receipt && staffReceipt ? (
         <article className="qo-receipt__doc" data-testid="staff-receipt-document">

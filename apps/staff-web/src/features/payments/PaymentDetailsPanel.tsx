@@ -1,6 +1,10 @@
+"use client";
+
 import type { components } from "@quickdish/api-client";
 import { CircleCheck, Copy, FileText, LockKeyhole, Printer, ReceiptText, RefreshCw } from "lucide-react";
 import Link from "next/link";
+import { useState } from "react";
+import { ReceiptDialog } from "../orders/ReceiptDialog";
 import { formatManilaDateTime, formatPhp } from "../shared/format";
 import { isCashPayment, paymentMethodLabel, paymentOutcome, paymentReference, paymentSubjectLabel } from "./payment-view";
 import type { PaymentAttentionRow } from "./payment-view";
@@ -30,6 +34,8 @@ export function PaymentDetailsPanel({ payment, detail, detailLoading, detailErro
   /** Reads the payments and the queue again once one of the three recovery acts has committed. */
   onActed: () => void;
 }>) {
+  // Declared before the empty state returns, because a hook may not be called conditionally.
+  const [receiptOpen, setReceiptOpen] = useState(false);
   if (!payment) {
     return <aside className="qp-details qp-details--empty"><ReceiptText aria-hidden="true" /><p>Select a payment to review its details.</p></aside>;
   }
@@ -117,7 +123,14 @@ export function PaymentDetailsPanel({ payment, detail, detailLoading, detailErro
 
       <div className="qp-detail-actions">
         {payment.orderId ? <Link className="qp-view-order qd-focusable" href={`/orders?order=${payment.orderId}`}><FileText aria-hidden="true" />View order <span aria-hidden="true">→</span></Link> : null}
-        {outcome === "successful" && <button type="button" className="qp-print qd-focusable" onClick={() => window.print()}><Printer aria-hidden="true" />Print receipt</button>}
+        {/*
+          * Print receipt opens the receipt itself. It used to call window.print() on this panel, which printed a
+          * payment record that is not the receipt and recorded no print at all; the dialog records the print
+          * first, marks a second copy a reprint and queues the job on the counter's printer.
+          */}
+        {outcome === "successful" && payment.orderId && (
+          <button type="button" className="qp-print qd-focusable" onClick={() => setReceiptOpen(true)}><Printer aria-hidden="true" />Print receipt</button>
+        )}
         {outcome === "pending" && !attention && <button type="button" className="qp-print qd-focusable" onClick={onRefresh}><RefreshCw aria-hidden="true" />Refresh status</button>}
       </div>
 
@@ -127,6 +140,15 @@ export function PaymentDetailsPanel({ payment, detail, detailLoading, detailErro
           {cash ? "Cash taken at the counter. No payment provider was involved." : "Payment completed during guest checkout."}
         </p>
       )}
+
+      {receiptOpen && payment.orderId ? (
+        <ReceiptDialog
+          orderId={payment.orderId}
+          orderNumber={paymentSubjectLabel(payment)}
+          eyebrow={paymentSubjectLabel(payment)}
+          onClose={() => setReceiptOpen(false)}
+        />
+      ) : null}
     </aside>
   );
 }
