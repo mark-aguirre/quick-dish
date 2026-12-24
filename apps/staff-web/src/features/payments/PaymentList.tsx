@@ -5,12 +5,12 @@ import { Bell, CalendarDays, Download, Lightbulb, ReceiptText, Search } from "lu
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { adminRequest } from "../shared/admin-api";
-import { categoryPageSchema, productPageSchema, staffOrderDetailSchema, staffPaymentPageSchema } from "../shared/admin-schemas";
+import { categoryPageSchema, paymentAttentionPageSchema, productPageSchema, staffOrderDetailSchema, staffPaymentPageSchema } from "../shared/admin-schemas";
 import { PaymentActivityList } from "./PaymentActivityList";
 import { PaymentDetailsPanel } from "./PaymentDetailsPanel";
 import { PaymentSummaryCards } from "./PaymentSummaryCards";
-import { buildPaymentCsv, dateRangeForPreset, filterCounts } from "./payment-view";
-import type { DatePreset, PaymentGroup } from "./payment-view";
+import { buildPaymentCsv, dateRangeForPreset, filterCounts, paymentSubjectLabel } from "./payment-view";
+import type { DatePreset, PaymentAttentionRow, PaymentGroup } from "./payment-view";
 
 type Page = components["schemas"]["StaffPaymentPage"];
 type Payment = components["schemas"]["StaffPayment"];
@@ -37,7 +37,8 @@ function statusText(state: RestaurantState): string {
 }
 
 function appendFilters(params: URLSearchParams, group: PaymentGroup, query: string, range: { from: string; to: string }) {
-  if (group) params.set("group", group);
+  // ATTENTION is this screen's own view over the queue the API answers separately, not a status the list knows.
+  if (group && group !== "ATTENTION") params.set("group", group);
   if (query.trim()) params.set("query", query.trim());
   if (range.from) params.set("from", range.from);
   if (range.to) params.set("to", range.to);
@@ -60,6 +61,7 @@ export function PaymentWorkspace() {
   const [restaurantState, setRestaurantState] = useState<RestaurantState>("loading");
   const [notice, setNotice] = useState("");
   const [exporting, setExporting] = useState(false);
+  const [attention, setAttention] = useState<readonly PaymentAttentionRow[]>([]);
   const listVersion = useRef(0);
   const detailVersion = useRef(0);
 
@@ -84,6 +86,27 @@ export function PaymentWorkspace() {
       setState("error");
     }
   }, [buildListUrl, page]);
+
+  /**
+   * The payments somebody has to act on, which the API decides from the payment and its subject rather than from
+   * a status: a stale checkout, a failed attempt with nothing paid since, and a share's payment as well as an
+   * order's. A queue that cannot be read is not an error on this screen — the list behind it still works.
+   */
+  const loadAttention = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const page = await adminRequest("/api/payments/attention?page=0&size=100", paymentAttentionPageSchema, { signal });
+      if (signal?.aborted) return;
+      setAttention(page.items);
+    } catch {
+      setAttention([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => void loadAttention(controller.signal), 0);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [loadAttention]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => { setQuery(queryInput); setPage(0); }, SEARCH_DELAY_MS);
@@ -121,12 +144,14 @@ export function PaymentWorkspace() {
   const selectedPayment = result?.items.find(({ id }) => id === selectedId);
 
   useEffect(() => {
-    if (!selectedPayment) return;
+    // A share of a tab names no order, so there is no order detail to read for it.
+    if (!selectedPayment?.orderId) return;
+    const orderId = selectedPayment.orderId;
     const timer = window.setTimeout(() => {
       const version = ++detailVersion.current;
       setDetail(undefined);
       setDetailState("loading");
-      void adminRequest(`/api/orders/${selectedPayment.orderId}`, staffOrderDetailSchema)
+      void adminRequest(`/api/orders/${orderId}`, staffOrderDetailSchema)
         .then((next) => {
           if (version === detailVersion.current) { setDetail(next); setDetailState("ready"); }
         })
@@ -139,7 +164,7 @@ export function PaymentWorkspace() {
     setDetail(undefined);
     setDetailState("loading");
     setSelectedId(payment.id);
-    setNotice(`Selected payment for order ${payment.orderNumber}`);
+    setNotice(`Selected payment for ${paymentSubjectLabel(payment)}`);
   }, []);
 
   const copyReference = useCallback(async () => {
@@ -191,7 +216,14 @@ export function PaymentWorkspace() {
   }
 
   const counts = result ? filterCounts(result.summary) : undefined;
-  const hasAttention = result ? result.summary.pendingCount + result.summary.failedCount > 0 : false;
+  const hasAttention = attention.length > 0;
+  const attentionById = useMemo(() => new Map(attention.map((row) => [row.paymentId, row])), [attention]);
+  // The Needs-attention filter is this screen's own view over the queue: the rows of the list the API has named,
+  // rather than a second list with a shape of its own.
+  const visible = useMemo(
+    () => (group === "ATTENTION" ? (result?.items ?? []).filter((payment) => attentionById.has(payment.id)) : result?.items ?? []),
+    [attentionById, group, result],
+  );
 
   return (
     <div className="qp-workspace">
@@ -219,13 +251,23 @@ export function PaymentWorkspace() {
             <button type="button" aria-pressed={group === "SUCCESSFUL"} onClick={() => { setGroup("SUCCESSFUL"); setPage(0); }}>Successful <span>{counts?.successful ?? 0}</span></button>
             <button type="button" aria-pressed={group === "PENDING"} onClick={() => { setGroup("PENDING"); setPage(0); }}>Pending <span>{counts?.pending ?? 0}</span></button>
             <button type="button" aria-pressed={group === "FAILED"} onClick={() => { setGroup("FAILED"); setPage(0); }}>Failed <span>{counts?.failed ?? 0}</span></button>
+            <button type="button" aria-pressed={group === "ATTENTION"} onClick={() => { setGroup("ATTENTION"); setPage(0); }}>Needs attention <span>{attention.length}</span></button>
           </div>
         </section>
 
-        {result.items.length === 0 ? <section className="qp-state qp-state--empty"><ReceiptText className="qp-state__icon" aria-hidden="true" /><h2>No payments found</h2><p>Try another search, status, or date range.</p><button type="button" onClick={clearFilters}>Clear filters</button></section> : <>
+        {visible.length === 0 ? <section className="qp-state qp-state--empty"><ReceiptText className="qp-state__icon" aria-hidden="true" /><h2>{group === "ATTENTION" ? "Nothing needs attention" : "No payments found"}</h2><p>{group === "ATTENTION" ? "Every payment in this date range has been resolved." : "Try another search, status, or date range."}</p><button type="button" onClick={clearFilters}>Clear filters</button></section> : <>
           <div className="qp-content">
-            <PaymentActivityList payments={result.items} selectedId={selectedId} onSelect={selectPayment} />
-            <PaymentDetailsPanel payment={selectedPayment} detail={detail} detailLoading={detailState === "loading"} detailError={detailState === "error"} onCopy={() => void copyReference()} onRefresh={() => void loadPayments()} />
+            <PaymentActivityList payments={visible} selectedId={selectedId} onSelect={selectPayment} />
+            <PaymentDetailsPanel
+              payment={selectedPayment}
+              detail={detail}
+              detailLoading={detailState === "loading"}
+              detailError={detailState === "error"}
+              {...(selectedPayment && attentionById.get(selectedPayment.id) ? { attention: attentionById.get(selectedPayment.id)! } : {})}
+              onCopy={() => void copyReference()}
+              onRefresh={() => void loadPayments()}
+              onActed={() => { void loadPayments(); void loadAttention(); }}
+            />
           </div>
           {result.totalPages > 1 && <nav className="qp-pagination" aria-label="Payment pages"><button type="button" disabled={page === 0} onClick={() => setPage((value) => value - 1)}>Previous</button><span>Page {page + 1} of {result.totalPages}</span><button type="button" disabled={page + 1 >= result.totalPages} onClick={() => setPage((value) => value + 1)}>Next</button></nav>}
         </>}

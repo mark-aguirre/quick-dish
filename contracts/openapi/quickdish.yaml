@@ -7091,6 +7091,11 @@ components:
         `detail` names the item and how many are left. `request-key-reused` means the `clientRequestId` has already
         been used for different content; a changed cart, channel, table, promotion code or claim is a different
         request and needs a new key.
+
+        A correction adds two of its own. `order-not-correctable` means the order is no longer an unpaid counter
+        sale: anything paid, cancelled or already on a kitchen board is refunded or amended rather than corrected,
+        because a correction cancels and recreates and an order's lines are immutable by database trigger.
+        `order-changed` means the version moved under the console, and nothing was cancelled.
       content:
         application/problem+json:
           schema:
@@ -7433,7 +7438,9 @@ components:
         `urn:quickdish:problem:cash-not-collectable` (the subject cannot take cash, for example an order that is
         no longer awaiting payment),
         `urn:quickdish:problem:shift-not-open` (taking cash needs an open drawer),
-        `urn:quickdish:problem:order-not-cancellable` (the order moved on) or
+        `urn:quickdish:problem:order-not-cancellable` (the order moved on),
+        `urn:quickdish:problem:order-not-recreatable` (the order's lines cannot be re-keyed as a cart: it carries a
+        bundle, has no lines, or is a diner's own order rather than a counter sale) or
         `urn:quickdish:problem:request-key-reused`.
       content:
         application/problem+json:
@@ -10933,8 +10940,10 @@ components:
     StaffPayment:
       type: object
       description: |
-        A payment of one order. Provider identifiers are masked (prefix and last four characters). No checkout URL, no
-        credential, no webhook secret and no provider or webhook payload is ever included.
+        A payment of one order, or of one share of a table's tab. A share's payment names no order, which is why
+        `orderId` and `orderNumber` are nullable: it is identified by its table and its own share label instead.
+        Provider identifiers are masked (prefix and last four characters). No checkout URL, no credential, no
+        webhook secret and no provider or webhook payload is ever included.
       required: [id, orderId, orderNumber, tableNumber, chairNumber, restaurantName, provider, environment, status,
         amountCentavos, currency, paymentMethod, providerSessionId, providerPaymentId, paidAt, reconciliationCode,
         lastFailureCode, createdAt, updatedAt, refundState, refundedCentavos, refundPendingCentavos,
@@ -10944,15 +10953,19 @@ components:
           type: string
           format: uuid
         orderId:
-          type: string
+          type: [string, 'null']
           format: uuid
+          description: The order this payment is for, or null when it paid a share of a tab, which names no order.
         orderNumber:
-          type: string
+          type: [string, 'null']
+          description: The order's number, or null for a share of a tab.
         tableNumber:
           type: string
+          description: The order's table, or the table the share's tab is sitting at.
         chairNumber:
           type: [string, 'null']
-          description: The chair's label snapshot, or null for a legacy table order.
+          description: >-
+            The chair's label snapshot, the share's own label for a tab share, or null for a legacy table order.
         restaurantName:
           type: string
         provider:

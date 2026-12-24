@@ -13,6 +13,8 @@ public final class OrderRules {
     static final int MIN_QUANTITY = 1;
     static final int MAX_QUANTITY = 99;
     static final int NOTE_MAX = 500;
+    /** A staff member's own note on an act, which is shorter than a line's note and goes on a trail row. */
+    static final int ACTION_NOTE_MAX = 280;
     static final int MAX_LINES = 50;
     static final int MAX_OPTIONS_PER_LINE = 100;
 
@@ -119,5 +121,45 @@ public final class OrderRules {
     static ApiProblemException requestKeyReused() {
         return new ApiProblemException(HttpStatus.CONFLICT,
                 "This request key was already used for a different request.");
+    }
+
+    /**
+     * The order cannot be corrected. A correction cancels the original and creates a successor, so only an order
+     * that is still awaiting payment can take one: anything paid, cancelled or already on a kitchen board would
+     * have history to rewrite, and {@code order_items} is immutable by database trigger precisely so nothing can.
+     */
+    public static ApiProblemException orderNotCorrectable() {
+        return new ApiProblemException(HttpStatus.CONFLICT,
+                "This order can no longer be corrected. Only an unpaid counter sale can be, and a paid one is "
+                        + "refunded instead.",
+                "order-not-correctable");
+    }
+
+    /**
+     * The order's own lines cannot be re-keyed as a cart. The detail says why, because every case is something
+     * the cashier can act on: key it again from the menu, or cancel it instead.
+     */
+    static ApiProblemException orderNotRecreatable(String message) {
+        return new ApiProblemException(HttpStatus.CONFLICT, message, "order-not-recreatable");
+    }
+
+    /**
+     * The staff member's own note on an act, trimmed and printable. It never reaches a diner or a provider, and a
+     * refusal names the field rather than echoing the value.
+     *
+     * @return the trimmed note, or null when there is none to keep
+     */
+    static String validatedNote(String note) {
+        String trimmed = note == null ? null : note.strip();
+        if (trimmed == null || trimmed.isEmpty()) {
+            return null;
+        }
+        if (trimmed.length() > ACTION_NOTE_MAX) {
+            throw invalid("note must be at most " + ACTION_NOTE_MAX + " characters.");
+        }
+        if (trimmed.chars().anyMatch(Character::isISOControl)) {
+            throw invalid("note must not contain control characters.");
+        }
+        return trimmed;
     }
 }

@@ -88,6 +88,15 @@ export const STAFF_OPERATIONS = {
   getStaffOrder: operation({ method: "get", path: "/api/staff/v1/orders/{orderId}", roles: ANY_STAFF, body: "none", response: "json" }),
   cancelStaffOrder: operation({ method: "post", path: "/api/staff/v1/orders/{orderId}/cancel", roles: COUNTER, body: "json", response: "json" }),
   createOrderRefund: operation({ method: "post", path: "/api/staff/v1/orders/{orderId}/refunds", roles: COUNTER, body: "json", response: "json" }),
+  // Correcting an unpaid counter sale: one act that cancels the original and creates the successor. It is the
+  // counter's, and it needs no manager, because nobody has paid anything yet.
+  correctStaffOrder: operation({ method: "post", path: "/api/staff/v1/orders/{orderId}/correction", roles: COUNTER, body: "json", response: "json" }),
+  // Carts parked at the counter. Holding, listing, recalling and discarding one charges nobody and reserves
+  // nothing, so they are the counter's own acts under the permission that creates an order.
+  listHeldCarts: operation({ method: "get", path: "/api/staff/v1/held-carts", roles: COUNTER, body: "none", response: "json" }),
+  holdCart: operation({ method: "post", path: "/api/staff/v1/held-carts", roles: COUNTER, body: "json", response: "json" }),
+  recallCart: operation({ method: "post", path: "/api/staff/v1/held-carts/{cartId}/recall", roles: COUNTER, body: "json", response: "json" }),
+  discardHeldCart: operation({ method: "post", path: "/api/staff/v1/held-carts/{cartId}/discard", roles: COUNTER, body: "json", response: "json" }),
   getStaffOrderReceipt: operation({ method: "get", path: "/api/staff/v1/orders/{orderId}/receipt", roles: COUNTER, body: "none", response: "json" }),
   recordReceiptPrint: operation({ method: "post", path: "/api/staff/v1/orders/{orderId}/receipt/prints", roles: COUNTER, body: "json", response: "json" }),
   listDiscountClaims: operation({ method: "get", path: "/api/staff/v1/discount-claims", roles: COUNTER, body: "none", response: "json" }),
@@ -95,6 +104,10 @@ export const STAFF_OPERATIONS = {
   verifyDiscountClaim: operation({ method: "post", path: "/api/staff/v1/discount-claims/{claimId}/verify", roles: COUNTER, body: "json", response: "json" }),
   rejectDiscountClaim: operation({ method: "post", path: "/api/staff/v1/discount-claims/{claimId}/reject", roles: COUNTER, body: "json", response: "json" }),
   listStaffPayments: operation({ method: "get", path: "/api/staff/v1/payments", roles: COUNTER, body: "none", response: "json" }),
+  // The payments nobody has resolved, and the three safe acts on one. Each act is admitted here and decided by
+  // the API, which holds the permission the chosen act actually needs; no act here marks anything paid.
+  listPaymentAttention: operation({ method: "get", path: "/api/staff/v1/payments/attention", roles: COUNTER, body: "none", response: "json" }),
+  actOnPaymentAttention: operation({ method: "post", path: "/api/staff/v1/payments/{paymentId}/attention-action", roles: COUNTER, body: "json", response: "json" }),
   // The drawer is the counter's: a cashier opens a shift, moves cash in and out of it, counts it and takes an
   // X-read. Closing a business day is a manager's act, so the Z-reads and a variance approval stop at the
   // counter even though they are read from the same screen.

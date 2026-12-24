@@ -28,5 +28,6 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
   if (path[1] === "cancel") return backendProxy(request, "cancelStaffOrder", { pathParams: { orderId: path[0] } });
   if (path[1] === "refunds") return backendProxy(request, "createOrderRefund", { pathParams: { orderId: path[0] } });
   if (path[1] === "cash-payment") return backendProxy(request, "collectOrderCash", { pathParams: { orderId: path[0] } });
+  if (path[1] === "correction") return backendProxy(request, "correctStaffOrder", { pathParams: { orderId: path[0] } });
   return notFound(request);
 }

@@ -40,6 +40,7 @@ const SCREENS: Readonly<Record<RoleHomeId, RoleHomeScreen>> = {
     subtitle: "What would you like to do?",
     tiles: [
       { id: "new-order", href: "/order-entry", title: "New order", subtitle: "Start an order", icon: "new-order", route: "order-entry", primary: true },
+      { id: "held-orders", href: "/order-entry?held=1", title: "Held orders", subtitle: "Pick up a parked cart", icon: "open-tabs", route: "order-entry" },
       { id: "open-tabs", href: "/tabs", title: "Open tabs", subtitle: "Resume a table order", icon: "open-tabs", route: "tabs" },
       { id: "orders", href: "/orders", title: "Orders", subtitle: "View order status", icon: "orders", route: "orders" },
       { id: "payments", href: "/payments", title: "Payments", subtitle: "View transactions", icon: "payments", route: "payments" },

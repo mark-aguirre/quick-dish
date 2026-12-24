@@ -113,6 +113,116 @@ export function toCheckoutItems(lines: readonly CartLine[]): CheckoutItemRequest
   }));
 }
 
+/**
+ * Where the cart in progress is kept so a reload, a mistap on Back or a shift to another tab does not lose what
+ * the cashier has keyed. It is {@code sessionStorage}, not {@code localStorage}: a counter terminal is shared, and
+ * a cart left behind for the next person to find tomorrow would be somebody else's sale.
+ */
+export const CART_STORAGE_KEY = "quickdish.pos.cart";
+
+/**
+ * What is kept between reloads: the lines and the two choices that frame them. The Senior Citizen or PWD claim is
+ * deliberately not kept — it carries a person's name and ID reference, and no part of a customer's identification
+ * is ever written to browser storage.
+ */
+export interface KeptCart {
+  channel: StaffOrderChannel;
+  tableId: string;
+  promoCode: string;
+  lines: readonly CartLine[];
+}
+
+/** The key one screen keeps its cart under: the counter's own, or one per tab in round mode. */
+export function cartStorageKey(tabId: string | undefined): string {
+  return tabId === undefined ? CART_STORAGE_KEY : `${CART_STORAGE_KEY}.${tabId}`;
+}
+
+function isCartLine(value: unknown): value is CartLine {
+  if (typeof value !== "object" || value === null) return false;
+  const line = value as Partial<CartLine>;
+  return typeof line.key === "string" && typeof line.productId === "string" && typeof line.name === "string"
+    && typeof line.unitPriceCentavos === "number" && typeof line.quantity === "number"
+    && typeof line.note === "string" && Array.isArray(line.modifiers);
+}
+
+/**
+ * The cart this terminal last kept, or undefined when there is none to restore. Anything that is not a cart this
+ * version of the screen wrote reads as nothing at all: a half-understood cart would be worse than an empty one.
+ */
+export function readKeptCart(storage: Storage | undefined, key: string): KeptCart | undefined {
+  if (!storage) return undefined;
+  try {
+    const raw = storage.getItem(key);
+    if (!raw) return undefined;
+    const value: unknown = JSON.parse(raw);
+    if (typeof value !== "object" || value === null) return undefined;
+    const kept = value as Partial<KeptCart>;
+    if (!Array.isArray(kept.lines) || !kept.lines.every(isCartLine)) return undefined;
+    if (kept.channel !== "DINE_IN_STAFF" && kept.channel !== "TAKEOUT") return undefined;
+    return {
+      channel: kept.channel,
+      tableId: typeof kept.tableId === "string" ? kept.tableId : "",
+      promoCode: typeof kept.promoCode === "string" ? kept.promoCode : "",
+      lines: kept.lines,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+/** Keeps the cart, or clears the key when there is nothing left to keep. Storage failures are never fatal. */
+export function writeKeptCart(storage: Storage | undefined, key: string, cart: KeptCart): void {
+  if (!storage) return;
+  try {
+    if (cart.lines.length === 0) storage.removeItem(key);
+    else storage.setItem(key, JSON.stringify(cart));
+  } catch {
+    // A full or blocked storage is not a reason to lose the sale on the screen.
+  }
+}
+
+export function clearKeptCart(storage: Storage | undefined, key: string): void {
+  if (!storage) return;
+  try {
+    storage.removeItem(key);
+  } catch {
+    // As above: the cart on the screen is the one that matters.
+  }
+}
+
+/**
+ * A recalled cart's lines as the dock holds them, priced again from the live menu. A line whose product is no
+ * longer on the menu is left out rather than guessed at, which is the same answer the server would give when the
+ * cart was placed.
+ */
+export function cartLinesFromItems(items: readonly CheckoutItemRequest[], products: readonly Product[]): CartLine[] {
+  const byId = new Map(products.map((product) => [product.id, product]));
+  const lines: CartLine[] = [];
+  for (const item of items) {
+    const product = byId.get(item.productId);
+    if (!product) continue;
+    const chosenIds = item.modifierOptionIds ?? [];
+    const modifiers: ChosenModifier[] = [];
+    for (const group of product.modifierGroups) {
+      for (const option of group.options) {
+        if (chosenIds.includes(option.id)) {
+          modifiers.push({ id: option.id, group: group.name, name: option.name, priceDeltaCentavos: option.priceDeltaCentavos });
+        }
+      }
+    }
+    lines.push({
+      key: lineKey(product.id, modifiers.map((modifier) => modifier.id)),
+      productId: product.id,
+      name: product.name,
+      unitPriceCentavos: lineUnitPriceCentavos(product, modifiers),
+      quantity: item.quantity,
+      note: item.note ?? "",
+      modifiers,
+    });
+  }
+  return lines;
+}
+
 /** True when a product cannot be added with one tap, because a group of it must still be chosen from. */
 export function needsModifierChoice(product: Pick<Product, "modifierGroups">): boolean {
   return product.modifierGroups.some((group) => group.required || group.minSelections > 0 || group.options.length > 0);
@@ -179,6 +289,46 @@ export function tabRoundRefusal(code: string | undefined): string {
       return "Your account can't add rounds.";
     default:
       return "We couldn't send this round. Nothing was ordered. Try again.";
+  }
+}
+
+/** What staff read when holding, recalling or discarding a cart is refused. Backend wording is never shown. */
+export function heldCartRefusal(code: string | undefined): string {
+  if (code === DEMO_READ_ONLY_CODE) return DEMO_READ_ONLY_MESSAGE;
+  switch (code) {
+    case "held-cart-recalled":
+      return "Another terminal already picked this cart up.";
+    case "held-cart-limit-reached":
+      return "There are already twenty carts on hold. Place or discard one before holding another.";
+    case "not-found":
+      return "That cart is no longer here. Refresh the list.";
+    case "request-key-reused":
+      return "That was already done. Refresh the list.";
+    case "forbidden":
+      return "Your account can't hold carts.";
+    default:
+      return "We couldn't do that to the cart. Nothing was changed. Try again.";
+  }
+}
+
+/** What staff read when correcting an unpaid counter sale is refused. Backend wording is never shown. */
+export function orderCorrectionRefusal(code: string | undefined): string {
+  if (code === DEMO_READ_ONLY_CODE) return DEMO_READ_ONLY_MESSAGE;
+  switch (code) {
+    case "order-not-correctable":
+      return "This sale can no longer be corrected. It has been paid or sent to the kitchen, so refund it instead.";
+    case "order-changed":
+      return "This order changed while you were keying. Open it again before correcting it.";
+    case "product-sold-out":
+      return "Something on the corrected order is sold out. Take it off and try again. The original sale is untouched.";
+    case "not-found":
+      return "That order was not found. Nothing was changed.";
+    case "request-key-reused":
+      return "This correction was already made with different items. Start it again.";
+    case "forbidden":
+      return "Your account can't correct a sale.";
+    default:
+      return "We couldn't correct this sale. Nothing was changed. Try again.";
   }
 }
 

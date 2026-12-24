@@ -36,4 +36,15 @@ public final class StaffOrderEntryViews {
             StatutoryClaimStatus claimStatus,
             boolean replayed) {
     }
+
+    /**
+     * What a correction produced: the order that was cancelled, and the one that replaces it. Both numbers are
+     * named so the counter can tell the customer which one to listen for.
+     *
+     * @param correctedOrderId the original order, now cancelled. Its history and its number are untouched
+     * @param order the successor order, priced from scratch and awaiting payment
+     */
+    public record StaffOrderCorrection(UUID correctedOrderId, String correctedOrderNumber,
+            StaffOrderCreated order) {
+    }
 }

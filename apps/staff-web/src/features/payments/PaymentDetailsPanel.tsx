@@ -2,7 +2,9 @@ import type { components } from "@quickdish/api-client";
 import { CircleCheck, Copy, FileText, LockKeyhole, Printer, ReceiptText, RefreshCw } from "lucide-react";
 import Link from "next/link";
 import { formatManilaDateTime, formatPhp } from "../shared/format";
-import { isCashPayment, paymentMethodLabel, paymentOutcome, paymentReference } from "./payment-view";
+import { isCashPayment, paymentMethodLabel, paymentOutcome, paymentReference, paymentSubjectLabel } from "./payment-view";
+import type { PaymentAttentionRow } from "./payment-view";
+import { PaymentAttentionActions } from "./PaymentAttentionActions";
 import { PaymentStatusBadge } from "./PaymentStatusBadge";
 
 type Payment = components["schemas"]["StaffPayment"];
@@ -16,13 +18,17 @@ function failureMessage(code: string | null): string {
   return code ? messages[code] ?? "The payment provider did not confirm this attempt." : "No provider reason was available.";
 }
 
-export function PaymentDetailsPanel({ payment, detail, detailLoading, detailError, onCopy, onRefresh }: Readonly<{
+export function PaymentDetailsPanel({ payment, detail, detailLoading, detailError, attention, onCopy, onRefresh, onActed }: Readonly<{
   payment?: Payment;
   detail?: Detail;
   detailLoading: boolean;
   detailError: boolean;
+  /** This payment's row in the Needs-attention queue, when it is in it. Absent for a payment nobody has to act on. */
+  attention?: PaymentAttentionRow;
   onCopy: () => void;
   onRefresh: () => void;
+  /** Reads the payments and the queue again once one of the three recovery acts has committed. */
+  onActed: () => void;
 }>) {
   if (!payment) {
     return <aside className="qp-details qp-details--empty"><ReceiptText aria-hidden="true" /><p>Select a payment to review its details.</p></aside>;
@@ -42,7 +48,7 @@ export function PaymentDetailsPanel({ payment, detail, detailLoading, detailErro
         <h1>{payment.restaurantName}</h1><p>Payment record</p>
       </div>
       <header className="qp-details__header">
-        <div><h2 id="payment-details-title">{heading}</h2><p>#{payment.orderNumber} · {payment.tableNumber}</p></div>
+        <div><h2 id="payment-details-title">{heading}</h2><p>{paymentSubjectLabel(payment)}</p></div>
         <PaymentStatusBadge status={payment.status} />
       </header>
       {supporting && <p className="qp-details__supporting">{supporting}</p>}
@@ -66,7 +72,8 @@ export function PaymentDetailsPanel({ payment, detail, detailLoading, detailErro
 
       {payment.reconciliationCode === "EXTERNAL_REFUND" && (
         <p className="qp-refund-note" role="status">
-          Refunded outside QuickDish. Check your PayMongo dashboard. <Link className="qd-focusable" href={`/orders?order=${payment.orderId}`}>View order</Link>
+          Refunded outside QuickDish. Check your PayMongo dashboard.
+          {payment.orderId ? <> <Link className="qd-focusable" href={`/orders?order=${payment.orderId}`}>View order</Link></> : null}
         </p>
       )}
 
@@ -101,10 +108,17 @@ export function PaymentDetailsPanel({ payment, detail, detailLoading, detailErro
         </section>
       )}
 
+      {/*
+        * A payment that is stuck used to offer one button that read the same row again, which told the cashier
+        * nothing they did not already know and left the customer waiting. It now carries the three acts that
+        * actually resolve it, and the server decides which of them this payment allows.
+        */}
+      {attention ? <PaymentAttentionActions row={attention} onActed={onActed} /> : null}
+
       <div className="qp-detail-actions">
-        <Link className="qp-view-order qd-focusable" href={`/orders?order=${payment.orderId}`}><FileText aria-hidden="true" />View order <span aria-hidden="true">→</span></Link>
+        {payment.orderId ? <Link className="qp-view-order qd-focusable" href={`/orders?order=${payment.orderId}`}><FileText aria-hidden="true" />View order <span aria-hidden="true">→</span></Link> : null}
         {outcome === "successful" && <button type="button" className="qp-print qd-focusable" onClick={() => window.print()}><Printer aria-hidden="true" />Print receipt</button>}
-        {outcome === "pending" && <button type="button" className="qp-print qd-focusable" onClick={onRefresh}><RefreshCw aria-hidden="true" />Refresh status</button>}
+        {outcome === "pending" && !attention && <button type="button" className="qp-print qd-focusable" onClick={onRefresh}><RefreshCw aria-hidden="true" />Refresh status</button>}
       </div>
 
       {outcome === "successful" && (

@@ -4,14 +4,21 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Size;
 import java.time.LocalDate;
+import java.util.UUID;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.CacheControl;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import ph.quickdish.api.payment.PaymentAttentionViews.AttentionOutcome;
+import ph.quickdish.api.payment.PaymentAttentionViews.AttentionPage;
 import ph.quickdish.api.payment.StaffPaymentViews.PaymentPage;
 
 /**
@@ -25,9 +32,11 @@ import ph.quickdish.api.payment.StaffPaymentViews.PaymentPage;
 class StaffPaymentController {
 
     private final StaffPaymentService payments;
+    private final PaymentAttentionService attention;
 
-    StaffPaymentController(StaffPaymentService payments) {
+    StaffPaymentController(StaffPaymentService payments, PaymentAttentionService attention) {
         this.payments = payments;
+        this.attention = attention;
     }
 
     @GetMapping
@@ -42,5 +51,24 @@ class StaffPaymentController {
             @Max(StaffPaymentService.MAX_PAGE_SIZE) int size) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .body(payments.list(status, group, from, to, query, page, size));
+    }
+
+    /** The queue the counter works when a customer says it did not go through. */
+    @GetMapping("/attention")
+    ResponseEntity<AttentionPage> attention(
+            @RequestParam(defaultValue = "0") @Min(0) int page,
+            @RequestParam(defaultValue = "" + PaymentAttentionService.DEFAULT_PAGE_SIZE) @Min(1)
+            @Max(PaymentAttentionService.MAX_PAGE_SIZE) int size) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(attention.list(page, size));
+    }
+
+    /**
+     * One of the three safe acts on a stuck payment. Each delegates to the shipped path for that act, which is
+     * what decides whether it is allowed; there is no act here that moves money this product has not verified.
+     */
+    @PostMapping(path = "/{paymentId}/attention-action", consumes = MediaType.APPLICATION_JSON_VALUE)
+    ResponseEntity<AttentionOutcome> actOnAttention(@PathVariable UUID paymentId,
+            @RequestBody PaymentAttentionRequest request) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(attention.act(paymentId, request));
     }
 }

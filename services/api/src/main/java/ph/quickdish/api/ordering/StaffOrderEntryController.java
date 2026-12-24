@@ -1,13 +1,16 @@
 package ph.quickdish.api.ordering;
 
+import java.util.UUID;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import ph.quickdish.api.ordering.StaffOrderEntryViews.StaffOrderCorrection;
 import ph.quickdish.api.ordering.StaffOrderEntryViews.StaffOrderCreated;
 
 /**
@@ -25,9 +28,11 @@ import ph.quickdish.api.ordering.StaffOrderEntryViews.StaffOrderCreated;
 class StaffOrderEntryController {
 
     private final StaffOrderEntryService orders;
+    private final StaffOrderCorrectionService corrections;
 
-    StaffOrderEntryController(StaffOrderEntryService orders) {
+    StaffOrderEntryController(StaffOrderEntryService orders, StaffOrderCorrectionService corrections) {
         this.orders = orders;
+        this.corrections = corrections;
     }
 
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
@@ -36,5 +41,19 @@ class StaffOrderEntryController {
         return ResponseEntity.status(created.replayed() ? HttpStatus.OK : HttpStatus.CREATED)
                 .cacheControl(CacheControl.noStore())
                 .body(created);
+    }
+
+    /**
+     * Correcting an unpaid counter sale: the original is cancelled and a successor is created, in one
+     * transaction. A repeat of the same {@code clientRequestId} answers {@code 200} with the correction it
+     * already made.
+     */
+    @PostMapping(path = "/{orderId}/correction", consumes = MediaType.APPLICATION_JSON_VALUE)
+    ResponseEntity<StaffOrderCorrection> correct(@PathVariable UUID orderId,
+            @RequestBody CorrectStaffOrderRequest request) {
+        StaffOrderCorrection corrected = corrections.correct(orderId, request);
+        return ResponseEntity.status(corrected.order().replayed() ? HttpStatus.OK : HttpStatus.CREATED)
+                .cacheControl(CacheControl.noStore())
+                .body(corrected);
     }
 }

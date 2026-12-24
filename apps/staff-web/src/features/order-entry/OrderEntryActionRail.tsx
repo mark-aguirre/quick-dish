@@ -18,6 +18,11 @@ interface OrderEntryActionRailProps {
   tableMissing: boolean;
   claim: StatutoryClaim | null;
   /**
+   * True while this cart is correcting a sale that was already created, which is what makes the pay button say
+   * so: it cancels that order and creates its replacement in one act, rather than selling a second one.
+   */
+  correcting?: boolean;
+  /**
    * True when the cart is a round going on a table's tab. A round is cooked and not paid for, so the rail ends in
    * "Send round to kitchen" instead of "Pay", and no claim, cash or receipt control belongs on it: the claim is
    * made on the share that pays, which is where the money is.
@@ -34,6 +39,13 @@ interface OrderEntryActionRailProps {
   onViewReceipt: () => void;
   onStartAnother: () => void;
   onSendRound?: () => void;
+  /** Parks the cart so the next customer can be served. Absent in round mode, where the tab already holds it. */
+  onHold?: () => void;
+  /**
+   * Reopens the created order as a cart to be keyed again. It is offered only before any money is taken: once
+   * cash is in the drawer the sale is refunded rather than corrected.
+   */
+  onCorrect?: () => void;
 }
 
 /**
@@ -56,6 +68,7 @@ export function OrderEntryActionRail({
   busy,
   tableMissing,
   claim,
+  correcting = false,
   roundMode = false,
   roundSent = false,
   tabHref,
@@ -66,6 +79,8 @@ export function OrderEntryActionRail({
   onViewReceipt,
   onStartAnother,
   onSendRound,
+  onHold,
+  onCorrect,
 }: Readonly<OrderEntryActionRailProps>) {
   // The counter screen is worth seeing, so the demo keys a whole order; only creating it and taking cash for it
   // are out of reach.
@@ -109,6 +124,11 @@ export function OrderEntryActionRail({
         ) : (
           <>
             <button type="button" className="qoe-rail__button" onClick={onStartAnother}>Start another order</button>
+            {/*
+              * Nobody has paid yet, so the sale can still be put right. It cancels this order and creates its
+              * replacement in one act: an order's lines cannot be edited, and the customer gets a new number.
+              */}
+            {onCorrect ? <button type="button" className="qoe-rail__button" {...demo} onClick={onCorrect}>Correct order</button> : null}
             <button type="button" className="qoe-rail__button qoe-rail__button--pay" {...demo} onClick={onTakeCash}>Take cash</button>
           </>
         )}
@@ -122,6 +142,14 @@ export function OrderEntryActionRail({
       <button type="button" className="qoe-rail__button" disabled={busy} onClick={onClaim}>
         {claim ? `${claim.type === "SENIOR_CITIZEN" ? "Senior Citizen" : "PWD"} discount added` : "Add Senior or PWD discount"}
       </button>
+      {/*
+        * Parking the cart charges nobody and reserves nothing: it is the keystrokes kept so the queue can move
+        * while one customer makes up their mind. A correction in progress cannot be parked, because the order it
+        * replaces is still live and only this screen knows that.
+        */}
+      {onHold && !correcting ? (
+        <button type="button" className="qoe-rail__button" disabled={lineCount === 0 || busy} {...demo} onClick={onHold}>Hold order</button>
+      ) : null}
       {tableMissing && lineCount > 0 ? <p className="qoe-rail__hint">Choose a table before creating this order.</p> : null}
       <button
         type="button"
@@ -131,7 +159,7 @@ export function OrderEntryActionRail({
         {...demo}
         onClick={onPay}
       >
-        {busy ? "Creating…" : `Pay ${formatPhp(totalCentavos)}`}
+        {busy ? (correcting ? "Correcting…" : "Creating…") : `${correcting ? "Correct order" : "Pay"} ${formatPhp(totalCentavos)}`}
       </button>
     </div>
   );

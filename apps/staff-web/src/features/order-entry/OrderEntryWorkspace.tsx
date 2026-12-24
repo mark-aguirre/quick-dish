@@ -4,7 +4,7 @@ import { ChevronRight, ShoppingBag, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { ReceiptDialog } from "../orders/ReceiptDialog";
 import { AdminApiError, adminRequest } from "../shared/admin-api";
-import { categoryPageSchema, productPageSchema, staffTabDetailSchema, tablePageSchema } from "../shared/admin-schemas";
+import { categoryPageSchema, productPageSchema, staffOrderDetailSchema, staffTabDetailSchema, tablePageSchema } from "../shared/admin-schemas";
 import type { StaffTabDetail, StaffTabRound } from "../tabs/tabs-view";
 import { AccessibleDialog } from "../shared/AccessibleDialog";
 import { CashTenderDialog } from "../shared/CashTenderDialog";
@@ -14,29 +14,37 @@ import { ClaimEntryDialog } from "./ClaimEntryDialog";
 import type { StatutoryClaim } from "./ClaimEntryDialog";
 import { MenuPicker } from "./MenuPicker";
 import { ModifierPickerDialog } from "./ModifierPickerDialog";
+import { HeldCartsDialog } from "./HeldCartsDialog";
 import { OrderEntryActionRail } from "./OrderEntryActionRail";
 import { OrderEntryCart } from "./OrderEntryCart";
 import { OrderEntryTopBar } from "./OrderEntryTopBar";
 import { TablePickerDialog } from "./TablePickerDialog";
 import type { OrderEntryTable } from "./TablePickerDialog";
-import { staffOrderCreatedSchema } from "./order-entry-schema";
-import type { StaffOrderCreated } from "./order-entry-schema";
+import { heldCartSchema, staffOrderCorrectionSchema, staffOrderCreatedSchema } from "./order-entry-schema";
+import type { HeldCart, StaffOrderCreated } from "./order-entry-schema";
 import {
   CHANNEL_LABELS,
   MAX_LINES,
   addCartLine,
+  cartLinesFromItems,
   cartPreviewCentavos,
   cartQuantityByProduct,
+  cartStorageKey,
   cartUnitCount,
   channelNeedsTable,
+  clearKeptCart,
+  heldCartRefusal,
   lineKey,
   lineUnitPriceCentavos,
   needsModifierChoice,
+  orderCorrectionRefusal,
   orderEntryRefusal,
+  readKeptCart,
   setCartLineNote,
   setCartLineQuantity,
   tabRoundRefusal,
   toCheckoutItems,
+  writeKeptCart,
 } from "./order-entry-view";
 import type { CartLine, Category, ChosenModifier, Product, StaffOrderChannel } from "./order-entry-view";
 import { useWidePos } from "./use-wide-pos";
@@ -47,12 +55,21 @@ type Phase =
   | { kind: "building" }
   | { kind: "creating" }
   | { kind: "refused"; message: string }
-  | { kind: "created"; order: StaffOrderCreated }
+  | { kind: "created"; order: StaffOrderCreated; replaces?: string }
   | { kind: "sent"; tab: StaffTabDetail };
 
 interface OrderEntryWorkspaceProps {
   /** The tab this screen is adding a round to, or undefined for an ordinary counter sale. */
   tabId?: string;
+  /** True when the cashier arrived here to pick a parked cart back up, so the list opens with the screen. */
+  openHeldCarts?: boolean;
+}
+
+/** The sale being corrected: the order that is cancelled when the corrected cart is submitted. */
+interface Correction {
+  orderId: string;
+  orderNumber: string;
+  expectedVersion: number;
 }
 
 /** The round this tab has just taken: the last one on it, which is the one that was sent. */
@@ -87,10 +104,16 @@ function claimLabel(claim: StatutoryClaim): string {
 }
 
 /** The amounts QuickDish priced, as the receipt shows them once the order exists. */
-function CreatedFigures({ order, collected }: Readonly<{ order: StaffOrderCreated; collected: CashPaymentView | undefined }>) {
+function CreatedFigures({ order, collected, replaces }: Readonly<{ order: StaffOrderCreated; collected: CashPaymentView | undefined; replaces: string | undefined }>) {
   return (
     <div className="qoe-created" data-testid="order-entry-created">
       <p className="qoe-created__number" role="status">Order {order.orderNumber} · {order.tableLabel}</p>
+      {/* Both numbers, because the customer is listening for one of them and the cancelled one is in the record. */}
+      {replaces ? (
+        <p className="qoe-created__replaces" role="status" data-testid="order-entry-corrected">
+          Replaces order {replaces}, which is cancelled.
+        </p>
+      ) : null}
       <dl className="qoe-created__figures">
         <div><dt>Food and drink</dt><dd className="qo-money">{formatPhp(order.payableCentavos)}</dd></div>
         {order.calculation.merchantDiscountCentavos > 0 ? (
@@ -121,15 +144,23 @@ function CreatedFigures({ order, collected }: Readonly<{ order: StaffOrderCreate
  * Citizen or PWD benefit, VAT and the service charge included. `Pay` is the create-order action under the name of
  * the amount it is for; cash is taken afterwards, against the server's own figure.
  *
- * Nothing here is kept between orders: the cart, the promo code and the discount details are cleared the moment
- * the next order is started, and no part of a customer's identification is written to browser storage.
+ * The cart in progress is kept in `sessionStorage` on every change, so a reload, a mistap on Back or a terminal
+ * that went to sleep no longer loses what the cashier has keyed; it is cleared the moment the order is created or
+ * the next one is started. A cart can also be parked on the server with `Hold order` and picked back up from
+ * `Held orders`, which is what lets one customer step aside while the queue keeps moving. The Senior Citizen or
+ * PWD details are never kept by either: no part of a customer's identification is written to browser storage, and
+ * a held cart names a claim by reference only.
+ *
+ * Once the order exists and before any money is taken, `Correct order` reopens the same cart to be keyed again.
+ * It is one act on the server — the original is cancelled and a successor is created — because an order's lines
+ * are immutable by database trigger, so the customer is given a new number rather than a quietly edited sale.
  *
  * With a `tabId` it is the same screen in round mode, which is how a cashier serves a table that will not scan: the
  * tab fixes the bill and the table, so the channel switch and the table picker are gone, `Pay` becomes `Send round
  * to kitchen`, and no cash, receipt or discount control is on the screen at all — a round is cooked immediately
  * and paid for later, from the share the split gives each diner, which is where a Senior or PWD claim belongs.
  */
-export function OrderEntryWorkspace({ tabId }: Readonly<OrderEntryWorkspaceProps> = {}) {
+export function OrderEntryWorkspace({ tabId, openHeldCarts = false }: Readonly<OrderEntryWorkspaceProps> = {}) {
   const [categories, setCategories] = useState<readonly Category[]>([]);
   const [products, setProducts] = useState<readonly Product[]>([]);
   const [tables, setTables] = useState<readonly OrderEntryTable[]>([]);
@@ -146,9 +177,12 @@ export function OrderEntryWorkspace({ tabId }: Readonly<OrderEntryWorkspaceProps
   const [claim, setClaim] = useState<StatutoryClaim | null>(null);
   const [requestKey, setRequestKey] = useState<string>();
 
+  const [correction, setCorrection] = useState<Correction>();
+
   const [picking, setPicking] = useState<Product>();
   const [claimOpen, setClaimOpen] = useState(false);
   const [tableOpen, setTableOpen] = useState(false);
+  const [heldOpen, setHeldOpen] = useState(openHeldCarts);
   const [tendering, setTendering] = useState(false);
   const [collected, setCollected] = useState<CashPaymentView>();
   const [receiptOpen, setReceiptOpen] = useState(false);
@@ -183,6 +217,43 @@ export function OrderEntryWorkspace({ tabId }: Readonly<OrderEntryWorkspaceProps
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [attempt, load]);
 
+  const storageKey = cartStorageKey(tabId);
+  const [restored, setRestored] = useState(false);
+
+  // What this terminal last kept, put back before anything is written over it. A reload, a mistap on Back or a
+  // screen that went to sleep must not cost the cashier the sale they were keying.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const kept = readKeptCart(window.sessionStorage, storageKey);
+      if (kept) {
+        setLines(kept.lines);
+        setPromoCode(kept.promoCode);
+        // In round mode the tab fixes both, so a kept channel or table would be a claim about a bill it cannot
+        // make.
+        if (tabId === undefined) {
+          setChannel(kept.channel);
+          setTableId(kept.tableId);
+        }
+      }
+      // Nothing is written over the kept cart until it has been read back, so the first render cannot clear it.
+      setRestored(true);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [storageKey, tabId]);
+
+  // Kept on every change while the cart is being keyed, and dropped once it has become an order: a kept cart for
+  // a sale that already exists would invite the counter to sell it twice. The Senior Citizen or PWD details are
+  // never part of it.
+  useEffect(() => {
+    if (!restored) return;
+    const storage = typeof window === "undefined" ? undefined : window.sessionStorage;
+    if (phase.kind === "created" || phase.kind === "sent") {
+      clearKeptCart(storage, storageKey);
+      return;
+    }
+    writeKeptCart(storage, storageKey, { channel, tableId, promoCode, lines });
+  }, [channel, lines, phase, promoCode, restored, storageKey, tableId]);
+
   /** Any change to what is being sold is a different request, so it gets a request key of its own. */
   function changed() {
     setRequestKey(undefined);
@@ -214,33 +285,109 @@ export function OrderEntryWorkspace({ tabId }: Readonly<OrderEntryWorkspaceProps
     setTableId("");
     setRequestKey(undefined);
     setCollected(undefined);
+    setCorrection(undefined);
     setOrderOpen(false);
     setPhase({ kind: "building" });
+  }
+
+  /** The cart as the server takes it, which is the same body a correction and a plain sale both carry. */
+  function cartBody(key: string) {
+    return {
+      clientRequestId: key,
+      channel,
+      ...(channelNeedsTable(channel) ? { tableId } : {}),
+      items: toCheckoutItems(lines),
+      ...(promoCode.trim() ? { promoCode: promoCode.trim() } : {}),
+      ...(claim ? { statutoryClaim: { ...claim, customerName: claim.customerName.trim(), idReference: claim.idReference.trim() } } : {}),
+    };
   }
 
   async function create() {
     if (phase.kind === "creating" || lines.length === 0) return;
     if (channelNeedsTable(channel) && tableId === "") return;
     const key = requestKey ?? crypto.randomUUID();
+    const correcting = correction;
     setRequestKey(key);
     setPhase({ kind: "creating" });
     try {
+      if (correcting) {
+        // One act on the server: the original is cancelled and the successor created, so the counter can never
+        // end up holding both sales or neither.
+        const corrected = await adminRequest(`/api/orders/${correcting.orderId}/correction`, staffOrderCorrectionSchema, {
+          method: "POST",
+          body: JSON.stringify({ ...cartBody(key), expectedVersion: correcting.expectedVersion, reasonCode: "WRONG_ORDER" }),
+        });
+        setClaim(null);
+        setCorrection(undefined);
+        setPhase({ kind: "created", order: corrected.order, replaces: corrected.correctedOrderNumber });
+        return;
+      }
       const order = await adminRequest("/api/orders/create", staffOrderCreatedSchema, {
         method: "POST",
-        body: JSON.stringify({
-          clientRequestId: key,
-          channel,
-          ...(channelNeedsTable(channel) ? { tableId } : {}),
-          items: toCheckoutItems(lines),
-          ...(promoCode.trim() ? { promoCode: promoCode.trim() } : {}),
-          ...(claim ? { statutoryClaim: { ...claim, customerName: claim.customerName.trim(), idReference: claim.idReference.trim() } } : {}),
-        }),
+        body: JSON.stringify(cartBody(key)),
       });
       // The claim leaves this screen the moment the order carries it.
       setClaim(null);
       setPhase({ kind: "created", order });
     } catch (error) {
-      setPhase({ kind: "refused", message: orderEntryRefusal(error instanceof AdminApiError ? error.code : undefined) });
+      const code = error instanceof AdminApiError ? error.code : undefined;
+      setPhase({ kind: "refused", message: correcting ? orderCorrectionRefusal(code) : orderEntryRefusal(code) });
+    }
+  }
+
+  /**
+   * Parks the cart so the next customer can be served. A cart carrying Senior Citizen or PWD details is not
+   * parked at all: the identification would either be written to a row every terminal can read or be silently
+   * dropped, and neither is something a cashier can be asked to discover later.
+   */
+  async function hold() {
+    if (phase.kind === "creating" || lines.length === 0 || roundMode) return;
+    if (channelNeedsTable(channel) && tableId === "") return;
+    if (claim) {
+      setPhase({ kind: "refused", message: "A cart with Senior Citizen or PWD details can't be held. Create the order now, or clear the discount first." });
+      return;
+    }
+    setPhase({ kind: "creating" });
+    try {
+      await adminRequest("/api/carts", heldCartSchema, {
+        method: "POST",
+        body: JSON.stringify(cartBody(crypto.randomUUID())),
+      });
+      startAnother();
+    } catch (error) {
+      setPhase({ kind: "refused", message: heldCartRefusal(error instanceof AdminApiError ? error.code : undefined) });
+    }
+  }
+
+  /** A recalled cart becomes the cart being keyed, priced again from the menu this screen loaded. */
+  function reloadFrom(cart: HeldCart) {
+    setLines(cartLinesFromItems(cart.items, products));
+    setPromoCode(cart.promoCode ?? "");
+    setChannel(cart.channel === "DINE_IN_STAFF" ? "DINE_IN_STAFF" : "TAKEOUT");
+    setTableId(cart.tableId ?? "");
+    setClaim(null);
+    setCorrection(undefined);
+    setRequestKey(undefined);
+    setCollected(undefined);
+    setHeldOpen(false);
+    setPhase({ kind: "building" });
+  }
+
+  /**
+   * Reopens a created sale as a cart to be keyed again. The version is read first, so a sale somebody else has
+   * already paid or sent to the kitchen is refused by the server rather than half-corrected here.
+   */
+  async function correct(order: StaffOrderCreated) {
+    if (phase.kind === "creating") return;
+    setPhase({ kind: "creating" });
+    try {
+      const detail = await adminRequest(`/api/orders/${order.orderId}`, staffOrderDetailSchema);
+      setCorrection({ orderId: order.orderId, orderNumber: order.orderNumber, expectedVersion: detail.version });
+      setRequestKey(undefined);
+      setCollected(undefined);
+      setPhase({ kind: "building" });
+    } catch (error) {
+      setPhase({ kind: "refused", message: orderCorrectionRefusal(error instanceof AdminApiError ? error.code : undefined) });
     }
   }
 
@@ -270,6 +417,7 @@ export function OrderEntryWorkspace({ tabId }: Readonly<OrderEntryWorkspaceProps
   }
 
   const created = phase.kind === "created" ? phase.order : undefined;
+  const replaced = phase.kind === "created" ? phase.replaces : undefined;
   const sent = phase.kind === "sent" ? phase.tab : undefined;
   const roundMode = tabId !== undefined;
   const busy = phase.kind === "creating";
@@ -286,6 +434,7 @@ export function OrderEntryWorkspace({ tabId }: Readonly<OrderEntryWorkspaceProps
       busy={busy}
       tableMissing={tableMissing}
       claim={claim}
+      correcting={correction !== undefined}
       roundMode={roundMode}
       roundSent={sent !== undefined}
       {...(roundMode ? { tabHref: `/tabs?tab=${tabId ?? ""}` } : {})}
@@ -296,6 +445,8 @@ export function OrderEntryWorkspace({ tabId }: Readonly<OrderEntryWorkspaceProps
       onViewReceipt={() => setReceiptOpen(true)}
       onStartAnother={startAnother}
       onSendRound={() => void sendRound()}
+      {...(roundMode ? {} : { onHold: () => void hold() })}
+      {...(!roundMode && created ? { onCorrect: () => void correct(created) } : {})}
     />
   );
 
@@ -348,6 +499,7 @@ export function OrderEntryWorkspace({ tabId }: Readonly<OrderEntryWorkspaceProps
             onChannelChange={(next) => { setChannel(next); changed(); }}
             onOpenTables={() => setTableOpen(true)}
             onQueryChange={setQuery}
+            {...(roundMode ? {} : { onOpenHeldCarts: () => setHeldOpen(true) })}
           />
 
           {/*
@@ -369,7 +521,7 @@ export function OrderEntryWorkspace({ tabId }: Readonly<OrderEntryWorkspaceProps
               </header>
               {phase.kind === "refused" ? <p className="qoe-receipt__error" role="alert">{phase.message}</p> : null}
               <div className="qoe-receipt__body">
-                {sent ? <SentRound tab={sent} /> : created ? <CreatedFigures order={created} collected={collected} /> : building}
+                {sent ? <SentRound tab={sent} /> : created ? <CreatedFigures order={created} collected={collected} replaces={replaced} /> : building}
               </div>
             </aside>
           ) : null}
@@ -422,7 +574,7 @@ export function OrderEntryWorkspace({ tabId }: Readonly<OrderEntryWorkspaceProps
 
             {phase.kind === "refused" ? <p className="qoe-receipt__error" role="alert">{phase.message}</p> : null}
 
-            {sent ? <SentRound tab={sent} /> : created ? <CreatedFigures order={created} collected={collected} /> : building}
+            {sent ? <SentRound tab={sent} /> : created ? <CreatedFigures order={created} collected={collected} replaces={replaced} /> : building}
 
             {rail}
           </div>
@@ -437,6 +589,10 @@ export function OrderEntryWorkspace({ tabId }: Readonly<OrderEntryWorkspaceProps
           onChoose={(next) => { setTableId(next); changed(); setTableOpen(false); }}
           onClose={() => setTableOpen(false)}
         />
+      ) : null}
+
+      {heldOpen && !roundMode ? (
+        <HeldCartsDialog onRecall={reloadFrom} onClose={() => setHeldOpen(false)} />
       ) : null}
 
       {picking ? (

@@ -33,9 +33,18 @@ public class StaffPaymentService {
     private static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Manila");
     private static final String CURRENCY = "PHP";
     private static final Pattern MASKED_REFERENCE = Pattern.compile(".*\\*{4}([a-z0-9]{4})$", Pattern.CASE_INSENSITIVE);
+    /**
+     * Every join is a left join. A share of a tab is paid by an ordinary {@code payments} row whose
+     * {@code order_id} is null, so the inner join this used to make on {@code orders} hid every tab-share payment
+     * from the Payments screen completely: a cashier could take PHP 420 for a share and find nothing on the
+     * screen that records it. The tab is joined through the share, so a share's row can still name the table the
+     * money was taken at.
+     */
     private static final String FROM = """
               from payments p
-              join orders o on o.restaurant_id = p.restaurant_id and o.id = p.order_id
+              left join orders o on o.restaurant_id = p.restaurant_id and o.id = p.order_id
+              left join tab_shares s on s.restaurant_id = p.restaurant_id and s.id = p.tab_share_id
+              left join tabs t on t.restaurant_id = s.restaurant_id and t.id = s.tab_id
               left join staff_users u on u.restaurant_id = p.restaurant_id and u.id = p.collected_by
             """;
     private static final String BASE_FILTERS = """
@@ -43,9 +52,12 @@ public class StaffPaymentService {
                and (cast(:from as timestamptz) is null or p.created_at >= cast(:from as timestamptz))
                and (cast(:until as timestamptz) is null or p.created_at < cast(:until as timestamptz))
                and (cast(:search as varchar) is null
-                    or lower(o.order_number) like cast(:searchPattern as varchar) escape '!'
-                    or lower(o.table_label) like cast(:searchPattern as varchar) escape '!'
-                    or lower(coalesce(o.chair_label, '')) like cast(:searchPattern as varchar) escape '!'
+                    or lower(coalesce(o.order_number, s.payment_reference, '')) like
+                       cast(:searchPattern as varchar) escape '!'
+                    or lower(coalesce(o.table_label, t.table_label, '')) like
+                       cast(:searchPattern as varchar) escape '!'
+                    or lower(coalesce(o.chair_label, s.chair_label, s.label, '')) like
+                       cast(:searchPattern as varchar) escape '!'
                     or lower(p.provider) like cast(:searchPattern as varchar) escape '!'
                     or lower(coalesce(p.payment_method, '')) like cast(:searchPattern as varchar) escape '!'
                     or lower(coalesce(p.provider_session_id, '')) like cast(:searchPattern as varchar) escape '!'
@@ -62,7 +74,11 @@ public class StaffPaymentService {
                     or (cast(:groupName as varchar) = 'FAILED' and p.status in ('FAILED', 'EXPIRED')))
             """;
     private static final String COLUMNS = """
-            select p.id, p.order_id, o.order_number, o.table_label, o.chair_label, o.restaurant_name, p.provider, p.environment,
+            select p.id, p.order_id, o.order_number,
+                   coalesce(o.table_label, t.table_label) as table_label,
+                   coalesce(o.chair_label, s.chair_label, s.label) as chair_label,
+                   coalesce(o.restaurant_name, t.restaurant_name) as restaurant_name,
+                   p.provider, p.environment,
                    p.status, p.amount_centavos, p.currency, p.payment_method, p.provider_session_id,
                    p.provider_payment_id, p.paid_at, p.reconciliation_code, p.last_failure_code,
                    p.created_at, p.updated_at, p.refunded_centavos, p.refund_pending_centavos,

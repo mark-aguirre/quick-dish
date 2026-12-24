@@ -87,6 +87,11 @@ class OrderItemModifier implements TenantScoped {
         return groupName;
     }
 
+    /** The catalog option that was chosen, which is what re-keying this line as a cart item sends again. */
+    UUID getOptionId() {
+        return optionId;
+    }
+
     String getOptionName() {
         return optionName;
     }

@@ -15,8 +15,12 @@ public final class StaffPaymentViews {
     }
 
     /**
-     * One safe payment row with the immutable order context staff need to identify it.
+     * One safe payment row with the immutable subject context staff need to identify it.
      *
+     * @param orderId the order this payment is for, or null when the money was paid against a share of a tab,
+     *        which names no order
+     * @param orderNumber the order's number, or null for a share. A share is identified by its table and its own
+     *        label instead, which are what {@code tableNumber} and {@code chairNumber} carry for it
      * @param refundState where this payment stands between nothing refunded and fully refunded, derived from its
      *        amount and its two counters so it cannot disagree with them
      * @param refundableCentavos what is still refundable, counting this product's own refunds. A payment noted as

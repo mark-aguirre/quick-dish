@@ -1,7 +1,7 @@
 import type { components } from "@quickdish/api-client";
 import { ChevronRight, Clock3, CreditCard, ReceiptText, Smartphone } from "lucide-react";
 import { formatPhp } from "../shared/format";
-import { paymentMethodLabel } from "./payment-view";
+import { paymentMethodLabel, paymentSubjectLabel } from "./payment-view";
 import { PaymentStatusBadge } from "./PaymentStatusBadge";
 
 type Payment = components["schemas"]["StaffPayment"];
@@ -43,12 +43,16 @@ export function PaymentActivityList({ payments, selectedId, onSelect }: Readonly
                 type="button"
                 className="qp-row qd-focusable"
                 aria-pressed={selected}
-                aria-label={`${payment.orderNumber}, ${payment.tableNumber}, ${paymentMethodLabel(payment.paymentMethod)}, ${formatPhp(payment.amountCentavos)}, ${payment.status}`}
+                aria-label={`${paymentSubjectLabel(payment)}, ${paymentMethodLabel(payment.paymentMethod)}, ${formatPhp(payment.amountCentavos)}, ${payment.status}`}
                 onClick={() => onSelect(payment)}
               >
                 <span className="qp-row__order">
                   <span className="qp-row__receipt"><ReceiptText aria-hidden="true" /></span>
-                  <span><strong>#{payment.orderNumber}</strong><small>{payment.tableNumber} · {manilaTime(payment.createdAt)}</small></span>
+                  {/* A share of a tab has no order number: it is read back as the table and the share it paid. */}
+                  <span>
+                    <strong>{payment.orderNumber ? `#${payment.orderNumber}` : payment.tableNumber}</strong>
+                    <small>{(payment.orderNumber ? payment.tableNumber : payment.chairNumber ?? "Share")} · {manilaTime(payment.createdAt)}</small>
+                  </span>
                 </span>
                 <span className="qp-row__method"><MethodIcon aria-hidden="true" /><span>{paymentMethodLabel(payment.paymentMethod)}</span></span>
                 <strong className="qp-row__amount">{formatPhp(payment.amountCentavos)}</strong>
