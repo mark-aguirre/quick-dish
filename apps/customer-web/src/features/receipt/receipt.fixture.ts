@@ -38,6 +38,7 @@ export function receiptFixture(overrides: Partial<Receipt> = {}): Receipt {
       cancelledAt: null,
     },
     payment: { method: "gcash", settledAt: "2026-03-23T03:52:00Z", maskedProviderId: "pay_••••3210", tenderedCentavos: null, changeCentavos: null },
+    tenders: [{ method: "gcash", amountCentavos: 100000, tenderedCentavos: null, changeCentavos: null, settledAt: "2026-03-23T03:52:00Z" }],
     amounts: {
       grossCentavos: 100000,
       merchantDiscountCentavos: 0,
