@@ -41,7 +41,10 @@ describe("the receipt schema", () => {
 
     expect(Object.keys(parsed).sort()).toEqual([
       "amounts", "creditNotes", "currency", "issuedAt", "lines", "notice", "official", "order", "payment",
-      "promotions", "receiptNumber", "restaurant", "statutoryDiscount",
+      "promotions", "receiptNumber", "restaurant", "statutoryDiscount", "tenders",
+    ]);
+    expect(Object.keys(parsed.tenders[0]!).sort()).toEqual([
+      "amountCentavos", "changeCentavos", "method", "settledAt", "tenderedCentavos",
     ]);
     expect(Object.keys(parsed.restaurant).sort()).toEqual([
       "birAccreditationNumber", "birMin", "birPermit", "birPermitNumber", "birPermitValidUntil", "birSerialNumber",
