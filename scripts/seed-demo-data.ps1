@@ -15,15 +15,20 @@
       3. Is safe to re-run. Every write is matched by name/label first, so a second run updates in place and
          creates no duplicates. The demo data is namespaced by the restaurant slug (default "demo") and the
          tables/promotions carry a "Demo" prefix, so it is identifiable and removable later.
-      4. Optionally creates the public read-only demo visitor (the account the staff console's "Explore demo"
-         button signs anonymous visitors in as) through the operator-only internal API. It runs only when a
-         visitor password is supplied, and it holds the DEMO role: read every area, write nothing.
+      4. Optionally creates the three public read-only demo accounts - the ones the staff console's demo
+         chooser signs anonymous visitors in as - through the operator-only internal API: the visitor
+         (QUICKDISH_DEMO_VISITOR_PASSWORD, roles [DEMO], the "Admin dashboard" choice), the cashier
+         (QUICKDISH_DEMO_CASHIER_PASSWORD, roles [DEMO, CASHIER], the "Cashier terminal" choice) and the
+         kitchen account (QUICKDISH_DEMO_KITCHEN_PASSWORD, roles [DEMO, KITCHEN], the "Kitchen display"
+         choice). Each one runs only when its own password is supplied and is reported as skipped otherwise,
+         so a deployment that configured only the visitor keeps exactly today's result. All three read every
+         area their roles cover and write nothing.
       5. Optionally (-WithActivity) drives the supported staff APIs as the demo ADMINISTRATOR - never as the
          visitor - so every console area looks populated: a shift, counter orders, cash tenders, a spread across
          the kitchen board, one cancellation, one full refund and an X-read. Cash only, so no payment-provider
          credential is ever needed or stored. It refuses to run unless the signed-in restaurant's slug AND name
          both match -Slug and -Name.
-      6. Prints a summary: restaurant slug, admin login, the demo visitor, the customer ordering URL and one
+      6. Prints a summary: restaurant slug, admin login, each demo account it created, the customer ordering URL and one
          table's QR ordering link (fetched from the server, so it is the authoritative scene URL).
 
     Every secret (operator key, admin password, staff session token) is held as a SecureString or an
@@ -76,8 +81,8 @@
     Operator key as a SecureString. Falls back to $env:QUICKDISH_OPERATOR_KEY, then a secure prompt.
 
 .PARAMETER VisitorEmail
-    Email of the public read-only demo visitor - the account the staff console's "Explore demo" button signs
-    anonymous visitors in as. Default demo-visitor@quickdish.test. This is NOT the demo administrator
+    Email of the public read-only demo visitor - the account the staff console's "Admin dashboard" demo choice
+    signs anonymous visitors in as. Default demo-visitor@quickdish.test. This is NOT the demo administrator
     (-AdminEmail): the visitor holds the DEMO role, can read every console area and can write nothing.
 
 .PARAMETER VisitorDisplayName
@@ -87,9 +92,36 @@
     The demo visitor's password as a SecureString. Falls back to $env:QUICKDISH_DEMO_VISITOR_PASSWORD. It is a
     DIFFERENT secret from QUICKDISH_DEMO_ADMIN_PASSWORD, which belongs to the administrator above. When neither
     is supplied the visitor step is skipped (and said so) instead of prompting, so unattended runs still work.
-    The same value must be configured as QUICKDISH_DEMO_PASSWORD in the staff-web server environment, from
-    Infisical, for the button to work. Creating the visitor needs the operator key, so the Playwright seeder
-    cannot do it: that one step is this script's alone, once per environment.
+    The same value must be configured as QUICKDISH_DEMO_VISITOR_PASSWORD in the staff-web server environment,
+    from Infisical, for that choice to work. Creating the visitor needs the operator key, so the Playwright
+    seeder cannot do it: that one step is this script's alone, once per environment.
+
+.PARAMETER CashierEmail
+    Email of the read-only demo cashier - the account the "Cashier terminal" demo choice signs visitors in as.
+    Default demo-cashier@quickdish.test. It holds DEMO plus CASHIER: the cashier terminal's reads, no writes.
+
+.PARAMETER CashierDisplayName
+    Display name of the demo cashier. Default "QuickDish Demo Cashier".
+
+.PARAMETER CashierPassword
+    The demo cashier's password as a SecureString. Falls back to $env:QUICKDISH_DEMO_CASHIER_PASSWORD and is
+    never prompted for: with neither supplied the cashier account is skipped (and said so), so an unattended
+    run and an older deployment are unchanged. The same value must be configured as
+    QUICKDISH_DEMO_CASHIER_PASSWORD in the staff-web server environment, from Infisical, together with
+    QUICKDISH_DEMO_CASHIER_EMAIL, for that choice to appear.
+
+.PARAMETER KitchenEmail
+    Email of the read-only demo kitchen account - the account the "Kitchen display" demo choice signs visitors
+    in as. Default demo-kitchen@quickdish.test. It holds DEMO plus KITCHEN: the kitchen board's reads, no writes.
+
+.PARAMETER KitchenDisplayName
+    Display name of the demo kitchen account. Default "QuickDish Demo Kitchen".
+
+.PARAMETER KitchenPassword
+    The demo kitchen account's password as a SecureString. Falls back to $env:QUICKDISH_DEMO_KITCHEN_PASSWORD
+    and is never prompted for: with neither supplied the kitchen account is skipped (and said so). The same
+    value must be configured as QUICKDISH_DEMO_KITCHEN_PASSWORD in the staff-web server environment, from
+    Infisical, together with QUICKDISH_DEMO_KITCHEN_EMAIL, for that choice to appear.
 
 .PARAMETER WithActivity
     Also drive the supported staff APIs as the demo ADMINISTRATOR to make every area look populated: open a
@@ -161,6 +193,12 @@ param(
     [string]$VisitorEmail = 'demo-visitor@quickdish.test',
     [string]$VisitorDisplayName = 'QuickDish Demo Visitor',
     [securestring]$VisitorPassword,
+    [string]$CashierEmail = 'demo-cashier@quickdish.test',
+    [string]$CashierDisplayName = 'QuickDish Demo Cashier',
+    [securestring]$CashierPassword,
+    [string]$KitchenEmail = 'demo-kitchen@quickdish.test',
+    [string]$KitchenDisplayName = 'QuickDish Demo Kitchen',
+    [securestring]$KitchenPassword,
     [string]$IdempotencyKey,
     [string]$AssetsPath,
     [switch]$ReplaceImages,
@@ -187,6 +225,10 @@ $seed = @{
     AdminDisplayName   = $AdminDisplayName
     VisitorEmail       = $VisitorEmail
     VisitorDisplayName = $VisitorDisplayName
+    CashierEmail       = $CashierEmail
+    CashierDisplayName = $CashierDisplayName
+    KitchenEmail       = $KitchenEmail
+    KitchenDisplayName = $KitchenDisplayName
     IdempotencyKey    = if ([string]::IsNullOrWhiteSpace($IdempotencyKey)) { "quickdish-seed-$Slug-v1" } else { $IdempotencyKey.Trim() }
     AllowLoopbackHttp = $AllowLoopbackHttp.IsPresent
     WithActivity      = $WithActivity.IsPresent
@@ -197,6 +239,8 @@ $seed = @{
 $seedOperatorKey = $OperatorKey
 $seedAdminPassword = $AdminPassword
 $seedVisitorPassword = $VisitorPassword
+$seedCashierPassword = $CashierPassword
+$seedKitchenPassword = $KitchenPassword
 
 # Dot-source the provisioning helper so its functions are defined here WITHOUT running its interactive flow
 # (its trailing guard skips Invoke-Main when InvocationName is '.'). Reused: Resolve-ApiBaseUrl,
@@ -637,22 +681,28 @@ function Assert-DemoTenant {
 
 function Set-DemoVisitor {
     <#
-      Creates or updates the one read-only account the public "Explore demo" button signs visitors in as. Neither
-      existing path can produce it: provisioning creates an ADMIN, and an invited member has no password until
-      they follow a mailed link, so nobody could sign a stranger in. The route is operator-only and fixes the
-      roles to exactly ["DEMO"] server-side, so it cannot be used to mint an administrator.
+      Creates or updates one of the read-only accounts the public demo chooser signs visitors in as. Neither
+      existing path can produce such an account: provisioning creates an ADMIN, and an invited member has no
+      password until they follow a mailed link, so nobody could sign a stranger in. The route is operator-only
+      and derives the roles from -Experience server-side (FULL -> [DEMO], CASHIER -> [DEMO, CASHIER],
+      KITCHEN -> [DEMO, KITCHEN]), so it cannot be used to mint an administrator, and a station demo gains the
+      station's reads without any write or any live ordering credential.
     #>
     param(
-        [string]$BaseUrl, [securestring]$OperatorKey, [securestring]$VisitorPassword, [hashtable]$Seed,
-        [string]$RestaurantId
+        [string]$BaseUrl, [securestring]$OperatorKey, [securestring]$VisitorPassword,
+        [string]$RestaurantId,
+        [Parameter(Mandatory = $true)][string]$Email,
+        [Parameter(Mandatory = $true)][string]$DisplayName,
+        [ValidateSet('FULL', 'CASHIER', 'KITCHEN')][string]$Experience = 'FULL'
     )
     $plainPassword = ConvertTo-PlainText $VisitorPassword
     $plainOperatorKey = ConvertTo-PlainText $OperatorKey
     try {
         $json = [ordered]@{
-            email       = $Seed.VisitorEmail
-            displayName = $Seed.VisitorDisplayName
+            email       = $Email
+            displayName = $DisplayName
             password    = $plainPassword
+            experience  = $Experience
         } | ConvertTo-Json -Compress
         $visitor = Invoke-QuickDishApi -Method 'PUT' `
             -Url "$BaseUrl/api/internal/v1/restaurants/$RestaurantId/demo-visitor" `
@@ -943,7 +993,7 @@ function Invoke-SeedActivity {
 
 function Invoke-SeedMain {
     param([hashtable]$Seed, [securestring]$OperatorKey, [securestring]$AdminPassword,
-        [securestring]$VisitorPassword)
+        [securestring]$VisitorPassword, [securestring]$CashierPassword, [securestring]$KitchenPassword)
 
     $baseUrl = Resolve-ApiBaseUrl -Url $Seed.ApiBaseUrl -AllowLoopback $Seed.AllowLoopbackHttp
     Write-Host "Target API       : $baseUrl"
@@ -978,16 +1028,36 @@ function Invoke-SeedMain {
     $promotionResult = Sync-Promotions -BaseUrl $baseUrl -AuthHeaders $authHeaders
     Write-Host ("Promotions       : {0} published" -f $promotionResult.Created)
 
-    # The read-only visitor account the public "Explore demo" button uses. It needs the operator key, so the
-    # Playwright seeder - which deliberately has none - cannot create it; that one step is this script's alone.
+    # The read-only accounts the public demo chooser signs visitors in as, one per choice. They need the
+    # operator key, so the Playwright seeder - which deliberately has none - cannot create them; this step is
+    # this script's alone. Each account is independent: a run that was given only one password creates only
+    # that one, which is why an existing deployment's run is unchanged.
     $visitor = $null
+    $cashier = $null
+    $kitchen = $null
     if ($VisitorPassword -and $VisitorPassword.Length -gt 0) {
         Assert-DemoTenant -BaseUrl $baseUrl -AuthHeaders $authHeaders -Seed $Seed
         $visitor = Set-DemoVisitor -BaseUrl $baseUrl -OperatorKey $OperatorKey -VisitorPassword $VisitorPassword `
-            -Seed $Seed -RestaurantId $restaurantId
+            -RestaurantId $restaurantId -Email $Seed.VisitorEmail -DisplayName $Seed.VisitorDisplayName -Experience 'FULL'
         Write-Host ("Demo visitor     : {0} roles={1}" -f $visitor.email, ($visitor.roles -join ','))
     } else {
         Write-Host 'Demo visitor     : skipped (no -VisitorPassword and no QUICKDISH_DEMO_VISITOR_PASSWORD)'
+    }
+    if ($CashierPassword -and $CashierPassword.Length -gt 0) {
+        Assert-DemoTenant -BaseUrl $baseUrl -AuthHeaders $authHeaders -Seed $Seed
+        $cashier = Set-DemoVisitor -BaseUrl $baseUrl -OperatorKey $OperatorKey -VisitorPassword $CashierPassword `
+            -RestaurantId $restaurantId -Email $Seed.CashierEmail -DisplayName $Seed.CashierDisplayName -Experience 'CASHIER'
+        Write-Host ("Demo cashier     : {0} roles={1}" -f $cashier.email, ($cashier.roles -join ','))
+    } else {
+        Write-Host 'Demo cashier     : skipped (no -CashierPassword and no QUICKDISH_DEMO_CASHIER_PASSWORD)'
+    }
+    if ($KitchenPassword -and $KitchenPassword.Length -gt 0) {
+        Assert-DemoTenant -BaseUrl $baseUrl -AuthHeaders $authHeaders -Seed $Seed
+        $kitchen = Set-DemoVisitor -BaseUrl $baseUrl -OperatorKey $OperatorKey -VisitorPassword $KitchenPassword `
+            -RestaurantId $restaurantId -Email $Seed.KitchenEmail -DisplayName $Seed.KitchenDisplayName -Experience 'KITCHEN'
+        Write-Host ("Demo kitchen     : {0} roles={1}" -f $kitchen.email, ($kitchen.roles -join ','))
+    } else {
+        Write-Host 'Demo kitchen     : skipped (no -KitchenPassword and no QUICKDISH_DEMO_KITCHEN_PASSWORD)'
     }
 
     if ($Seed.WithActivity) {
@@ -1015,7 +1085,13 @@ function Invoke-SeedMain {
     Write-Host ("Restaurant slug  : {0}" -f $Seed.Slug)
     Write-Host ("Admin login      : {0}  at  {1}/login" -f $Seed.AdminEmail, $Seed.StaffBaseUrl)
     if ($visitor) {
-        Write-Host ("Demo visitor     : {0} (read-only; the Explore demo button signs in as this account)" -f $visitor.email)
+        Write-Host ("Demo visitor     : {0} (read-only; the Admin dashboard choice signs in as this account)" -f $visitor.email)
+    }
+    if ($cashier) {
+        Write-Host ("Demo cashier     : {0} (read-only; the Cashier terminal choice signs in as this account)" -f $cashier.email)
+    }
+    if ($kitchen) {
+        Write-Host ("Demo kitchen     : {0} (read-only; the Kitchen display choice signs in as this account)" -f $kitchen.email)
     }
     Write-Host ("Customer app     : {0}" -f $Seed.CustomerBaseUrl)
     if ($orderingUrl) {
@@ -1028,17 +1104,23 @@ function Invoke-SeedMain {
 $operatorKeySecret = Resolve-SeedSecret -Provided $seedOperatorKey -EnvName 'QUICKDISH_OPERATOR_KEY' -Prompt 'Operator key'
 $adminPasswordSecret = Resolve-SeedSecret -Provided $seedAdminPassword -EnvName 'QUICKDISH_DEMO_ADMIN_PASSWORD' -Prompt 'Admin password (12-128 characters)' -Confirm
 
-# The visitor password is NOT prompted for: it is optional, and an unattended run that has not been given one
-# should seed the catalog and the activity and say the visitor was skipped, rather than block on a prompt. Note
-# the name: QUICKDISH_DEMO_VISITOR_PASSWORD is the public visitor's, and is a different secret from
-# QUICKDISH_DEMO_ADMIN_PASSWORD, which belongs to the demo administrator this script signs in as.
-$visitorPasswordSecret = $seedVisitorPassword
-if (-not ($visitorPasswordSecret -and $visitorPasswordSecret.Length -gt 0)) {
-    $fromEnv = [Environment]::GetEnvironmentVariable('QUICKDISH_DEMO_VISITOR_PASSWORD')
-    if (-not [string]::IsNullOrWhiteSpace($fromEnv)) {
-        $visitorPasswordSecret = ConvertTo-SecureString $fromEnv -AsPlainText -Force
-    }
+# None of the three demo-account passwords is prompted for: each is optional, and an unattended run that has
+# not been given one should seed the catalog and the activity and say that account was skipped, rather than
+# block on a prompt. Note the names: QUICKDISH_DEMO_VISITOR_PASSWORD, QUICKDISH_DEMO_CASHIER_PASSWORD and
+# QUICKDISH_DEMO_KITCHEN_PASSWORD belong to the three public demo accounts, and all three are different
+# secrets from QUICKDISH_DEMO_ADMIN_PASSWORD, which belongs to the demo administrator this script signs in as.
+function Resolve-OptionalSecret {
+    param([securestring]$Provided, [string]$EnvName)
+    if ($Provided -and $Provided.Length -gt 0) { return $Provided }
+    $fromEnv = [Environment]::GetEnvironmentVariable($EnvName)
+    if ([string]::IsNullOrWhiteSpace($fromEnv)) { return $null }
+    return (ConvertTo-SecureString $fromEnv -AsPlainText -Force)
 }
 
+$visitorPasswordSecret = Resolve-OptionalSecret -Provided $seedVisitorPassword -EnvName 'QUICKDISH_DEMO_VISITOR_PASSWORD'
+$cashierPasswordSecret = Resolve-OptionalSecret -Provided $seedCashierPassword -EnvName 'QUICKDISH_DEMO_CASHIER_PASSWORD'
+$kitchenPasswordSecret = Resolve-OptionalSecret -Provided $seedKitchenPassword -EnvName 'QUICKDISH_DEMO_KITCHEN_PASSWORD'
+
 Invoke-SeedMain -Seed $seed -OperatorKey $operatorKeySecret -AdminPassword $adminPasswordSecret `
-    -VisitorPassword $visitorPasswordSecret
+    -VisitorPassword $visitorPasswordSecret -CashierPassword $cashierPasswordSecret `
+    -KitchenPassword $kitchenPasswordSecret

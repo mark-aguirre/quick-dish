@@ -226,13 +226,18 @@ services:
     environment:
       QUICKDISH_API_BASE_URL: http://api:8080
       QUICKDISH_STAFF_SESSION_SECRET: ${QUICKDISH_STAFF_SESSION_SECRET:-}
-      # "Explore demo": the public read-only session on the sign-in page. Off unless every one of these
-      # resolves, so a half-configured deployment hides the button. The password is an Infisical secret
-      # injected into .env; it is never a literal here. See docs/runbooks/explore-demo.md.
+      # The demo chooser: up to three public read-only sessions on the sign-in page. The whole block is off
+      # unless the flag is exactly 'true', and each choice appears only when its own email and password pair
+      # resolves, so a half-configured deployment hides that one choice. Every password is an Infisical secret
+      # injected into .env; none is ever a literal here. See docs/runbooks/explore-demo.md.
       QUICKDISH_DEMO_LOGIN_ENABLED: ${QUICKDISH_DEMO_LOGIN_ENABLED:-}
       QUICKDISH_DEMO_SLUG: ${QUICKDISH_DEMO_SLUG:-demo}
       QUICKDISH_DEMO_VISITOR_EMAIL: ${QUICKDISH_DEMO_VISITOR_EMAIL:-}
       QUICKDISH_DEMO_VISITOR_PASSWORD: ${QUICKDISH_DEMO_VISITOR_PASSWORD:-}
+      QUICKDISH_DEMO_CASHIER_EMAIL: ${QUICKDISH_DEMO_CASHIER_EMAIL:-}
+      QUICKDISH_DEMO_CASHIER_PASSWORD: ${QUICKDISH_DEMO_CASHIER_PASSWORD:-}
+      QUICKDISH_DEMO_KITCHEN_EMAIL: ${QUICKDISH_DEMO_KITCHEN_EMAIL:-}
+      QUICKDISH_DEMO_KITCHEN_PASSWORD: ${QUICKDISH_DEMO_KITCHEN_PASSWORD:-}
     depends_on: { api: { condition: service_healthy } }
     restart: unless-stopped
 

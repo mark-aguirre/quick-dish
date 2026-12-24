@@ -14,27 +14,33 @@ It creates:
 - six dining tables, each with four chairs, so QR ordering codes are generated;
 - two automatic merchant promotions (a 10% discount and a PHP 50 fixed-amount discount), published.
 
-Two further stages are opt-in, both added for the "Explore demo" feature:
+Two further stages are opt-in, both added for the public demo feature:
 
-- **the demo visitor** — the public read-only account the staff console's **Explore demo** button signs
-  anonymous visitors in as. It runs only when a visitor password is supplied, and needs the operator key.
+- **the demo accounts** — the up to three public read-only accounts the staff console's demo chooser signs
+  anonymous visitors in as: the visitor (*Admin dashboard*), the cashier (*Cashier terminal*) and the kitchen
+  account (*Kitchen display*). Each one runs only when its own password is supplied, and all three need the
+  operator key.
 - **`-WithActivity`** — sample orders, cash tenders, kitchen transitions, one cancellation, one full refund and
   an X-read, so Orders, Kitchen, Transactions, Reports, Shifts and the audit log all read real rows.
 
-### Two different demo accounts, two different secrets
+### Four different demo accounts, four different secrets
 
 Keep these apart. Mixing them up is the one mistake that breaks the feature in a confusing way.
 
-| | Demo **administrator** | Demo **visitor** |
-| --- | --- | --- |
-| What it is | the restaurant's owner account the seed signs in as to write the data | the public read-only account the Explore demo button uses |
-| Roles | `ADMIN` | `DEMO` — reads every area, writes nothing |
-| Email | `-AdminEmail`, default `demo-admin@quickdish.test` | `-VisitorEmail`, default `demo-visitor@quickdish.test` |
-| Password variable | `QUICKDISH_DEMO_ADMIN_PASSWORD` | `QUICKDISH_DEMO_VISITOR_PASSWORD` |
-| Who else needs it | nobody; it stays with the operator | staff-web, as the same `QUICKDISH_DEMO_VISITOR_PASSWORD`, from Infisical |
+| | Demo **administrator** | Demo **visitor** | Demo **cashier** | Demo **kitchen** |
+| --- | --- | --- | --- | --- |
+| What it is | the restaurant's owner account the seed signs in as to write the data | the read-only account behind the *Admin dashboard* choice | the read-only account behind the *Cashier terminal* choice | the read-only account behind the *Kitchen display* choice |
+| Roles | `ADMIN` | `DEMO` — reads every area, writes nothing | `DEMO` + `CASHIER` — reads the cashier screens, writes nothing | `DEMO` + `KITCHEN` — reads the kitchen board, writes nothing |
+| Email | `-AdminEmail`, default `demo-admin@quickdish.test` | `-VisitorEmail`, default `demo-visitor@quickdish.test` | `-CashierEmail`, default `demo-cashier@quickdish.test` | `-KitchenEmail`, default `demo-kitchen@quickdish.test` |
+| Password variable | `QUICKDISH_DEMO_ADMIN_PASSWORD` | `QUICKDISH_DEMO_VISITOR_PASSWORD` | `QUICKDISH_DEMO_CASHIER_PASSWORD` | `QUICKDISH_DEMO_KITCHEN_PASSWORD` |
+| Who else needs it | nobody; it stays with the operator | staff-web, under the same name, from Infisical | staff-web, under the same name, from Infisical | staff-web, under the same name, from Infisical |
+
+The three read-only accounts are independent: supply one password and only that account is created, which is
+why a deployment that offers the admin demo alone is unaffected by the other two.
 
 `QUICKDISH_DEMO_EMAIL` and `QUICKDISH_DEMO_SLUG`, which `seed-demo-data-playwright.mjs` already reads, are the
-**administrator's** email and the restaurant slug. They are not the visitor's; the visitor has its own pair.
+**administrator's** email and the restaurant slug. They are not a read-only account's; each of those has its
+own pair.
 
 ## Where to point `-ApiBaseUrl`
 The operator/internal API and the staff API are **not** reachable through the public `api.<domain>` host: the
@@ -63,6 +69,12 @@ are never fetched.
 | `-VisitorEmail` | `demo-visitor@quickdish.test` | The public read-only visitor's email. **Not** the administrator. |
 | `-VisitorDisplayName` | `QuickDish Demo Visitor` | The visitor's display name. |
 | `-VisitorPassword` | none (step skipped) | SecureString; falls back to `$env:QUICKDISH_DEMO_VISITOR_PASSWORD`. Never prompted: without it the visitor step is skipped and says so, so unattended runs still work. |
+| `-CashierEmail` | `demo-cashier@quickdish.test` | The read-only demo cashier's email. **Not** the administrator. |
+| `-CashierDisplayName` | `QuickDish Demo Cashier` | The demo cashier's display name. |
+| `-CashierPassword` | none (step skipped) | SecureString; falls back to `$env:QUICKDISH_DEMO_CASHIER_PASSWORD`. Never prompted, same rule as the visitor's. |
+| `-KitchenEmail` | `demo-kitchen@quickdish.test` | The read-only demo kitchen account's email. |
+| `-KitchenDisplayName` | `QuickDish Demo Kitchen` | The demo kitchen account's display name. |
+| `-KitchenPassword` | none (step skipped) | SecureString; falls back to `$env:QUICKDISH_DEMO_KITCHEN_PASSWORD`. Never prompted, same rule as the visitor's. |
 | `-WithActivity` | off | Also seed orders, cash, kitchen transitions, one cancellation, one refund and an X-read. |
 | `-CloseBusinessDay` | off | With `-WithActivity`, also close the shift and take a Z-read. See the warning below. |
 | `-IdempotencyKey` | `quickdish-seed-<slug>-v1` | Provisioning idempotency key; the default replays the same restaurant. |
@@ -71,18 +83,19 @@ are never fetched.
 | `-AllowLoopbackHttp` | off | Permit `http://` for loopback only; required when `-ApiBaseUrl` is `http://`. |
 
 Secrets are held as SecureString and converted to plaintext only at the HTTP boundary. Nothing secret (operator
-key, admin password, visitor password, staff token) is printed or logged, and cross-origin redirects are refused.
+key, admin password, any demo account password, staff token) is printed or logged, and cross-origin redirects are refused.
 
 ## The two guards that keep this off a live tenant
 
-The visitor step, `-ReplaceImages` and `-WithActivity` all refuse to run unless the restaurant the script is
+Every demo-account step, `-ReplaceImages` and `-WithActivity` all refuse to run unless the restaurant the script is
 signed in to really is the one that was named: it reads `GET /api/staff/v1/settings` and compares the **slug and
 the name** against `-Slug` and `-Name`. A mistyped `-ApiBaseUrl` that happens to accept the same credentials is therefore stopped
 before anything is written, and a `DEMO` account can never be created in a live tenant by accident.
 
 The second guard is in the API: `DEMO` is not an assignable role. A restaurant's own administrator naming it in
 an invitation or a role change is answered `400`, and the role picker in the console never offers it, so the
-only way a `DEMO` account exists is the operator-only route this script calls.
+only way a `DEMO` account exists is the operator-only route this script calls, which derives the role set from
+a fixed experience (`FULL`, `CASHIER` or `KITCHEN`) server-side rather than from the request.
 
 ## Menu photos and `-ReplaceImages`
 
@@ -155,17 +168,21 @@ $env:QUICKDISH_DEMO_ADMIN_PASSWORD = 'Demo-Password-123!'
 ./scripts/seed-demo-data.ps1 -ApiBaseUrl http://localhost:18080 -AllowLoopbackHttp
 ```
 
-With the read-only visitor and a fully populated console (what the Explore demo button needs):
+With the read-only demo accounts and a fully populated console (what the demo chooser needs). Leave out any of
+the three passwords and that account is reported as skipped:
 
 ```powershell
 $env:QUICKDISH_OPERATOR_KEY = 'e2e-operator-key-at-least-32-characters'
 $env:QUICKDISH_DEMO_ADMIN_PASSWORD = 'Demo-Password-123!'
 $env:QUICKDISH_DEMO_VISITOR_PASSWORD = 'Demo-Visitor-123!'
+$env:QUICKDISH_DEMO_CASHIER_PASSWORD = 'Demo-Cashier-123!'
+$env:QUICKDISH_DEMO_KITCHEN_PASSWORD = 'Demo-Kitchen-123!'
 ./scripts/seed-demo-data.ps1 -ApiBaseUrl http://localhost:18080 -AllowLoopbackHttp -WithActivity
 ```
 
-The summary then names the visitor account. Give staff-web the **same**
-`QUICKDISH_DEMO_VISITOR_PASSWORD` and set `QUICKDISH_DEMO_LOGIN_ENABLED=true`; see
+The summary names each account it created and says `skipped` for the rest. Give staff-web the **same**
+passwords under the same names, plus `QUICKDISH_DEMO_CASHIER_EMAIL` and `QUICKDISH_DEMO_KITCHEN_EMAIL` for the
+two new choices, and set `QUICKDISH_DEMO_LOGIN_ENABLED=true`; see
 [`explore-demo.md`](explore-demo.md).
 
 Verify from the summary, from the staff API (`/api/staff/v1/categories|products|tables|promotions`) or from the
@@ -182,6 +199,8 @@ environment, recreate the private API, and start the loopback proxy to `http://1
 $env:QUICKDISH_OPERATOR_KEY = '<operator key from the server .env / secret store>'
 $env:QUICKDISH_DEMO_ADMIN_PASSWORD = '<demo admin password>'
 $env:QUICKDISH_DEMO_VISITOR_PASSWORD = '<demo visitor password from Infisical>'
+$env:QUICKDISH_DEMO_CASHIER_PASSWORD = '<demo cashier password from Infisical>'
+$env:QUICKDISH_DEMO_KITCHEN_PASSWORD = '<demo kitchen password from Infisical>'
 ./scripts/seed-demo-data.ps1 `
   -ApiBaseUrl http://127.0.0.1:18080 -AllowLoopbackHttp `
   -CustomerBaseUrl https://order.quickdishhub.app -StaffBaseUrl https://quickdishhub.app `
@@ -198,8 +217,8 @@ On a tenant that was seeded before, add `-ReplaceImages` to put the current phot
   -ReplaceImages
 ```
 
-Only the demo tenant is ever touched: the slug-and-name guard above stops the run otherwise. The visitor
-password is read from Infisical on the server, never written into this repo or into a shell history file that
+Only the demo tenant is ever touched: the slug-and-name guard above stops the run otherwise. Every demo
+account password is read from Infisical on the server, never written into this repo or into a shell history file that
 is kept.
 
 Never point `-ApiBaseUrl` at `https://api.<domain>`: public Caddy 404s everything but the PayMongo webhooks.
@@ -230,7 +249,7 @@ password must be supplied; no default password is shipped for live sites.
 `--with-activity` runs the same stage as `-WithActivity` above, through the console's own endpoints, with the
 same slug-and-name guard and the same deterministic request keys.
 
-**It cannot create the demo visitor.** That account is minted only by the operator-only
+**It cannot create the read-only demo accounts.** They are minted only by the operator-only
 `PUT /api/internal/v1/restaurants/{id}/demo-visitor` route, and this seeder deliberately holds no operator key.
 Run the PowerShell script once per environment for that one step; everything else here works without it.
 
