@@ -1,0 +1,104 @@
+/*
+ * Offline mode: the strip the console carries while a terminal cannot reach the API, and the screen a manager
+ * reviews whatever the server refused on. Flat white cards on cool paper, 1px hairlines, 44px controls, as every
+ * other staff screen. The strip is stated in the warning tone rather than the error one: trading for cash while
+ * the line is down is a supported way to work, not a fault.
+ */
+.qof-banner {
+  display: grid;
+  gap: var(--qd-space-2);
+  padding: var(--qd-space-3) var(--qd-space-4);
+  border: 1px solid var(--qd-line);
+  border-left: 4px solid var(--qd-mango, #e8a33d);
+  border-radius: var(--qd-radius-card);
+  background: var(--qd-surface);
+  color: var(--qd-ink);
+}
+.qof-banner--syncing { border-left-color: var(--qd-green); }
+.qof-banner__copy {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--qd-space-2);
+  margin: 0;
+}
+.qof-banner__icon { flex: none; }
+.qof-banner__title { color: var(--qd-green); }
+.qof-banner__detail { color: var(--qd-muted); }
+.qof-banner__lists {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--qd-space-3);
+}
+@media (min-width: 760px) {
+  .qof-banner__lists { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+}
+.qof-banner__listtitle { margin: 0 0 var(--qd-space-1); color: var(--qd-ink); font-weight: 700; }
+.qof-banner__list { margin: 0; padding-left: var(--qd-space-4); color: var(--qd-muted); }
+.qof-banner__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--qd-space-3);
+}
+.qof-banner__sync {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--qd-space-2);
+  min-height: var(--qd-target-min);
+  padding: 0 var(--qd-space-3);
+  border: 1px solid var(--qd-line);
+  border-radius: var(--qd-radius-control);
+  background: var(--qd-surface);
+  color: var(--qd-green);
+  font-weight: 700;
+  cursor: pointer;
+}
+.qof-banner__sync:disabled { color: var(--qd-muted); cursor: not-allowed; }
+
+.qof-page,
+.qof-panel { width: 100%; max-width: var(--qs-content-max); min-width: 0; }
+.qof-panel {
+  display: grid;
+  align-content: start;
+  gap: var(--qd-space-3);
+  padding: var(--qd-space-4);
+  border: 1px solid var(--qd-line);
+  border-radius: var(--qd-radius-card);
+  background: var(--qd-surface);
+}
+.qof-panel__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--qd-space-3);
+}
+.qof-panel h2 { margin: 0; color: var(--qd-green); font-size: 1.4rem; }
+.qof-panel__meta { margin: 0; color: var(--qd-muted); }
+.qof-panel__error { margin: 0; color: var(--qd-danger, #b3261e); }
+.qof-panel__refresh {
+  min-height: var(--qd-target-min);
+  padding: 0 var(--qd-space-3);
+  border: 1px solid var(--qd-line);
+  border-radius: var(--qd-radius-control);
+  background: var(--qd-surface);
+  color: var(--qd-green);
+  font-weight: 700;
+  cursor: pointer;
+}
+.qof-conflicts { display: grid; gap: var(--qd-space-3); margin: 0; padding: 0; list-style: none; }
+.qof-conflict {
+  display: grid;
+  gap: var(--qd-space-1);
+  padding: var(--qd-space-3);
+  border: 1px solid var(--qd-line);
+  border-radius: var(--qd-radius-card);
+}
+.qof-conflict__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--qd-space-3);
+  margin: 0;
+}
+.qof-conflict__why { margin: 0; color: var(--qd-ink); font-weight: 600; }

@@ -27,6 +27,7 @@ import ph.quickdish.api.identity.CurrentStaff;
 import ph.quickdish.api.identity.OverrideService;
 import ph.quickdish.api.identity.StaffPermission;
 import ph.quickdish.api.identity.StaffPermissions;
+import ph.quickdish.api.offline.OfflineCommandStore;
 import ph.quickdish.api.shift.ShiftReadQuery.Scope;
 import ph.quickdish.api.shift.ShiftRequests.ApproveVarianceCommand;
 import ph.quickdish.api.shift.ShiftRequests.CashMovementCommand;
@@ -77,12 +78,13 @@ public class ShiftService {
     private final RegisterReads reads;
     private final RegisterLookup registers;
     private final OverrideService overrides;
+    private final OfflineCommandStore offlineCommands;
     private final AuditTrail audit;
     private final Clock clock;
 
     ShiftService(ShiftRepository shifts, CashMovementRepository movements, ZReadRepository zReads,
             ShiftReadQuery query, RegisterReads reads, RegisterLookup registers, OverrideService overrides,
-            AuditTrail audit, Clock clock) {
+            OfflineCommandStore offlineCommands, AuditTrail audit, Clock clock) {
         this.shifts = shifts;
         this.movements = movements;
         this.zReads = zReads;
@@ -90,6 +92,7 @@ public class ShiftService {
         this.reads = reads;
         this.registers = registers;
         this.overrides = overrides;
+        this.offlineCommands = offlineCommands;
         this.audit = audit;
         this.clock = clock;
     }
@@ -204,6 +207,10 @@ public class ShiftService {
         if (!locked.getId().equals(shiftId)) {
             throw ShiftRules.shiftNotClosable("Another shift is the open one. Close that one instead.");
         }
+        // Under the drawer's own lock, so nothing can queue up behind the check: a register with acts it took
+        // offline and has not replayed cannot be counted, because the expected total would be missing money the
+        // till is holding. The terminal syncs first, and the close then states a figure that is true.
+        requireNothingUnsynced(tenant, locked.getRegisterId());
 
         Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
         long expected = query.drawerOfShift(tenant, shiftId).expectedCentavos();
@@ -348,6 +355,23 @@ public class ShiftService {
         return new Recorded(movementView(tenant, movement), false);
     }
 
+    /**
+     * The same drawer movement, for one a terminal queued while it could not reach the API. It is the ordinary
+     * path with the queued act's own id as the request key, so replaying a batch records nothing twice, and it
+     * carries exactly the same permission check and the same manager-grant rule: an act that needed a manager at
+     * the till still needs one here.
+     *
+     * @param clientRequestId the queued act's own id, which is what makes the replay idempotent
+     * @throws ApiProblemException the refusals of {@link #recordMovement}
+     */
+    @PreAuthorize("hasAnyAuthority('PERM_CASH_DRAWER_ADJUST', 'PERM_CASH_DRAWER_ADJUST_VIA_OVERRIDE')")
+    @Transactional
+    public Recorded recordQueuedMovement(UUID shiftId, UUID clientRequestId, CashMovementKind kind,
+            long amountCentavos, CashMovementReason reasonCode, String note, String managerOverrideToken) {
+        return recordMovement(shiftId, new CashMovementCommand(clientRequestId, kind, amountCentavos, reasonCode,
+                note, managerOverrideToken));
+    }
+
     // --------------------------------------------------------------------------------------------- reading
 
     /**
@@ -437,6 +461,18 @@ public class ShiftService {
     }
 
     // -------------------------------------------------------------------------------------------- plumbing
+
+    /**
+     * Refuses an act on a drawer that still has cash acts a terminal took offline and has not replayed. The
+     * message names how many, because "sync first" without a number is advice a cashier cannot act on.
+     */
+    private void requireNothingUnsynced(TenantId tenant, UUID registerId) {
+        long unsynced = offlineCommands.unsyncedFor(tenant, registerId);
+        if (unsynced > 0) {
+            LOG.info("Shift close refused: this register has unsynced offline acts count={}", unsynced);
+            throw ShiftRules.offlineCommandsUnsynced(unsynced);
+        }
+    }
 
     /** Whether a Z-read has already closed this date or a later one, which no new shift may trade into. */
     private void requireDayUnlocked(TenantId tenant, LocalDate businessDate) {

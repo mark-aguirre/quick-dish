@@ -189,6 +189,16 @@ class SecurityConfiguration {
                         .requestMatchers(HttpMethod.POST, "/api/staff/v1/print-jobs")
                         .hasAnyAuthority(perm(StaffPermission.RECEIPT_REPRINT),
                                 perm(StaffPermission.KITCHEN_BOARD))
+                        // Trading for cash while the network is down. Loading the stored catalog and replaying
+                        // what a terminal queued are counter work, because the counter is who is standing at the
+                        // till when the line drops. Deciding what happens to an act the server refused is a
+                        // correction rather than a sale, so it belongs to the owner and the shift lead.
+                        .requestMatchers(HttpMethod.GET, "/api/staff/v1/offline/conflicts")
+                        .hasAuthority(perm(StaffPermission.OFFLINE_RESOLVE))
+                        .requestMatchers(HttpMethod.GET, "/api/staff/v1/offline/catalog-snapshot")
+                        .hasAuthority(perm(StaffPermission.OFFLINE_OPERATE))
+                        .requestMatchers(HttpMethod.POST, "/api/staff/v1/offline/commands")
+                        .hasAuthority(perm(StaffPermission.OFFLINE_OPERATE))
                         .requestMatchers(HttpMethod.POST, "/api/staff/v1/shifts")
                         .hasAuthority(perm(StaffPermission.SHIFT_OPEN))
                         .requestMatchers(HttpMethod.POST, "/api/staff/v1/shifts/*/close")

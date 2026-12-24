@@ -7,6 +7,9 @@ import { AdminApiError, adminRequest } from "../shared/admin-api";
 import { categoryPageSchema, productPageSchema, staffOrderDetailSchema, staffTabDetailSchema, tablePageSchema } from "../shared/admin-schemas";
 import type { StaffTabDetail, StaffTabRound } from "../tabs/tabs-view";
 import { AccessibleDialog } from "../shared/AccessibleDialog";
+import { clearCart, putCart, readCart } from "../offline/offline-store";
+import { OFFLINE_QUEUE_UNAVAILABLE, OFFLINE_SALE_REFUSAL } from "../offline/offline-view";
+import { useOfflineState } from "../offline/useOfflineState";
 import { CashTenderDialog } from "../shared/CashTenderDialog";
 import type { CashPaymentView } from "../shared/CashTenderDialog";
 import { formatPhp } from "../shared/format";
@@ -189,6 +192,9 @@ export function OrderEntryWorkspace({ tabId, openHeldCarts = false }: Readonly<O
   const [phase, setPhase] = useState<Phase>({ kind: "building" });
   const [orderOpen, setOrderOpen] = useState(false);
   const wide = useWidePos();
+  // Whether this terminal can reach the API at all, which decides whether a sale can be priced and whether a
+  // hold is written to the server or queued on this device.
+  const offline = useOfflineState();
 
   const load = useCallback(async (signal: AbortSignal) => {
     try {
@@ -224,19 +230,23 @@ export function OrderEntryWorkspace({ tabId, openHeldCarts = false }: Readonly<O
   // screen that went to sleep must not cost the cashier the sale they were keying.
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      const kept = readKeptCart(window.sessionStorage, storageKey);
-      if (kept) {
-        setLines(kept.lines);
-        setPromoCode(kept.promoCode);
-        // In round mode the tab fixes both, so a kept channel or table would be a claim about a bill it cannot
-        // make.
-        if (tabId === undefined) {
-          setChannel(kept.channel);
-          setTableId(kept.tableId);
+      void (async () => {
+        // This tab's own copy first, then the durable one. `sessionStorage` dies with the tab, so a terminal
+        // whose browser was killed mid-sale reads the cart back out of IndexedDB instead of losing it.
+        const kept = readKeptCart(window.sessionStorage, storageKey) ?? await readCart(storageKey);
+        if (kept) {
+          setLines(kept.lines);
+          setPromoCode(kept.promoCode);
+          // In round mode the tab fixes both, so a kept channel or table would be a claim about a bill it cannot
+          // make.
+          if (tabId === undefined) {
+            setChannel(kept.channel);
+            setTableId(kept.tableId);
+          }
         }
-      }
-      // Nothing is written over the kept cart until it has been read back, so the first render cannot clear it.
-      setRestored(true);
+        // Nothing is written over the kept cart until it has been read back, so the first render cannot clear it.
+        setRestored(true);
+      })();
     }, 0);
     return () => window.clearTimeout(timer);
   }, [storageKey, tabId]);
@@ -249,9 +259,13 @@ export function OrderEntryWorkspace({ tabId, openHeldCarts = false }: Readonly<O
     const storage = typeof window === "undefined" ? undefined : window.sessionStorage;
     if (phase.kind === "created" || phase.kind === "sent") {
       clearKeptCart(storage, storageKey);
+      void clearCart(storageKey);
       return;
     }
     writeKeptCart(storage, storageKey, { channel, tableId, promoCode, lines });
+    // The same cart, kept where a crashed tab cannot take it with them. Neither copy carries any part of a
+    // customer's identification.
+    void putCart(storageKey, { channel, tableId, promoCode, lines });
   }, [channel, lines, phase, promoCode, restored, storageKey, tableId]);
 
   /** Any change to what is being sold is a different request, so it gets a request key of its own. */
@@ -305,6 +319,13 @@ export function OrderEntryWorkspace({ tabId, openHeldCarts = false }: Readonly<O
   async function create() {
     if (phase.kind === "creating" || lines.length === 0) return;
     if (channelNeedsTable(channel) && tableId === "") return;
+    if (!offline.online) {
+      // A sale is priced by the server, against the live catalog, and an offline terminal has no way to be told
+      // what the customer owes. Holding the cart keeps the keystrokes and prices nothing, which is why it is the
+      // act offered instead.
+      setPhase({ kind: "refused", message: OFFLINE_SALE_REFUSAL });
+      return;
+    }
     const key = requestKey ?? crypto.randomUUID();
     const correcting = correction;
     setRequestKey(key);
@@ -348,6 +369,22 @@ export function OrderEntryWorkspace({ tabId, openHeldCarts = false }: Readonly<O
       return;
     }
     setPhase({ kind: "creating" });
+    if (!offline.online) {
+      // Parked on this device instead, with the id it will be replayed under. It prices nothing and charges
+      // nobody: the server re-prices the cart against the live catalog when it is recalled and placed.
+      const queued = await offline.queue("HOLD_CART", {
+        channel,
+        ...(channelNeedsTable(channel) ? { tableId } : {}),
+        items: toCheckoutItems(lines),
+        ...(promoCode.trim() ? { promoCode: promoCode.trim() } : {}),
+      });
+      if (queued === undefined) {
+        setPhase({ kind: "refused", message: OFFLINE_QUEUE_UNAVAILABLE });
+        return;
+      }
+      startAnother();
+      return;
+    }
     try {
       await adminRequest("/api/carts", heldCartSchema, {
         method: "POST",
@@ -617,6 +654,9 @@ export function OrderEntryWorkspace({ tabId, openHeldCarts = false }: Readonly<O
           tenderPath={`/api/orders/${created.orderId}/cash-payment`}
           subject={`Order ${created.orderNumber}`}
           receiptPaths={{ document: `/api/orders/${created.orderId}/receipt`, prints: `/api/orders/${created.orderId}/receipt/prints` }}
+          // The counter keeps taking cash for a sale already on this terminal when the line drops: the act is
+          // recorded here under its own key and applied exactly once when it syncs.
+          offlineTender={{ kind: "COLLECT_ORDER_CASH", orderId: created.orderId }}
           onCollected={setCollected}
           onClose={() => setTendering(false)}
         />

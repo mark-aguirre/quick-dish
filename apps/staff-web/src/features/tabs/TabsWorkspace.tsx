@@ -227,6 +227,9 @@ export function TabsWorkspace({ initialTabId }: Readonly<TabsWorkspaceProps> = {
           tenderPath={`/api/tabs/${detail.id}/shares/${tendering.id}/cash-payment`}
           subject={`Tab ${detail.tabNumber} · ${tendering.label}`}
           receiptPaths={{ document: `/api/tabs/${detail.id}/shares/${tendering.id}/receipt`, prints: `/api/tabs/${detail.id}/shares/${tendering.id}/receipt/prints` }}
+          // One share, settled in full, is a cash act a terminal may record offline. A share the server is still
+          // dividing is not: the dialog says so rather than taking money against a figure that may have moved.
+          offlineTender={{ kind: "COLLECT_SHARE_CASH", tabId: detail.id, shareId: tendering.id }}
           {...(tenderingBill ? { settlement: tenderingBill } : {})}
           onAmountChanged={async () => {
             if (!openId.current) return undefined;

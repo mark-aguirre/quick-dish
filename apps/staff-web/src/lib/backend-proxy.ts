@@ -141,6 +141,12 @@ export const STAFF_OPERATIONS = {
   queuePrintJob: operation({ method: "post", path: "/api/staff/v1/print-jobs", roles: ANY_STAFF, body: "json", response: "json" }),
   reportPrintJobResult: operation({ method: "post", path: "/api/staff/v1/print-jobs/{printJobId}/result", roles: COUNTER, body: "json", response: "json" }),
   retryPrintJob: operation({ method: "post", path: "/api/staff/v1/print-jobs/{printJobId}/retry", roles: COUNTER, body: "json", response: "json" }),
+  // Trading for cash while the network is down. Loading the stored catalog and replaying what a terminal queued
+  // are counter work, because the counter is who is standing at the till when the line drops; deciding what
+  // happens to an act the server refused is a correction, so it stays with the owner and the shift lead.
+  getCatalogSnapshot: operation({ method: "get", path: "/api/staff/v1/offline/catalog-snapshot", roles: COUNTER, body: "none", response: "json" }),
+  syncOfflineCommands: operation({ method: "post", path: "/api/staff/v1/offline/commands", roles: COUNTER, body: "json", response: "json" }),
+  listOfflineConflicts: operation({ method: "get", path: "/api/staff/v1/offline/conflicts", roles: ADMIN_OR_MANAGER, body: "none", response: "json" }),
   openShift: operation({ method: "post", path: "/api/staff/v1/shifts", roles: COUNTER, body: "json", response: "json" }),
   listShifts: operation({ method: "get", path: "/api/staff/v1/shifts", roles: COUNTER, body: "none", response: "json" }),
   getCurrentShift: operation({ method: "get", path: "/api/staff/v1/shifts/current", roles: COUNTER, body: "none", response: "json" }),

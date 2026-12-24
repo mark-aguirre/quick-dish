@@ -107,6 +107,20 @@ final class ShiftRules {
         return new ApiProblemException(HttpStatus.BAD_REQUEST, message, "cash-count-invalid");
     }
 
+    /**
+     * The drawer still has acts a terminal took offline and has not replayed. Counting it, or filing the day,
+     * would state a figure that is missing money the till already has, so both are refused until the terminal
+     * syncs. The count is named so the cashier knows what they are waiting for.
+     */
+    static ApiProblemException offlineCommandsUnsynced(long unsyncedCount) {
+        return new ApiProblemException(HttpStatus.CONFLICT,
+                unsyncedCount == 1
+                        ? "One act taken offline has not been synced yet. Reconnect the terminal and sync it first."
+                        : unsyncedCount + " acts taken offline have not been synced yet. Reconnect the terminal "
+                                + "and sync them first.",
+                "offline-commands-unsynced");
+    }
+
     /** The request key already recorded something else, so it cannot answer for this. */
     static ApiProblemException requestKeyReused() {
         return new ApiProblemException(HttpStatus.CONFLICT,

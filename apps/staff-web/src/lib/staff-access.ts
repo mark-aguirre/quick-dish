@@ -16,7 +16,7 @@ export interface StaffProfile {
   roles: StaffRole[];
 }
 
-export type StaffRouteId = "home" | "order-entry" | "shift" | "menu" | "categories" | "tables" | "orders" | "tabs" | "discounts" | "promotions" | "payments" | "reports" | "audit" | "privacy" | "kitchen" | "staff" | "settings" | "registers" | "printers";
+export type StaffRouteId = "home" | "order-entry" | "shift" | "menu" | "categories" | "tables" | "orders" | "tabs" | "discounts" | "promotions" | "payments" | "reports" | "audit" | "privacy" | "kitchen" | "staff" | "settings" | "registers" | "printers" | "offline";
 
 /** The tile launchers, one per role that starts its shift on a terminal rather than in the console. */
 export type RoleHomeId = "cashier" | "kitchen";
@@ -82,6 +82,10 @@ export const STAFF_ROUTES: readonly StaffRoute[] = [
   // a device is swapped mid-service.
   { id: "registers", href: "/registers", label: "Registers", group: "administration", roles: ["ADMIN", "MANAGER"] },
   { id: "printers", href: "/printers", label: "Printers", group: "administration", roles: ["ADMIN", "MANAGER"] },
+  // Deciding what happens to an act a terminal took offline and the server refused is a correction rather than a
+  // sale, which is why the counter is not listed: a cashier keeps selling for cash while the line is down, and a
+  // shift lead settles whatever could not be applied afterwards.
+  { id: "offline", href: "/offline", label: "Offline queue", group: "administration", roles: ["ADMIN", "MANAGER"] },
 ];
 
 export const STAFF_ROLE_LABELS: Readonly<Record<StaffRole, string>> = {

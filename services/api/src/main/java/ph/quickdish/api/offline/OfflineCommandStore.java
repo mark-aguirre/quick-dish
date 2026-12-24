@@ -110,6 +110,16 @@ public class OfflineCommandStore {
                 OfflineCommandState.QUEUED);
     }
 
+    /**
+     * How many acts this restaurant has still to replay, across every register. It is the gate the Z-read asks:
+     * one day's figures cannot be filed while any drawer has money it took that nobody has written down.
+     */
+    @Transactional(readOnly = true)
+    public long unsyncedFor(TenantId tenant) {
+        Objects.requireNonNull(tenant, "tenant");
+        return commands.countByRestaurantIdAndState(tenant.value(), OfflineCommandState.QUEUED);
+    }
+
     /** One page of what this restaurant's sync refused, newest first. */
     @Transactional(readOnly = true)
     public List<CommandRef> conflicts(TenantId tenant, int page, int size) {

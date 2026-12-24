@@ -31,6 +31,15 @@ final class OfflineRules {
                 "This terminal's stored menu is out of date. Load it again before syncing.", "snapshot-retired");
     }
 
+    /**
+     * A batch that cannot mean anything: an act with no id, one that names no catalog version, or a payload of a
+     * shape its kind cannot carry. It is a {@code 400} with the status's own slug, because the fault is the
+     * request's shape rather than a rule of the counter.
+     */
+    static ApiProblemException commandInvalid(String message) {
+        return new ApiProblemException(HttpStatus.BAD_REQUEST, message);
+    }
+
     /** A batch bigger than one sync may carry. The terminal sends it in parts. */
     static ApiProblemException batchTooLarge() {
         return new ApiProblemException(HttpStatus.CONFLICT,

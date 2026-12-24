@@ -3,6 +3,7 @@ import { AppShell } from "../../components/AppShell";
 import { FullscreenButton } from "../../components/FullscreenButton";
 import { DemoBanner } from "../../components/DemoBanner";
 import { TerminalShell } from "../../components/TerminalShell";
+import { OfflineBanner } from "../../features/offline/OfflineBanner";
 import { DemoProvider } from "../../features/shared/demo";
 import { isDemoRole, roleHomeFor } from "../../lib/staff-access";
 import { requireStaffSession } from "../../lib/staff-guard";
@@ -15,6 +16,10 @@ export default async function ProtectedLayout({ children }: Readonly<{ children:
   const body = (
     <DemoProvider isDemo={isDemo}>
       {isDemo ? <DemoBanner /> : null}
+      {/* Both shells carry it: a cashier works the terminal and a manager the sidebar, and the count that holds
+          the day close has to be visible to whoever is standing there. A demo visitor queues nothing, and the
+          strip hides itself when a terminal is online with nothing waiting. */}
+      {isDemo ? null : <OfflineBanner />}
       {children}
       <FullscreenButton />
     </DemoProvider>

@@ -7346,7 +7346,11 @@ components:
         already closed, or a variance approval was asked for an open one; read it instead.
         `variance-not-pending` means there is no variance to approve or it is approved already.
         `business-day-locked` means a Z-read has already closed this date or a later one, so no shift can be opened
-        for it; the restaurant waits for the Manila date to advance. `request-key-reused` means the
+        for it; the restaurant waits for the Manila date to advance.
+        `offline-commands-unsynced` means that register still has cash acts a terminal took while it could not
+        reach the API and has not replayed, and the `detail` names how many: counting the drawer would state an
+        expected total that is missing money the till is holding, so the terminal syncs first.
+        `request-key-reused` means the
         `clientRequestId` has already been used for a different request.
       content:
         application/problem+json:
@@ -7369,7 +7373,10 @@ components:
         No Z-read was taken and nothing was stored. The problem `type` names which rule refused it.
 
         `urn:quickdish:problem:shift-open` means a shift is still open and the `detail` names it: count the drawer
-        and close it first. `business-day-locked` means a Z-read already covers this business date or a later one,
+        and close it first. `offline-commands-unsynced` means a register still has cash acts a terminal took
+        offline and has not replayed, and the `detail` names how many: a stored Z-read is immutable, so it is never
+        taken over figures that are missing money the restaurant has already taken.
+        `business-day-locked` means a Z-read already covers this business date or a later one,
         and the `detail` names the date and its Z number; it is also the answer to the loser of two reads taken at
         the same moment, which the database settles on the one-per-date key. `request-key-reused` means the
         `clientRequestId` has already been used for a different request.

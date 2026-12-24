@@ -220,6 +220,15 @@ quickdish:
     issue-delay: ${QUICKDISH_RECEIPTS_ISSUE_DELAY:PT0S}
     sweep-interval: ${QUICKDISH_RECEIPTS_SWEEP_INTERVAL:PT5M}
     sweep-batch-size: ${QUICKDISH_RECEIPTS_SWEEP_BATCH_SIZE:200}
+  # Controlled offline cash operation. The signing key is the server's alone: a catalog snapshot is signed with it
+  # when it is issued and the signature is checked by the server when a terminal syncs, so no verification key ever
+  # ships to a browser. Set QUICKDISH_OFFLINE_SNAPSHOT_KEY to at least 32 characters in any deployment; left blank,
+  # the API generates one per boot and says so in the log, and a terminal holding a snapshot signed before a restart
+  # simply loads the catalog again. 'max-batch-size' is how many queued acts one sync may carry, which the contract
+  # caps at 100 as well, so one long outage cannot become a single enormous request.
+  offline:
+    snapshot-signing-key: ${QUICKDISH_OFFLINE_SNAPSHOT_KEY:}
+    max-batch-size: ${QUICKDISH_OFFLINE_MAX_BATCH_SIZE:100}
   # Live kitchen stream (GET /api/staff/v1/kitchen/events). Clients are held in this JVM's memory, which is correct for
   # the V1 deployment of ONE API replica; more replicas need a shared fan-out first (see TenantOrderEventBroker).
   kitchen:

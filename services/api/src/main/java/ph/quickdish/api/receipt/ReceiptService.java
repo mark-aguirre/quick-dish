@@ -196,6 +196,17 @@ public class ReceiptService {
     }
 
     /**
+     * The number of this order's receipt, or empty while it has none. Like the share form below it, it issues
+     * nothing: the offline sync asks it to tell a bill that has already been receipted from one that has not, and
+     * asking must not allocate a gap-free receipt number as a side effect.
+     */
+    public Optional<String> issuedOrderReceiptNumber(TenantId tenant, UUID orderId) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(orderId, "orderId");
+        return receipts.findByRestaurantIdAndOrderId(tenant.value(), orderId).map(Receipt::getReceiptNumber);
+    }
+
+    /**
      * The number of this share's receipt, or empty while it has none. It deliberately issues nothing: the staff
      * tab screen lists shares, and listing one must not allocate a gap-free receipt number as a side effect.
      */

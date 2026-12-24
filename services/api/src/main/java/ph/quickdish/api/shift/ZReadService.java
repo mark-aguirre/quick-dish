@@ -22,6 +22,7 @@ import ph.quickdish.api.audit.AuditTrail;
 import ph.quickdish.api.common.tenant.TenantContext;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.identity.CurrentStaff;
+import ph.quickdish.api.offline.OfflineCommandStore;
 import ph.quickdish.api.receipt.ReceiptIssuance;
 import ph.quickdish.api.receipt.ReceiptViews.RestaurantView;
 import ph.quickdish.api.shift.ShiftReadQuery.Scope;
@@ -82,14 +83,16 @@ public class ZReadService {
     private final ShiftService shiftService;
     private final ReceiptIssuance receipts;
     private final RestaurantDirectory restaurants;
+    private final OfflineCommandStore offlineCommands;
     private final AuditTrail audit;
     private final TransactionTemplate transaction;
     private final Clock clock;
 
     ZReadService(ZReadRepository zReads, ShiftRepository shifts, ZReadNumbers numbers, ShiftReadQuery query,
             RegisterReads reads, ShiftService shiftService, ReceiptIssuance receipts,
-            RestaurantDirectory restaurants, AuditTrail audit, PlatformTransactionManager transactionManager,
-            Clock clock) {
+            RestaurantDirectory restaurants, OfflineCommandStore offlineCommands, AuditTrail audit,
+            PlatformTransactionManager transactionManager, Clock clock) {
+        this.offlineCommands = offlineCommands;
         this.zReads = zReads;
         this.shifts = shifts;
         this.numbers = numbers;
@@ -274,6 +277,14 @@ public class ZReadService {
             if (shifts.existsByRestaurantIdAndStatus(tenant.value(), ShiftStatus.OPEN)) {
                 LOG.info("Z-read refused: a shift is still open");
                 throw ShiftRules.shiftOpen();
+            }
+            // Nor may a day be filed while any register still has cash acts it took offline and has not
+            // replayed: the document would state net sales that are missing money the restaurant has taken, and
+            // a Z-read is immutable once it is stored.
+            long unsynced = offlineCommands.unsyncedFor(tenant);
+            if (unsynced > 0) {
+                LOG.info("Z-read refused: offline acts are still unsynced count={}", unsynced);
+                throw ShiftRules.offlineCommandsUnsynced(unsynced);
             }
             zReads.findFirstByRestaurantIdOrderByBusinessDateDesc(tenant.value()).ifPresent(last -> {
                 if (!businessDate.isAfter(last.getBusinessDate())) {

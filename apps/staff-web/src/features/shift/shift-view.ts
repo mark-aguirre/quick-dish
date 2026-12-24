@@ -253,6 +253,8 @@ export function shiftRefusal(code: string | undefined): string {
       return "This shift is already closed. Open the next one to keep trading.";
     case "business-day-locked":
       return "This business day is closed. No shift can be opened for it.";
+    case "offline-commands-unsynced":
+      return "This drawer still has cash taken offline that hasn't synced. Sync the terminal, then count it.";
     case "cash-count-invalid":
       return "Check the amount and try again.";
     case "variance-not-pending":
@@ -272,6 +274,8 @@ export function readRefusal(code: string | undefined): string {
   switch (code) {
     case "shift-open":
       return "A shift is still open. Count and close it before closing the day.";
+    case "offline-commands-unsynced":
+      return "A terminal still has cash taken offline that hasn't synced. Sync it, then close the day.";
     case "business-day-locked":
       return "That business day is already closed. Its Z-read cannot be taken again.";
     case "business-date-invalid":
