@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OrderEntryWorkspace } from "./OrderEntryWorkspace";
@@ -321,6 +323,16 @@ describe("the counter screen", () => {
 });
 
 describe("the counter screen on a counter-sized display", () => {
+  it("integrates the terminal home and account controls into the POS control bar", () => {
+    const stylesheet = readFileSync(resolve(process.cwd(), "src/styles/order-entry.css"), "utf8");
+
+    expect(stylesheet).toMatch(/\.qh-shell:has\(\.qoe-page\) > \.qh-bar\s*{[^}]*display:\s*contents;/);
+    expect(stylesheet).toMatch(/\.qh-shell:has\(\.qoe-page\) > \.qh-bar \.qh-brand\s*{[^}]*position:\s*fixed;/);
+    expect(stylesheet).toMatch(/\.qh-shell:has\(\.qoe-page\) > \.qh-bar \.qh-bar__actions\s*{[^}]*position:\s*fixed;/);
+    expect(stylesheet).toMatch(/\.qh-shell:has\(\.qoe-page\) \.qoe-bar\s*{[^}]*padding-inline:[^;]+;/);
+    expect(stylesheet).toMatch(/\.qh-shell:has\(\.qoe-page\) \.qoe-bar\s*{[^}]*background:\s*#1f2426;/);
+  });
+
   beforeEach(stubWideViewport);
 
   it("keeps the order as a receipt beside the menu, with no sheet to open", async () => {

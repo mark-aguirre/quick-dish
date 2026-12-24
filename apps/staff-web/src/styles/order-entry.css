@@ -493,23 +493,61 @@
   overflow: hidden;
 }
 /*
- * The shell bar, compacted and neutral for this route only: a counter screen carries no mascot and no cream, so
- * the bar is white on the POS canvas and the illustration is dropped. The wordmark, the Home link and the account
- * menu — the only cashier controls that exist — are untouched, as is every other route the shell frames.
+ * On the counter route the terminal shell chrome becomes part of the POS toolbar. The QuickDish wordmark is the
+ * Home control, so the separate Home button disappears; the existing account menu stays at the far edge.
  */
 .qh-shell:has(.qoe-page) {
   background: #f1f4f6;
 }
 .qh-shell:has(.qoe-page) > .qh-bar {
-  padding-block: 4px;
-  border-bottom: 1px solid #e2e8ea;
-  background: #ffffff;
+  display: contents;
+}
+.qh-shell:has(.qoe-page) > .qh-bar .qh-brand {
+  position: fixed;
+  top: 14px;
+  left: 20px;
+  z-index: 6;
+  padding-inline-end: 20px;
+  border-right: 1px solid #778084;
+  border-radius: 0;
+  color: #ffffff;
 }
 .qh-shell:has(.qoe-page) > .qh-bar .qh-brand img {
   display: none;
 }
 .qh-shell:has(.qoe-page) > .qh-bar .qh-brand__name {
-  font-size: 1.25rem;
+  font-size: 1.45rem;
+}
+.qh-shell:has(.qoe-page) > .qh-bar .qh-bar__actions {
+  position: fixed;
+  top: 10px;
+  right: 18px;
+  z-index: 6;
+  gap: 8px;
+}
+.qh-shell:has(.qoe-page) > .qh-bar .qh-bar__actions::before {
+  width: 1px;
+  height: 28px;
+  margin-inline-end: 4px;
+  background: #778084;
+  content: "";
+}
+.qh-shell:has(.qoe-page) > .qh-bar .qh-bar__actions > .qd-button {
+  display: none;
+}
+.qh-shell:has(.qoe-page) > .qh-bar .qh-role__trigger {
+  min-height: 44px;
+  padding-inline: 10px;
+  border-color: transparent;
+  background: transparent;
+  color: #ffffff;
+}
+.qh-shell:has(.qoe-page) > .qh-bar .qh-role__trigger:hover {
+  background: rgb(255 255 255 / 10%);
+}
+.qh-shell:has(.qoe-page) > .qh-bar .qh-role__panel {
+  background: #ffffff;
+  color: #1f2a2e;
 }
 .qh-shell:has(.qoe-page) > .qs-main,
 .qs-shell:has(.qoe-page) > .qs-main {
@@ -578,6 +616,17 @@
   border-radius: 10px;
   background: var(--qoe-surface);
 }
+/* The terminal's brand and account menu are visually integrated into this single counter toolbar. */
+.qh-shell:has(.qoe-page) .qoe-bar {
+  min-height: 52px;
+  padding-inline: 175px 175px;
+  border-color: #1f2426;
+  border-radius: 0;
+  background: #1f2426;
+}
+.qh-shell:has(.qoe-page) .qoe-bar__hint {
+  color: #cbd4d7;
+}
 .qoe-bar__channel {
   display: flex;
   gap: 6px;
@@ -604,6 +653,12 @@
   background: var(--qoe-teal);
   color: #ffffff;
   font-weight: 700;
+}
+.qoe-bar .qoe-tile:has(> input:checked)::before {
+  font-size: 1rem;
+  font-weight: 900;
+  line-height: 1;
+  content: "✓";
 }
 .qoe-bar .qoe-tile:has(> input:focus-visible) {
   outline: 3px solid var(--qoe-teal);
@@ -1274,6 +1329,22 @@
   }
   .qoe-bar .qoe-search {
     width: 100%;
+  }
+}
+@media (max-width: 639px) {
+  .qh-shell:has(.qoe-page) .qoe-bar {
+    padding: 58px 8px 8px;
+  }
+  .qh-shell:has(.qoe-page) > .qh-bar .qh-brand {
+    top: 20px;
+    left: 18px;
+  }
+  .qh-shell:has(.qoe-page) > .qh-bar .qh-brand__name {
+    font-size: 1.15rem;
+  }
+  .qh-shell:has(.qoe-page) > .qh-bar .qh-bar__actions {
+    top: 12px;
+    right: 10px;
   }
 }
 .qoe-orderbar {
