@@ -8,6 +8,11 @@ const CHANNELS: readonly StaffOrderChannel[] = ["DINE_IN_STAFF", "TAKEOUT"];
 
 interface OrderEntryTopBarProps {
   channel: StaffOrderChannel;
+  /**
+   * The tab this round is going on, as "Tab 7 · Table 3", or undefined on an ordinary counter sale. With a tab
+   * there is nothing to choose: the bill and the table are fixed by the tab the cashier opened.
+   */
+  tabLabel?: string | undefined;
   /** The chosen table's label, or undefined while a dine-in order has none. */
   tableLabel: string | undefined;
   /** The cashier's search over the whole menu. Owned by the workspace so a category tap can clear it. */
@@ -30,6 +35,7 @@ interface OrderEntryTopBarProps {
  */
 export function OrderEntryTopBar({
   channel,
+  tabLabel,
   tableLabel,
   query,
   searchable,
@@ -38,24 +44,29 @@ export function OrderEntryTopBar({
   onOpenTables,
   onQueryChange,
 }: Readonly<OrderEntryTopBarProps>) {
+  const round = tabLabel !== undefined;
   return (
     <div className="qoe-bar">
-      <fieldset className="qoe-bar__channel" disabled={disabled}>
-        <legend className="qd-sr-only">Order type</legend>
-        {CHANNELS.map((option) => (
-          <label key={option} className="qoe-tile qoe-bar__option">
-            <input
-              type="radio"
-              name="order-channel"
-              checked={channel === option}
-              onChange={() => onChannelChange(option)}
-            />
-            <span>{CHANNEL_LABELS[option]}</span>
-          </label>
-        ))}
-      </fieldset>
+      {round ? (
+        <p className="qoe-bar__tab" data-testid="order-entry-tab">{tabLabel}</p>
+      ) : (
+        <fieldset className="qoe-bar__channel" disabled={disabled}>
+          <legend className="qd-sr-only">Order type</legend>
+          {CHANNELS.map((option) => (
+            <label key={option} className="qoe-tile qoe-bar__option">
+              <input
+                type="radio"
+                name="order-channel"
+                checked={channel === option}
+                onChange={() => onChannelChange(option)}
+              />
+              <span>{CHANNEL_LABELS[option]}</span>
+            </label>
+          ))}
+        </fieldset>
+      )}
 
-      {channelNeedsTable(channel) ? (
+      {!round && channelNeedsTable(channel) ? (
         <button
           type="button"
           className="qoe-bar__table qd-focusable"
@@ -67,7 +78,9 @@ export function OrderEntryTopBar({
         </button>
       ) : null}
 
-      <p className="qoe-bar__hint">{CHANNEL_HINTS[channel]}</p>
+      <p className="qoe-bar__hint">
+        {round ? "This round goes on the table's tab and is cooked now. Nothing is paid until the bill is split." : CHANNEL_HINTS[channel]}
+      </p>
 
       {searchable ? (
         <label className="qoe-search">

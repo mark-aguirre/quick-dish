@@ -3623,6 +3623,158 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/RateLimited' }
+    post:
+      tags: [Tabs]
+      operationId: openStaffTab
+      summary: Open a table's tab from the counter, or join the one it already has
+      description: |
+        Requires `TAB_OPEN` (`ADMIN`, `MANAGER`, `CASHIER`). A diner who cannot or will not use the QR flow is
+        still served: a member of staff names the table and the restaurant's own tab is opened for it, with the
+        same tab number, the same service-charge snapshot and the same rules a diner's tab has.
+        Joining is the same act as opening, which is what makes this safe to repeat: a table that already has a tab
+        that is not closed answers that tab with `200`, and a tab this request opened answers `201`. The restaurant
+        is taken only from the access token, so another restaurant's table id, an inactive table and a restaurant
+        whose `orderingMode` is `PAY_PER_ORDER` all answer the same `404`. Ordering being paused refuses only the
+        opening of a new tab, never the joining of one that is already live. Repeating the request with the same
+        `clientRequestId` and the same table answers `200` and writes nothing; a repeat naming another table is a
+        `409 request-key-reused`. Responses are never cached.
+      security:
+        - StaffBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OpenTabRequest' }
+      responses:
+        '201':
+          description: The tab this request opened.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffTabDetail' }
+        '200':
+          description: The tab this table already had, which this request joined, or a replay of an earlier one.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffTabDetail' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/TabNotFound' }
+        '409': { $ref: '#/components/responses/TabConflict' }
+        '423': { $ref: '#/components/responses/OrderingPaused' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/staff/v1/tabs/{tabId}/rounds:
+    parameters:
+      - $ref: '#/components/parameters/TabId'
+    post:
+      tags: [Tabs]
+      operationId: addStaffTabRound
+      summary: Add a staff-keyed round to this tab
+      description: |
+        Requires `ORDER_CREATE` (`ADMIN`, `MANAGER`, `CASHIER`): a round is an order placed at a table, which is
+        the act that permission already guards at the counter. The body is the diner's checkout body without the
+        claim, and carries no price, amount or total: every figure is decided by the server from the catalog and
+        the published campaigns.
+        The round is priced, stocked, promoted and ticketed exactly as a diner's round is, created already `NEW`
+        so the kitchen cooks it immediately, and takes no payment of its own; the money is taken from the shares
+        once the bill is split. Its channel is `DINE_IN_STAFF` and it names the member of staff who keyed it, which
+        is what the reports and the kitchen ticket already read off a counter sale. It carries no chair, because
+        the counter is not a seat — which is also why a tab holding one of these rounds cannot be split by seat.
+        A Senior or PWD claim is refused here with `400`: a claim belongs to the share its holder pays, so it is
+        made when the bill is split. A tab that is settling or closed is refused with `409`, rather than silently
+        starting a second bill for that table; a sold-out dish is `409 product-sold-out` and nothing is created.
+        Repeating the request with the same `clientRequestId` and the same food answers `200` with the tab and
+        creates nothing; a repeat with different food is a `409 request-key-reused`. Responses are never cached.
+      security:
+        - StaffBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StaffTabRoundRequest' }
+      responses:
+        '201':
+          description: The tab with the round this request placed, which is on the kitchen board.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffTabDetail' }
+        '200':
+          description: A repeat of an earlier request (same `clientRequestId`, same content). Nothing was created.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffTabDetail' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/TabNotFound' }
+        '409': { $ref: '#/components/responses/TabConflict' }
+        '422': { $ref: '#/components/responses/CheckoutUnprocessable' }
+        '423': { $ref: '#/components/responses/OrderingPaused' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/staff/v1/tabs/{tabId}/splits:
+    parameters:
+      - $ref: '#/components/parameters/TabId'
+    post:
+      tags: [Tabs]
+      operationId: createStaffTabSplit
+      summary: Prepare this tab's split plan at the counter
+      description: |
+        Requires `TAB_SPLIT_CREATE` (`ADMIN`, `MANAGER`, `CASHIER`). It is the diners' own `createSplit` in every
+        respect that decides money: the same allocation, the same best-eligible selection between the restaurant's
+        promotion and the Senior or PWD benefit, the same service charge and the same frozen share amounts, with
+        the tab `SETTLING` while the plan is live.
+        Two things are this route's. A claim's privacy acknowledgement is recorded as a counter attestation naming
+        the member of staff who took it, because they are the person who showed the claimant the notice; the
+        channel is derived from the caller and can never be claimed by the body. And the claim is verified in this
+        same request, with that member recorded as the one who decided it, because they are holding the
+        identification — without which cash could not be taken for that share at all.
+        `SEATS` is refused with `422` on a tab that holds a staff-keyed round: such a round names the table and no
+        chair, so its units belong to no seat. `FULL`, `EVEN` and `ITEMS` are unaffected. Repeating the request
+        with the same `clientRequestId` and content answers `200` and writes nothing; a repeat with different
+        content is a `409 request-key-reused`. Responses are never cached.
+      security:
+        - StaffBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateSplitRequest' }
+      responses:
+        '201':
+          description: The tab with the plan this request prepared and its priced shares.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffTabDetail' }
+        '200':
+          description: A repeat of an earlier request (same `clientRequestId`, same content). Nothing was created.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffTabDetail' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/StaffUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/TabNotFound' }
+        '409': { $ref: '#/components/responses/TabConflict' }
+        '422': { $ref: '#/components/responses/TabUnprocessable' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /api/staff/v1/tabs/{tabId}:
     parameters:
       - $ref: '#/components/parameters/TabId'
@@ -10528,6 +10680,9 @@ components:
         - ORDER_REFUNDED
         - TAB_CLOSED
         - TAB_MOVED
+        - TAB_OPENED_BY_STAFF
+        - TAB_ROUND_ADDED_BY_STAFF
+        - TAB_SPLIT_PREPARED_BY_STAFF
         - TAB_SHARE_VOIDED
         - TAB_SHARE_REFUNDED
         - RECEIPT_REPRINTED
@@ -12547,6 +12702,61 @@ components:
           description: >-
             An active table of this same restaurant with no tab of its own that is open or settling. Another
             restaurant's table id gets the same 404 an unknown one gets.
+    OpenTabRequest:
+      type: object
+      additionalProperties: false
+      description: >-
+        Open this table's tab from the counter, or join the one it already has. The body carries no amount and no
+        table label: the tab number, the service-charge rate and every figure come from the restaurant's own rows.
+      required: [clientRequestId, tableId]
+      properties:
+        clientRequestId:
+          $ref: '#/components/schemas/ClientRequestId'
+          description: >-
+            The console's own key for this one act. A repeat naming the same table answers 200 with that tab and
+            writes nothing; a repeat naming a different table is a 409 request-key-reused.
+        tableId:
+          type: string
+          format: uuid
+          description: >-
+            An active table of this same restaurant. Another restaurant's table id, an inactive table and the
+            counter service point itself all get the same 404 an unknown one gets.
+    StaffTabRoundRequest:
+      type: object
+      additionalProperties: false
+      description: >-
+        One round a member of staff keyed on this tab. It is the diner's `CheckoutRequest` without the claim: there
+        is no price, discount, VAT or total field, and a Senior or PWD claim is refused because a claim belongs to
+        the share its holder pays rather than to a round several diners eat from.
+      required: [clientRequestId, items]
+      properties:
+        clientRequestId:
+          $ref: '#/components/schemas/ClientRequestId'
+          description: >-
+            The console's own key for this one round. A repeat with the same food answers 200 with the tab and
+            creates nothing; a repeat with different food is a 409 request-key-reused.
+        items:
+          type: array
+          maxItems: 50
+          description: >-
+            The lines the member of staff keyed. It may be empty only when `bundles` is not, and the whole round
+            still has to fit the 50-line limit.
+          items:
+            $ref: '#/components/schemas/CheckoutItemRequest'
+        bundles:
+          type: [array, 'null']
+          maxItems: 10
+          description: >-
+            The bundles the member of staff filled, under the diner path's rules: their items become ordinary lines
+            after the lines of `items`, and they are not also sent in `items`.
+          items: { $ref: '#/components/schemas/CheckoutBundleRequest' }
+        promoCode:
+          type: [string, 'null']
+          maxLength: 64
+          description: >-
+            The one promotion code the customer presented, or null. It names no amount and never raises what the
+            table pays: an unknown, expired, paused or ineligible code simply leaves the round with the best
+            automatic result.
     VoidShareRequest:
       type: object
       additionalProperties: false
@@ -12683,12 +12893,19 @@ components:
       type: object
       additionalProperties: false
       description: One round of the tab as the console shows it, with the order id the kitchen and cancel routes take.
-      required: [orderId, orderNumber, roundSequence, chairLabel, status, placedAt, netCentavos, cancellable]
+      required: [orderId, publicId, orderNumber, roundSequence, chairLabel, status, placedAt, netCentavos, lines,
+                 cancellable]
       properties:
         orderId:
           type: string
           format: uuid
           description: The restaurant's own identifier for the round. Never shown to a diner and never a token.
+        publicId:
+          type: string
+          format: uuid
+          description: >-
+            The round as a split assignment names it, which is the same id the diners' own view carries. Staff
+            preparing a by-item plan name a round by this and one of its lines by that line's `orderItemId`.
         orderNumber:
           type: string
           maxLength: 20
@@ -12705,6 +12922,14 @@ components:
           format: date-time
         netCentavos:
           $ref: '#/components/schemas/OrderCentavos'
+        lines:
+          type: array
+          maxItems: 200
+          description: >-
+            The round's own lines, read from the same source the diners' view reads, so the two can never state
+            different lines. A by-item split is assigned from these.
+          items:
+            $ref: '#/components/schemas/TabRoundItem'
         cancellable:
           type: boolean
           description: >-

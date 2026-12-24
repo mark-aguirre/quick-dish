@@ -310,6 +310,30 @@ class TabStore implements TabQuery {
                 .single();
     }
 
+    /**
+     * Whether this caller key already placed a round on this tab. The staff round path asks it so a repeat is
+     * answered whatever the tab's state has become: a replay creates nothing, so refusing it because the table has
+     * since asked for the bill would turn a lost response into a refusal of work that was already done. A new
+     * round still needs an open tab.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    boolean hasRoundForRequestKey(TenantId tenant, UUID tabId, UUID clientRequestId) {
+        if (clientRequestId == null) {
+            return false;
+        }
+        return jdbc.sql("""
+                select exists(
+                    select 1
+                      from orders
+                     where restaurant_id = :tenant and tab_id = :tabId and client_request_id = :key)
+                """)
+                .param("tenant", tenant.value())
+                .param("tabId", tabId)
+                .param("key", clientRequestId)
+                .query(Boolean.class)
+                .single();
+    }
+
     /** The next round number of one tab, which the unique key on the pair makes gap-free within the tab. */
     @Transactional(propagation = Propagation.MANDATORY)
     int nextRoundSequence(TenantId tenant, UUID tabId) {

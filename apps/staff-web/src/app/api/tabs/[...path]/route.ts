@@ -24,15 +24,19 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
 }
 
 /**
- * The five acts staff take on a tab: close it, move it to another table, void an unpaid share, take cash for
- * one and refund a paid one. Every shape is dispatched explicitly; anything else is this app's own 404, so a
- * path from the browser can never choose a backend operation the console has no screen for.
+ * The eight acts staff take on a tab: open or join a table's, add a round to it, prepare its bill, close it,
+ * move it to another table, void an unpaid share, take cash for one and refund a paid one. Every shape is
+ * dispatched explicitly; anything else is this app's own 404, so a path from the browser can never choose a
+ * backend operation the console has no screen for.
  */
 export async function POST(request: Request, context: RouteContext): Promise<Response> {
   const { path } = await context.params;
+  if (path.length === 1 && path[0] === "open") return backendProxy(request, "openStaffTab");
   if (path.length === 2 && UUID.test(path[0]!)) {
     if (path[1] === "close") return backendProxy(request, "closeTab", { pathParams: { tabId: path[0]! } });
     if (path[1] === "move") return backendProxy(request, "moveTab", { pathParams: { tabId: path[0]! } });
+    if (path[1] === "rounds") return backendProxy(request, "addStaffTabRound", { pathParams: { tabId: path[0]! } });
+    if (path[1] === "splits") return backendProxy(request, "createStaffTabSplit", { pathParams: { tabId: path[0]! } });
   }
   if (path.length === 4 && UUID.test(path[0]!) && path[1] === "shares" && UUID.test(path[2]!)) {
     const pathParams = { tabId: path[0]!, shareId: path[2]! };

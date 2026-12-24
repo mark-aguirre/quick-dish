@@ -43,6 +43,14 @@ public enum AuditEvent {
             "orderStaffActionId"),
     TAB_CLOSED(AuditCategory.MONEY, AuditSubject.TAB, "reasonCode", "unsettledCentavos"),
     TAB_MOVED(AuditCategory.MONEY, AuditSubject.TAB, "fromTableLabel", "toTableLabel"),
+    /** A cashier opened, or joined, a table's tab from the console rather than a diner opening it from a chair. */
+    TAB_OPENED_BY_STAFF(AuditCategory.MONEY, AuditSubject.TAB, "tableLabel"),
+    /** A round a cashier keyed on a table's tab, which the kitchen then cooks with no payment taken. */
+    TAB_ROUND_ADDED_BY_STAFF(AuditCategory.MONEY, AuditSubject.TAB, "roundSequence", "lineCount",
+            "netCentavos"),
+    /** The split plan a cashier prepared at the counter, which freezes what each share owes. */
+    TAB_SPLIT_PREPARED_BY_STAFF(AuditCategory.MONEY, AuditSubject.TAB, "mode", "shareCount",
+            "amountDueCentavos"),
     TAB_SHARE_VOIDED(AuditCategory.MONEY, AuditSubject.TAB_SHARE, "reasonCode", "amountCentavos"),
     TAB_SHARE_REFUNDED(AuditCategory.MONEY, AuditSubject.TAB_SHARE, "reasonCode", "amountCentavos"),
     RECEIPT_REPRINTED(AuditCategory.MONEY, AuditSubject.RECEIPT, "receiptNumber", "reprint"),

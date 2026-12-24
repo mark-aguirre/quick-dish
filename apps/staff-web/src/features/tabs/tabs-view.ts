@@ -148,6 +148,59 @@ export function canVoidShare(share: Pick<StaffTabShare, "status">): boolean {
   return share.status === "PLANNED" || share.status === "PAYING";
 }
 
+/** True when staff may still key a round on this tab: it is open and takes food. */
+export function canAddRound(detail: Pick<StaffTabDetail, "status">): boolean {
+  return detail.status === "OPEN";
+}
+
+/** The rounds that are on the bill, which are the ones a split can be assigned from. */
+export function liveRounds(detail: Pick<StaffTabDetail, "rounds">): readonly StaffTabRound[] {
+  return detail.rounds.filter((round) => round.status !== "CANCELLED" && round.status !== "PAYMENT_FAILED");
+}
+
+/** True when staff may prepare this tab's bill: it is open, has food on it and has no live plan. */
+export function canPrepareBill(detail: Pick<StaffTabDetail, "status" | "rounds" | "split">): boolean {
+  return detail.status === "OPEN" && detail.split === null && liveRounds(detail).length > 0;
+}
+
+/**
+ * The seats a seat split would make, in the order the API derives them: one share per chair that ordered, named
+ * by that chair, first round first. A round a cashier keyed names no chair, which is why the seat split of a tab
+ * holding one is refused rather than given a share nobody at the table can claim.
+ */
+export function seatLabels(detail: Pick<StaffTabDetail, "rounds">): readonly string[] {
+  const seats: string[] = [];
+  for (const round of liveRounds(detail)) {
+    if (round.chairLabel !== null && !seats.includes(round.chairLabel)) seats.push(round.chairLabel);
+  }
+  return seats;
+}
+
+/** True when a seat split cannot be priced, because a round on this tab belongs to no seat. */
+export function hasChairlessRound(detail: Pick<StaffTabDetail, "rounds">): boolean {
+  return liveRounds(detail).some((round) => round.chairLabel === null);
+}
+
+/** What staff read when a split plan is refused. Backend wording is never shown. */
+export function splitRefusalSentence(code: string | undefined): string {
+  switch (code) {
+    case "tab-split-exists":
+      return "This bill is already split. Refresh to see the shares.";
+    case "tab-partly-paid":
+      return "Part of this bill is already paid, so it can't be split again. Settle the rest share by share.";
+    case "tab-split-paid":
+      return "Someone is already paying this bill, so the split can't be changed.";
+    case "tab-share-not-payable":
+      return "One share would have nothing to pay. Choose another way to split it.";
+    case "tab-settling":
+      return "This table has already asked for the bill. Refresh to see the shares.";
+    case "http-422":
+      return "This split can't be priced as asked. Check the units you assigned, or split it evenly.";
+    default:
+      return tabRefusalSentence(code);
+  }
+}
+
 /** What staff read when an act on a tab is refused. Backend wording is never shown. */
 export function tabRefusalSentence(code: string | undefined): string {
   if (code === DEMO_READ_ONLY_CODE) return DEMO_READ_ONLY_MESSAGE;
@@ -160,6 +213,12 @@ export function tabRefusalSentence(code: string | undefined): string {
       return "This tab is already closed. Refresh to see where it stands.";
     case "tab-not-open":
       return "This tab is no longer open.";
+    case "tab-conflict":
+      return "That table already has an open tab. Open that one instead.";
+    case "tab-settling":
+      return "This table has asked for the bill, so it takes no more food.";
+    case "ordering-paused":
+      return "Ordering is paused. A manager has to resume it before a tab can be opened.";
     case "tab-round-settled":
       return "A share covering this round is paid, so refund the share instead of cancelling the round.";
     case "tab-share-not-payable":

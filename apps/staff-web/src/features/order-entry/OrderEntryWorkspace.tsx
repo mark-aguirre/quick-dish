@@ -4,7 +4,8 @@ import { ChevronRight, ShoppingBag, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { ReceiptDialog } from "../orders/ReceiptDialog";
 import { AdminApiError, adminRequest } from "../shared/admin-api";
-import { categoryPageSchema, productPageSchema, tablePageSchema } from "../shared/admin-schemas";
+import { categoryPageSchema, productPageSchema, staffTabDetailSchema, tablePageSchema } from "../shared/admin-schemas";
+import type { StaffTabDetail, StaffTabRound } from "../tabs/tabs-view";
 import { AccessibleDialog } from "../shared/AccessibleDialog";
 import { CashTenderDialog } from "../shared/CashTenderDialog";
 import type { CashPaymentView } from "../shared/CashTenderDialog";
@@ -34,6 +35,7 @@ import {
   orderEntryRefusal,
   setCartLineNote,
   setCartLineQuantity,
+  tabRoundRefusal,
   toCheckoutItems,
 } from "./order-entry-view";
 import type { CartLine, Category, ChosenModifier, Product, StaffOrderChannel } from "./order-entry-view";
@@ -45,7 +47,39 @@ type Phase =
   | { kind: "building" }
   | { kind: "creating" }
   | { kind: "refused"; message: string }
-  | { kind: "created"; order: StaffOrderCreated };
+  | { kind: "created"; order: StaffOrderCreated }
+  | { kind: "sent"; tab: StaffTabDetail };
+
+interface OrderEntryWorkspaceProps {
+  /** The tab this screen is adding a round to, or undefined for an ordinary counter sale. */
+  tabId?: string;
+}
+
+/** The round this tab has just taken: the last one on it, which is the one that was sent. */
+function latestRound(tab: StaffTabDetail): StaffTabRound | undefined {
+  return tab.rounds.reduce<StaffTabRound | undefined>(
+    (latest, round) => (latest === undefined || round.roundSequence > latest.roundSequence ? round : latest),
+    undefined,
+  );
+}
+
+/** What the tab now holds, as the cashier reads it back after sending a round. */
+function SentRound({ tab }: Readonly<{ tab: StaffTabDetail }>) {
+  const round = latestRound(tab);
+  return (
+    <div className="qoe-created" data-testid="order-entry-sent">
+      <p className="qoe-created__number" role="status">
+        {round ? `Round ${round.roundSequence} is with the kitchen` : "The round is with the kitchen"} · Tab {tab.tabNumber} · {tab.tableLabel}
+      </p>
+      <dl className="qoe-created__figures">
+        {round ? <div><dt>This round</dt><dd className="qo-money">{formatPhp(round.netCentavos)}</dd></div> : null}
+        <div><dt>Rounds</dt><dd>{tab.roundCount}</dd></div>
+        <div><dt>Running total</dt><dd className="qo-money" data-testid="order-entry-tab-total">{formatPhp(tab.amountDueCentavos)}</dd></div>
+      </dl>
+      <p className="qoe-created__paid" role="status">Nothing is paid yet. The table pays when the bill is split.</p>
+    </div>
+  );
+}
 
 /** What the claim shows as on the receipt. The person's own identification never leaves the dialog it was keyed in. */
 function claimLabel(claim: StatutoryClaim): string {
@@ -89,11 +123,17 @@ function CreatedFigures({ order, collected }: Readonly<{ order: StaffOrderCreate
  *
  * Nothing here is kept between orders: the cart, the promo code and the discount details are cleared the moment
  * the next order is started, and no part of a customer's identification is written to browser storage.
+ *
+ * With a `tabId` it is the same screen in round mode, which is how a cashier serves a table that will not scan: the
+ * tab fixes the bill and the table, so the channel switch and the table picker are gone, `Pay` becomes `Send round
+ * to kitchen`, and no cash, receipt or discount control is on the screen at all — a round is cooked immediately
+ * and paid for later, from the share the split gives each diner, which is where a Senior or PWD claim belongs.
  */
-export function OrderEntryWorkspace() {
+export function OrderEntryWorkspace({ tabId }: Readonly<OrderEntryWorkspaceProps> = {}) {
   const [categories, setCategories] = useState<readonly Category[]>([]);
   const [products, setProducts] = useState<readonly Product[]>([]);
   const [tables, setTables] = useState<readonly OrderEntryTable[]>([]);
+  const [tab, setTab] = useState<StaffTabDetail>();
   const [state, setState] = useState<LoadState>("loading");
   const [attempt, setAttempt] = useState(0);
 
@@ -118,20 +158,24 @@ export function OrderEntryWorkspace() {
 
   const load = useCallback(async (signal: AbortSignal) => {
     try {
-      const [categoryPage, productPage, tablePage] = await Promise.all([
+      // In round mode the tab fixes the table, so the table list is not read at all: nothing on the screen can
+      // choose one.
+      const [categoryPage, productPage, tablePage, loadedTab] = await Promise.all([
         adminRequest("/api/catalog/categories?size=100", categoryPageSchema, { signal }),
         adminRequest("/api/catalog/products?size=100", productPageSchema, { signal }),
-        adminRequest("/api/tables/list?size=100", tablePageSchema, { signal }),
+        tabId ? Promise.resolve(undefined) : adminRequest("/api/tables/list?size=100", tablePageSchema, { signal }),
+        tabId ? adminRequest(`/api/tabs/${tabId}`, staffTabDetailSchema, { signal }) : Promise.resolve(undefined),
       ]);
       if (signal.aborted) return;
       setCategories(categoryPage.items.filter((category) => category.available));
       setProducts(productPage.items);
-      setTables(tablePage.items.filter((table) => table.active).map((table) => ({ id: table.id, label: table.label, active: table.active })));
+      setTables((tablePage?.items ?? []).filter((table) => table.active).map((table) => ({ id: table.id, label: table.label, active: table.active })));
+      setTab(loadedTab);
       setState("ready");
     } catch (error) {
       if (!(error instanceof Error && error.name === "AbortError")) setState("error");
     }
-  }, []);
+  }, [tabId]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -200,9 +244,36 @@ export function OrderEntryWorkspace() {
     }
   }
 
+  /**
+   * Sends the cart to the tab as one round. It is not a sale: the kitchen cooks it immediately and the money is
+   * taken later from the share each diner pays, so nothing here tenders anything.
+   */
+  async function sendRound() {
+    if (phase.kind === "creating" || lines.length === 0 || tabId === undefined) return;
+    const key = requestKey ?? crypto.randomUUID();
+    setRequestKey(key);
+    setPhase({ kind: "creating" });
+    try {
+      const updated = await adminRequest(`/api/tabs/${tabId}/rounds`, staffTabDetailSchema, {
+        method: "POST",
+        body: JSON.stringify({
+          clientRequestId: key,
+          items: toCheckoutItems(lines),
+          ...(promoCode.trim() ? { promoCode: promoCode.trim() } : {}),
+        }),
+      });
+      setTab(updated);
+      setPhase({ kind: "sent", tab: updated });
+    } catch (error) {
+      setPhase({ kind: "refused", message: tabRoundRefusal(error instanceof AdminApiError ? error.code : undefined) });
+    }
+  }
+
   const created = phase.kind === "created" ? phase.order : undefined;
+  const sent = phase.kind === "sent" ? phase.tab : undefined;
+  const roundMode = tabId !== undefined;
   const busy = phase.kind === "creating";
-  const tableMissing = channelNeedsTable(channel) && tableId === "";
+  const tableMissing = !roundMode && channelNeedsTable(channel) && tableId === "";
   const chosenTable = tables.find((table) => table.id === tableId);
   const units = cartUnitCount(lines);
 
@@ -215,12 +286,16 @@ export function OrderEntryWorkspace() {
       busy={busy}
       tableMissing={tableMissing}
       claim={claim}
+      roundMode={roundMode}
+      roundSent={sent !== undefined}
+      {...(roundMode ? { tabHref: `/tabs?tab=${tabId ?? ""}` } : {})}
       onClear={startAnother}
       onClaim={() => setClaimOpen(true)}
       onPay={() => void create()}
       onTakeCash={() => setTendering(true)}
       onViewReceipt={() => setReceiptOpen(true)}
       onStartAnother={startAnother}
+      onSendRound={() => void sendRound()}
     />
   );
 
@@ -250,7 +325,7 @@ export function OrderEntryWorkspace() {
         * they are by the Home link beside it, and the height goes to the menu instead. The heading stays in the
         * accessibility tree so the page still answers "what is this screen" to a screen reader.
         */}
-      <h1 id="order-entry-title" className="qd-sr-only">New order</h1>
+      <h1 id="order-entry-title" className="qd-sr-only">{roundMode ? "Add a round to a tab" : "New order"}</h1>
 
       {state === "loading" ? <p className="qst-state" role="status">Loading the menu…</p> : null}
       {state === "error" ? (
@@ -265,6 +340,7 @@ export function OrderEntryWorkspace() {
         <div className="qoe-pos">
           <OrderEntryTopBar
             channel={channel}
+            {...(tab ? { tabLabel: `Tab ${tab.tabNumber} · ${tab.tableLabel}` } : {})}
             tableLabel={chosenTable?.label}
             query={query}
             searchable={products.length > 0}
@@ -281,15 +357,19 @@ export function OrderEntryWorkspace() {
           {wide ? (
             <aside className="qoe-receipt" aria-labelledby="order-entry-receipt-title">
               <header className="qoe-receipt__head">
-                <h2 id="order-entry-receipt-title">Current order</h2>
+                <h2 id="order-entry-receipt-title">{roundMode ? "This round" : "Current order"}</h2>
                 <p className="qoe-receipt__context">
-                  {CHANNEL_LABELS[channel]}
-                  {channelNeedsTable(channel) ? ` · ${chosenTable?.label ?? "No table yet"}` : ""}
+                  {roundMode ? (tab ? `Tab ${tab.tabNumber} · ${tab.tableLabel}` : "Loading the tab…") : (
+                    <>
+                      {CHANNEL_LABELS[channel]}
+                      {channelNeedsTable(channel) ? ` · ${chosenTable?.label ?? "No table yet"}` : ""}
+                    </>
+                  )}
                 </p>
               </header>
               {phase.kind === "refused" ? <p className="qoe-receipt__error" role="alert">{phase.message}</p> : null}
               <div className="qoe-receipt__body">
-                {created ? <CreatedFigures order={created} collected={collected} /> : building}
+                {sent ? <SentRound tab={sent} /> : created ? <CreatedFigures order={created} collected={collected} /> : building}
               </div>
             </aside>
           ) : null}
@@ -314,16 +394,18 @@ export function OrderEntryWorkspace() {
         <button type="button" className="qoe-orderbar qd-focusable" onClick={() => setOrderOpen(true)}>
           <ShoppingBag aria-hidden="true" />
           <span className="qoe-orderbar__label">
-            {created ? `Order ${created.orderNumber}` : "This order"}
+            {sent ? "Round sent" : created ? `Order ${created.orderNumber}` : roundMode ? "This round" : "This order"}
             <small>
-              {created
-                ? `Amount due ${formatPhp(created.amountDueCentavos)}`
-                : `${units} ${units === 1 ? "item" : "items"}${chosenTable && channelNeedsTable(channel) ? ` · ${chosenTable.label}` : ""}`}
+              {sent
+                ? `Tab ${sent.tabNumber} · running total ${formatPhp(sent.amountDueCentavos)}`
+                : created
+                  ? `Amount due ${formatPhp(created.amountDueCentavos)}`
+                  : `${units} ${units === 1 ? "item" : "items"}${roundMode && tab ? ` · ${tab.tableLabel}` : chosenTable && channelNeedsTable(channel) ? ` · ${chosenTable.label}` : ""}`}
             </small>
           </span>
           <span className="qoe-orderbar__end">
             <strong className="qoe-orderbar__action">
-              {created ? "View order" : <span className="qo-money" data-testid="order-entry-bar-total">{formatPhp(cartPreviewCentavos(lines))}</span>}
+              {sent ? "View tab" : created ? "View order" : <span className="qo-money" data-testid="order-entry-bar-total">{formatPhp(cartPreviewCentavos(lines))}</span>}
             </strong>
             <ChevronRight className="qoe-orderbar__chevron" aria-hidden="true" focusable="false" />
           </span>
@@ -334,13 +416,13 @@ export function OrderEntryWorkspace() {
         <AccessibleDialog className="qoe-order-dialog" labelledBy="order-entry-dock-title" onClose={() => setOrderOpen(false)}>
           <div className="qoe-dock">
             <header className="qoe-dialog__header">
-              <h2 id="order-entry-dock-title">This order</h2>
+              <h2 id="order-entry-dock-title">{roundMode ? "This round" : "This order"}</h2>
               <button className="qoe-dialog__close qd-focusable" type="button" aria-label="Close" onClick={() => setOrderOpen(false)}><X aria-hidden="true" focusable="false" /></button>
             </header>
 
             {phase.kind === "refused" ? <p className="qoe-receipt__error" role="alert">{phase.message}</p> : null}
 
-            {created ? <CreatedFigures order={created} collected={collected} /> : building}
+            {sent ? <SentRound tab={sent} /> : created ? <CreatedFigures order={created} collected={collected} /> : building}
 
             {rail}
           </div>

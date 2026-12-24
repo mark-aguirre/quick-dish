@@ -664,6 +664,19 @@
   outline: 3px solid var(--qoe-teal);
   outline-offset: 2px;
 }
+/* Round mode: the tab fixes the bill and the table, so the band states them instead of offering a choice. */
+.qoe-bar__tab {
+  display: inline-flex;
+  min-height: 40px;
+  margin: 0;
+  padding: 0 16px;
+  align-items: center;
+  border: 1px solid var(--qoe-border-control);
+  border-radius: 8px;
+  background: var(--qoe-surface-sunk);
+  color: var(--qoe-ink);
+  font-weight: 700;
+}
 .qoe-bar__table {
   min-height: 40px;
   padding: 0 16px;
@@ -1153,6 +1166,13 @@
   font-weight: 700;
   cursor: pointer;
   touch-action: manipulation;
+}
+/* Round mode's "Back to tab" is a link, because it goes somewhere; it still has to look like its neighbours. */
+a.qoe-rail__button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
 }
 .qoe-rail__button:hover:not(:disabled) {
   border-color: var(--qoe-teal);

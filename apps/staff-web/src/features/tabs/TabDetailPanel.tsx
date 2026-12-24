@@ -7,6 +7,8 @@ import { useDemoControlProps } from "../shared/demo";
 import { formatManilaDateTime, formatPhp } from "../shared/format";
 import {
   balanceCentavos,
+  canAddRound,
+  canPrepareBill,
   canRefundShare,
   canTakeCashForShare,
   canVoidShare,
@@ -24,6 +26,7 @@ interface TabDetailPanelProps {
   onClose(): void;
   onCloseTab(): void;
   onMoveTab(): void;
+  onPrepareBill(): void;
   onVoidShare(share: StaffTabShare): void;
   onTakeCash(share: StaffTabShare): void;
   onRefundShare(share: StaffTabShare): void;
@@ -31,7 +34,7 @@ interface TabDetailPanelProps {
 }
 
 /** One tab in full: what it owes, the rounds the kitchen has, and the shares the money hangs off. */
-export function TabDetailPanel({ detail, busy, onClose, onCloseTab, onMoveTab, onVoidShare, onTakeCash, onRefundShare, onViewReceipt }: Readonly<TabDetailPanelProps>) {
+export function TabDetailPanel({ detail, busy, onClose, onCloseTab, onMoveTab, onPrepareBill, onVoidShare, onTakeCash, onRefundShare, onViewReceipt }: Readonly<TabDetailPanelProps>) {
   const demo = useDemoControlProps();
   const balance = balanceCentavos(detail);
   const statutory = statutoryDiscountCentavos(detail);
@@ -130,6 +133,12 @@ export function TabDetailPanel({ detail, busy, onClose, onCloseTab, onMoveTab, o
 
         {closed ? null : (
           <div className="qtb-detail__actions">
+            {canAddRound(detail) ? (
+              <a className="qst-button" href={`/order-entry?tab=${detail.id}`} data-testid="tab-add-items">Add items</a>
+            ) : null}
+            {canPrepareBill(detail) ? (
+              <button className="qst-button" type="button" disabled={busy} {...demo} data-testid="tab-prepare-bill" onClick={onPrepareBill}>Prepare bill</button>
+            ) : null}
             <button className="qst-button" type="button" disabled={busy} {...demo} onClick={onMoveTab}>Move tab</button>
             <button className="qst-button qst-button--primary" type="button" disabled={busy} {...demo} onClick={onCloseTab}>Close tab</button>
           </div>

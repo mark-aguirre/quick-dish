@@ -86,6 +86,18 @@ public class TabSplitService {
     }
 
     /**
+     * The member of staff who showed the claimant the privacy notice at the counter. It is passed in rather than
+     * read from the body, because the channel of an acknowledgement is derived from who is calling and a request
+     * can never claim to be a counter.
+     */
+    public record CounterAttestation(UUID staffUserId) {
+
+        public CounterAttestation {
+            Objects.requireNonNull(staffUserId, "staffUserId");
+        }
+    }
+
+    /**
      * Creates the plan and prices its shares.
      *
      * @throws ph.quickdish.api.common.web.ApiProblemException {@code 400} for a body that breaks its own shape
@@ -96,6 +108,19 @@ public class TabSplitService {
      */
     @Transactional
     public Created create(TenantId tenant, UUID tabId, CreateSplitRequest request) {
+        return create(tenant, tabId, request, null);
+    }
+
+    /**
+     * The same plan, prepared at the counter. The only difference is whose acknowledgement a claim on one of its
+     * shares records: a cashier standing in front of the claimant attests to having shown them the notice, and
+     * the row names that cashier, where a diner's own tick names nobody.
+     *
+     * @param attestation the cashier preparing the plan, or null when the diners are splitting it themselves
+     */
+    @Transactional
+    public Created create(TenantId tenant, UUID tabId, CreateSplitRequest request,
+            CounterAttestation attestation) {
         Objects.requireNonNull(tenant, "tenant");
         Objects.requireNonNull(request, "request");
         requireShape(request);
@@ -171,7 +196,7 @@ public class TabSplitService {
                         line.merchantDiscountCentavos(), line.taxTreatment(), line.statutoryDiscountEligible(),
                         now));
             }
-            record(tenant, stored, pricing);
+            record(tenant, stored, pricing, attestation);
         }
 
         tab.startSettling(money.amountDueCentavos(), now);
@@ -308,13 +333,20 @@ public class TabSplitService {
     }
 
     /**
-     * The same assignment derived from each round's chair. Every round has a chair, so there is no chairless round
-     * to fall back for; the two cases that do arise are two rounds from one chair, which fold into that seat's
-     * share because it is one diner ordering twice, and a chair with no rounds, which gets no share at all rather
-     * than a share of nothing.
+     * The same assignment derived from each round's chair. A diner's round always has a chair, so the two cases
+     * that arise there are two rounds from one chair, which fold into that seat's share because it is one diner
+     * ordering twice, and a chair with no rounds, which gets no share at all rather than a share of nothing.
+     *
+     * <p>A round a cashier keyed names the table and no chair, because the counter is not a seat. A seat split of
+     * a tab that holds one of those rounds is refused: its units belong to no chair, so they would land in a share
+     * with no label and nobody at the table could say whose it was. The other three modes are unaffected, and the
+     * refusal names the two that do work.
      */
     private List<TabAllocationPlan.Share> bySeats(TenantId tenant, UUID tabId, List<AssignmentRequest> requested,
             List<TabStore.RoundLine> roundLines) {
+        if (roundLines.stream().anyMatch(line -> line.chairId() == null)) {
+            throw TabRules.unprocessable("This tab has a round with no seat, so split it by item or evenly.");
+        }
         Set<UUID> chairs = new LinkedHashSet<>();
         roundLines.forEach(line -> chairs.add(line.chairId()));
         List<UUID> chairIds = List.copyOf(chairs);
@@ -430,7 +462,7 @@ public class TabSplitService {
     }
 
     /** Writes the calculation, and the claim and decision behind it, then points the share at them. */
-    private void record(TenantId tenant, TabShare share, Priced priced) {
+    private void record(TenantId tenant, TabShare share, Priced priced, CounterAttestation attestation) {
         String policyVersion = priced.share().merchantDiscountCentavos() == 0 ? null : PromotionPolicy.VERSION;
         if (priced.selection() == null) {
             UUID snapshotId = discounts.recordRegularShareCalculation(tenant, share.getId(),
@@ -441,7 +473,8 @@ public class TabSplitService {
             StatutoryDiscountService.ClaimedShare recorded = discounts.recordClaimedShareCalculation(tenant,
                     share.getId(), priced.selection(),
                     new StatutoryDiscountService.ClaimEvidence(claim.type(), claim.preference(),
-                            claim.customerName(), claim.idType(), claim.idReference(), consentOf(claim)),
+                            claim.customerName(), claim.idType(), claim.idReference(),
+                            consentOf(claim, attestation)),
                     policyVersion);
             share.attachCalculation(recorded.snapshotId(), recorded.claimId(), clock.instant());
             LOG.info("A claimed share was priced from one selected candidate selectedOption={} shareIndex={}",
@@ -477,16 +510,23 @@ public class TabSplitService {
     }
 
     /**
-     * The claimant's acknowledgement, always as a diner's own tick: a share is claimed on the diner's own device
-     * by definition, so there is no channel to derive and no staff member to name. A null consent travels through
-     * as null, because whether an unacknowledged claim is pre-program or a refusal is the restaurant's cutoff to
-     * decide, and that decision lives in one place.
+     * The claimant's acknowledgement, with the channel derived from who prepared the plan rather than from the
+     * body: a diner's own tick on their phone names nobody, and a cashier's attestation at the counter always
+     * names the cashier who made it. A null consent travels through as null, because whether an unacknowledged
+     * claim is pre-program or a refusal is the restaurant's cutoff to decide, and that decision lives in one
+     * place.
      */
-    private static StatutoryDiscountService.ClaimConsent consentOf(ShareClaimRequest claim) {
+    private static StatutoryDiscountService.ClaimConsent consentOf(ShareClaimRequest claim,
+            CounterAttestation attestation) {
         TabRequests.ShareClaimConsentRequest consent = claim.consent();
-        return consent == null ? null
-                : new StatutoryDiscountService.ClaimConsent(consent.noticeVersion(),
-                        Boolean.TRUE.equals(consent.acknowledged()), ClaimConsentChannel.DINER_DEVICE, null);
+        if (consent == null) {
+            return null;
+        }
+        boolean counter = attestation != null;
+        return new StatutoryDiscountService.ClaimConsent(consent.noticeVersion(),
+                Boolean.TRUE.equals(consent.acknowledged()),
+                counter ? ClaimConsentChannel.COUNTER_STAFF : ClaimConsentChannel.DINER_DEVICE,
+                counter ? attestation.staffUserId() : null);
     }
 
     /** The claim a share made, as a diner may read it: never the holder's name. */

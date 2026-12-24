@@ -14,10 +14,11 @@ import ph.quickdish.api.common.tenant.TenantScoped;
 import ph.quickdish.api.ordering.OrderActionReason;
 
 /**
- * One act a member of staff performed on a tab: closing it, moving it, voiding a share or refunding one. It is its
- * own table rather than a row of {@code order_staff_actions}, whose {@code order_id} is {@code NOT NULL} and whose
- * subject would be wrong: a tab close names no order, and recording it against an arbitrary round would be an audit
- * row that names the wrong thing.
+ * One act a member of staff performed on a tab: opening or joining it, adding a round to it, preparing its split,
+ * closing it, moving it, voiding a share or refunding one. It is its own table rather than a row of
+ * {@code order_staff_actions}, whose {@code order_id} is {@code NOT NULL} and whose subject would be wrong: a tab
+ * close names no order, and recording it against an arbitrary round would be an audit row that names the wrong
+ * thing.
  *
  * <p>The rows are append-only, which a database trigger enforces, and the {@code client_request_id} is unique per
  * restaurant, so a replayed act blocks on the key and then reads the committed state rather than racing it.
@@ -26,8 +27,11 @@ import ph.quickdish.api.ordering.OrderActionReason;
 @Table(name = "tab_staff_actions")
 class TabStaffAction implements TenantScoped {
 
-    /** What a member of staff did. The database accepts exactly these four. */
+    /** What a member of staff did. The database accepts exactly these seven. */
     enum Action {
+        OPEN_TAB,
+        ADD_ROUND,
+        CREATE_SPLIT,
         CLOSE_TAB,
         MOVE_TAB,
         VOID_SHARE,

@@ -157,12 +157,37 @@ export function productsInCategory(products: readonly Product[], categoryId: str
   return scoped.sort((left, right) => left.position - right.position || left.name.localeCompare(right.name));
 }
 
+/** What staff read when a round they keyed on a tab is refused. Backend wording is never shown. */
+export function tabRoundRefusal(code: string | undefined): string {
+  if (code === DEMO_READ_ONLY_CODE) return DEMO_READ_ONLY_MESSAGE;
+  switch (code) {
+    case "tab-settling":
+      return "This table has asked for the bill. Pay the shares or cancel the split before adding more food.";
+    case "tab-closed":
+      return "This tab is closed. Start a new tab for the table.";
+    case "ordering-paused":
+      return "Ordering is paused. A manager has to resume it before this round can be sent.";
+    case "product-sold-out":
+      return "Something in this round is sold out. Take it off and try again.";
+    case "not-found":
+      return "This tab was not found. Go back to Tabs and open it again.";
+    case "request-key-reused":
+      return "This round was already sent with different items. Start it again.";
+    case "staff-unavailable":
+      return "The counter isn't available right now. Try again in a moment.";
+    case "forbidden":
+      return "Your account can't add rounds.";
+    default:
+      return "We couldn't send this round. Nothing was ordered. Try again.";
+  }
+}
+
 /** What staff read when a counter order is refused. Backend wording is never shown. */
 export function orderEntryRefusal(code: string | undefined): string {
   if (code === DEMO_READ_ONLY_CODE) return DEMO_READ_ONLY_MESSAGE;
   switch (code) {
     case "staff-order-not-available":
-      return "This restaurant runs table tabs, so a dine-in order goes on the table's tab. Takeout still works here.";
+      return "This restaurant runs table tabs, so a dine-in order goes on the table's tab. Open the table's tab from Tabs and add a round to it, or sell this as takeout.";
     case "ordering-paused":
       return "Ordering is paused. A manager has to resume it before this can be taken.";
     case "product-sold-out":

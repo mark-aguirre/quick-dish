@@ -207,12 +207,18 @@ class Order implements TenantScoped {
      *
      * <p>Its service charge rate is deliberately zero: the charge is computed once on the whole tab, so a rate on
      * the round as well would double-count it.
+     *
+     * @param channel who placed the round: {@code DINE_IN_QR} for a diner at a chair, {@code DINE_IN_STAFF} for a
+     *        cashier keying it at the counter. A staff-entered round names its author and carries no chair, which
+     *        is the rule {@link #pending} already applies to every staff channel
+     * @param createdByStaffId the cashier who keyed it, required for a staff channel and forbidden for a diner's
      */
-    static Order round(TenantId tenantId, UUID id, UUID tabId, int roundSequence, UUID tableId, String tableLabel,
-            UUID chairId, String chairLabel, String restaurantName, String orderNumber, LocalDate orderDate,
-            long totalCentavos, UUID clientRequestId, byte[] requestFingerprint, byte[] accessTokenHash,
+    static Order round(TenantId tenantId, UUID id, OrderChannel channel, UUID createdByStaffId, UUID tabId,
+            int roundSequence, UUID tableId, String tableLabel, UUID chairId, String chairLabel,
+            String restaurantName, String orderNumber, LocalDate orderDate, long totalCentavos,
+            UUID clientRequestId, byte[] requestFingerprint, byte[] accessTokenHash,
             EncryptedValue sealedAccessToken, Instant now) {
-        Order order = pending(tenantId, id, OrderChannel.DINE_IN_QR, null, tableId, tableLabel, chairId,
+        Order order = pending(tenantId, id, channel, createdByStaffId, tableId, tableLabel, chairId,
                 chairLabel, restaurantName, orderNumber, orderDate, totalCentavos, 0, clientRequestId,
                 requestFingerprint, accessTokenHash, sealedAccessToken, now);
         order.status = OrderStatus.NEW;

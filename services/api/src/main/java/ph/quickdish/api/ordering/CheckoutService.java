@@ -327,6 +327,11 @@ public class CheckoutService {
         TableResolution table = command.table();
         UUID key = requireClientRequestId(command.clientRequestId());
         TenantId tenant = table.tenantId();
+        OrderChannel channel = command.channel();
+        // The channel is deliberately out of the digest: a round placed before cashier entry existed stored a
+        // fingerprint computed from these six values, and a retry of one of those must still replay rather than
+        // read as a reused key. Two rounds can only collide here by sharing a request key, and `replayRound`
+        // already refuses a key that named another tab's order.
         byte[] fingerprint = fingerprint(table.tableId(), table.chairId(), command.items(), null,
                 command.promoCode(), command.bundles());
 
@@ -336,7 +341,13 @@ public class CheckoutService {
             return replayRound(tenant, earlier.get(), fingerprint, tabId);
         }
 
-        OrderableTable current = tables.lockForOrder(table).orElseThrow(OrderRules::tableUnavailable);
+        // A cashier's round names a table and no chair, so it takes the chairless lock: the same shared lock on
+        // the restaurant and the table, reading the same pause switch and ordering mode, with no chair to
+        // resolve. A diner's round still resolves the chair their scene token names.
+        OrderableTable current = (channel.isStaffEntered()
+                ? tables.lockForOrder(tenant, table.tableId())
+                : tables.lockForOrder(table))
+                .orElseThrow(OrderRules::tableUnavailable);
         if (!current.acceptingOrders()) {
             LOG.info("Round refused: ordering is paused");
             throw OrderRules.orderingPaused(current.pauseNote());
@@ -356,10 +367,10 @@ public class CheckoutService {
         UUID orderId = UUID.randomUUID();
         String token = OrderTokens.generate(random);
 
-        Order order = orders.saveAndFlush(Order.round(tenant, orderId, tabId, roundSequence, current.tableId(),
-                current.tableLabel(), current.chairId(), current.chairLabel(), current.restaurantName(),
-                orderNumber, day, priced.totalCentavos(), key, fingerprint, OrderTokens.hash(token),
-                sealer.seal(token, tenant, orderId), now));
+        Order order = orders.saveAndFlush(Order.round(tenant, orderId, channel, command.createdByStaffId(),
+                tabId, roundSequence, current.tableId(), current.tableLabel(), current.chairId(),
+                current.chairLabel(), current.restaurantName(), orderNumber, day, priced.totalCentavos(), key,
+                fingerprint, OrderTokens.hash(token), sealer.seal(token, tenant, orderId), now));
         List<UUID> itemIds = storeSnapshots(tenant, orderId, priced, applied, bundles, cart.lines().size(), now);
         promotions.record(tenant, orderId, applied, itemIds, now);
         events.save(new OrderStatusEvent(tenant, orderId, 1, OrderStatus.NEW, now));
@@ -380,9 +391,9 @@ public class CheckoutService {
         int redeemed = reservations.redeem(tenant, orderId, now);
 
         long net = calculation.calculation().payableCentavos();
-        LOG.info("Tab round placed orderNumber={} roundSequence={} lines={} merchantDiscountCentavos={} "
-                        + "redemptions={} netCentavos={}", orderNumber, roundSequence, priced.lines().size(),
-                applied.merchantDiscountCentavos(), redeemed, net);
+        LOG.info("Tab round placed orderNumber={} channel={} roundSequence={} lines={} "
+                        + "merchantDiscountCentavos={} redemptions={} netCentavos={}", orderNumber, channel,
+                roundSequence, priced.lines().size(), applied.merchantDiscountCentavos(), redeemed, net);
         published.publishEvent(new OrderReleasedEvent(tenant, orderId, order.getPublicId(), orderNumber,
                 order.getTableLabel(), order.getVersion(), now));
         if (completedOnRelease) {

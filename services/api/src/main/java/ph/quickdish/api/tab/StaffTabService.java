@@ -19,20 +19,34 @@ import ph.quickdish.api.audit.AuditTrail;
 import ph.quickdish.api.common.tenant.TenantContext;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.diningtable.TableDirectory;
+import ph.quickdish.api.diningtable.TableResolution;
+import ph.quickdish.api.discount.StatutoryClaimStatus;
+import ph.quickdish.api.discount.StatutoryDiscountService;
+import ph.quickdish.api.discount.StatutoryDiscountService.ClaimView;
 import ph.quickdish.api.identity.CurrentStaff;
 import ph.quickdish.api.identity.OverrideService;
 import ph.quickdish.api.identity.StaffPermission;
 import ph.quickdish.api.ordering.OrderAmendment;
+import ph.quickdish.api.ordering.OrderChannel;
+import ph.quickdish.api.ordering.PlacedRound;
+import ph.quickdish.api.ordering.StartCheckoutCommand;
 import ph.quickdish.api.payment.OrderRefundQuery;
 import ph.quickdish.api.payment.PaymentExpiryService;
 import ph.quickdish.api.receipt.ReceiptService;
 import ph.quickdish.api.tab.TabRequests.CloseTabRequest;
+import ph.quickdish.api.tab.TabRequests.CreateSplitRequest;
 import ph.quickdish.api.tab.TabRequests.MoveTabRequest;
 import ph.quickdish.api.tab.TabRequests.VoidShareRequest;
 
 /**
- * What a restaurant administrator may do to a tab: list them, read one, close it, move it and void one unpaid
- * share of it. Kitchen staff have no access at all, not even read.
+ * What a member of the restaurant's counter staff may do to a tab: list them, read one, open or join a table's,
+ * add a round to it, prepare its split, close it, move it and void one unpaid share of it. Kitchen staff have no
+ * access at all, not even read.
+ *
+ * <p>The three acts that serve a table — opening the tab, keying a round and preparing the bill — exist so that a
+ * diner who cannot or will not use the QR flow is still served. They reuse the diner's own pricing, promotion,
+ * stock, kitchen, split, claim, receipt and payment paths without exception; what they add is the author, the
+ * channel and the trail row that says a member of staff did it.
  *
  * <p>Closing is reachable from {@code OPEN} and from {@code SETTLING}, because the partly-paid walkout is the
  * common case rather than an edge one: one diner of four pays and the other three leave. If closing were reachable
@@ -61,6 +75,9 @@ public class StaffTabService {
     private final TabStore store;
     private final TabShareViews shareViews;
     private final TabSplitService plans;
+    private final TabService sessions;
+    private final TabRoundService rounds;
+    private final StatutoryDiscountService discounts;
     private final OrderAmendment orders;
     private final PaymentExpiryService expiry;
     private final OrderRefundQuery refunds;
@@ -73,6 +90,7 @@ public class StaffTabService {
 
     StaffTabService(TabRepository tabs, TabSplitRepository splits, TabShareRepository shares,
             TabStaffActionRepository actions, TabStore store, TabShareViews shareViews, TabSplitService plans,
+            TabService sessions, TabRoundService rounds, StatutoryDiscountService discounts,
             OrderAmendment orders, PaymentExpiryService expiry, OrderRefundQuery refunds, ReceiptService receipts,
             TableDirectory tables, OverrideService overrides, AuditTrail audit,
             PlatformTransactionManager transactionManager, Clock clock) {
@@ -83,6 +101,9 @@ public class StaffTabService {
         this.store = store;
         this.shareViews = shareViews;
         this.plans = plans;
+        this.sessions = sessions;
+        this.rounds = rounds;
+        this.discounts = discounts;
         this.orders = orders;
         this.expiry = expiry;
         this.refunds = refunds;
@@ -92,6 +113,199 @@ public class StaffTabService {
         this.audit = audit;
         this.transaction = new TransactionTemplate(transactionManager);
         this.clock = clock;
+    }
+
+    /**
+     * One act on a tab and whether this request performed it, so the controller answers {@code 201} for work it
+     * did and {@code 200} for a repeat that found the work already done.
+     */
+    public record TabAct(TabViews.StaffTabDetail detail, boolean created) {
+    }
+
+    /**
+     * Opens a table's tab from the console, or joins the one it already has.
+     *
+     * <p>Joining is the same act as opening, which is what makes this safe to repeat: a cashier who taps twice, or
+     * whose first response was lost, gets the one tab that table has. It takes the restaurant's ordering mode from
+     * the row the table lock share-locked, so a restaurant that runs pay-per-order answers the same {@code 404} an
+     * unknown table answers and discloses nothing about its settings.
+     *
+     * @throws ph.quickdish.api.common.web.ApiProblemException {@code 404} when this restaurant has no such usable
+     *         table or runs no tabs at all, {@code 409} when the caller's key already named a different act,
+     *         {@code 423} when ordering is paused and a tab would have to be opened
+     */
+    @PreAuthorize("hasAuthority('PERM_TAB_OPEN')")
+    public TabAct openTab(TabRequests.OpenTabRequest request) {
+        Objects.requireNonNull(request, "request");
+        TenantId tenant = TenantContext.requireTenantId();
+        UUID actor = CurrentStaff.current().userId();
+        return transaction.execute(status -> {
+            Optional<TabStaffAction> replayed = actions
+                    .findByRestaurantIdAndClientRequestId(tenant.value(), request.clientRequestId());
+            if (replayed.isPresent()) {
+                TabStaffAction earlier = replayed.get();
+                Tab named = tabs.findByRestaurantIdAndId(tenant.value(), earlier.getTabId())
+                        .orElseThrow(TabRules::notFound);
+                if (earlier.getAction() != TabStaffAction.Action.OPEN_TAB
+                        || !request.tableId().equals(named.getTableId())) {
+                    throw TabRules.requestKeyReused();
+                }
+                return new TabAct(detail(tenant, named.getId()), false);
+            }
+            // Read before the open, because opening and joining answer the same thing and only the console's
+            // status code tells them apart.
+            boolean joined = tabs.findLiveByRestaurantIdAndTableId(tenant.value(), request.tableId()).isPresent();
+            TabService.Opened opened = sessions.openOrJoinForStaff(tenant, request.tableId());
+            Tab tab = tabs.findByRestaurantIdAndId(tenant.value(), opened.tabId())
+                    .orElseThrow(TabRules::notFound);
+            Instant now = clock.instant();
+            actions.saveAndFlush(TabStaffAction.record(tenant, tab.getId(), null,
+                    TabStaffAction.Action.OPEN_TAB, null, null, actor, null, request.clientRequestId(), now));
+            audit.record(AuditEvent.TAB_OPENED_BY_STAFF, tab.getId(), TabNumbers.label(tab.getTabNumber()),
+                    AuditDetails.of(AuditEvent.TAB_OPENED_BY_STAFF)
+                            .text("tableLabel", tab.getTableLabel())
+                            .build(),
+                    request.clientRequestId(), null);
+            LOG.info("Tab opened by staff tabNumber={} joined={}", tab.getTabNumber(), joined);
+            return new TabAct(detail(tenant, tab.getId()), !joined);
+        });
+    }
+
+    /**
+     * Adds one round a member of staff keyed to this tab, with the cashier recorded as its author.
+     *
+     * <p>It is the diner's round in every respect that matters to the money and the kitchen: the same pricing, the
+     * same promotions, the same stock reservation, the same station tickets and the same {@code NEW} status, so
+     * the food is cooked immediately and no payment is taken. The one difference is where it came from — the
+     * channel is {@code DINE_IN_STAFF} and the order names the cashier — which is what the reports and the
+     * kitchen ticket already read off a counter sale.
+     *
+     * <p>A Senior or PWD claim cannot ride on a round and the order path refuses one: a claim belongs to the share
+     * its holder pays, which is where {@link #createSplit} attaches it.
+     *
+     * @throws ph.quickdish.api.common.web.ApiProblemException {@code 400} for a cart that breaks its own rules,
+     *         {@code 404} for a tab this restaurant does not have, {@code 409} when the tab is settling or
+     *         closed, a dish is sold out or the key named different food, {@code 423} while ordering is paused
+     */
+    @PreAuthorize("hasAuthority('PERM_ORDER_CREATE')")
+    public TabAct addRound(UUID tabId, TabRequests.StaffRoundRequest request) {
+        Objects.requireNonNull(request, "request");
+        TenantId tenant = TenantContext.requireTenantId();
+        UUID actor = CurrentStaff.current().userId();
+        return transaction.execute(status -> {
+            Optional<TabStaffAction> replayed = replay(tenant, request.clientRequestId(), tabId);
+            if (replayed.isPresent() && replayed.get().getAction() != TabStaffAction.Action.ADD_ROUND) {
+                throw TabRules.requestKeyReused();
+            }
+            Tab tab = tabs.findByRestaurantIdAndId(tenant.value(), tabId).orElseThrow(TabRules::notFound);
+            // The resolution is a plain record of where the food is going: no scene token is involved and none is
+            // minted. The table's own facts are re-read under the lock the round takes, exactly as the counter
+            // order path does it.
+            TableResolution resolution = new TableResolution(tenant, tab.getTableId(), tab.getTableLabel(), null,
+                    null, true, null, null);
+            StartCheckoutCommand diner = request.toCheckoutRequest().toCommand(resolution);
+            StartCheckoutCommand command = new StartCheckoutCommand(diner.table(), diner.clientRequestId(),
+                    diner.items(), null, diner.promoCode(), diner.bundles(), OrderChannel.DINE_IN_STAFF, actor);
+            TabRoundService.Placed placed = rounds.addStaffRound(tenant, tabId, command);
+            PlacedRound round = placed.round();
+            if (replayed.isEmpty()) {
+                Instant now = clock.instant();
+                actions.saveAndFlush(TabStaffAction.record(tenant, tabId, null,
+                        TabStaffAction.Action.ADD_ROUND, null, null, actor, null, request.clientRequestId(),
+                        now));
+                audit.record(AuditEvent.TAB_ROUND_ADDED_BY_STAFF, tabId, TabNumbers.label(tab.getTabNumber()),
+                        AuditDetails.of(AuditEvent.TAB_ROUND_ADDED_BY_STAFF)
+                                .number("roundSequence", round.roundSequence())
+                                .number("lineCount", command.items() == null ? 0 : command.items().lines().size())
+                                .centavos("netCentavos", round.netCentavos())
+                                .build(),
+                        request.clientRequestId(), null);
+            }
+            LOG.info("Round added by staff tabNumber={} roundSequence={} replayed={}", tab.getTabNumber(),
+                    round.roundSequence(), round.replayed());
+            return new TabAct(detail(tenant, tabId), !round.replayed());
+        });
+    }
+
+    /**
+     * Prepares the tab's split plan at the counter, and verifies a claim it carries in the same transaction.
+     *
+     * <p>The plan itself is the diners' own: the same allocation, the same best-eligible selection between the
+     * restaurant's promotion and the statutory benefit, the same service charge and the same frozen amounts. Two
+     * things are this path's:
+     * <ol>
+     *   <li>the acknowledgement behind a claim is recorded as a counter attestation naming this cashier, because
+     *       they are the person who showed the claimant the notice;</li>
+     *   <li>the claim is <strong>verified here</strong>, because the cashier is holding the identification, which
+     *       is what verification means. Without it the share's tender would stall behind an administrator: cash
+     *       cannot be taken for a share whose claim is undecided.</li>
+     * </ol>
+     *
+     * @throws ph.quickdish.api.common.web.ApiProblemException {@code 400} for a body that breaks its own shape
+     *         rules, {@code 404} for a tab this restaurant does not have, {@code 409} when a plan is already live,
+     *         the tab is not open, part of the bill is paid or the key named a different act, {@code 422} when the
+     *         assignment does not cover every live unit exactly once, a share prices to nothing, the tab holds a
+     *         round with no seat on a seat split, or the payer asked for the unlawful one of the two discounts
+     */
+    @PreAuthorize("hasAuthority('PERM_TAB_SPLIT_CREATE')")
+    public TabAct createSplit(UUID tabId, CreateSplitRequest request) {
+        Objects.requireNonNull(request, "request");
+        TenantId tenant = TenantContext.requireTenantId();
+        UUID actor = CurrentStaff.current().userId();
+        return transaction.execute(status -> {
+            Optional<TabStaffAction> replayed = replay(tenant, request.clientRequestId(), tabId);
+            if (replayed.isPresent() && replayed.get().getAction() != TabStaffAction.Action.CREATE_SPLIT) {
+                throw TabRules.requestKeyReused();
+            }
+            Tab tab = tabs.findByRestaurantIdAndId(tenant.value(), tabId).orElseThrow(TabRules::notFound);
+            TabSplitService.Created created = plans.create(tenant, tabId, request,
+                    new TabSplitService.CounterAttestation(actor));
+            if (created.created()) {
+                verifyShareClaim(tenant, created.split(), request, actor);
+                Instant now = clock.instant();
+                actions.saveAndFlush(TabStaffAction.record(tenant, tabId, null,
+                        TabStaffAction.Action.CREATE_SPLIT, null, null, actor, null, request.clientRequestId(),
+                        now));
+                audit.record(AuditEvent.TAB_SPLIT_PREPARED_BY_STAFF, tabId,
+                        TabNumbers.label(tab.getTabNumber()),
+                        AuditDetails.of(AuditEvent.TAB_SPLIT_PREPARED_BY_STAFF)
+                                .text("mode", request.mode().name())
+                                .number("shareCount", created.split().shareCount())
+                                .centavos("amountDueCentavos", created.split().amountDueCentavos())
+                                .build(),
+                        request.clientRequestId(), null);
+                LOG.info("Tab split prepared by staff tabNumber={} mode={} shares={}", tab.getTabNumber(),
+                        request.mode(), created.split().shareCount());
+            }
+            return new TabAct(detail(tenant, tabId), created.created());
+        });
+    }
+
+    /**
+     * Verifies the claim the cashier entered against the share that made it, in this same transaction and with
+     * them recorded as the staff member who decided it. A claim that is already decided is left exactly as it is,
+     * so nothing is decided twice.
+     */
+    private void verifyShareClaim(TenantId tenant, TabViews.Split split, CreateSplitRequest request, UUID actor) {
+        if (request.statutoryClaim() == null) {
+            return;
+        }
+        UUID shareId = split.shares().stream()
+                .filter(share -> share.shareIndex() == request.statutoryClaim().shareIndex())
+                .map(TabViews.Share::id)
+                .findFirst()
+                .orElseThrow(() -> new IllegalStateException("A claimed share is missing from its own plan"));
+        ClaimView claim = discounts.findForShare(tenant, shareId)
+                .orElseThrow(() -> new IllegalStateException("A claimed share has no claim"));
+        if (claim.status() != StatutoryClaimStatus.PENDING) {
+            return;
+        }
+        ClaimView decided = discounts.verify(tenant, claim.claimId(), claim.version(), actor);
+        audit.record(AuditEvent.DISCOUNT_CLAIM_VERIFIED, decided.claimId(), null,
+                AuditDetails.of(AuditEvent.DISCOUNT_CLAIM_VERIFIED)
+                        .text("claimType", decided.type().name())
+                        .centavos("discountCentavos", decided.calculation().discountCentavos())
+                        .build());
     }
 
     /** One page of tabs, newest first. An absent status filter lists the open and settling ones. */
@@ -325,8 +539,9 @@ public class StaffTabService {
         List<TabStore.Round> rounds = store.rounds(tenant, tabId);
         List<TabViews.StaffRound> roundViews = new ArrayList<>(rounds.size());
         for (TabStore.Round round : rounds) {
-            roundViews.add(new TabViews.StaffRound(round.orderId(), round.orderNumber(), round.roundSequence(),
-                    round.chairLabel(), round.status(), round.placedAt(), round.netCentavos(),
+            roundViews.add(new TabViews.StaffRound(round.orderId(), round.publicId(), round.orderNumber(),
+                    round.roundSequence(), round.chairLabel(), round.status(), round.placedAt(),
+                    round.netCentavos(), store.roundItems(tenant, round.orderId()),
                     round.status().isCancellable() && !store.roundIsSettled(tenant, round.orderId())));
         }
         TabSplit live = splits.findLiveByRestaurantIdAndTabId(tenant.value(), tabId).orElse(null);

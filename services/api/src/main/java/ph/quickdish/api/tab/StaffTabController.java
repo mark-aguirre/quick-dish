@@ -23,14 +23,19 @@ import ph.quickdish.api.payment.RefundService;
 import ph.quickdish.api.receipt.ReceiptService;
 import ph.quickdish.api.receipt.ReceiptViews.StaffReceiptView;
 import ph.quickdish.api.tab.TabRequests.CloseTabRequest;
+import ph.quickdish.api.tab.TabRequests.CreateSplitRequest;
 import ph.quickdish.api.tab.TabRequests.MoveTabRequest;
+import ph.quickdish.api.tab.TabRequests.OpenTabRequest;
+import ph.quickdish.api.tab.TabRequests.StaffRoundRequest;
 import ph.quickdish.api.tab.TabRequests.VoidShareRequest;
 
 /**
- * The restaurant console's tab routes. Every one of them requires the {@code ADMIN} role, stated three times: the
- * chain's {@code /api/staff/v1/tabs/**} matcher, this class, and the services behind it. Kitchen staff have no
- * access at all, not even read. The class annotation is what covers the share receipt, which is served from
- * {@code ReceiptService} directly and so has no service-level check of its own.
+ * The restaurant console's tab routes. Every one of them names the permission it needs, stated three times: the
+ * chain's {@code /api/staff/v1/tabs/**} matchers, this class, and the services behind it. Reading, opening,
+ * adding a round, preparing the bill, closing and moving are counter work and reach {@code CASHIER}; voiding and
+ * refunding a share also admit the manager-override form. Kitchen staff have no access at all, not even read. The
+ * method annotation is what covers the share receipt, which is served from {@code ReceiptService} directly and so
+ * has no service-level check of its own.
  *
  * <p>The restaurant is taken only from the access token, so another restaurant's tab id gets the same {@code 404}
  * an unknown one gets. No response carries the tab token, a scene token, a provider session id, a checkout URL or
@@ -69,6 +74,35 @@ class StaffTabController {
     @GetMapping("/{tabId}")
     ResponseEntity<TabViews.StaffTabDetail> read(@PathVariable UUID tabId) {
         return noStore(tabs.read(tabId));
+    }
+
+    /**
+     * Opens a table's tab, or joins the one it already has. {@code 201} for a tab this request opened and
+     * {@code 200} for one it joined or replayed, so the console can say which happened without guessing.
+     */
+    @PreAuthorize("hasAuthority('PERM_TAB_OPEN')")
+    @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
+    ResponseEntity<TabViews.StaffTabDetail> openTab(@Valid @RequestBody OpenTabRequest request) {
+        return act(tabs.openTab(request));
+    }
+
+    /**
+     * Adds one staff-keyed round to this tab. It reaches the kitchen immediately and takes no money; the money is
+     * taken from the shares once the bill is split.
+     */
+    @PreAuthorize("hasAuthority('PERM_ORDER_CREATE')")
+    @PostMapping(path = "/{tabId}/rounds", consumes = MediaType.APPLICATION_JSON_VALUE)
+    ResponseEntity<TabViews.StaffTabDetail> addRound(@PathVariable UUID tabId,
+            @Valid @RequestBody StaffRoundRequest request) {
+        return act(tabs.addRound(tabId, request));
+    }
+
+    /** Prepares this tab's split plan, with at most one Senior or PWD claim attached to one of its shares. */
+    @PreAuthorize("hasAuthority('PERM_TAB_SPLIT_CREATE')")
+    @PostMapping(path = "/{tabId}/splits", consumes = MediaType.APPLICATION_JSON_VALUE)
+    ResponseEntity<TabViews.StaffTabDetail> createSplit(@PathVariable UUID tabId,
+            @Valid @RequestBody CreateSplitRequest request) {
+        return act(tabs.createSplit(tabId, request));
     }
 
     @PreAuthorize("hasAuthority('PERM_TAB_CLOSE')")
@@ -144,5 +178,12 @@ class StaffTabController {
 
     private static <T> ResponseEntity<T> noStore(T body) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(body);
+    }
+
+    /** {@code 201} for work this request did, {@code 200} for a repeat that found it already done. */
+    private static ResponseEntity<TabViews.StaffTabDetail> act(StaffTabService.TabAct performed) {
+        return ResponseEntity.status(performed.created() ? HttpStatus.CREATED : HttpStatus.OK)
+                .cacheControl(CacheControl.noStore())
+                .body(performed.detail());
     }
 }

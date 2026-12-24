@@ -93,7 +93,29 @@ public class TabService {
     @Transactional(propagation = Propagation.MANDATORY)
     public Opened openOrJoin(TableResolution table) {
         Objects.requireNonNull(table, "table");
-        OrderableTable current = tables.lockForOrder(table).orElseThrow(TabRules::notFound);
+        return openOrJoin(tables.lockForOrder(table).orElseThrow(TabRules::notFound));
+    }
+
+    /**
+     * Opens this table's tab, or joins the one already open, for a member of staff who named the table itself.
+     *
+     * <p>It is the same decision {@link #openOrJoin} takes and deliberately the same body: the same
+     * {@code TABLE_TAB} check, the same join-before-pause ordering, the same tab number, token and service-charge
+     * snapshot. Only the way the table is resolved differs — a cashier holds no scene token and names no chair, so
+     * the table is locked by its id rather than through a chair's resolution.
+     *
+     * @throws ph.quickdish.api.common.web.ApiProblemException {@code 404} when the table or the restaurant is
+     *         unusable, or the restaurant runs no tabs at all; {@code 423} when ordering is paused and the tab
+     *         would have to be opened
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Opened openOrJoinForStaff(TenantId tenant, UUID tableId) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(tableId, "tableId");
+        return openOrJoin(tables.lockForOrder(tenant, tableId).orElseThrow(TabRules::notFound));
+    }
+
+    private Opened openOrJoin(OrderableTable current) {
         if (current.orderingMode() != OrderingMode.TABLE_TAB) {
             // The route does not exist for a restaurant that runs pay-per-order, so it answers exactly what an
             // unusable scene token answers and discloses nothing about the restaurant's settings.

@@ -2111,7 +2111,91 @@ export interface paths {
          */
         get: operations["listStaffTabs"];
         put?: never;
-        post?: never;
+        /**
+         * Open a table's tab from the counter, or join the one it already has
+         * @description Requires `TAB_OPEN` (`ADMIN`, `MANAGER`, `CASHIER`). A diner who cannot or will not use the QR flow is
+         *     still served: a member of staff names the table and the restaurant's own tab is opened for it, with the
+         *     same tab number, the same service-charge snapshot and the same rules a diner's tab has.
+         *     Joining is the same act as opening, which is what makes this safe to repeat: a table that already has a tab
+         *     that is not closed answers that tab with `200`, and a tab this request opened answers `201`. The restaurant
+         *     is taken only from the access token, so another restaurant's table id, an inactive table and a restaurant
+         *     whose `orderingMode` is `PAY_PER_ORDER` all answer the same `404`. Ordering being paused refuses only the
+         *     opening of a new tab, never the joining of one that is already live. Repeating the request with the same
+         *     `clientRequestId` and the same table answers `200` and writes nothing; a repeat naming another table is a
+         *     `409 request-key-reused`. Responses are never cached.
+         */
+        post: operations["openStaffTab"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/tabs/{tabId}/rounds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tab's id, as the staff list returns it. Always matched together with the signed-in restaurant. */
+                tabId: components["parameters"]["TabId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add a staff-keyed round to this tab
+         * @description Requires `ORDER_CREATE` (`ADMIN`, `MANAGER`, `CASHIER`): a round is an order placed at a table, which is
+         *     the act that permission already guards at the counter. The body is the diner's checkout body without the
+         *     claim, and carries no price, amount or total: every figure is decided by the server from the catalog and
+         *     the published campaigns.
+         *     The round is priced, stocked, promoted and ticketed exactly as a diner's round is, created already `NEW`
+         *     so the kitchen cooks it immediately, and takes no payment of its own; the money is taken from the shares
+         *     once the bill is split. Its channel is `DINE_IN_STAFF` and it names the member of staff who keyed it, which
+         *     is what the reports and the kitchen ticket already read off a counter sale. It carries no chair, because
+         *     the counter is not a seat — which is also why a tab holding one of these rounds cannot be split by seat.
+         *     A Senior or PWD claim is refused here with `400`: a claim belongs to the share its holder pays, so it is
+         *     made when the bill is split. A tab that is settling or closed is refused with `409`, rather than silently
+         *     starting a second bill for that table; a sold-out dish is `409 product-sold-out` and nothing is created.
+         *     Repeating the request with the same `clientRequestId` and the same food answers `200` with the tab and
+         *     creates nothing; a repeat with different food is a `409 request-key-reused`. Responses are never cached.
+         */
+        post: operations["addStaffTabRound"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/tabs/{tabId}/splits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tab's id, as the staff list returns it. Always matched together with the signed-in restaurant. */
+                tabId: components["parameters"]["TabId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Prepare this tab's split plan at the counter
+         * @description Requires `TAB_SPLIT_CREATE` (`ADMIN`, `MANAGER`, `CASHIER`). It is the diners' own `createSplit` in every
+         *     respect that decides money: the same allocation, the same best-eligible selection between the restaurant's
+         *     promotion and the Senior or PWD benefit, the same service charge and the same frozen share amounts, with
+         *     the tab `SETTLING` while the plan is live.
+         *     Two things are this route's. A claim's privacy acknowledgement is recorded as a counter attestation naming
+         *     the member of staff who took it, because they are the person who showed the claimant the notice; the
+         *     channel is derived from the caller and can never be claimed by the body. And the claim is verified in this
+         *     same request, with that member recorded as the one who decided it, because they are holding the
+         *     identification — without which cash could not be taken for that share at all.
+         *     `SEATS` is refused with `422` on a tab that holds a staff-keyed round: such a round names the table and no
+         *     chair, so its units belong to no seat. `FULL`, `EVEN` and `ITEMS` are unaffected. Repeating the request
+         *     with the same `clientRequestId` and content answers `200` and writes nothing; a repeat with different
+         *     content is a `409 request-key-reused`. Responses are never cached.
+         */
+        post: operations["createStaffTabSplit"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6096,7 +6180,7 @@ export interface components {
          * @description The act, as one stable name. The list is the whole catalog, including the names only later versions emit, so a client can map every name it will ever see. A row is never renamed.
          * @enum {string}
          */
-        AuditEventName: "MENU_CATEGORY_CREATED" | "MENU_CATEGORY_UPDATED" | "MENU_CATEGORY_DELETED" | "MENU_CATEGORY_REORDERED" | "MENU_ITEM_CREATED" | "MENU_ITEM_UPDATED" | "MENU_ITEM_DELETED" | "MENU_PRICE_CHANGED" | "MENU_AVAILABILITY_CHANGED" | "MENU_STOCK_RESTOCKED" | "MENU_IMAGE_UPLOADED" | "ORDER_CANCELLED" | "ORDER_REFUNDED" | "TAB_CLOSED" | "TAB_MOVED" | "TAB_SHARE_VOIDED" | "TAB_SHARE_REFUNDED" | "RECEIPT_REPRINTED" | "DISCOUNT_CLAIM_VERIFIED" | "DISCOUNT_CLAIM_REJECTED" | "CLAIM_EVIDENCE_VIEWED" | "PROMOTION_CREATED" | "PROMOTION_UPDATED" | "PROMOTION_PUBLISHED" | "PROMOTION_PAUSED" | "PROMOTION_RESUMED" | "PROMOTION_ARCHIVED" | "REPORT_EXPORTED" | "ORDER_CREATED_BY_STAFF" | "CASH_PAYMENT_COLLECTED" | "CASH_PAYMENT_VOIDED" | "COUNTER_PAYMENT_RECORDED" | "SETTINGS_UPDATED" | "TAX_IDENTITY_UPDATED" | "PAYMENT_CREDENTIALS_UPDATED" | "ORDERING_PAUSED" | "ORDERING_RESUMED" | "TABLE_CREATED" | "TABLE_UPDATED" | "TABLE_TOKEN_REGENERATED" | "CHAIR_TOKEN_REGENERATED" | "CHAIR_ARCHIVED" | "KITCHEN_STATION_CREATED" | "KITCHEN_STATION_UPDATED" | "KITCHEN_STATION_DELETED" | "BIR_PERMIT_UPDATED" | "RECEIPT_SERIES_CHANGED" | "STAFF_INVITED" | "STAFF_INVITE_RESENT" | "STAFF_ROLES_CHANGED" | "STAFF_DEACTIVATED" | "STAFF_REACTIVATED" | "STAFF_PASSWORD_RESET_SENT" | "MANAGER_OVERRIDE_GRANTED" | "MANAGER_OVERRIDE_USED" | "MANAGER_OVERRIDE_DENIED" | "SHIFT_OPENED" | "SHIFT_CLOSED" | "X_READ_TAKEN" | "Z_READ_TAKEN" | "CASH_COUNT_RECORDED" | "CASH_VARIANCE_APPROVED" | "CASH_DRAWER_ADJUSTED" | "BUSINESS_DAY_LOCKED" | "RETENTION_POLICY_CHANGED" | "PRIVACY_NOTICE_PUBLISHED" | "CLAIM_EVIDENCE_PURGED" | "DSR_RECEIVED" | "DSR_FULFILLED" | "DSR_REFUSED" | "STAFF_DATA_EXPORTED" | "STAFF_DATA_ERASED";
+        AuditEventName: "MENU_CATEGORY_CREATED" | "MENU_CATEGORY_UPDATED" | "MENU_CATEGORY_DELETED" | "MENU_CATEGORY_REORDERED" | "MENU_ITEM_CREATED" | "MENU_ITEM_UPDATED" | "MENU_ITEM_DELETED" | "MENU_PRICE_CHANGED" | "MENU_AVAILABILITY_CHANGED" | "MENU_STOCK_RESTOCKED" | "MENU_IMAGE_UPLOADED" | "ORDER_CANCELLED" | "ORDER_REFUNDED" | "TAB_CLOSED" | "TAB_MOVED" | "TAB_OPENED_BY_STAFF" | "TAB_ROUND_ADDED_BY_STAFF" | "TAB_SPLIT_PREPARED_BY_STAFF" | "TAB_SHARE_VOIDED" | "TAB_SHARE_REFUNDED" | "RECEIPT_REPRINTED" | "DISCOUNT_CLAIM_VERIFIED" | "DISCOUNT_CLAIM_REJECTED" | "CLAIM_EVIDENCE_VIEWED" | "PROMOTION_CREATED" | "PROMOTION_UPDATED" | "PROMOTION_PUBLISHED" | "PROMOTION_PAUSED" | "PROMOTION_RESUMED" | "PROMOTION_ARCHIVED" | "REPORT_EXPORTED" | "ORDER_CREATED_BY_STAFF" | "CASH_PAYMENT_COLLECTED" | "CASH_PAYMENT_VOIDED" | "COUNTER_PAYMENT_RECORDED" | "SETTINGS_UPDATED" | "TAX_IDENTITY_UPDATED" | "PAYMENT_CREDENTIALS_UPDATED" | "ORDERING_PAUSED" | "ORDERING_RESUMED" | "TABLE_CREATED" | "TABLE_UPDATED" | "TABLE_TOKEN_REGENERATED" | "CHAIR_TOKEN_REGENERATED" | "CHAIR_ARCHIVED" | "KITCHEN_STATION_CREATED" | "KITCHEN_STATION_UPDATED" | "KITCHEN_STATION_DELETED" | "BIR_PERMIT_UPDATED" | "RECEIPT_SERIES_CHANGED" | "STAFF_INVITED" | "STAFF_INVITE_RESENT" | "STAFF_ROLES_CHANGED" | "STAFF_DEACTIVATED" | "STAFF_REACTIVATED" | "STAFF_PASSWORD_RESET_SENT" | "MANAGER_OVERRIDE_GRANTED" | "MANAGER_OVERRIDE_USED" | "MANAGER_OVERRIDE_DENIED" | "SHIFT_OPENED" | "SHIFT_CLOSED" | "X_READ_TAKEN" | "Z_READ_TAKEN" | "CASH_COUNT_RECORDED" | "CASH_VARIANCE_APPROVED" | "CASH_DRAWER_ADJUSTED" | "BUSINESS_DAY_LOCKED" | "RETENTION_POLICY_CHANGED" | "PRIVACY_NOTICE_PUBLISHED" | "CLAIM_EVIDENCE_PURGED" | "DSR_RECEIVED" | "DSR_FULFILLED" | "DSR_REFUSED" | "STAFF_DATA_EXPORTED" | "STAFF_DATA_ERASED";
         /** @description The staff member who performed the act, with the roles they held at that moment, which is what an auditor needs and what a current role list cannot answer. It carries no email. */
         AuditActor: {
             /** Format: uuid */
@@ -7079,6 +7163,27 @@ export interface components {
              */
             tableId: string;
         };
+        /** @description Open this table's tab from the counter, or join the one it already has. The body carries no amount and no table label: the tab number, the service-charge rate and every figure come from the restaurant's own rows. */
+        OpenTabRequest: {
+            /** @description The console's own key for this one act. A repeat naming the same table answers 200 with that tab and writes nothing; a repeat naming a different table is a 409 request-key-reused. */
+            clientRequestId: components["schemas"]["ClientRequestId"];
+            /**
+             * Format: uuid
+             * @description An active table of this same restaurant. Another restaurant's table id, an inactive table and the counter service point itself all get the same 404 an unknown one gets.
+             */
+            tableId: string;
+        };
+        /** @description One round a member of staff keyed on this tab. It is the diner's `CheckoutRequest` without the claim: there is no price, discount, VAT or total field, and a Senior or PWD claim is refused because a claim belongs to the share its holder pays rather than to a round several diners eat from. */
+        StaffTabRoundRequest: {
+            /** @description The console's own key for this one round. A repeat with the same food answers 200 with the tab and creates nothing; a repeat with different food is a 409 request-key-reused. */
+            clientRequestId: components["schemas"]["ClientRequestId"];
+            /** @description The lines the member of staff keyed. It may be empty only when `bundles` is not, and the whole round still has to fit the 50-line limit. */
+            items: components["schemas"]["CheckoutItemRequest"][];
+            /** @description The bundles the member of staff filled, under the diner path's rules: their items become ordinary lines after the lines of `items`, and they are not also sent in `items`. */
+            bundles?: components["schemas"]["CheckoutBundleRequest"][] | null;
+            /** @description The one promotion code the customer presented, or null. It names no amount and never raises what the table pays: an unknown, expired, paused or ineligible code simply leaves the round with the best automatic result. */
+            promoCode?: string | null;
+        };
         /** @description Void one unpaid share of this tab. A paid share is never voidable; it is refunded instead. */
         VoidShareRequest: {
             /** @description The console's own key for this one act. A repeat naming the same share answers 200 and writes nothing; a repeat with different content is a 409 request-key-reused. */
@@ -7144,6 +7249,11 @@ export interface components {
              * @description The restaurant's own identifier for the round. Never shown to a diner and never a token.
              */
             orderId: string;
+            /**
+             * Format: uuid
+             * @description The round as a split assignment names it, which is the same id the diners' own view carries. Staff preparing a by-item plan name a round by this and one of its lines by that line's `orderItemId`.
+             */
+            publicId: string;
             orderNumber: string;
             roundSequence: number;
             chairLabel: string | null;
@@ -7151,6 +7261,8 @@ export interface components {
             /** Format: date-time */
             placedAt: string;
             netCentavos: components["schemas"]["OrderCentavos"];
+            /** @description The round's own lines, read from the same source the diners' view reads, so the two can never state different lines. A by-item split is assigned from these. */
+            lines: components["schemas"]["TabRoundItem"][];
             /** @description False once any share covering this round is paid. Cancelling served, paid food has to move money, and the path that moves money is the refund path. */
             cancellable: boolean;
         };
@@ -11476,6 +11588,139 @@ export interface operations {
             401: components["responses"]["StaffUnauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    openStaffTab: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpenTabRequest"];
+            };
+        };
+        responses: {
+            /** @description The tab this table already had, which this request joined, or a replay of an earlier one. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffTabDetail"];
+                };
+            };
+            /** @description The tab this request opened. */
+            201: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffTabDetail"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["TabNotFound"];
+            409: components["responses"]["TabConflict"];
+            423: components["responses"]["OrderingPaused"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    addStaffTabRound: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tab's id, as the staff list returns it. Always matched together with the signed-in restaurant. */
+                tabId: components["parameters"]["TabId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StaffTabRoundRequest"];
+            };
+        };
+        responses: {
+            /** @description A repeat of an earlier request (same `clientRequestId`, same content). Nothing was created. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffTabDetail"];
+                };
+            };
+            /** @description The tab with the round this request placed, which is on the kitchen board. */
+            201: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffTabDetail"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["TabNotFound"];
+            409: components["responses"]["TabConflict"];
+            422: components["responses"]["CheckoutUnprocessable"];
+            423: components["responses"]["OrderingPaused"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    createStaffTabSplit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tab's id, as the staff list returns it. Always matched together with the signed-in restaurant. */
+                tabId: components["parameters"]["TabId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateSplitRequest"];
+            };
+        };
+        responses: {
+            /** @description A repeat of an earlier request (same `clientRequestId`, same content). Nothing was created. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffTabDetail"];
+                };
+            };
+            /** @description The tab with the plan this request prepared and its priced shares. */
+            201: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffTabDetail"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["TabNotFound"];
+            409: components["responses"]["TabConflict"];
+            422: components["responses"]["TabUnprocessable"];
             429: components["responses"]["RateLimited"];
         };
     };

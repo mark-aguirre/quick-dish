@@ -105,3 +105,60 @@
   margin: 0 0 12px;
   font-weight: 600;
 }
+
+/* Preparing the bill. The by-item grid can be wider than the dialog, so it scrolls on its own. */
+.qtb-split {
+  width: min(860px, 96vw);
+}
+.qtb-split__modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0 0 12px;
+  padding: 0;
+  border: 0;
+}
+.qtb-split__modes legend {
+  padding: 0;
+  margin-bottom: 6px;
+  font-size: 0.82rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.qtb-split__mode {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 12px;
+  border: 1px solid var(--qd-line);
+  border-radius: 10px;
+}
+.qtb-split__mode:has(> input:checked) {
+  border-color: currentcolor;
+  font-weight: 600;
+}
+.qtb-split__items {
+  display: block;
+  width: 100%;
+  margin: 0 0 12px;
+  overflow-x: auto;
+  border-collapse: collapse;
+  text-align: left;
+}
+.qtb-split__items th,
+.qtb-split__items td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--qd-line);
+  white-space: nowrap;
+}
+.qtb-split__items input {
+  width: 4.5rem;
+}
+.qtb-split__items tr[data-complete="false"] th {
+  font-weight: 700;
+}
+.qtb-split__claim {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 12px;
+}

@@ -269,6 +269,15 @@ class SecurityConfiguration {
                         .hasAuthority(perm(StaffPermission.PAYMENT_CASH_COLLECT))
                         .requestMatchers(HttpMethod.GET, "/api/staff/v1/tabs/*/shares/*/receipt")
                         .hasAuthority(perm(StaffPermission.RECEIPT_READ))
+                        // Serving a table from the counter: open or join its tab, key a round on it, prepare its
+                        // bill. A round is an order placed at a table, which is the act ORDER_CREATE already
+                        // guards at the counter, so it is guarded by that one rather than by a second name.
+                        .requestMatchers(HttpMethod.POST, "/api/staff/v1/tabs")
+                        .hasAuthority(perm(StaffPermission.TAB_OPEN))
+                        .requestMatchers(HttpMethod.POST, "/api/staff/v1/tabs/*/rounds")
+                        .hasAuthority(perm(StaffPermission.ORDER_CREATE))
+                        .requestMatchers(HttpMethod.POST, "/api/staff/v1/tabs/*/splits")
+                        .hasAuthority(perm(StaffPermission.TAB_SPLIT_CREATE))
                         .requestMatchers(HttpMethod.POST, "/api/staff/v1/tabs/*/close")
                         .hasAuthority(perm(StaffPermission.TAB_CLOSE))
                         .requestMatchers(HttpMethod.POST, "/api/staff/v1/tabs/*/move")

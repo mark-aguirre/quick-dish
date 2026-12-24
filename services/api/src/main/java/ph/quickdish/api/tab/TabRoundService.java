@@ -77,4 +77,45 @@ public class TabRoundService {
                 round.roundSequence(), round.replayed());
         return new Placed(round, tab.getId(), tenant, opened.tabToken());
     }
+
+    /**
+     * Places one round a member of staff keyed, on the tab they named.
+     *
+     * <p>It never opens a tab. The console opens or joins one by its own route and then addresses this one by the
+     * tab's id, so a round sent to a tab that has since closed is refused rather than quietly starting a second
+     * bill for that table. Everything else is {@link #addRound}: the same transaction, the same
+     * {@code SETTLING}/{@code CLOSED} refusals, the same {@code CheckoutService.placeRound} pricing, stock,
+     * tickets and {@code NEW} status, and the same running total.
+     *
+     * <p>The answer carries no tab token: the console reads a tab with the staff member's own session.
+     *
+     * @throws ph.quickdish.api.common.web.ApiProblemException {@code 404} when this restaurant has no such tab or
+     *         its table is unusable, {@code 409 tab-settling} or {@code tab-closed} when the bill is not taking
+     *         rounds, {@code 409 product-sold-out} for a dish that ran out, {@code 423} when ordering is paused
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Placed addStaffRound(TenantId tenant, UUID tabId, StartCheckoutCommand command) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(tabId, "tabId");
+        Objects.requireNonNull(command, "command");
+        Tab tab = tabs.locked(tenant, tabId);
+        // A repeat of a round this key already placed is answered whatever the tab has become, because it creates
+        // nothing; only a new round needs an open tab. The repeat still goes through the order path, which hands
+        // back the same round for the same food and refuses the same key with different food.
+        if (!store.hasRoundForRequestKey(tenant, tabId, command.clientRequestId())) {
+            switch (tab.getStatus()) {
+                case SETTLING -> throw TabRules.tabSettling();
+                case CLOSED -> throw TabRules.tabClosed();
+                case OPEN -> {
+                    // Continue below.
+                }
+            }
+        }
+        PlacedRound round = checkouts.placeRound(command, tab.getId(),
+                store.nextRoundSequence(tenant, tab.getId()));
+        tabs.recomputeRunningTotal(tenant, tab);
+        LOG.info("Round added to a tab by staff tabNumber={} roundSequence={} replayed={}", tab.getTabNumber(),
+                round.roundSequence(), round.replayed());
+        return new Placed(round, tab.getId(), tenant, null);
+    }
 }

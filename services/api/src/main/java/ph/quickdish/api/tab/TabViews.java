@@ -209,17 +209,23 @@ public final class TabViews {
     /**
      * One round of the tab as the console shows it.
      *
+     * @param publicId the round as a split assignment names it, which is the same id the diner's view carries.
+     *        Staff preparing a by-item plan name a round by this and a line by its {@code orderItemId}
+     * @param lines the round's own lines, read from the same source the diner's view reads, so the two can never
+     *        state different lines
      * @param cancellable false once any share covering this round is paid: cancelling served, paid food has to
      *        move money, and the path that moves money is the refund path
      */
     public record StaffRound(
             UUID orderId,
+            UUID publicId,
             String orderNumber,
             int roundSequence,
             String chairLabel,
             OrderStatus status,
             Instant placedAt,
             long netCentavos,
+            List<RoundItem> lines,
             boolean cancellable) {
     }
 

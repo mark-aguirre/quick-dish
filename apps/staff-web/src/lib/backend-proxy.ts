@@ -111,6 +111,10 @@ export const STAFF_OPERATIONS = {
   getZRead: operation({ method: "get", path: "/api/staff/v1/z-reads/{zReadId}", roles: ADMIN_OR_MANAGER, body: "none", response: "json" }),
   listStaffTabs: operation({ method: "get", path: "/api/staff/v1/tabs", roles: COUNTER, body: "none", response: "json" }),
   getStaffTab: operation({ method: "get", path: "/api/staff/v1/tabs/{tabId}", roles: COUNTER, body: "none", response: "json" }),
+  // Serving a table from the counter: open or join its tab, key a round on it, prepare its bill.
+  openStaffTab: operation({ method: "post", path: "/api/staff/v1/tabs", roles: COUNTER, body: "json", response: "json" }),
+  addStaffTabRound: operation({ method: "post", path: "/api/staff/v1/tabs/{tabId}/rounds", roles: COUNTER, body: "json", response: "json" }),
+  createStaffTabSplit: operation({ method: "post", path: "/api/staff/v1/tabs/{tabId}/splits", roles: COUNTER, body: "json", response: "json" }),
   closeTab: operation({ method: "post", path: "/api/staff/v1/tabs/{tabId}/close", roles: COUNTER, body: "json", response: "json" }),
   moveTab: operation({ method: "post", path: "/api/staff/v1/tabs/{tabId}/move", roles: COUNTER, body: "json", response: "json" }),
   voidTabShare: operation({ method: "post", path: "/api/staff/v1/tabs/{tabId}/shares/{shareId}/void", roles: COUNTER, body: "json", response: "json" }),

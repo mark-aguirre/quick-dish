@@ -7,9 +7,12 @@ import { formatManilaDateTime, formatPhp } from "../shared/format";
 import { CashTenderDialog } from "../shared/CashTenderDialog";
 import { ReceiptDialog } from "../orders/ReceiptDialog";
 import { ShareRefundDialog } from "./ShareRefundDialog";
+import { SplitPlanDialog } from "./SplitPlanDialog";
+import { StartTabDialog } from "./StartTabDialog";
 import { TabActionDialog } from "./TabActionDialog";
 import type { TabAction } from "./TabActionDialog";
 import { TabDetailPanel } from "./TabDetailPanel";
+import { useDemoControlProps } from "../shared/demo";
 import { balanceCentavos, closeReasonLabel, tabStatusLabel } from "./tabs-view";
 import type { StaffTabDetail, StaffTabShare, StaffTabSummary } from "./tabs-view";
 
@@ -18,11 +21,17 @@ type ViewState = "loading" | "ready" | "error";
 /** A tab moves while staff watch it, so the list is read again on this cadence. */
 const REFRESH_INTERVAL_MS = 15_000;
 
+interface TabsWorkspaceProps {
+  /** A tab to open as soon as the screen loads, which is how "Back to tab" returns from the counter screen. */
+  initialTabId?: string;
+}
+
 /**
- * The tabs a restaurant is running: what each table owes, what it has paid, and the three acts staff take on
- * one. Every figure here is the server's; nothing on this screen recomputes a bill.
+ * The tabs a restaurant is running: what each table owes, what it has paid, and what staff do about it — start a
+ * table's tab, add a round to it, prepare its bill, take cash for a share, void or refund one, move the tab or
+ * close it. Every figure here is the server's; nothing on this screen recomputes a bill.
  */
-export function TabsWorkspace() {
+export function TabsWorkspace({ initialTabId }: Readonly<TabsWorkspaceProps> = {}) {
   const [tabs, setTabs] = useState<readonly StaffTabSummary[]>([]);
   const [state, setState] = useState<ViewState>("loading");
   const [detail, setDetail] = useState<StaffTabDetail>();
@@ -30,9 +39,12 @@ export function TabsWorkspace() {
   const [refunding, setRefunding] = useState<StaffTabShare>();
   const [tendering, setTendering] = useState<StaffTabShare>();
   const [receiptShare, setReceiptShare] = useState<StaffTabShare>();
+  const [splitting, setSplitting] = useState(false);
+  const [starting, setStarting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string>();
   const openId = useRef<string>(undefined);
+  const demo = useDemoControlProps();
 
   const load = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -57,7 +69,7 @@ export function TabsWorkspace() {
   }, [load]);
 
   /** Reads one tab and shows it, answering what was read so a caller can look inside it as well. */
-  async function reread(id: string): Promise<StaffTabDetail | undefined> {
+  const reread = useCallback(async (id: string): Promise<StaffTabDetail | undefined> => {
     try {
       const loaded = await adminRequest(`/api/tabs/${id}`, staffTabDetailSchema);
       if (openId.current === id) setDetail(loaded);
@@ -66,9 +78,9 @@ export function TabsWorkspace() {
       setNotice("That tab could not be opened. Refresh and try again.");
       return undefined;
     }
-  }
+  }, []);
 
-  async function open(id: string) {
+  const open = useCallback(async (id: string) => {
     openId.current = id;
     setBusy(true);
     setNotice(undefined);
@@ -77,7 +89,11 @@ export function TabsWorkspace() {
     } finally {
       setBusy(false);
     }
-  }
+  }, [reread]);
+
+  useEffect(() => {
+    if (initialTabId) void open(initialTabId);
+  }, [initialTabId, open]);
 
   function applyUpdate(updated: StaffTabDetail) {
     setDetail(updated);
@@ -94,6 +110,7 @@ export function TabsWorkspace() {
           <h1 id="tabs-page-title" className="qd-title-accent">Tabs</h1>
           <p>Every table bill that is open, settling or recently closed, with what it owes and what it has paid.</p>
         </div>
+        <button className="qst-button qst-button--primary" type="button" disabled={busy} {...demo} data-testid="start-tab" onClick={() => setStarting(true)}>Start tab</button>
       </header>
 
       {notice ? <p className="qst-notice qst-notice--alert" role="alert">{notice}</p> : null}
@@ -110,7 +127,7 @@ export function TabsWorkspace() {
         <>
           <p className="qtb-count">{live.length === 1 ? "1 tab is open" : `${live.length} tabs are open`}</p>
           {tabs.length === 0 ? (
-            <p className="qst-state">No table has opened a tab yet. Tabs appear here once a restaurant runs in table tab mode.</p>
+            <p className="qst-state">No table has a tab yet. A diner opens one by scanning their chair&apos;s code, or you start one here.</p>
           ) : (
             <table className="qtb-table">
               <caption className="qd-sr-only">Tabs, newest first</caption>
@@ -160,6 +177,7 @@ export function TabsWorkspace() {
           onClose={() => { openId.current = undefined; setDetail(undefined); }}
           onCloseTab={() => setAction({ action: "close" })}
           onMoveTab={() => setAction({ action: "move" })}
+          onPrepareBill={() => setSplitting(true)}
           onVoidShare={(share) => setAction({ action: "void", share })}
           onTakeCash={setTendering}
           onRefundShare={setRefunding}
@@ -188,6 +206,22 @@ export function TabsWorkspace() {
           detail={detail}
           {...(action.share ? { share: action.share } : {})}
           onClose={() => setAction(undefined)}
+          onDone={applyUpdate}
+        />
+      ) : null}
+
+      {starting ? (
+        <StartTabDialog
+          tabs={tabs}
+          onClose={() => setStarting(false)}
+          onOpened={(opened) => { openId.current = opened.id; setDetail(opened); void load(); }}
+        />
+      ) : null}
+
+      {detail && splitting ? (
+        <SplitPlanDialog
+          detail={detail}
+          onClose={() => setSplitting(false)}
           onDone={applyUpdate}
         />
       ) : null}

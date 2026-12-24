@@ -46,9 +46,11 @@ import static ph.quickdish.api.identity.StaffPermission.TABLE_TOKEN_REGENERATE;
 import static ph.quickdish.api.identity.StaffPermission.TABLE_WRITE;
 import static ph.quickdish.api.identity.StaffPermission.TAB_CLOSE;
 import static ph.quickdish.api.identity.StaffPermission.TAB_MOVE;
+import static ph.quickdish.api.identity.StaffPermission.TAB_OPEN;
 import static ph.quickdish.api.identity.StaffPermission.TAB_READ;
 import static ph.quickdish.api.identity.StaffPermission.TAB_SHARE_REFUND;
 import static ph.quickdish.api.identity.StaffPermission.TAB_SHARE_VOID;
+import static ph.quickdish.api.identity.StaffPermission.TAB_SPLIT_CREATE;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -119,7 +121,7 @@ public final class StaffPermissions {
             CATALOG_WRITE, CATALOG_AVAILABILITY_WRITE,
             TABLE_SCENE_READ, TABLE_WRITE, TABLE_TOKEN_REGENERATE, KITCHEN_STATION_WRITE,
             ORDER_CREATE, ORDER_CANCEL_UNPAID, ORDER_CANCEL_PAID, ORDER_REFUND, RECEIPT_REPRINT,
-            TAB_CLOSE, TAB_MOVE, TAB_SHARE_VOID, TAB_SHARE_REFUND,
+            TAB_OPEN, TAB_CLOSE, TAB_MOVE, TAB_SPLIT_CREATE, TAB_SHARE_VOID, TAB_SHARE_REFUND,
             PAYMENT_CASH_COLLECT, PAYMENT_CASH_VOID, DISCOUNT_CLAIM_DECIDE, CLAIM_EVIDENCE_READ,
             PROMOTION_WRITE,
             SETTINGS_WRITE, SETTINGS_TAX_WRITE, PAYMENT_CREDENTIALS_WRITE, ORDERING_PAUSE,
@@ -212,7 +214,7 @@ public final class StaffPermissions {
                 KITCHEN_BOARD, KITCHEN_STATION_WRITE,
                 ORDER_READ, ORDER_CREATE, ORDER_CANCEL_UNPAID, ORDER_CANCEL_PAID, ORDER_REFUND,
                 RECEIPT_READ, RECEIPT_REPRINT,
-                TAB_READ, TAB_CLOSE, TAB_MOVE, TAB_SHARE_VOID, TAB_SHARE_REFUND,
+                TAB_READ, TAB_OPEN, TAB_CLOSE, TAB_MOVE, TAB_SPLIT_CREATE, TAB_SHARE_VOID, TAB_SHARE_REFUND,
                 PAYMENT_READ, PAYMENT_CASH_COLLECT, PAYMENT_CASH_VOID,
                 DISCOUNT_CLAIM_READ, DISCOUNT_CLAIM_DECIDE, CLAIM_EVIDENCE_READ,
                 PROMOTION_READ, REPORT_READ, REPORT_EXPORT, AUDIT_READ,
@@ -223,7 +225,7 @@ public final class StaffPermissions {
                 CATALOG_READ, TABLE_READ, TABLE_SCENE_READ,
                 ORDER_READ, ORDER_CREATE, ORDER_CANCEL_UNPAID,
                 RECEIPT_READ, RECEIPT_REPRINT,
-                TAB_READ, TAB_CLOSE, TAB_MOVE,
+                TAB_READ, TAB_OPEN, TAB_CLOSE, TAB_MOVE, TAB_SPLIT_CREATE,
                 PAYMENT_READ, PAYMENT_CASH_COLLECT,
                 DISCOUNT_CLAIM_READ, DISCOUNT_CLAIM_DECIDE,
                 SHIFT_OPEN, SHIFT_CLOSE, SHIFT_READ_X, CASH_COUNT_SUBMIT));

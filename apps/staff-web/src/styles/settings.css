@@ -48,6 +48,13 @@
   font-weight: 700;
   cursor: pointer;
 }
+/* A few of these controls go somewhere rather than do something, so they are links wearing the same clothes. */
+a.qst-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
 .qst-button--primary {
   border-color: var(--qd-green);
   background: var(--qd-mango);

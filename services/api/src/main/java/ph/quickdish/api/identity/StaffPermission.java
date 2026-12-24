@@ -43,8 +43,20 @@ public enum StaffPermission {
 
     // -------------------------------------------------------------------------------------------------- tabs
     TAB_READ,
+    /**
+     * Opening a table's tab from the console, or joining the one it already has. It is split out of
+     * {@code TAB_READ} because it starts a bill, and it is not {@code ORDER_CREATE} because a tab with no round
+     * on it charges nobody anything: the two are granted to the same three roles and refused to the same two.
+     */
+    TAB_OPEN,
     TAB_CLOSE,
     TAB_MOVE,
+    /**
+     * Preparing a tab's split plan at the counter. It freezes what every share owes, which is the act that turns
+     * a running bill into money a diner is asked for, so it is a permission of its own rather than part of
+     * reading the tab.
+     */
+    TAB_SPLIT_CREATE,
     TAB_SHARE_VOID,
     TAB_SHARE_REFUND,
 

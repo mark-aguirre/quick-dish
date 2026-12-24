@@ -11,7 +11,9 @@ import java.util.List;
 import java.util.UUID;
 import ph.quickdish.api.discount.DiscountPreference;
 import ph.quickdish.api.discount.StatutoryClaimType;
+import ph.quickdish.api.ordering.CheckoutRequest;
 import ph.quickdish.api.ordering.OrderActionReason;
+import ph.quickdish.api.promotion.BundleSelection;
 
 /**
  * What a caller may send to the tab routes. Shape and bounds are checked here by bean validation; the rules that
@@ -22,6 +24,12 @@ import ph.quickdish.api.ordering.OrderActionReason;
  * already stored.
  */
 public final class TabRequests {
+
+    /** The contract's own cap on one order, which a round is. The order path applies the same limit. */
+    private static final int MAX_LINES = 50;
+
+    /** The contract's own cap on one promotion code. */
+    private static final int MAX_PROMO_CODE = 64;
 
     private TabRequests() {
     }
@@ -94,6 +102,32 @@ public final class TabRequests {
 
     /** Move this tab, and the kitchen tickets of its live rounds, to another table. */
     public record MoveTabRequest(@NotNull UUID clientRequestId, @NotNull UUID tableId) {
+    }
+
+    /**
+     * Open this table's tab from the console, or join the one it already has. Joining is the same act as opening,
+     * which is what makes the request safe to repeat: a table that already has a live tab answers that tab.
+     */
+    public record OpenTabRequest(@NotNull UUID clientRequestId, @NotNull UUID tableId) {
+    }
+
+    /**
+     * One round a member of staff keyed on this tab. It is the diner's checkout body without the claim: a Senior
+     * or PWD claim belongs to the share its holder pays, never to a round several diners eat from, which
+     * {@code CheckoutService.placeRound} refuses outright.
+     *
+     * @param items the lines the cashier keyed; it may be empty only when {@code bundles} is not
+     */
+    public record StaffRoundRequest(
+            @NotNull UUID clientRequestId,
+            @Size(max = MAX_LINES) List<@Valid CheckoutRequest.ItemRequest> items,
+            @Size(max = MAX_PROMO_CODE) String promoCode,
+            @Size(max = BundleSelection.MAX_BUNDLES) List<@Valid CheckoutRequest.BundleRequest> bundles) {
+
+        /** The same body a diner sends, so the cart, bundle and code rules are read in exactly one place. */
+        public CheckoutRequest toCheckoutRequest() {
+            return new CheckoutRequest(clientRequestId, items, null, promoCode, bundles);
+        }
     }
 
     /** Void one unpaid share. A paid share is never voidable; it is refunded instead. */
