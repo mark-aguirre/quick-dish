@@ -87,11 +87,12 @@ class StaffSettlementController {
      *        as it does today
      */
     record CashAllocationBody(@JsonDeserialize(using = CanonicalUuidDeserializer.class) UUID clientRequestId,
-            Long amountCentavos, long tenderedCentavos, long expectedRemainingCentavos) {
+            Long amountCentavos, long tenderedCentavos, long expectedRemainingCentavos,
+            @JsonDeserialize(using = CanonicalUuidDeserializer.class) UUID registerId) {
 
         CashTenderCommand toCommand() {
             return new CashTenderCommand(clientRequestId, tenderedCentavos, expectedRemainingCentavos,
-                    amountCentavos);
+                    amountCentavos, registerId);
         }
     }
 

@@ -141,7 +141,7 @@ class StaffTabController {
                         request.reasonCode(), request.note(), request.mode(), request.amountCentavos(),
                         request.lines() == null ? java.util.List.of()
                                 : request.lines().stream().map(LineBody::toCommand).toList(),
-                        request.managerOverrideToken()));
+                        request.managerOverrideToken(), request.paymentId(), request.registerId()));
         HttpStatus status = switch (outcome.disposition()) {
             case REPLAYED -> HttpStatus.OK;
             case DECIDED -> HttpStatus.CREATED;
@@ -180,8 +180,13 @@ class StaffTabController {
      * Refund a paid share. It is the same body the order route takes, with {@code expectedVersion} read from the
      * share rather than from an order.
      */
+    /**
+     * @param paymentId which tender of this share to send back, for a share settled by several. The order path
+     *        takes the same field, and for the same reason: the contract declares it and the console sends it.
+     */
     record RefundBody(UUID clientRequestId, long expectedVersion, OrderActionReason reasonCode, String note,
-            RefundMode mode, Long amountCentavos, java.util.List<LineBody> lines, String managerOverrideToken) {
+            RefundMode mode, Long amountCentavos, java.util.List<LineBody> lines, String managerOverrideToken,
+            UUID paymentId, UUID registerId) {
     }
 
     record LineBody(UUID orderItemId, int quantity) {

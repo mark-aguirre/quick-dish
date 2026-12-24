@@ -150,7 +150,14 @@ public class OfflineSyncService {
         }
         // The drawer the acts belong to, which must still be one this restaurant trades on. A retired register is
         // refused here rather than by the foreign key, so the answer says what is wrong.
-        RegisterLookup.RegisterRef register = registers.requireActive(tenant, command.registerId());
+        //
+        // It is read in a transaction of its own rather than in this method's, because this method deliberately
+        // has none: every command below is claimed and applied in its own, which is what keeps one act's refusal
+        // from rolling back the acts beside it and what makes a resent batch idempotent per act. The lookup it
+        // calls is MANDATORY on purpose — a register may not be resolved outside a transaction — so the boundary
+        // belongs here, around the pre-flight, and never around the replay loop.
+        RegisterLookup.RegisterRef register = Objects.requireNonNull(
+                transaction.execute(status -> registers.requireActive(tenant, command.registerId())), "register");
         requireIssuedSnapshot(tenant, command.snapshotVersion());
         // A command may name an older version than the batch — a terminal that loaded the catalog mid-outage —
         // but never one this server has no row for: there would be nothing for the command's own row to point at.

@@ -33,6 +33,17 @@ final class ShiftRules {
     }
 
     /** A retired drawer takes no shift, no cash and no printer. It is kept only because it named past money. */
+    /**
+     * Several drawers are trading and the request named none, so there is no way to tell which till the money
+     * went into. It is refused rather than guessed: attributing cash to the wrong drawer is a count that will not
+     * balance at the end of the shift, found hours later by the person holding the money.
+     */
+    static ApiProblemException registerRequired() {
+        return new ApiProblemException(HttpStatus.CONFLICT,
+                "More than one register is open, so this terminal has to say which drawer the money went into.",
+                "register-required");
+    }
+
     static ApiProblemException registerNotActive() {
         return new ApiProblemException(HttpStatus.CONFLICT,
                 "This register has been retired. Choose one that is still in use.", "register-not-active");

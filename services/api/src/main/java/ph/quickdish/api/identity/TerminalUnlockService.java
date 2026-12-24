@@ -130,7 +130,12 @@ public class TerminalUnlockService {
      *         account is gone — one refusal, so none of them can be told apart
      * @throws TooManyRequestsException while a lockout from earlier wrong codes is still running
      */
-    @Transactional
+    // A refusal must not undo the count of it. The failure counter and the lockout are this method's whole
+    // purpose on the unhappy path, and a rollback on the refusal that reports them would leave the row exactly as
+    // it was: every wrong code would be the first wrong code, and the terminal could be guessed at for ever. The
+    // refusals are all ApiProblemException, which TooManyRequestsException extends, so naming the parent covers
+    // the wrong code, the lockout and the member who has no code — none of which writes anything else.
+    @Transactional(noRollbackFor = ApiProblemException.class)
     public StaffProfile unlock(UUID clientRequestId, String code) {
         TenantId tenant = TenantContext.requireTenantId();
         CurrentStaff actor = CurrentStaff.current();

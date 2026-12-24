@@ -66,7 +66,7 @@ class StaffOrderActionController {
                 request.expectedVersion(), request.reasonCode(), request.note(), request.mode(),
                 request.amountCentavos(), request.lines() == null ? List.of()
                         : request.lines().stream().map(LineBody::toCommand).toList(),
-                request.managerOverrideToken()));
+                request.managerOverrideToken(), request.paymentId(), request.registerId()));
         return noStore(switch (outcome.disposition()) {
             case REPLAYED -> HttpStatus.OK;
             case DECIDED -> HttpStatus.CREATED;
@@ -79,10 +79,18 @@ class StaffOrderActionController {
             long expectedVersion, OrderActionReason reasonCode, String note, String managerOverrideToken) {
     }
 
-    /** Refund a paid order. Which of the two optional fields is required is decided by {@code mode}. */
+    /**
+     * Refund a paid order. Which of the two optional fields is required is decided by {@code mode}.
+     *
+     * @param paymentId which tender of the bill to send back, for a bill settled by several. The contract has
+     *        declared it since mixed tender arrived and the console sends it for a split bill; without it here
+     *        the request did not bind at all, so a split bill could not be refunded through this route.
+     */
     record RefundBody(@JsonDeserialize(using = CanonicalUuidDeserializer.class) UUID clientRequestId,
             long expectedVersion, OrderActionReason reasonCode, String note, RefundMode mode, Long amountCentavos,
-            List<LineBody> lines, String managerOverrideToken) {
+            List<LineBody> lines, String managerOverrideToken,
+            @JsonDeserialize(using = CanonicalUuidDeserializer.class) UUID paymentId,
+            @JsonDeserialize(using = CanonicalUuidDeserializer.class) UUID registerId) {
     }
 
     /** Whole units of one of the order's own lines. */

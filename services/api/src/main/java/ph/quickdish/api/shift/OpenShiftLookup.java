@@ -1,5 +1,6 @@
 package ph.quickdish.api.shift;
 
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -37,19 +38,59 @@ public class OpenShiftLookup {
     }
 
     /**
-     * The open shift of the restaurant's one live drawer, locked for the rest of the caller's transaction. It must
-     * be called inside the transaction that writes the cash, so the lock covers the write.
+     * The open drawer a terminal's money goes into, locked for the rest of the caller's transaction. It must be
+     * called inside the transaction that writes the cash, so the lock covers the write.
      *
-     * <p>It resolves the tenant's single live register and delegates to {@link #requireOpen(TenantId, UUID)}, so a
-     * caller written before drawers had names keeps behaving exactly as it did: on a restaurant with one register
-     * — which is every restaurant until a second is added — the shift it finds is the same row.
+     * <p>The terminal owns the drawer, not the person standing at it: a terminal may be handed over to a second
+     * member by PIN without the till changing, so the member who opened the shift cannot be what money is
+     * attributed to. A request that names its register is therefore believed — after this proves the register is
+     * this restaurant's, still in use and trading — and the money is attributed to that drawer.
      *
-     * @throws ph.quickdish.api.common.web.ApiProblemException {@code 409 shift-not-open} when no shift is open
+     * <p>A request that names none is the shape every caller sent before drawers had names. It is resolved only
+     * when the answer is not in doubt: exactly one drawer open means that drawer, which is every restaurant with
+     * one register and every shift that is the only one running. With several drawers open there is no way to
+     * tell which till the notes went into, so it is refused. It used to resolve the first register by name, which
+     * silently attributed a counter's takings to whichever drawer sorted first — a count nobody could balance.
+     *
+     * @param registerId the drawer the terminal is bound to, or null when the request names none
+     * @throws ph.quickdish.api.common.web.ApiProblemException {@code 409 shift-not-open} when that drawer, or the
+     *         restaurant, has nothing open; {@code 409 register-not-active} for a retired drawer; {@code 404} for
+     *         a register of another restaurant; {@code 409 register-required} when several are open and the
+     *         request named none
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public ShiftRef requireOpenForTerminal(TenantId tenant, UUID registerId) {
+        Objects.requireNonNull(tenant, "tenant");
+        if (registerId != null) {
+            // Validated, never trusted: the register has to be this restaurant's and still in use before a single
+            // centavo is attributed to it. Who took the money is still the authenticated actor, for the trail.
+            return requireOpen(tenant, registers.requireActive(tenant, registerId).id());
+        }
+        List<UUID> open = shifts.findByRestaurantIdAndStatus(tenant.value(), ShiftStatus.OPEN).stream()
+                .map(Shift::getRegisterId)
+                .distinct()
+                .toList();
+        if (open.isEmpty()) {
+            LOG.info("Cash refused: no drawer is open at this restaurant");
+            throw ShiftRules.shiftNotOpen("Open a shift before taking or returning cash.");
+        }
+        if (open.size() > 1) {
+            LOG.info("Cash refused: {} drawers are open and the request named none", open.size());
+            throw ShiftRules.registerRequired();
+        }
+        return requireOpen(tenant, open.getFirst());
+    }
+
+    /**
+     * The open drawer for a caller that has no register to name at all, which is now only the paths that act on
+     * the restaurant rather than on a terminal.
+     *
+     * @throws ph.quickdish.api.common.web.ApiProblemException {@code 409 shift-not-open} when no shift is open;
+     *         {@code 409 register-required} when several drawers are trading
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public ShiftRef requireOpen(TenantId tenant) {
-        Objects.requireNonNull(tenant, "tenant");
-        return requireOpen(tenant, registers.resolveDefault(tenant).id());
+        return requireOpenForTerminal(tenant, null);
     }
 
     /**

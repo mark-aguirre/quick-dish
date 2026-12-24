@@ -207,7 +207,7 @@ public class CashPaymentService {
 
         // The open drawer this money goes into, locked for the rest of this transaction: a tender that observed
         // the shift open has committed before the close, which takes the same row, can.
-        ShiftRef shift = openShifts.requireOpen(tenant);
+        ShiftRef shift = openShifts.requireOpenForTerminal(tenant, command.registerId());
 
         UUID paymentId = UUID.randomUUID();
         store.insertCashPayment(new PaymentStore.CashPayment(paymentId, tenant, orderId, null, null,
@@ -261,7 +261,7 @@ public class CashPaymentService {
         long allocated = requireWithinBalance(command.allocatedCentavos(bill.remainingCentavos()), bill);
         long change = CashChange.of(allocated, command.tenderedCentavos());
 
-        ShiftRef shift = openShifts.requireOpen(tenant);
+        ShiftRef shift = openShifts.requireOpenForTerminal(tenant, command.registerId());
 
         UUID paymentId = UUID.randomUUID();
         store.insertCashPayment(new PaymentStore.CashPayment(paymentId, tenant, null, tabId, shareId,

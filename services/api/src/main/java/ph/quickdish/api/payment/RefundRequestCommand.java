@@ -25,7 +25,7 @@ import ph.quickdish.api.ordering.OrderActionReason;
  */
 public record RefundRequestCommand(UUID clientRequestId, long expectedVersion, OrderActionReason reasonCode,
         String note, RefundMode mode, Long amountCentavos, List<Line> lines, String managerOverrideToken,
-        UUID paymentId) {
+        UUID paymentId, UUID registerId) {
 
     /** The most lines one refund may name, which is also the most lines an order may have. */
     public static final int MAX_LINES = 50;
@@ -52,14 +52,22 @@ public record RefundRequestCommand(UUID clientRequestId, long expectedVersion, O
     /** A refund by a member who holds the act outright, so no manager approval rides along. */
     public RefundRequestCommand(UUID clientRequestId, long expectedVersion, OrderActionReason reasonCode,
             String note, RefundMode mode, Long amountCentavos, List<Line> lines) {
-        this(clientRequestId, expectedVersion, reasonCode, note, mode, amountCentavos, lines, null, null);
+        this(clientRequestId, expectedVersion, reasonCode, note, mode, amountCentavos, lines, null, null, null);
     }
 
     /** A refund of a bill settled by a single tender, which is the shape every caller sent before mixed tender. */
     public RefundRequestCommand(UUID clientRequestId, long expectedVersion, OrderActionReason reasonCode,
             String note, RefundMode mode, Long amountCentavos, List<Line> lines, String managerOverrideToken) {
         this(clientRequestId, expectedVersion, reasonCode, note, mode, amountCentavos, lines,
-                managerOverrideToken, null);
+                managerOverrideToken, null, null);
+    }
+
+    /** A refund that names the tender but not the drawer, which is a terminal with one register open. */
+    public RefundRequestCommand(UUID clientRequestId, long expectedVersion, OrderActionReason reasonCode,
+            String note, RefundMode mode, Long amountCentavos, List<Line> lines, String managerOverrideToken,
+            UUID paymentId) {
+        this(clientRequestId, expectedVersion, reasonCode, note, mode, amountCentavos, lines,
+                managerOverrideToken, paymentId, null);
     }
 
     /**

@@ -29,6 +29,13 @@ interface ShiftRepository extends Repository<Shift, UUID> {
      */
     Optional<Shift> findFirstByRestaurantIdAndStatusOrderByOpenedAtAsc(UUID restaurantId, ShiftStatus status);
 
+    /**
+     * Every shift in one state, which the cash paths read to answer "how many drawers are trading": one is the
+     * answer a terminal that named no register may be resolved against, and several is the answer it is refused
+     * for.
+     */
+    List<Shift> findByRestaurantIdAndStatus(UUID restaurantId, ShiftStatus status);
+
     /** Whether any drawer of this restaurant is still trading, which is the Z-read's gate. */
     boolean existsByRestaurantIdAndStatus(UUID restaurantId, ShiftStatus status);
 

@@ -3,6 +3,7 @@
 import type { components } from "@quickdish/api-client";
 import { Copy, Minus, Plus, X } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useReceiptPrinter } from "../printing/useReceiptPrinter";
 import { AdminApiError, adminRequest, adminRequestWithStatus } from "../shared/admin-api";
 import { orderRefundSchema, staffOrderDetailSchema, subjectSettlementSchema } from "../shared/admin-schemas";
 import { AccessibleDialog } from "../shared/AccessibleDialog";
@@ -69,6 +70,7 @@ export function RefundDialog({ detail, intent, initialMode, onClose, onSettled }
   const [quantities, setQuantities] = useState<Readonly<Record<string, number>>>({});
   const [phase, setPhase] = useState<Phase>({ kind: "editing" });
   const [copied, setCopied] = useState(false);
+  const printer = useReceiptPrinter();
   const [tenders, setTenders] = useState<readonly PaymentAllocation[]>([]);
   const [paymentId, setPaymentId] = useState("");
 
@@ -137,6 +139,9 @@ export function RefundDialog({ detail, intent, initialMode, onClose, onSettled }
     if (inFlight || reasonCode === "" || incomplete) return;
     setPhase({ kind: "sending" });
     const body: Record<string, unknown> = { clientRequestId, expectedVersion: detail.version, reasonCode };
+    // A cash refund leaves a drawer, and with two registers trading the server will not guess which. The terminal
+    // sends the one it is working; a refund of a provider tender ignores it, because no drawer is opened for one.
+    if (printer.registerId) body.registerId = printer.registerId;
     if (managerOverrideToken) body.managerOverrideToken = managerOverrideToken;
     if (note.trim()) body.note = note.trim();
     if (!cancelling) {

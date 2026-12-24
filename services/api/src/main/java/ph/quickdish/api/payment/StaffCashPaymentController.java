@@ -51,11 +51,18 @@ class StaffCashPaymentController {
     }
 
     /** The wire body: a request key, what the customer handed over, and the amount the screen showed. */
+    /**
+     * @param registerId the drawer this terminal is bound to, which is the till the notes went into. Optional:
+     *        a terminal that names none is resolved against the one open drawer, which is every restaurant with a
+     *        single register. With several open it is refused, because the money has to be counted somewhere.
+     */
     record CashTenderBody(@JsonDeserialize(using = CanonicalUuidDeserializer.class) UUID clientRequestId,
-            long tenderedCentavos, long expectedAmountDueCentavos) {
+            long tenderedCentavos, long expectedAmountDueCentavos,
+            @JsonDeserialize(using = CanonicalUuidDeserializer.class) UUID registerId) {
 
         CashTenderCommand toCommand() {
-            return new CashTenderCommand(clientRequestId, tenderedCentavos, expectedAmountDueCentavos);
+            return new CashTenderCommand(clientRequestId, tenderedCentavos, expectedAmountDueCentavos, null,
+                    registerId);
         }
     }
 }

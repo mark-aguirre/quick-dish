@@ -146,7 +146,10 @@ export function CashTenderDialog({ amountDueCentavos, tenderPath, subject, settl
           method: "POST",
           // An amount equal to the whole balance is still sent, because the screen showed a figure and the
           // request has to name the one it showed. `expectedRemainingCentavos` is that balance.
-          body: JSON.stringify({ clientRequestId, amountCentavos: allocated, tenderedCentavos: tendered, expectedRemainingCentavos: amountDue }),
+          // The drawer this terminal is working goes with the money: the till the notes went into is what the
+          // count at the end of the shift has to balance, and with two registers trading the server will not
+          // guess. The terminal already knows which drawer it is, from the shift open on it.
+          body: JSON.stringify({ clientRequestId, amountCentavos: allocated, tenderedCentavos: tendered, expectedRemainingCentavos: amountDue, ...(printer.registerId ? { registerId: printer.registerId } : {}) }),
         });
         setPhase({ kind: "collected", taken: {
           amountCentavos: view.allocation.amountCentavos,
@@ -159,7 +162,7 @@ export function CashTenderDialog({ amountDueCentavos, tenderPath, subject, settl
       }
       const payment = await adminRequest(tenderPath, cashPaymentViewSchema, {
         method: "POST",
-        body: JSON.stringify({ clientRequestId, tenderedCentavos: tendered, expectedAmountDueCentavos: amountDue }),
+        body: JSON.stringify({ clientRequestId, tenderedCentavos: tendered, expectedAmountDueCentavos: amountDue, ...(printer.registerId ? { registerId: printer.registerId } : {}) }),
       });
       setPhase({ kind: "collected", taken: {
         amountCentavos: payment.amountDueCentavos,

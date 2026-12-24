@@ -6,6 +6,7 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -129,12 +130,15 @@ public class OrderRefundQuery {
                 .toList();
     }
 
-    /** One share's refund money, derived from its own payment's amount and its two counters. */
+    /**
+     * One share's refund money, derived from the amounts and counters of every tender against it. A share of a
+     * split bill may itself be settled by several tenders, so this sums them for the same reason an order's does.
+     */
     @Transactional(propagation = Propagation.MANDATORY)
     public Totals totalsForShare(TenantId tenant, UUID shareId) {
         Objects.requireNonNull(tenant, "tenant");
         Objects.requireNonNull(shareId, "shareId");
-        return jdbc.sql("""
+        return fold(jdbc.sql("""
                 select p.amount_centavos, p.refunded_centavos, p.refund_pending_centavos, p.status,
                        p.provider, p.provider_payment_id, p.reconciliation_code
                   from payments p
@@ -142,26 +146,24 @@ public class OrderRefundQuery {
                 """)
                 .param("tenant", tenant.value())
                 .param("shareId", shareId)
-                .query((rs, row) -> {
-                    long amount = rs.getLong("amount_centavos");
-                    long refunded = rs.getLong("refunded_centavos");
-                    long pending = rs.getLong("refund_pending_centavos");
-                    return new Totals(RefundState.of(amount, refunded, pending), refunded,
-                            refundable(rs, amount, refunded, pending), pending, unavailable(rs));
-                })
-                .optional()
-                .orElseGet(Totals::none);
+                .query((rs, row) -> tender(rs))
+                .list());
     }
 
     /**
-     * One order's refund money, derived from its payment's amount and its two counters so it can never disagree
-     * with them. An order with no payment row has nothing to refund.
+     * One order's refund money, derived from the amounts and counters of every tender against it so it can never
+     * disagree with them. An order with no payment row has nothing to refund.
+     *
+     * <p>A bill may be settled by several tenders, so this sums them rather than expecting one. It used to read a
+     * single row, which threw {@code IncorrectResultSizeDataAccessException} the moment a second tender existed —
+     * on this path, that meant the receipt of a bill paid part in cash and part online could not be rendered at
+     * all. An undivided sale has one row and sums to exactly what it read before.
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public Totals totalsForOrder(TenantId tenant, UUID orderId) {
         Objects.requireNonNull(tenant, "tenant");
         Objects.requireNonNull(orderId, "orderId");
-        return jdbc.sql("""
+        return fold(jdbc.sql("""
                 select p.amount_centavos, p.refunded_centavos, p.refund_pending_centavos, p.status,
                        p.provider, p.provider_payment_id, p.reconciliation_code
                   from payments p
@@ -169,15 +171,44 @@ public class OrderRefundQuery {
                 """)
                 .param("tenant", tenant.value())
                 .param("orderId", orderId)
-                .query((rs, row) -> {
-                    long amount = rs.getLong("amount_centavos");
-                    long refunded = rs.getLong("refunded_centavos");
-                    long pending = rs.getLong("refund_pending_centavos");
-                    return new Totals(RefundState.of(amount, refunded, pending), refunded,
-                            refundable(rs, amount, refunded, pending), pending, unavailable(rs));
-                })
-                .optional()
-                .orElseGet(Totals::none);
+                .query((rs, row) -> tender(rs))
+                .list());
+    }
+
+    /** One tender of a bill, as the fold below reads it. */
+    private record Tender(long amountCentavos, long refundedCentavos, long pendingCentavos,
+            long refundableCentavos, boolean paid, RefundsUnavailableReason unavailable) {
+    }
+
+    private static Tender tender(ResultSet rs) throws SQLException {
+        long amount = rs.getLong("amount_centavos");
+        long refunded = rs.getLong("refunded_centavos");
+        long pending = rs.getLong("refund_pending_centavos");
+        return new Tender(amount, refunded, pending, refundable(rs, amount, refunded, pending),
+                PaymentStatus.PAID.name().equals(rs.getString("status")), unavailable(rs));
+    }
+
+    /**
+     * Every tender of one bill added up. What can come back is what arrived, so the state is measured against the
+     * settled tenders; a bill whose only tender has not settled keeps being measured against that tender, which
+     * is what an unpaid order has always reported. A reason not to refund at all belongs to the bill as soon as
+     * one of its tenders carries it, because that tender's money is the money nobody can send back.
+     */
+    private static Totals fold(List<Tender> tenders) {
+        if (tenders.isEmpty()) {
+            return Totals.none();
+        }
+        long settled = tenders.stream().filter(Tender::paid).mapToLong(Tender::amountCentavos).sum();
+        long amount = settled > 0 ? settled : tenders.stream().mapToLong(Tender::amountCentavos).sum();
+        long refunded = tenders.stream().mapToLong(Tender::refundedCentavos).sum();
+        long pending = tenders.stream().mapToLong(Tender::pendingCentavos).sum();
+        long refundable = tenders.stream().mapToLong(Tender::refundableCentavos).sum();
+        RefundsUnavailableReason unavailable = tenders.stream()
+                .map(Tender::unavailable)
+                .filter(Objects::nonNull)
+                .min(Comparator.comparing(Enum::ordinal))
+                .orElse(null);
+        return new Totals(RefundState.of(amount, refunded, pending), refunded, refundable, pending, unavailable);
     }
 
     /**
@@ -190,18 +221,25 @@ public class OrderRefundQuery {
     public OrderPaymentMethod paymentMethodForOrder(TenantId tenant, UUID orderId) {
         Objects.requireNonNull(tenant, "tenant");
         Objects.requireNonNull(orderId, "orderId");
-        return jdbc.sql("""
-                select p.provider
+        // Every rail this bill was settled on, because a bill may have been settled on more than one. It reads
+        // CASH only when the drawer is the only place money came from; a bill with any provider tender reads
+        // PROVIDER, so the console asks for the stronger approval rather than the weaker one. Which approval a
+        // particular reversal needs is decided at refund time from the tender it names, which is why a split bill
+        // makes the console ask the cashier which one to send back.
+        List<String> providers = jdbc.sql("""
+                select distinct p.provider
                   from payments p
                  where p.restaurant_id = :tenant and p.order_id = :orderId
                 """)
                 .param("tenant", tenant.value())
                 .param("orderId", orderId)
                 .query(String.class)
-                .optional()
-                .map(provider -> RefundService.CASH_PROVIDER.equals(provider) ? OrderPaymentMethod.CASH
-                        : OrderPaymentMethod.PROVIDER)
-                .orElse(null);
+                .list();
+        if (providers.isEmpty()) {
+            return null;
+        }
+        return providers.stream().allMatch(RefundService.CASH_PROVIDER::equals) ? OrderPaymentMethod.CASH
+                : OrderPaymentMethod.PROVIDER;
     }
 
     /**
@@ -215,7 +253,10 @@ public class OrderRefundQuery {
         if (orderIds.isEmpty()) {
             return Map.of();
         }
-        Map<UUID, Totals> totals = new HashMap<>();
+        // Grouped by order and then folded, not put row by row: a bill settled by two tenders is two rows here,
+        // and writing each one into the map left the list showing the last tender's figures as though they were
+        // the whole bill's. An undivided sale is one row and folds to exactly what it read before.
+        Map<UUID, List<Tender>> byOrder = new HashMap<>();
         jdbc.sql("""
                 select p.order_id, p.amount_centavos, p.refunded_centavos, p.refund_pending_centavos, p.status,
                        p.provider, p.provider_payment_id, p.reconciliation_code
@@ -224,16 +265,12 @@ public class OrderRefundQuery {
                 """)
                 .param("tenant", tenant.value())
                 .param("orderIds", List.copyOf(orderIds))
-                .query((rs, row) -> {
-                    long amount = rs.getLong("amount_centavos");
-                    long refunded = rs.getLong("refunded_centavos");
-                    long pending = rs.getLong("refund_pending_centavos");
-                    return Map.entry(rs.getObject("order_id", UUID.class),
-                            new Totals(RefundState.of(amount, refunded, pending), refunded,
-                                    refundable(rs, amount, refunded, pending), pending, unavailable(rs)));
-                })
+                .query((rs, row) -> Map.entry(rs.getObject("order_id", UUID.class), tender(rs)))
                 .list()
-                .forEach(entry -> totals.put(entry.getKey(), entry.getValue()));
+                .forEach(entry -> byOrder.computeIfAbsent(entry.getKey(), key -> new ArrayList<>())
+                        .add(entry.getValue()));
+        Map<UUID, Totals> totals = new HashMap<>();
+        byOrder.forEach((orderId, tenders) -> totals.put(orderId, fold(tenders)));
         return Map.copyOf(totals);
     }
 

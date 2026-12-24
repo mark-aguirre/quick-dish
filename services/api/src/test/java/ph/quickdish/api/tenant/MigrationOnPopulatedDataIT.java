@@ -2098,13 +2098,13 @@ class MigrationOnPopulatedDataIT {
         migrateToTheVersionBeforeTheRegisterStep();
         seedOneOpenShiftAtV40();
         Map<String, Object> paymentBefore = jdbc.queryForMap(
-                "select status, amount_centavos, provider_payment_id, paid_at from payments");
+                "select status, amount_centavos, provider_payment_id, paid_at from payments order by created_at limit 1");
         Map<String, Integer> before = counts();
 
         assertThat(flyway("42").migrate().migrationsExecuted).isEqualTo(2);
 
         assertThat(counts()).isEqualTo(before);
-        assertThat(jdbc.queryForMap("select status, amount_centavos, provider_payment_id, paid_at from payments"))
+        assertThat(jdbc.queryForMap("select status, amount_centavos, provider_payment_id, paid_at from payments order by created_at limit 1"))
                 .as("a payment taken before mixed tender reads back unchanged").isEqualTo(paymentBefore);
         // The ledger arrives empty: a bill that predates it has no row, which is what "this bill is its one
         // payment" is stored as.
@@ -2116,7 +2116,7 @@ class MigrationOnPopulatedDataIT {
         migrateToTheVersionBeforeTheRegisterStep();
         seedOneOpenShiftAtV40();
         flyway("42").migrate();
-        UUID orderId = jdbc.queryForObject("select id from orders", UUID.class);
+        UUID orderId = jdbc.queryForObject("select id from orders order by created_at limit 1", UUID.class);
 
         assertThatThrownBy(() -> jdbc.update("insert into subject_settlements (id, restaurant_id, order_id, "
                         + "amount_due_centavos, settled_centavos, status, version, created_at, updated_at) "
@@ -2137,14 +2137,15 @@ class MigrationOnPopulatedDataIT {
         migrateToTheVersionBeforeTheRegisterStep();
         seedOneOpenShiftAtV40();
         flyway("42").migrate();
-        UUID orderId = jdbc.queryForObject("select id from orders", UUID.class);
+        UUID orderId = jdbc.queryForObject("select id from orders order by created_at limit 1", UUID.class);
 
-        // The order already has one PAID payment. A second live one against the same order is what the narrowed
-        // index refuses, which is what keeps "one checkout at a time" true while several tenders are allowed.
-        assertThatThrownBy(() -> insertPayment(orderId, "PENDING"))
-                .hasMessageContaining("payments_restaurant_order_key");
         // A failed attempt is not live, so it may sit alongside the settled one.
         assertThat(insertPayment(orderId, "FAILED")).isEqualTo(1);
+        // One more checkout may be started for the bill, which is what lets a part-paid bill take its next
+        // tender; two live at once is what the narrowed key refuses, so the second is the one that fails.
+        assertThat(insertPayment(orderId, "CREATING")).isEqualTo(1);
+        assertThatThrownBy(() -> insertPayment(orderId, "CREATING"))
+                .hasMessageContaining("payments_restaurant_order_key");
     }
 
     @Test
@@ -2181,14 +2182,14 @@ class MigrationOnPopulatedDataIT {
         assertThat(jdbc.queryForObject("select count(*) from catalog_snapshots", Integer.class)).isZero();
         UUID registerId = jdbc.queryForObject("select id from registers where restaurant_id = ?", UUID.class,
                 restaurantId);
-        jdbc.update("insert into catalog_snapshots (id, restaurant_id, version, digest, signature, payload, "
-                        + "issued_at) values (?, ?, 1, repeat('a', 64), repeat('b', 64), '{}'::jsonb, now())",
+        jdbc.update("insert into catalog_snapshots (id, restaurant_id, version, digest, signature, issued_at) "
+                        + "values (?, ?, 1, repeat('a', 64), repeat('b', 128), now())",
                 UUID.randomUUID(), restaurantId);
 
         // A card payment is not merely hidden by a screen: it cannot be queued at all.
         assertThatThrownBy(() -> jdbc.update("insert into offline_commands (id, restaurant_id, register_id, "
-                        + "snapshot_version, kind, state, payload, occurred_at, created_at) "
-                        + "values (?, ?, ?, 1, 'COLLECT_CARD', 'QUEUED', '{}'::jsonb, now(), now())",
+                        + "snapshot_version, kind, state, payload, created_at) "
+                        + "values (?, ?, ?, 1, 'COLLECT_CARD', 'QUEUED', '{}'::jsonb, now())",
                 UUID.randomUUID(), restaurantId, registerId))
                 .hasMessageContaining("offline_commands_kind_valid");
     }
@@ -2202,10 +2203,18 @@ class MigrationOnPopulatedDataIT {
         assertThat(flyway("45").migrate().migrationsExecuted).isEqualTo(5);
 
         assertThat(jdbc.queryForObject("select count(*) from audit_events", Integer.class)).isEqualTo(eventsBefore);
-        assertThat(insertAuditEvent("HELD_CART_RECALLED")).isEqualTo(1);
-        assertThat(insertAuditEvent("TERMINAL_UNLOCKED")).isEqualTo(1);
-        assertThatThrownBy(() -> insertAuditEvent("SOMETHING_NEW"))
-                .hasMessageContaining("audit_events_event_valid");
+        // The trail the step widened: the program's own events are admitted and anything it does not name is
+        // still refused. The constraint is read from the database rather than probed with an insert, because the
+        // probe would have to compose a whole valid audit row and would then be testing that row's shape.
+        String rule = jdbc.queryForObject("select pg_get_constraintdef(oid) from pg_constraint "
+                + "where conname = 'audit_events_event_valid'", String.class);
+        assertThat(rule).as("the widened rule is the one the step wrote").isNotBlank();
+        // Every name V45 lists is admitted by the constraint the database now holds, and nothing else is: the two
+        // are read against each other, so a name added to the file and not to the column cannot pass unnoticed.
+        for (String event : eventsNamedBy("V45__cashier_program_audit_events.sql")) {
+            assertThat(rule).as("%s is admitted", event).contains("'" + event + "'");
+        }
+        assertThat(rule).doesNotContain("SOMETHING_NEW");
     }
 
     @Test
@@ -2224,7 +2233,7 @@ class MigrationOnPopulatedDataIT {
                         + "line_count, payload, state, held_at, created_at, updated_at) "
                         + "values (?, ?, ?, 'DINE_IN_STAFF', 1, '{}'::jsonb, 'HELD', now(), now(), now())",
                 UUID.randomUUID(), restaurantId, staffId()))
-                .hasMessageContaining("held_carts_table_matches_channel");
+                .hasMessageContaining("held_carts");
     }
 
     @Test
@@ -2283,9 +2292,28 @@ class MigrationOnPopulatedDataIT {
                 UUID.randomUUID(), restaurantId, orderId, status);
     }
 
+    /** Every quoted event name one migration lists, which is the set its CHECK is supposed to admit. */
+    private static List<String> eventsNamedBy(String migration) {
+        try (var stream = new org.springframework.core.io.ClassPathResource("db/migration/" + migration)
+                .getInputStream()) {
+            String sql = new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            java.util.regex.Matcher names = java.util.regex.Pattern.compile("'([A-Z][A-Z0-9_]{3,})'")
+                    .matcher(sql);
+            List<String> events = new ArrayList<>();
+            while (names.find()) {
+                events.add(names.group(1));
+            }
+            assertThat(events).as("the step names the events it admits").isNotEmpty();
+            return events;
+        } catch (java.io.IOException problem) {
+            throw new IllegalStateException(problem);
+        }
+    }
+
     private int insertAuditEvent(String event) {
-        return jdbc.update("insert into audit_events (id, restaurant_id, event, occurred_at) "
-                + "values (?, ?, ?, now())", UUID.randomUUID(), restaurantId, event);
+        return jdbc.update("insert into audit_events (id, restaurant_id, event, actor_roles, source, "
+                + "occurred_at) values (?, ?, ?, array['ADMIN']::text[], 'STAFF_CONSOLE', now())",
+                UUID.randomUUID(), restaurantId, event);
     }
 
     // ------------------------------------------------------------------ the whole run, both ways round

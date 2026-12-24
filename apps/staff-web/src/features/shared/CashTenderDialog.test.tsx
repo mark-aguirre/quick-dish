@@ -1,6 +1,13 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { REGISTER_ID } from "../shift/shift-fixtures";
 import { CashTenderDialog } from "./CashTenderDialog";
+
+/** Which drawer this terminal is bound to, as the printer hook answers it. */
+const printerState: { registerId?: string } = {};
+vi.mock("../printing/useReceiptPrinter", () => ({
+  useReceiptPrinter: () => ({ registerId: printerState.registerId, paper: "80MM", ready: true, refresh: () => undefined }),
+}));
 
 const fetchMock = vi.fn<typeof fetch>();
 const onClose = vi.fn();
@@ -61,6 +68,7 @@ beforeEach(() => {
   fetchMock.mockReset();
   onClose.mockReset();
   onCollected.mockReset();
+  printerState.registerId = undefined;
   // The dialog asks which drawer this terminal is working, so a settled sale can print on that register's
   // printer. These cases run at a terminal with no shift open: no drawer, no paired printer, and the browser's
   // own print dialog is the declared fallback.
@@ -124,6 +132,22 @@ describe("CashTenderDialog", () => {
     expect(tenderCalls()).toHaveLength(1);
     expect(bodyOf()).toEqual({ clientRequestId: REQUEST_KEY, tenderedCentavos: 50_000, expectedAmountDueCentavos: 34_200 });
     expect(onCollected).toHaveBeenCalledWith(collected());
+  });
+
+  it("names the drawer this terminal is working, so the money is counted where it went", async () => {
+    // The terminal owns the drawer, not the person: it sends the register its shift is open on with the tender.
+    // Without it the server would have to guess which till the notes went into, and with two registers trading it
+    // refuses rather than guessing. The drawer is stubbed here, because which register a terminal is bound to is
+    // the printer hook's question and is answered in its own test.
+    printerState.registerId = REGISTER_ID;
+    answerTender(json(collected()));
+    openTender();
+
+    fireEvent.change(screen.getByLabelText(/Cash received/), { target: { value: "500" } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm cash payment" }));
+
+    await waitFor(() => expect(tenderCalls()).toHaveLength(1));
+    expect(bodyOf()).toEqual({ clientRequestId: REQUEST_KEY, tenderedCentavos: 50_000, expectedAmountDueCentavos: 34_200, registerId: REGISTER_ID });
   });
 
   it("clears the tender after a refusal, so nobody confirms a figure they did not read", async () => {

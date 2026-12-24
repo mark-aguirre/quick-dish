@@ -307,8 +307,10 @@ public class RefundService {
             MoneyLeg leg = payment == null ? new MoneyLeg.None()
                     : moneyLeg(tenant, orderId, payment, order, RefundMode.FULL, null, List.of(), now, true);
             Refund refund = leg instanceof MoneyLeg.Requestable requestable
+                    // A cancel names no drawer, so the void is resolved against the one that is open and refused
+                    // when several are: the same rule, stated by its absence rather than guessed at.
                     ? write(tenant, orderId, payment, RefundMode.FULL, requestable.refund(), command.reasonCode(),
-                            actor, command.clientRequestId(), now)
+                            actor, command.clientRequestId(), null, now)
                     : null;
             orders.cancel(tenant, orderId, command.expectedVersion(), now);
             // A cancelled round is food the table will not be charged for, so the tab it hangs off owes that much
@@ -398,7 +400,7 @@ public class RefundService {
                 throw new IllegalStateException("A refund's money gates never drop its only leg");
             }
             Refund refund = write(tenant, orderId, payment, command.mode(), requestable.refund(),
-                    command.reasonCode(), actor, command.clientRequestId(), now);
+                    command.reasonCode(), actor, command.clientRequestId(), command.registerId(), now);
             if (store.counters(tenant, payment.getId()).refundableCentavos() == 0) {
                 // Nothing of this order's money is left here, so the campaign did not sell it after all and its
                 // redemptions go back (§6.5). A partial refund never reaches this line, and the reversal is
@@ -485,7 +487,8 @@ public class RefundService {
             }
             UUID roundId = command.mode() == RefundMode.LINES ? shareLineRound(tenant, shareId, command) : null;
             Refund refund = writeShare(tenant, shareId, roundId, payment, command.mode(),
-                    requestable.refund(), command.reasonCode(), actor, command.clientRequestId(), now);
+                    requestable.refund(), command.reasonCode(), actor, command.clientRequestId(),
+                    command.registerId(), now);
             tabActions.recordRefund(tenant, tabId, shareId, command.reasonCode().name(), command.note(), actor,
                     refund.getId(), command.clientRequestId(), now, refund.getAmountCentavos(), grantId);
             if (command.mode() == RefundMode.LINES) {
@@ -680,10 +683,11 @@ public class RefundService {
 
     /** Commits the share's refund row before anything is sent, exactly as the order path does. */
     private Refund writeShare(TenantId tenant, UUID shareId, UUID roundId, Payment payment, RefundMode mode,
-            PricedRefund priced, OrderActionReason reasonCode, UUID actor, UUID clientRequestId, Instant now) {
+            PricedRefund priced, OrderActionReason reasonCode, UUID actor, UUID clientRequestId, UUID registerId,
+            Instant now) {
         String providerReason = policy.providerReason(reasonCode);
         if (isCash(payment) && priced.amountCentavos() > 0) {
-            ShiftRef shift = openShifts.requireOpen(tenant);
+            ShiftRef shift = openShifts.requireOpenForTerminal(tenant, registerId);
             Refund cash = refunds.saveAndFlush(Refund.settledCashForShare(tenant, shareId, roundId,
                     payment.getId(), priced.resultingSnapshotId(), mode, priced.amountCentavos(),
                     priced.grossCentavos(), priced.merchantDiscountCentavos(), priced.vatExemptCentavos(),
@@ -1083,11 +1087,11 @@ public class RefundService {
      * to stop making them and it is still a staff decision with an actor and a reason.
      */
     private Refund write(TenantId tenant, UUID orderId, Payment payment, RefundMode mode, PricedRefund priced,
-            OrderActionReason reasonCode, UUID actor, UUID clientRequestId, Instant now) {
+            OrderActionReason reasonCode, UUID actor, UUID clientRequestId, UUID registerId, Instant now) {
         String providerReason = policy.providerReason(reasonCode);
         if (isCash(payment) && priced.amountCentavos() > 0) {
             return writeCash(tenant, orderId, payment, mode, priced, reasonCode, actor, clientRequestId,
-                    providerReason, now);
+                    providerReason, registerId, now);
         }
         Refund refund = priced.amountCentavos() == 0
                 ? Refund.settledVoid(tenant, orderId, payment.getId(), priced.resultingSnapshotId(), mode,
@@ -1121,10 +1125,11 @@ public class RefundService {
      * refund machinery, unchanged — which is the whole point of reusing {@code order_refunds} for cash.
      */
     private Refund writeCash(TenantId tenant, UUID orderId, Payment payment, RefundMode mode, PricedRefund priced,
-            OrderActionReason reasonCode, UUID actor, UUID clientRequestId, String providerReason, Instant now) {
+            OrderActionReason reasonCode, UUID actor, UUID clientRequestId, String providerReason, UUID registerId,
+            Instant now) {
         // The open drawer the money leaves, locked for the rest of this transaction. Without one there is no
         // drawer to take cash out of, and the refund is refused rather than recorded against nothing.
-        ShiftRef shift = openShifts.requireOpen(tenant);
+        ShiftRef shift = openShifts.requireOpenForTerminal(tenant, registerId);
         Refund stored = refunds.saveAndFlush(Refund.settledCash(tenant, orderId, payment.getId(),
                 priced.resultingSnapshotId(), mode, priced.amountCentavos(), priced.grossCentavos(),
                 priced.merchantDiscountCentavos(), priced.vatExemptCentavos(),

@@ -6168,6 +6168,11 @@ export interface components {
              * @description Which tender of the bill this refund reverses. A refund has always targeted one payment, and its ceiling is that tender's own amount less what it has already given back; naming it only became something a caller has to do when a bill could hold several. Absent or null means the bill's single tender, which is every bill nobody split. A bill settled by more than one tender answers `409 refund-allocation-required` when none is named, and a payment that is not this bill's is a `404`.
              */
             paymentId?: string | null;
+            /**
+             * Format: uuid
+             * @description The drawer the money leaves, for a refund of a cash tender. Read the same way as on `CashTenderRequest`: validated, never trusted, and required only when several drawers are open. A refund of a provider tender ignores it, because no drawer is opened for one.
+             */
+            registerId?: string | null;
             /** @description Needed only by a member who may refund solely under a manager's authority. One grant approves one refund, of whichever order or share this request names. */
             managerOverrideToken?: components["schemas"]["ManagerOverrideToken"];
         };
@@ -6400,6 +6405,11 @@ export interface components {
              * @description The amount due the screen showed when the cashier was handed the money. A disagreement with the stored amount is a `409 cash-amount-changed` and nothing is collected, so money is never taken against a figure nobody saw.
              */
             expectedAmountDueCentavos: number;
+            /**
+             * Format: uuid
+             * @description The drawer this terminal is bound to, which is the till the notes physically went into. The terminal owns the drawer rather than the person: a terminal may be handed to a second member by PIN without the money changing hands, so who opened the shift cannot be what cash is attributed to. It is validated against this restaurant's own registers before anything is attributed to it, and the actor on the trail is still the authenticated member. Absent or null means the one drawer that is open, which is every restaurant with a single register; with several open, a request that names none is a `409 register-required` rather than money counted into a guess.
+             */
+            registerId?: string | null;
         };
         /**
          * @description A tender that settled an order or a share: what was owed, what was handed over and what was given back. It
@@ -8851,6 +8861,11 @@ export interface components {
             expectedRemainingCentavos: number;
             /** @description Sent only by a member who reaches this act through an override. */
             managerOverrideToken?: components["schemas"]["ManagerOverrideToken"];
+            /**
+             * Format: uuid
+             * @description The drawer this terminal is bound to, read the same way as on `CashTenderRequest`: validated, never trusted, and required only when several drawers are open.
+             */
+            registerId?: string | null;
         };
         /** @description The tender that was taken, and the bill as it now stands. */
         CashAllocationView: {

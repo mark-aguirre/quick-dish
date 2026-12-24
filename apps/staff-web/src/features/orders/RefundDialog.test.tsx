@@ -9,16 +9,24 @@ const onSettled = vi.fn();
 
 const SETTLEMENT_PATH = `/api/settlements/orders/${ORDER_ID}`;
 
-/** Every request the dialog sends except the allocations it reads to learn which tenders settled the bill. */
+/**
+ * Every request the dialog sends except the two it reads to know what it is acting on: which tenders settled the
+ * bill, and which drawer this terminal is working so a cash refund names the till the money leaves.
+ */
 function actCalls() {
-  return fetchMock.mock.calls.filter(([input]) => String(input) !== SETTLEMENT_PATH);
+  return fetchMock.mock.calls.filter(([input]) => !isRead(input));
 }
 
-/** Answers the refund or the cancel with one response, leaving the allocations read answering as it does. */
+/** True for the two reads the dialog makes about what it is acting on, which are not acts. */
+function isRead(input: RequestInfo | URL) {
+  return String(input) === SETTLEMENT_PATH || String(input).startsWith("/api/shifts/current");
+}
+
+/** Answers the refund or the cancel with one response, leaving those reads answering as they do. */
 function answerAct(response: Response) {
   const answered = fetchMock.getMockImplementation()!;
   fetchMock.mockImplementation((input, init) =>
-    String(input) === SETTLEMENT_PATH ? answered(input, init) : Promise.resolve(response));
+    isRead(input) ? answered(input, init) : Promise.resolve(response));
 }
 
 /**
@@ -29,7 +37,7 @@ function answerActsInOrder(...responses: readonly Response[]) {
   const answered = fetchMock.getMockImplementation()!;
   let next = 0;
   fetchMock.mockImplementation((input, init) => {
-    if (String(input) === SETTLEMENT_PATH) return answered(input, init);
+    if (isRead(input)) return answered(input, init);
     const response = responses[Math.min(next, responses.length - 1)]!;
     next += 1;
     return Promise.resolve(response);
@@ -164,7 +172,11 @@ describe("RefundDialog", () => {
 
   it("disables confirm while the request is in flight and says so", async () => {
     let release: (value: Response) => void = () => {};
-    fetchMock.mockImplementation(() => new Promise<Response>((resolve) => { release = resolve; }));
+    // Only the act is held open. The two reads the dialog makes about what it is acting on still answer, so the
+    // in-flight state under test is the refund's own and not a read that never came back.
+    const answered = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((input, init) =>
+      isRead(input) ? answered(input, init) : new Promise<Response>((resolve) => { release = resolve; }));
     openRefund();
     fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "ITEM_UNAVAILABLE" } });
     fireEvent.click(screen.getByRole("button", { name: "Refund ₱450.00" }));
