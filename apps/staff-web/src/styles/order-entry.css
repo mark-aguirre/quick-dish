@@ -806,8 +806,12 @@
   margin: 0;
   padding: 0;
   overflow-y: auto;
+  scrollbar-width: none;
   overscroll-behavior: contain;
   list-style: none;
+}
+.qoe-cart__lines::-webkit-scrollbar {
+  display: none;
 }
 .qoe-cart__lines > li {
   display: grid;

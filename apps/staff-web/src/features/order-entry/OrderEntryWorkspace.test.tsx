@@ -333,6 +333,13 @@ describe("the counter screen on a counter-sized display", () => {
     expect(stylesheet).toMatch(/\.qh-shell:has\(\.qoe-page\) \.qoe-bar\s*{[^}]*background:\s*#1f2426;/);
   });
 
+  it("keeps the current-order lines scrollable without showing a scrollbar", () => {
+    const stylesheet = readFileSync(resolve(process.cwd(), "src/styles/order-entry.css"), "utf8");
+
+    expect(stylesheet).toMatch(/\.qoe-cart__lines\s*{[^}]*overflow-y:\s*auto;[^}]*scrollbar-width:\s*none;/);
+    expect(stylesheet).toMatch(/\.qoe-cart__lines::-webkit-scrollbar\s*{[^}]*display:\s*none;/);
+  });
+
   beforeEach(stubWideViewport);
 
   it("keeps the order as a receipt beside the menu, with no sheet to open", async () => {
