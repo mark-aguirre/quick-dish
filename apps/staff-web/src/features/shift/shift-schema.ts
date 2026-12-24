@@ -1,6 +1,6 @@
 import type { components } from "@quickdish/api-client";
 import { z } from "zod";
-import type { CashMovementView, CurrentShiftView, RegisterRead, ShiftCloseView, ShiftPage, ShiftView, ZRead, ZReadPage } from "./shift-view";
+import type { CashMovementView, CurrentShiftView, Register, RegisterList, RegisterRead, ShiftCloseView, ShiftPage, ShiftView, ZRead, ZReadPage } from "./shift-view";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const uuid = z.string().regex(UUID);
@@ -66,8 +66,21 @@ export const drawerBlockSchema: z.ZodType<components["schemas"]["DrawerBlock"]> 
   unattributedCashCentavos: centavos(),
 });
 
+/** One named drawer, with the shift trading on it when there is one: what the chooser and the panel read. */
+export const registerSchema: z.ZodType<Register> = z.object({
+  id: uuid,
+  name: z.string().min(1).max(60),
+  active: z.boolean(),
+  createdAt: z.string().max(64),
+  openShiftId: uuid.nullable(),
+});
+
+export const registerListSchema: z.ZodType<RegisterList> = z.object({ items: z.array(registerSchema).max(100) });
+
 const shiftFields = {
   id: uuid,
+  registerId: uuid,
+  registerName: z.string().min(1).max(60),
   businessDate: isoDate,
   status: z.enum(["OPEN", "CLOSED"]),
   openedBy: shiftActorSchema,

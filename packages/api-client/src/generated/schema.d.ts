@@ -3286,12 +3286,15 @@ export interface paths {
         put?: never;
         /**
          * Open a shift with a declared opening float
-         * @description Requires `SHIFT_OPEN` (`ADMIN`, `MANAGER`, `CASHIER`). Opens the restaurant's one drawer and records who
-         *     opened it, when, and the float they counted into it. From this moment a cash tender, a cash refund and a
-         *     drawer movement are possible; until a shift is open each of them is `409 shift-not-open`.
+         * @description Requires `SHIFT_OPEN` (`ADMIN`, `MANAGER`, `CASHIER`). Opens one named drawer and records which register
+         *     it is, who opened it, when, and the float they counted into it. From this moment a cash tender, a cash
+         *     refund and a drawer movement are possible at that register; until its shift is open each of them is `409
+         *     shift-not-open`.
          *
-         *     A restaurant has at most one open shift, which the database enforces, so a second open is `409
-         *     shift-already-open` naming who opened the live one and when. A date a Z-read has already closed can never
+         *     A register has at most one open shift, which the database enforces, so a second open on the same drawer is
+         *     `409 shift-already-open` naming who opened the live one and when. Two registers may trade at the same
+         *     time, each with its own float, its own movements and its own count, which the manager's Z-read adds back
+         *     together. A date a Z-read has already closed can never
          *     be opened again: that is `409 business-day-locked`, and the restaurant waits for the Manila date to advance.
          *     Repeating the same `clientRequestId` answers `200` with the shift it already opened.
          */
@@ -3310,8 +3313,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Read the open shift and its live drawer
-         * @description Requires `SHIFT_READ_X` (`ADMIN`, `MANAGER`, `CASHIER`). The open shift with the figures the counter screen shows while it trades: the float, cash taken, cash returned, paid-in and paid-out, and the movements recorded so far. It writes nothing, allocates no number and may be polled. It deliberately does **not** carry the expected drawer total: the count is blind, and that figure appears only in the close response. `204` means no shift is open, which is the normal state before the first float of the day.
+         * Read the open shift of one drawer and its live figures
+         * @description Requires `SHIFT_READ_X` (`ADMIN`, `MANAGER`, `CASHIER`). The open shift with the figures the counter screen shows while it trades: the float, cash taken, cash returned, paid-in and paid-out, and the movements recorded so far. It writes nothing, allocates no number and may be polled. It deliberately does **not** carry the expected drawer total: the count is blind, and that figure appears only in the close response. `204` means that drawer has no open shift, which is the normal state before the first float of the day.
+         *
+         *     `registerId` names the drawer the terminal is standing at. Left out, it answers with the restaurant's longest-running open shift, which on a restaurant with one drawer is the only shift there could be.
          */
         get: operations["getCurrentShift"];
         put?: never;
@@ -8133,10 +8138,15 @@ export interface components {
             id: string;
             displayName: string;
         };
-        /** @description The float counted into the drawer, and nothing else. The business date is the server's, in Asia/Manila. */
+        /** @description Which drawer is being opened and the float counted into it. The business date is the server's, in Asia/Manila. */
         OpenShiftRequest: {
             /** @description The console's own key for this one open, so a lost response does not open a second shift. */
             clientRequestId: components["schemas"]["ClientRequestId"];
+            /**
+             * Format: uuid
+             * @description The register this trading period belongs to. Absent or null means the restaurant's single live register, which is what a restaurant with one drawer means either way. A retired register is `409 register-not-active`, and a register already trading is `409 shift-already-open`.
+             */
+            registerId?: string | null;
             /**
              * Format: int64
              * @description What the drawer starts with, in whole centavos. Zero is a drawer that starts empty, which is a real answer rather than a missing one.
@@ -8273,10 +8283,17 @@ export interface components {
             /** Format: int64 */
             unattributedCashCentavos: number;
         };
-        /** @description One shift and its drawer record. An open shift carries no count, no expected amount and no variance, because none of them exists yet. */
+        /** @description One shift and its drawer record. An open shift carries no count, no expected amount and no variance, because none of them exists yet. It belongs to one register for its whole life: a shift opened on one drawer and closed against another would make its count meaningless. */
         ShiftView: {
             /** Format: uuid */
             id: string;
+            /**
+             * Format: uuid
+             * @description The drawer this shift was opened on. It never changes.
+             */
+            registerId: string;
+            /** @description That drawer's name as it stands now, so a shift row reads as a drawer rather than an id. A rename shows here; the shift's own figures are untouched by it. */
+            registerName: string;
             /**
              * Format: date
              * @description The Asia/Manila date the shift was opened on. A shift that trades past midnight keeps it.
@@ -9866,8 +9883,10 @@ export interface components {
          * @description Nothing was stored. The problem `type` names which rule refused the act, and it is what a client branches
          *     on; `detail` is a short sentence meant for a person.
          *
-         *     `urn:quickdish:problem:shift-already-open` means this restaurant already has an open shift, and it names
-         *     who opened it and when; there is one drawer, so there is one shift. `shift-not-open` means the act needs an
+         *     `urn:quickdish:problem:shift-already-open` means that register already has an open shift, and it names who
+         *     opened it and when; a restaurant may run several drawers, and each may hold one open shift.
+         *     `register-not-active` means the drawer named has been retired, so it takes no shift.
+         *     `shift-not-open` means the act needs an
          *     open shift: a drawer movement against a shift that is not the open one, including one closed a minute ago,
          *     and every cash tender or cash refund taken with no shift at all. `shift-not-closable` means the shift is
          *     already closed, or a variance approval was asked for an open one; read it instead.
@@ -14430,7 +14449,10 @@ export interface operations {
     };
     getCurrentShift: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The drawer to read. Absent means the restaurant's longest-running open shift. */
+                registerId?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;

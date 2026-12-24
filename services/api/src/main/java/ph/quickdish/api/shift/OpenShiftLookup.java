@@ -72,11 +72,15 @@ public class OpenShiftLookup {
                 });
     }
 
-    /** The restaurant's open shift, or empty when none is open. A read: it takes no lock and writes nothing. */
+    /**
+     * The restaurant's longest-running open shift, or empty when nothing is trading. A read: it takes no lock and
+     * writes nothing. A caller that means one drawer names its register through {@link #findOpen(TenantId, UUID)};
+     * this form answers "is any drawer open", which is what the callers written before drawers had names meant.
+     */
     @Transactional(readOnly = true)
     public Optional<ShiftRef> findOpen(TenantId tenant) {
         Objects.requireNonNull(tenant, "tenant");
-        return shifts.findByRestaurantIdAndStatus(tenant.value(), ShiftStatus.OPEN)
+        return shifts.findFirstByRestaurantIdAndStatusOrderByOpenedAtAsc(tenant.value(), ShiftStatus.OPEN)
                 .map(shift -> new ShiftRef(shift.getId()));
     }
 

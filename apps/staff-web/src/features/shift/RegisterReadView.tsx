@@ -6,6 +6,11 @@ import type { ReadPaper, RegisterRead, ZRead } from "./shift-view";
 
 interface RegisterReadViewProps {
   document: RegisterRead | ZRead;
+  /**
+   * The drawer an X-read was taken of, when the caller knows it. A Z-read covers every register of the day, so
+   * it carries none and the document says so instead.
+   */
+  registerName?: string;
   /** The paper the print rules size the document for. `@page` cannot be chosen by a media query, so it is a rule per size. */
   paper?: ReadPaper;
 }
@@ -42,7 +47,7 @@ function Row({ label, value, total }: Readonly<{ label: string; value: string; t
  * The non-accreditation notice is printed on both, because a page headed Z-READ is the one most likely to be
  * filed.
  */
-export function RegisterReadView({ document, paper = DEFAULT_READ_PAPER }: Readonly<RegisterReadViewProps>) {
+export function RegisterReadView({ document, registerName, paper = DEFAULT_READ_PAPER }: Readonly<RegisterReadViewProps>) {
   const zRead = isZRead(document) ? document : undefined;
   const { window: readWindow, sales, discounts, vat, tenders, channels, refunds, voids, drawer, receipts, openTabs } = document;
   const variance = drawer.varianceCentavos;
@@ -69,6 +74,8 @@ export function RegisterReadView({ document, paper = DEFAULT_READ_PAPER }: Reado
       </header>
 
       <dl className="qrd-block" data-testid="register-read-window">
+        {/* Which drawer this is. A Z-read says "every register", because it sums the day's closed shifts. */}
+        <Row label="Register" value={zRead ? `All registers (${drawer.shiftCount} shifts)` : registerName ?? "This register"} />
         {zRead ? <Row label="Z number" value={String(zRead.zNumber)} /> : null}
         {zRead ? <Row label="Business date" value={formatManilaDate(`${zRead.businessDate}T00:00:00Z`)} /> : null}
         <Row label="From · Manila" value={formatManilaDateTime(readWindow.startAt)} />

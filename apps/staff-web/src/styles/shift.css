@@ -129,6 +129,9 @@
 
 .qsh-field { display: grid; gap: var(--qd-space-1); }
 .qsh-field > span { font-weight: 700; }
+/* The register chooser in the screen's header, where the label sits beside its select rather than above it. */
+.qsh-field--inline { display: flex; align-items: center; gap: var(--qd-space-2); }
+.qsh-field--inline select { width: auto; min-width: 180px; }
 .qsh-field input,
 .qsh-field select,
 .qsh-field textarea {

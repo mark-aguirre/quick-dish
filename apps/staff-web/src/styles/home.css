@@ -364,6 +364,86 @@
   font-weight: 700;
 }
 
+/* The locked screen. It covers the terminal completely: the session behind it is still running, and what the
+   lock hides is what is on the glass. */
+.qh-locked {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--qd-space-4);
+  background: rgb(7 84 73 / 92%);
+}
+.qh-locked__card {
+  display: flex;
+  width: min(420px, 100%);
+  flex-direction: column;
+  align-items: center;
+  gap: var(--qd-space-3);
+  padding: 28px 24px;
+  border-radius: var(--qd-radius-card);
+  background: var(--color-surface);
+  box-shadow: 0 18px 40px rgb(0 0 0 / 28%);
+  text-align: center;
+}
+.qh-locked__card h2 {
+  margin: 0;
+  font-size: 1.35rem;
+}
+.qh-locked__who {
+  margin: 0;
+  color: var(--color-text-primary);
+  font-weight: 700;
+}
+.qh-locked__hint,
+.qh-locked__card small {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: 0.9rem;
+}
+.qh-locked__error {
+  margin: 0;
+  color: var(--color-danger-text);
+  font-weight: 700;
+}
+.qh-locked__field {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  gap: var(--qd-space-2);
+  text-align: start;
+}
+.qh-locked__field > span {
+  font-weight: 700;
+}
+.qh-locked__field input {
+  min-height: 48px;
+  padding: 0 14px;
+  border: 1.5px solid var(--color-border-strong);
+  border-radius: var(--qd-radius-control);
+  background: var(--color-surface);
+  color: var(--color-text-primary);
+  font: inherit;
+  letter-spacing: 0.3em;
+}
+.qh-locked__actions {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  gap: var(--qd-space-2);
+}
+.qh-locked__signout {
+  min-height: 44px;
+  border: 0;
+  border-radius: var(--qd-radius-control);
+  background: none;
+  color: var(--color-text-secondary);
+  font: inherit;
+  text-decoration: underline;
+}
+
 @media (max-width: 559px) {
   .qh-bar {
     padding-inline: var(--qd-space-4);

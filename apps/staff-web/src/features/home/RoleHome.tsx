@@ -89,7 +89,7 @@ export function RoleHome({ id, profile, restaurantSlug, banner }: Readonly<{ id:
         {banner}
         <RoleHomeTiles id={id} roles={profile.roles} />
         <footer className="qh-home__footer">
-          <LockScreenButton />
+          <LockScreenButton displayName={profile.displayName} />
         </footer>
       </main>
     </div>

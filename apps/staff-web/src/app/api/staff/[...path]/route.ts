@@ -14,7 +14,7 @@ function notFound(request: Request): Response {
 
 type Match = { operation: StaffOperation; params?: ProxyParams };
 
-/** Seven shapes are dispatched explicitly; anything else is this app's own 404. */
+/** Eight shapes are dispatched explicitly; anything else is this app's own 404. */
 function match(path: string[], method: string): Match | undefined {
   if (path.length === 1 && path[0] === "members") {
     if (method === "GET") return { operation: "listStaff" };
@@ -25,6 +25,9 @@ function match(path: string[], method: string): Match | undefined {
     // The generated client refuses an id that is not a single path segment, so no browser path can reach
     // another operation through this placeholder.
     const params: ProxyParams = { pathParams: { staffId: path[1] } };
+    // A terminal re-entry code. Any signed-in member may post their own; the API refuses anybody else's to
+    // everyone but an administrator, which is a rule no path can express.
+    if (path[2] === "terminal-pin" && method === "POST") return { operation: "setTerminalPin", params };
     if (path[2] === "invitation" && method === "POST") return { operation: "resendStaffInvitation", params };
     if (path[2] === "roles" && method === "PUT") return { operation: "setStaffRoles", params };
     if (path[2] === "deactivate" && method === "POST") return { operation: "deactivateStaff", params };

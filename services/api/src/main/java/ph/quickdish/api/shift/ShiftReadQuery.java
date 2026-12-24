@@ -4,8 +4,10 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -22,6 +24,7 @@ import ph.quickdish.api.shift.ShiftViews.ReadTenderRowView;
 import ph.quickdish.api.shift.ShiftViews.ReadTendersView;
 import ph.quickdish.api.shift.ShiftViews.ReadVatView;
 import ph.quickdish.api.shift.ShiftViews.ReadVoidsView;
+import ph.quickdish.api.shift.ShiftViews.ShiftActor;
 
 /**
  * Every figure an X-read and a Z-read state, as hand-written SQL scoped by restaurant id in its first predicate.
@@ -447,6 +450,72 @@ class ShiftReadQuery {
                     return earliest == null ? null : earliest.toInstant();
                 })
                 .optional();
+    }
+
+    /** The name of one of this restaurant's drawers, for a shift row that names which drawer it is. */
+    @Transactional(readOnly = true)
+    String registerName(TenantId tenant, UUID registerId) {
+        if (registerId == null) {
+            return null;
+        }
+        return jdbc.sql("select name from registers where restaurant_id = :tenant and id = :id")
+                .param("tenant", tenant.value())
+                .param("id", registerId)
+                .query(String.class)
+                .optional()
+                .orElse(null);
+    }
+
+    /**
+     * The manager whose grant authorised one drawer movement, or empty when the member who recorded it held the
+     * permission outright.
+     *
+     * <p>It is read from the trail rather than from a column on {@code cash_movements}, which is append-only and
+     * carries no approver: the {@code CASH_DRAWER_ADJUSTED} row written in the same transaction as the movement
+     * names the grant through {@code override_grant_id}, and the grant names the manager who approved. The trail
+     * key {@code (restaurant, client_request_id, event)} is unique, so there is at most one row to find.
+     */
+    @Transactional(readOnly = true)
+    Optional<ShiftActor> movementApprover(TenantId tenant, UUID clientRequestId) {
+        if (clientRequestId == null) {
+            return Optional.empty();
+        }
+        return jdbc.sql("""
+                select u.id as approver_id, u.display_name
+                  from audit_events a
+                  join staff_override_grants g
+                    on g.restaurant_id = a.restaurant_id and g.id = a.override_grant_id
+                  join staff_users u on u.restaurant_id = g.restaurant_id and u.id = g.granted_by
+                 where a.restaurant_id = :tenant and a.event = 'CASH_DRAWER_ADJUSTED'
+                   and a.client_request_id = :clientRequestId
+                """)
+                .param("tenant", tenant.value())
+                .param("clientRequestId", clientRequestId)
+                .query((rs, row) -> new ShiftActor(rs.getObject("approver_id", UUID.class),
+                        rs.getString("display_name")))
+                .optional();
+    }
+
+    /** The approving manager of every movement of one shift that had one, by movement id. */
+    @Transactional(readOnly = true)
+    Map<UUID, ShiftActor> movementApprovers(TenantId tenant, UUID shiftId) {
+        return jdbc.sql("""
+                select m.id as movement_id, u.id as approver_id, u.display_name
+                  from cash_movements m
+                  join audit_events a
+                    on a.restaurant_id = m.restaurant_id and a.client_request_id = m.client_request_id
+                   and a.event = 'CASH_DRAWER_ADJUSTED'
+                  join staff_override_grants g
+                    on g.restaurant_id = a.restaurant_id and g.id = a.override_grant_id
+                  join staff_users u on u.restaurant_id = g.restaurant_id and u.id = g.granted_by
+                 where m.restaurant_id = :tenant and m.shift_id = :shiftId
+                """)
+                .param("tenant", tenant.value())
+                .param("shiftId", shiftId)
+                .query((rs, row) -> Map.entry(rs.getObject("movement_id", UUID.class),
+                        new ShiftActor(rs.getObject("approver_id", UUID.class), rs.getString("display_name"))))
+                .stream()
+                .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue, (first, second) -> first));
     }
 
     /** The display name of one of this restaurant's staff members, for a document that names who acted. */

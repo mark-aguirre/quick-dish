@@ -4,6 +4,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -20,6 +21,8 @@ public class StaffAccountService {
 
     static final int PASSWORD_MIN = 12;
     static final int PASSWORD_MAX = 128;
+    /** A terminal re-entry code as the contract declares it: 4 to 12 digits, nothing else. */
+    private static final Pattern TERMINAL_CODE = Pattern.compile("^[0-9]{4,12}$");
     private static final String[] ADMIN_ROLES = {"ADMIN"};
     private static final Set<StaffRole> DEMO_VISITOR_ROLES =
             Set.of(StaffRole.DEMO, StaffRole.CASHIER, StaffRole.KITCHEN);
@@ -162,6 +165,34 @@ public class StaffAccountService {
      */
     public static void requireAcceptable(String password) {
         requireAcceptablePassword(password);
+    }
+
+    /**
+     * Hashes a terminal re-entry code with the same Argon2id encoder a password uses, under the code's own
+     * policy: 4 to 12 digits, which is what a PIN pad and a badge reader produce. It is a short code on purpose
+     * and is held to the password policy nowhere, because it signs nobody in — it only proves that the member the
+     * session already names is still the one standing at the terminal.
+     *
+     * @throws IllegalArgumentException when the code is not 4 to 12 digits; the message never contains it
+     */
+    public String hashTerminalCode(String code) {
+        if (code == null || !TERMINAL_CODE.matcher(code).matches()) {
+            throw new IllegalArgumentException("A terminal code must be 4 to 12 digits");
+        }
+        return passwordEncoder.encode(code);
+    }
+
+    /** Whether a typed terminal code matches a stored digest. Neither value is logged. */
+    public boolean matchesTerminalCode(String code, String digest) {
+        return code != null && digest != null && passwordEncoder.matches(code, digest);
+    }
+
+    /**
+     * Spends one verification against a decoy, so a member with no code set costs the same time as one with the
+     * wrong code — the same trick {@link #verifyPassword} uses for an account that does not exist.
+     */
+    public void spendDecoyVerification(String code) {
+        passwordEncoder.matches(code == null ? "" : code, decoyHash);
     }
 
     private static void requireAcceptablePassword(String password) {

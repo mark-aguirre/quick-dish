@@ -38,6 +38,34 @@ final class ShiftRules {
                 "This register has been retired. Choose one that is still in use.", "register-not-active");
     }
 
+    /**
+     * A name another drawer already holds, retired ones included: the name of a retired register stays reserved,
+     * because reusing it would make two different drawers read as one on a report.
+     */
+    static ApiProblemException registerNameTaken() {
+        return new ApiProblemException(HttpStatus.CONFLICT,
+                "Another register already has that name. Choose a different one.", "register-name-taken");
+    }
+
+    /** A drawer that is still trading has not been counted, so retiring it would strand its money. */
+    static ApiProblemException registerHasOpenShift() {
+        return new ApiProblemException(HttpStatus.CONFLICT,
+                "A shift is open on this register. Count the drawer and close it before retiring the register.",
+                "register-has-open-shift");
+    }
+
+    /** The most drawers one restaurant may hold. The bound exists so a typo cannot fill the chooser. */
+    static ApiProblemException registerLimitReached(int limit) {
+        return new ApiProblemException(HttpStatus.CONFLICT,
+                "This restaurant already has " + limit + " registers. Retire one before adding another.",
+                "register-limit-reached");
+    }
+
+    /** A register's name has to be a name: present, short enough and free of control characters. */
+    static ApiProblemException registerNameInvalid(String message) {
+        return new ApiProblemException(HttpStatus.BAD_REQUEST, message, "register-name-invalid");
+    }
+
     /** A Z-read states what a counted drawer held, so every shift has to be closed first. */
     static ApiProblemException shiftOpen() {
         return new ApiProblemException(HttpStatus.CONFLICT,

@@ -79,6 +79,17 @@ public class AuditTrail {
             limit 1
             """;
 
+    /**
+     * What one act already recorded under a request key. It is the replay read for the few acts whose own table
+     * carries no idempotency column: everything that has one reads that column instead, which is cheaper and
+     * stays inside its own feature.
+     */
+    private static final String FIND_SUBJECT = """
+            select subject_id from audit_events
+            where restaurant_id = :restaurantId and event = :event and client_request_id = :clientRequestId
+            limit 1
+            """;
+
     /** A subject label is written by the server from its own records; the column refuses control characters. */
     private static final int MAX_LABEL = 120;
 
@@ -142,6 +153,31 @@ public class AuditTrail {
         return jdbc.sql(FIND_GRANTED_OVERRIDE)
                 .param("restaurantId", TenantContext.requireTenantId().value())
                 .param("clientRequestId", clientRequestId.toString())
+                .query(UUID.class)
+                .optional();
+    }
+
+    /**
+     * What this act already recorded under this request key, if anything, so a replayed write answers with the
+     * row it already wrote instead of writing a second one. The trail's own key is
+     * {@code (restaurant, client_request_id, event)}, so there is at most one.
+     *
+     * <p>It is for the few acts whose own table has no idempotency column — a register's name, a member's
+     * terminal code — and never a substitute for one: a write that can carry a {@code client_request_id} column
+     * carries it.
+     *
+     * @return the subject the act named, or empty when this key recorded no such act
+     */
+    @Transactional(readOnly = true)
+    public Optional<UUID> subjectOf(AuditEvent event, UUID clientRequestId) {
+        Objects.requireNonNull(event, "event");
+        if (clientRequestId == null) {
+            return Optional.empty();
+        }
+        return jdbc.sql(FIND_SUBJECT)
+                .param("restaurantId", TenantContext.requireTenantId().value())
+                .param("event", event.name())
+                .param("clientRequestId", clientRequestId)
                 .query(UUID.class)
                 .optional();
     }

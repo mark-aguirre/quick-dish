@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -42,8 +43,13 @@ import ph.quickdish.api.shift.ShiftViews.ShiftPageView;
 import ph.quickdish.api.shift.ShiftViews.ShiftView;
 
 /**
- * The drawer: opening a shift with a declared float, moving cash into and out of it, counting it blind, closing it,
- * approving what the count found, and taking an X-read of it.
+ * The drawer: opening a shift on a named register with a declared float, moving cash into and out of it, counting
+ * it blind, closing it, approving what the count found, and taking an X-read of it.
+ *
+ * <p>Every one of those acts belongs to one register. A restaurant may run several, each with its own float, its
+ * own movements, its own count and its own variance, and the partial unique index allows exactly one open shift
+ * per drawer rather than one per restaurant, so two counters can trade at the same time without waiting behind
+ * each other's lock. The manager's Z-read is what adds them back together.
  *
  * <p>Two rules shape everything here. The count is blind: no response states the expected drawer total until a
  * count has been submitted, because a count typed against a number on screen is not a count. And a close always
@@ -91,11 +97,14 @@ public class ShiftService {
     // ------------------------------------------------------------------------------------ open and close
 
     /**
-     * Opens the restaurant's one drawer and records who opened it, when, and the float they counted into it.
+     * Opens one named drawer and records which register it is, who opened it, when, and the float they counted
+     * into it. A body that names no register means the restaurant's single live one, which is what a console
+     * written before drawers had names sends.
      *
-     * @throws ApiProblemException {@code 400 cash-count-invalid} for a float outside its bounds;
-     *         {@code 409 shift-already-open} when one is open; {@code 409 business-day-locked} when a Z-read has
-     *         already closed today
+     * @throws ApiProblemException {@code 400 cash-count-invalid} for a float outside its bounds; {@code 404} for a
+     *         register this restaurant does not have; {@code 409 register-not-active} for a retired one;
+     *         {@code 409 shift-already-open} when that drawer is already trading; {@code 409 business-day-locked}
+     *         when a Z-read has already closed today
      */
     @PreAuthorize("hasAuthority('PERM_SHIFT_OPEN')")
     @Transactional
@@ -115,21 +124,24 @@ public class ShiftService {
         Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
         LocalDate businessDate = BusinessDay.of(now);
         requireDayUnlocked(tenant, businessDate);
-        shifts.findByRestaurantIdAndStatus(tenant.value(), ShiftStatus.OPEN).ifPresent(open -> {
-            LOG.info("Shift open refused: one is already open");
+
+        // Which drawer is being opened, locked for the rest of this transaction so a retirement cannot land
+        // between this and the insert. A body that names none means the restaurant's single live register, which
+        // is the drawer this product has always had and the one V41 gave every existing restaurant.
+        RegisterLookup.RegisterRef register = command.registerId() == null
+                ? registers.resolveDefault(tenant)
+                : registers.requireActive(tenant, command.registerId());
+        shifts.findOpenByRestaurantIdAndRegisterId(tenant.value(), register.id()).ifPresent(open -> {
+            LOG.info("Shift open refused: this register is already trading registerId={}", register.id());
             throw ShiftRules.shiftAlreadyOpen(query.staffDisplayName(tenant, open.getOpenedBy()));
         });
 
-        // Which drawer is being opened. Until the console names one, it is the restaurant's single live register,
-        // which is the drawer this product has always had and the one V41 gave every existing restaurant.
-        UUID registerId = registers.resolveDefault(tenant).id();
-
         Shift shift;
         try {
-            shift = shifts.saveAndFlush(Shift.open(tenant, registerId, businessDate, actor,
+            shift = shifts.saveAndFlush(Shift.open(tenant, register.id(), businessDate, actor,
                     command.openingFloatCentavos(), command.clientRequestId(), now));
         } catch (DataIntegrityViolationException conflict) {
-            // The partial unique index settled a race two reads could not: somebody else opened the drawer
+            // The partial unique index settled a race two reads could not: somebody else opened this same drawer
             // between the check above and this insert.
             LOG.info("Shift open refused by the one-open-shift key");
             throw ShiftRules.shiftAlreadyOpen(null);
@@ -140,7 +152,7 @@ public class ShiftService {
                         .text("businessDate", businessDate.toString())
                         .build(),
                 command.clientRequestId(), null);
-        LOG.info("Shift opened shiftId={} openingFloatCentavos={}", shift.getId(),
+        LOG.info("Shift opened shiftId={} registerId={} openingFloatCentavos={}", shift.getId(), register.id(),
                 command.openingFloatCentavos());
         return new Opened(view(tenant, shift), false);
     }
@@ -183,10 +195,12 @@ public class ShiftService {
             LOG.info("Shift close refused: the shift is {}", shift.getStatus());
             throw ShiftRules.shiftNotClosable("This shift is already closed. Read it to see its count.");
         }
-        // The open shift's row lock is the drawer's serialisation point: a tender that observed the shift open
-        // holds this row until it commits, so nothing can land in the drawer after the count was taken.
-        Shift locked = shifts.lockOpenByRestaurantId(tenant.value()).orElseThrow(
-                () -> ShiftRules.shiftNotClosable("This shift is already closed. Read it to see its count."));
+        // The open shift's row lock is this drawer's serialisation point: a tender that observed the shift open
+        // holds this row until it commits, so nothing can land in the drawer after the count was taken. It is
+        // taken per register, so counting one drawer never blocks a sale at another.
+        Shift locked = shifts.lockOpenByRestaurantIdAndRegisterId(tenant.value(), shift.getRegisterId())
+                .orElseThrow(() -> ShiftRules.shiftNotClosable(
+                        "This shift is already closed. Read it to see its count."));
         if (!locked.getId().equals(shiftId)) {
             throw ShiftRules.shiftNotClosable("Another shift is the open one. Close that one instead.");
         }
@@ -300,11 +314,19 @@ public class ShiftService {
         // the shift changed.
         UUID grantId = overrides.require(StaffPermission.CASH_DRAWER_ADJUST, command.managerOverrideToken())
                 .orElse(null);
-        // The open row, locked, exactly as a cash tender takes it: a movement is drawer money like any other.
-        Shift open = shifts.lockOpenByRestaurantId(tenant.value()).orElseThrow(() -> {
-            LOG.info("Drawer movement refused: no shift is open");
-            return ShiftRules.shiftNotOpen("Open a shift before moving cash into or out of the drawer.");
+        // Which drawer the named shift belongs to, so the lock below is that drawer's rather than the
+        // restaurant's: a movement at one register must not wait behind another register's count.
+        Shift named = shifts.findByRestaurantIdAndId(tenant.value(), shiftId).orElseThrow(() -> {
+            LOG.info("Drawer movement refused: the named shift is not one of this restaurant's");
+            return ShiftRules.shiftNotOpen("This shift is not the open one, so no cash can move through it.");
         });
+        // The open row, locked, exactly as a cash tender takes it: a movement is drawer money like any other.
+        Shift open = shifts.lockOpenByRestaurantIdAndRegisterId(tenant.value(), named.getRegisterId())
+                .orElseThrow(() -> {
+                    LOG.info("Drawer movement refused: no shift is open on this register");
+                    return ShiftRules.shiftNotOpen(
+                            "Open a shift before moving cash into or out of the drawer.");
+                });
         if (!open.getId().equals(shiftId)) {
             // Including a shift closed a minute ago: its drawer has been counted, so nothing may be added to it.
             LOG.info("Drawer movement refused: the named shift is not the open one");
@@ -328,12 +350,21 @@ public class ShiftService {
 
     // --------------------------------------------------------------------------------------------- reading
 
-    /** The open shift and its live drawer, or empty when none is open. It writes nothing and may be polled. */
+    /**
+     * One drawer's open shift and its live figures, or empty when that drawer is not trading. It writes nothing
+     * and may be polled.
+     *
+     * @param registerId the drawer the terminal is standing at, or null to mean the restaurant's longest-running
+     *        open shift — which on a restaurant with one drawer is the shift it has always meant
+     */
     @PreAuthorize("hasAuthority('PERM_SHIFT_READ_X')")
     @Transactional(readOnly = true)
-    public Optional<CurrentShiftView> currentShift() {
+    public Optional<CurrentShiftView> currentShift(UUID registerId) {
         TenantId tenant = TenantContext.requireTenantId();
-        return shifts.findByRestaurantIdAndStatus(tenant.value(), ShiftStatus.OPEN)
+        Optional<Shift> open = registerId == null
+                ? shifts.findFirstByRestaurantIdAndStatusOrderByOpenedAtAsc(tenant.value(), ShiftStatus.OPEN)
+                : shifts.findOpenByRestaurantIdAndRegisterId(tenant.value(), registerId);
+        return open
                 .map(shift -> new CurrentShiftView(view(tenant, shift),
                         // The live card deliberately carries no expected total and no variance: a cashier
                         // counting the drawer has nothing to type against.
@@ -451,7 +482,11 @@ public class ShiftService {
 
     private ShiftView view(TenantId tenant, Shift shift) {
         Long variance = shift.getVarianceCentavos();
-        return new ShiftView(shift.getId(), shift.getBusinessDate(), shift.getStatus(),
+        // One query for every approving manager of this shift's movements, rather than one per movement: a
+        // drawer that was corrected a dozen times would otherwise read a dozen times.
+        Map<UUID, ShiftActor> approvers = query.movementApprovers(tenant, shift.getId());
+        return new ShiftView(shift.getId(), shift.getRegisterId(),
+                query.registerName(tenant, shift.getRegisterId()), shift.getBusinessDate(), shift.getStatus(),
                 actor(tenant, shift.getOpenedBy()), shift.getOpenedAt(), shift.getOpeningFloatCentavos(),
                 actor(tenant, shift.getClosedBy()), shift.getClosedAt(), shift.getCountedCentavos(),
                 shift.getExpectedCentavos(), variance,
@@ -459,7 +494,7 @@ public class ShiftService {
                 actor(tenant, shift.getVarianceApprovedBy()), shift.getVarianceApprovedAt(),
                 shift.getCloseNote(),
                 movements.findByRestaurantIdAndShiftIdOrderByCreatedAtAsc(tenant.value(), shift.getId()).stream()
-                        .map(movement -> movementView(tenant, movement))
+                        .map(movement -> movementView(tenant, movement, approvers.get(movement.getId())))
                         .toList(),
                 ShiftViews.CURRENCY);
     }
@@ -473,13 +508,22 @@ public class ShiftService {
     }
 
     /**
-     * One movement as the drawer record holds it. {@code approvedBy} is always null: the movement row names the
-     * member who recorded it, and the manager whose grant authorised it is named in the audit trail, which is
-     * where an override belongs.
+     * One movement as the drawer record holds it, with the manager who authorised it when one did.
+     *
+     * <p>{@code cash_movements} has no approver column and will not grow one: the row is append-only and a
+     * migration on it is the one thing this feature promised not to do. The manager is read from the trail
+     * instead, where an override already lives — the {@code CASH_DRAWER_ADJUSTED} row of this movement's request
+     * key names the grant, and the grant names the manager. A movement a cashier made under their own permission
+     * has no grant and so no approver, which is the honest answer rather than a null the console cannot explain.
      */
     private CashMovementView movementView(TenantId tenant, CashMovement movement) {
+        return movementView(tenant, movement,
+                query.movementApprover(tenant, movement.getClientRequestId()).orElse(null));
+    }
+
+    private CashMovementView movementView(TenantId tenant, CashMovement movement, ShiftActor approvedBy) {
         return new CashMovementView(movement.getId(), movement.getKind(), movement.getAmountCentavos(),
-                movement.getReasonCode(), movement.getNote(), actor(tenant, movement.getActorId()), null,
+                movement.getReasonCode(), movement.getNote(), actor(tenant, movement.getActorId()), approvedBy,
                 movement.getCreatedAt(), ShiftViews.CURRENCY);
     }
 

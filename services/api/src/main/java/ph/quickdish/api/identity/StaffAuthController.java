@@ -3,9 +3,13 @@ package ph.quickdish.api.identity;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import java.util.UUID;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -88,6 +92,27 @@ class StaffAuthController {
     ResponseEntity<Void> confirmPasswordReset(@Valid @RequestBody PasswordResetConfirmRequest request) {
         credentials.confirmPasswordReset(request.restaurantSlug(), request.token(), request.password());
         return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
+    }
+
+    /**
+     * Reopens a locked terminal for the member already signed in. Unlike every route above it, this one needs a
+     * session: the lock kept it, so the member is already identified and the code only proves they are still the
+     * person standing at the terminal. The answer is the profile that session already held.
+     */
+    @PostMapping("/unlock")
+    @PreAuthorize("hasAuthority('PERM_TERMINAL_UNLOCK')")
+    ResponseEntity<StaffProfile> unlockTerminal(@Valid @RequestBody TerminalUnlockRequest request) {
+        StaffProfile profile = auth.unlockTerminal(request.clientRequestId(), request.code());
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(profile);
+    }
+
+    /** The member's own terminal code. Never logged and never echoed, exactly like a password. */
+    record TerminalUnlockRequest(@NotNull UUID clientRequestId,
+            @NotBlank @Pattern(regexp = "^[0-9]{4,12}$") String code) {
+        @Override
+        public String toString() {
+            return "TerminalUnlockRequest[code=<redacted>]";
+        }
     }
 
     record SignupRequest(

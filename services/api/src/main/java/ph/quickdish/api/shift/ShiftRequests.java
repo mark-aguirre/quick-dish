@@ -12,8 +12,24 @@ final class ShiftRequests {
     private ShiftRequests() {
     }
 
-    /** The float counted into the drawer, and nothing else. The business date is the server's, in Asia/Manila. */
-    record OpenShiftCommand(UUID clientRequestId, long openingFloatCentavos) {
+    /**
+     * Which drawer is being opened and the float counted into it. The business date is the server's, in
+     * Asia/Manila.
+     *
+     * @param registerId the drawer this trading period belongs to, or null to mean the restaurant's single live
+     *        register — which is what a console written before drawers had names sends, and what a restaurant
+     *        with one drawer means either way
+     */
+    record OpenShiftCommand(UUID clientRequestId, UUID registerId, long openingFloatCentavos) {
+    }
+
+    /**
+     * Adding a drawer, or renaming or retiring one.
+     *
+     * @param registerId null creates a register; present renames or retires the one it names
+     * @param active false retires the drawer, which a drawer with an open shift refuses
+     */
+    record SaveRegisterCommand(UUID clientRequestId, UUID registerId, String name, Boolean active) {
     }
 
     /** The counted drawer total and an optional note. It names no expected amount and no variance. */

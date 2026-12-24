@@ -28,6 +28,19 @@ public final class ShiftViews {
     public record ShiftActor(UUID id, String displayName) {
     }
 
+    /**
+     * One named drawer of the restaurant.
+     *
+     * @param openShiftId the shift trading on it right now, or null. A register with one cannot be retired, and
+     *        the partial unique index makes it at most one
+     */
+    public record RegisterView(UUID id, String name, boolean active, Instant createdAt, UUID openShiftId) {
+    }
+
+    /** Every register of the restaurant, by name. Unpaginated: a restaurant has a handful of drawers. */
+    public record RegisterListView(List<RegisterView> items) {
+    }
+
     /** One recorded drawer movement. It can never be changed or removed; a mistake is reversed by its opposite. */
     public record CashMovementView(UUID id, CashMovementKind kind, long amountCentavos,
             CashMovementReason reasonCode, String note, ShiftActor actor, ShiftActor approvedBy,
@@ -69,10 +82,11 @@ public final class ShiftViews {
      * One shift and its drawer record. An open shift carries no count, no expected amount and no variance, because
      * none of them exists yet, which is what keeps the count blind.
      */
-    public record ShiftView(UUID id, LocalDate businessDate, ShiftStatus status, ShiftActor openedBy,
-            Instant openedAt, long openingFloatCentavos, ShiftActor closedBy, Instant closedAt,
-            Long countedCentavos, Long expectedCentavos, Long varianceCentavos, Boolean withinTolerance,
-            boolean varianceApproved, ShiftActor varianceApprovedBy, Instant varianceApprovedAt, String closeNote,
+    public record ShiftView(UUID id, UUID registerId, String registerName, LocalDate businessDate,
+            ShiftStatus status, ShiftActor openedBy, Instant openedAt, long openingFloatCentavos,
+            ShiftActor closedBy, Instant closedAt, Long countedCentavos, Long expectedCentavos,
+            Long varianceCentavos, Boolean withinTolerance, boolean varianceApproved,
+            ShiftActor varianceApprovedBy, Instant varianceApprovedAt, String closeNote,
             List<CashMovementView> movements, String currency) {
     }
 
@@ -80,18 +94,20 @@ public final class ShiftViews {
      * The closed shift with the drawer arithmetic spelled out. This is the first response that states the expected
      * total, which is the whole point of a blind count.
      */
-    public record ShiftCloseView(UUID id, LocalDate businessDate, ShiftStatus status, ShiftActor openedBy,
-            Instant openedAt, long openingFloatCentavos, ShiftActor closedBy, Instant closedAt,
-            Long countedCentavos, Long expectedCentavos, Long varianceCentavos, Boolean withinTolerance,
-            boolean varianceApproved, ShiftActor varianceApprovedBy, Instant varianceApprovedAt, String closeNote,
+    public record ShiftCloseView(UUID id, UUID registerId, String registerName, LocalDate businessDate,
+            ShiftStatus status, ShiftActor openedBy, Instant openedAt, long openingFloatCentavos,
+            ShiftActor closedBy, Instant closedAt, Long countedCentavos, Long expectedCentavos,
+            Long varianceCentavos, Boolean withinTolerance, boolean varianceApproved,
+            ShiftActor varianceApprovedBy, Instant varianceApprovedAt, String closeNote,
             List<CashMovementView> movements, DrawerBlockView drawer, String currency) {
 
         static ShiftCloseView of(ShiftView shift, DrawerBlockView drawer) {
-            return new ShiftCloseView(shift.id(), shift.businessDate(), shift.status(), shift.openedBy(),
-                    shift.openedAt(), shift.openingFloatCentavos(), shift.closedBy(), shift.closedAt(),
-                    shift.countedCentavos(), shift.expectedCentavos(), shift.varianceCentavos(),
-                    shift.withinTolerance(), shift.varianceApproved(), shift.varianceApprovedBy(),
-                    shift.varianceApprovedAt(), shift.closeNote(), shift.movements(), drawer, CURRENCY);
+            return new ShiftCloseView(shift.id(), shift.registerId(), shift.registerName(), shift.businessDate(),
+                    shift.status(), shift.openedBy(), shift.openedAt(), shift.openingFloatCentavos(),
+                    shift.closedBy(), shift.closedAt(), shift.countedCentavos(), shift.expectedCentavos(),
+                    shift.varianceCentavos(), shift.withinTolerance(), shift.varianceApproved(),
+                    shift.varianceApprovedBy(), shift.varianceApprovedAt(), shift.closeNote(), shift.movements(),
+                    drawer, CURRENCY);
         }
     }
 

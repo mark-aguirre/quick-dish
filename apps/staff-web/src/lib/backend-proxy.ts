@@ -10,7 +10,17 @@ import { StaffConfigError, staffApiBaseUrl } from "./staff-env";
 import { ACCESS_COOKIE, REFRESH_COOKIE, clearSessionCookies, readCookie, readRequestSession, setSessionCookies } from "./staff-session";
 import type { StaffCredentials } from "./staff-session";
 
-type StaffResourcePath = Exclude<Extract<ClientPath, `/api/staff/v1/${string}`>, `/api/staff/v1/auth/${string}`>;
+/**
+ * The one path under `/auth` this proxy may reach. Every other auth route is handled by its own BFF route,
+ * because the caller proves itself with the body and the answer carries tokens this proxy must never relay.
+ * Unlocking a locked terminal is the opposite: it needs the session cookie this proxy already holds, it returns
+ * the profile that session already had, and no token changes hands.
+ */
+type SessionAuthPath = "/api/staff/v1/auth/unlock";
+type StaffResourcePath = Exclude<
+  Extract<ClientPath, `/api/staff/v1/${string}`>,
+  Exclude<Extract<ClientPath, `/api/staff/v1/auth/${string}`>, SessionAuthPath>
+>;
 type MethodsOf<P extends StaffResourcePath> = { [M in HttpMethod]: [NonNullable<paths[P][M]>] extends [never] ? never : M }[HttpMethod];
 
 interface OperationSpec<P extends StaffResourcePath = StaffResourcePath, M extends HttpMethod = HttpMethod> {
@@ -117,6 +127,10 @@ export const STAFF_OPERATIONS = {
   // The drawer is the counter's: a cashier opens a shift, moves cash in and out of it, counts it and takes an
   // X-read. Closing a business day is a manager's act, so the Z-reads and a variance approval stop at the
   // counter even though they are read from the same screen.
+  // Which drawers the restaurant runs. Everyone at the counter reads them, to choose the one they are opening;
+  // naming, renaming and retiring one is floor configuration, so it stops at the shift lead.
+  listRegisters: operation({ method: "get", path: "/api/staff/v1/registers", roles: COUNTER, body: "none", response: "json" }),
+  saveRegister: operation({ method: "post", path: "/api/staff/v1/registers", roles: ADMIN_OR_MANAGER, body: "json", response: "json" }),
   openShift: operation({ method: "post", path: "/api/staff/v1/shifts", roles: COUNTER, body: "json", response: "json" }),
   listShifts: operation({ method: "get", path: "/api/staff/v1/shifts", roles: COUNTER, body: "none", response: "json" }),
   getCurrentShift: operation({ method: "get", path: "/api/staff/v1/shifts/current", roles: COUNTER, body: "none", response: "json" }),
@@ -156,6 +170,13 @@ export const STAFF_OPERATIONS = {
   deactivateStaff: operation({ method: "post", path: "/api/staff/v1/staff/{staffId}/deactivate", roles: ADMIN, body: "none", response: "json" }),
   reactivateStaff: operation({ method: "post", path: "/api/staff/v1/staff/{staffId}/reactivate", roles: ADMIN, body: "none", response: "json" }),
   sendStaffPasswordReset: operation({ method: "post", path: "/api/staff/v1/staff/{staffId}/password-reset", roles: ADMIN, body: "none", response: "json" }),
+  // A terminal re-entry code. Any role at a terminal may set their own, which grants them nothing they do not
+  // already hold; the API refuses somebody else's code to anyone but an administrator.
+  setTerminalPin: operation({ method: "post", path: "/api/staff/v1/staff/{staffId}/terminal-pin", roles: ANY_STAFF, body: "json", response: "json" }),
+  // Reopening a locked terminal. The session is kept through the lock, so this returns the same identity and the
+  // same roles it already had; it is a credential-checking operation, so a wrong code is relayed as the refusal
+  // it is rather than ending the session.
+  unlockTerminal: operation({ method: "post", path: "/api/staff/v1/auth/unlock", roles: COUNTER, body: "json", response: "json" }),
   getSalesReport: operation({ method: "get", path: "/api/staff/v1/reports/sales", roles: ADMIN_OR_MANAGER, body: "none", response: "json" }),
   exportSalesReport: operation({ method: "get", path: "/api/staff/v1/reports/sales/export.csv", roles: ADMIN_OR_MANAGER, body: "none", response: "csv" }),
   getSalesBreakdown: operation({ method: "get", path: "/api/staff/v1/reports/breakdown", roles: ADMIN_OR_MANAGER, body: "none", response: "json" }),
@@ -205,7 +226,7 @@ const PROMOTION_OPERATIONS: ReadonlySet<StaffOperation> = new Set([
  * credentials failing, not the signed-in member's session, so it is relayed as the refusal it is instead of
  * refreshing and then ending the session: a manager who mistypes their password must not sign the cashier out.
  */
-const CREDENTIAL_CHECKING_OPERATIONS: ReadonlySet<StaffOperation> = new Set(["requestManagerOverride"]);
+const CREDENTIAL_CHECKING_OPERATIONS: ReadonlySet<StaffOperation> = new Set(["requestManagerOverride", "unlockTerminal"]);
 
 export interface ProxyParams {
   /** Values for the `{placeholders}` of the operation's path. The generated client encodes them as single segments. */

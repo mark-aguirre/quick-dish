@@ -1,6 +1,9 @@
 package ph.quickdish.api.identity;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import java.net.URI;
 import java.util.UUID;
 import org.springframework.http.CacheControl;
@@ -35,9 +38,11 @@ import ph.quickdish.api.identity.StaffDirectoryViews.StaffMemberView;
 class StaffDirectoryController {
 
     private final StaffDirectoryService staff;
+    private final TerminalUnlockService terminals;
 
-    StaffDirectoryController(StaffDirectoryService staff) {
+    StaffDirectoryController(StaffDirectoryService staff, TerminalUnlockService terminals) {
         this.staff = staff;
+        this.terminals = terminals;
     }
 
     @GetMapping
@@ -84,6 +89,28 @@ class StaffDirectoryController {
     @PostMapping("/{staffId}/password-reset")
     ResponseEntity<StaffMemberView> sendPasswordReset(@PathVariable UUID staffId) {
         return noStore(staff.sendPasswordReset(staffId));
+    }
+
+    /**
+     * Sets a member's terminal re-entry code. It is the one write on this controller a member may aim at their
+     * own account with no extra permission — the code grants them nothing they do not already hold — so the
+     * class default is relaxed here and {@link TerminalUnlockService} decides: your own code, or
+     * {@code STAFF_WRITE} for somebody else's.
+     */
+    @PostMapping(path = "/{staffId}/terminal-pin", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @PreAuthorize("isAuthenticated()")
+    ResponseEntity<TerminalUnlockService.CredentialState> setTerminalPin(@PathVariable UUID staffId,
+            @Valid @RequestBody TerminalPinRequest request) {
+        return noStore(terminals.setPin(staffId, request.clientRequestId(), request.code()));
+    }
+
+    /** A 4 to 12 digit PIN or badge code. Never logged and never echoed, exactly like a password. */
+    record TerminalPinRequest(@NotNull UUID clientRequestId,
+            @NotBlank @Pattern(regexp = "^[0-9]{4,12}$") String code) {
+        @Override
+        public String toString() {
+            return "TerminalPinRequest[code=<redacted>]";
+        }
     }
 
     private static <T> ResponseEntity<T> noStore(T body) {

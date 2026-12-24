@@ -79,21 +79,22 @@ describe("RoleMenu", () => {
 });
 
 describe("LockScreenButton", () => {
-  it("ends the session and returns to the login page", async () => {
-    render(<LockScreenButton />);
+  it("covers the screen and keeps the session, naming whose shift is still running", () => {
+    render(<LockScreenButton displayName="Dina Santos" />);
     fireEvent.click(screen.getByRole("button", { name: "Lock screen" }));
-    await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/login"));
-    expect(logoutCalls()).toHaveLength(1);
-    expect(navigation.refresh).toHaveBeenCalled();
+    expect(screen.getByTestId("terminal-locked")).toBeInTheDocument();
+    expect(screen.getByText("Dina Santos")).toBeInTheDocument();
+    // A lock is not a sign-out: nothing was revoked and nobody was sent to the login page.
+    expect(logoutCalls()).toHaveLength(0);
+    expect(navigation.replace).not.toHaveBeenCalled();
   });
 
-  it("reports a refused sign-out and lets the person try again", async () => {
-    fetchMock.mockImplementation(() => Promise.reject(new Error("offline")));
-    render(<LockScreenButton />);
+  it("still offers sign-out from the locked screen", async () => {
+    render(<LockScreenButton displayName="Dina Santos" />);
     fireEvent.click(screen.getByRole("button", { name: "Lock screen" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't lock the screen");
-    expect(navigation.replace).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "Lock screen" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Sign out instead" }));
+    await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/login"));
+    expect(logoutCalls()).toHaveLength(1);
   });
 });
 

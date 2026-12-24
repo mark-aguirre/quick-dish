@@ -1,7 +1,9 @@
-import type { CashMovementView, CurrentShiftView, RegisterRead, ShiftView, ZRead } from "./shift-view";
+import type { CashMovementView, CurrentShiftView, Register, RegisterRead, ShiftView, ZRead } from "./shift-view";
 
 export const SHIFT_ID = "11111111-2222-4333-8444-555555555555";
 export const Z_READ_ID = "22222222-3333-4444-8555-666666666666";
+export const REGISTER_ID = "44444444-5555-4666-8777-888888888888";
+export const SECOND_REGISTER_ID = "55555555-6666-4777-8888-999999999999";
 const MOVEMENT_ID = "33333333-4444-4555-8666-777777777777";
 const ACTOR = { id: "3e4f5061-0000-4000-8000-00000000cdef", displayName: "Dina Santos" };
 const MANAGER = { id: "2d3e4f50-0000-4000-8000-00000000bcde", displayName: "Cris Lim" };
@@ -24,10 +26,24 @@ export function movement(overrides: Partial<CashMovementView> = {}): CashMovemen
   };
 }
 
+/** The restaurant's first drawer, trading. A second one is `register({ id: SECOND_REGISTER_ID, ... })`. */
+export function register(overrides: Partial<Register> = {}): Register {
+  return {
+    id: REGISTER_ID,
+    name: "Main register",
+    active: true,
+    createdAt: "2026-03-01T01:00:00Z",
+    openShiftId: SHIFT_ID,
+    ...overrides,
+  };
+}
+
 /** An open drawer: no count, no expected total and no variance, because none of the three exists yet. */
 export function openShift(overrides: Partial<ShiftView> = {}): ShiftView {
   return {
     id: SHIFT_ID,
+    registerId: REGISTER_ID,
+    registerName: "Main register",
     businessDate: "2026-03-23",
     status: "OPEN",
     openedBy: ACTOR,

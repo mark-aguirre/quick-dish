@@ -49,9 +49,10 @@ class StaffShiftController {
                 .body(opened.shift());
     }
 
+    /** The open shift of one drawer. A request that names no register means the restaurant's oldest open one. */
     @GetMapping("/api/staff/v1/shifts/current")
-    ResponseEntity<CurrentShiftView> currentShift() {
-        return shifts.currentShift()
+    ResponseEntity<CurrentShiftView> currentShift(@RequestParam(required = false) UUID registerId) {
+        return shifts.currentShift(registerId)
                 .map(current -> ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(current))
                 .orElseGet(() -> ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build());
     }
@@ -106,12 +107,13 @@ class StaffShiftController {
                 .body(shifts.takeXRead(shiftId));
     }
 
-    /** The float counted into the drawer, and nothing else. */
+    /** Which drawer is being opened and the float counted into it. An absent register means the only one. */
     record OpenShiftBody(@JsonDeserialize(using = CanonicalUuidDeserializer.class) UUID clientRequestId,
+            @JsonDeserialize(using = CanonicalUuidDeserializer.class) UUID registerId,
             long openingFloatCentavos) {
 
         OpenShiftCommand toCommand() {
-            return new OpenShiftCommand(clientRequestId, openingFloatCentavos);
+            return new OpenShiftCommand(clientRequestId, registerId, openingFloatCentavos);
         }
     }
 

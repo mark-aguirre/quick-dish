@@ -138,6 +138,11 @@ class SecurityConfiguration {
                         // judges the manager's credentials, status and permissions, and a cashier who could not
                         // reach this route could never be approved for anything.
                         .requestMatchers(HttpMethod.POST, "/api/staff/v1/overrides").authenticated()
+                        // Reopening a locked terminal. It sits under /auth so the tightest rate-limit budget
+                        // covers it, but unlike every other route there it needs a session: the lock kept one,
+                        // and the code only proves the member it already names is still at the terminal.
+                        .requestMatchers(HttpMethod.POST, "/api/staff/v1/auth/unlock")
+                        .hasAuthority(perm(StaffPermission.TERMINAL_UNLOCK))
                         .requestMatchers(HttpMethod.GET, "/api/staff/v1/audit-events")
                         .hasAuthority(perm(StaffPermission.AUDIT_READ))
                         // The Data Privacy Act program. The register and the notice preview are the same
@@ -160,6 +165,13 @@ class SecurityConfiguration {
                         // manager prompt could never open. Approving a recorded variance and everything about a
                         // Z-read belong to the owner and the shift lead: a cashier closes a drawer, a manager
                         // closes a day. Each specific rule stands above the prefix rule it narrows.
+                        // Which drawers exist. Everyone who opens a shift reads them, to choose one; adding,
+                        // renaming and retiring one changes where money is attributed, so the counter does not
+                        // hold it and no override reaches it.
+                        .requestMatchers(HttpMethod.GET, "/api/staff/v1/registers")
+                        .hasAuthority(perm(StaffPermission.REGISTER_READ))
+                        .requestMatchers(HttpMethod.POST, "/api/staff/v1/registers")
+                        .hasAuthority(perm(StaffPermission.REGISTER_WRITE))
                         .requestMatchers(HttpMethod.POST, "/api/staff/v1/shifts")
                         .hasAuthority(perm(StaffPermission.SHIFT_OPEN))
                         .requestMatchers(HttpMethod.POST, "/api/staff/v1/shifts/*/close")
@@ -308,6 +320,13 @@ class SecurityConfiguration {
                         .hasAuthority(perm(StaffPermission.REPORT_READ))
                         // A restaurant's own team. Only an administrator changes access: a manager who could
                         // grant roles could grant themselves ADMIN, and the override layer would be decoration.
+                        //
+                        // Setting a terminal re-entry code is the exception, and stands above the rules it
+                        // narrows: a member may set their own with no extra permission, because the code grants
+                        // them nothing they do not already hold, and TerminalUnlockService requires STAFF_WRITE
+                        // to set anybody else's. A matcher cannot read "their own", which is why this one only
+                        // requires a session.
+                        .requestMatchers(HttpMethod.POST, "/api/staff/v1/staff/*/terminal-pin").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/staff/v1/staff/**")
                         .hasAuthority(perm(StaffPermission.STAFF_READ))
                         .requestMatchers("/api/staff/v1/staff/**").hasAuthority(perm(StaffPermission.STAFF_WRITE))

@@ -11,6 +11,8 @@ export type DrawerBlock = components["schemas"]["DrawerBlock"];
 export type CashMovementView = components["schemas"]["CashMovementView"];
 export type CashMovementKind = components["schemas"]["CashMovementKind"];
 export type CashMovementReason = components["schemas"]["CashMovementReason"];
+export type Register = components["schemas"]["Register"];
+export type RegisterList = components["schemas"]["RegisterList"];
 export type RegisterRead = components["schemas"]["RegisterReadView"];
 export type ZRead = components["schemas"]["ZReadView"];
 export type ZReadPage = components["schemas"]["ZReadPage"];
@@ -23,6 +25,7 @@ export const MAX_COUNT_CENTAVOS = 1_000_000_000;
 export const MAX_MOVEMENT_CENTAVOS = 100_000_000;
 export const MIN_MOVEMENT_CENTAVOS = 1;
 export const MAX_NOTE_LENGTH = 280;
+export const MAX_REGISTER_NAME_LENGTH = 60;
 
 /** The hour a trading day starts in Manila. Before it, a Z-read must name the date it closes (design D10). */
 export const DAY_START_HOUR = 4;
@@ -51,6 +54,58 @@ export const MOVEMENT_REASON_LABELS: Readonly<Record<CashMovementReason, string>
   CORRECTION: "Correcting an earlier movement",
   OTHER: "Something else",
 };
+
+/** The drawers a cashier may open a shift on: the live ones, in the order the API listed them. */
+export function openableRegisters(registers: readonly Register[]): readonly Register[] {
+  return registers.filter((register) => register.active);
+}
+
+/**
+ * Which drawer a shift screen should be showing. The one already trading under this terminal's own choice wins,
+ * then any drawer that is trading, then the first live drawer: a cashier who opens the screen mid-shift should
+ * find the drawer they are standing at rather than an empty chooser.
+ */
+export function defaultRegisterId(registers: readonly Register[], chosen?: string): string | undefined {
+  const live = openableRegisters(registers);
+  const keep = live.find((register) => register.id === chosen);
+  if (keep) return keep.id;
+  return (live.find((register) => register.openShiftId !== null) ?? live[0])?.id;
+}
+
+/** Who may name, rename or retire a drawer. It changes where money is attributed, so the counter does not. */
+export function canManageRegisters(roles: readonly StaffRole[]): boolean {
+  return roles.includes("ADMIN") || roles.includes("MANAGER");
+}
+
+/** The first problem with a drawer's name, or undefined when it can be sent. */
+export function registerNameError(name: string): string | undefined {
+  const trimmed = name.trim();
+  if (trimmed === "") return "Give the register a name, such as Register 2.";
+  if (trimmed.length > MAX_REGISTER_NAME_LENGTH) return "Keep the name to 60 characters.";
+  if (/[\u0000-\u001f\u007f]/.test(trimmed)) return "The name must not contain control characters.";
+  return undefined;
+}
+
+/** This console's own sentence for a refused register act. */
+export function registerRefusal(code: string | undefined): string {
+  if (code === DEMO_READ_ONLY_CODE) return DEMO_READ_ONLY_MESSAGE;
+  switch (code) {
+    case "register-name-taken":
+      return "Another register already has that name, including a retired one. Choose a different name.";
+    case "register-has-open-shift":
+      return "A shift is open on this register. Count and close it before retiring the register.";
+    case "register-limit-reached":
+      return "This restaurant already has the most registers it can have. Retire one before adding another.";
+    case "register-name-invalid":
+      return "Check the name and try again.";
+    case "register-not-active":
+      return "That register has been retired. Choose one that is still in use.";
+    case "forbidden":
+      return "Your account can't change the registers.";
+    default:
+      return "We couldn't save that register. Try again.";
+  }
+}
 
 /** Who may close a business day: the Z-read is a manager's act, where a drawer count is a cashier's. */
 export function canCloseBusinessDay(roles: readonly StaffRole[]): boolean {
@@ -192,6 +247,8 @@ export function shiftRefusal(code: string | undefined): string {
       return "A shift is already open on this drawer. Close it before opening another.";
     case "shift-not-open":
       return "No shift is open on this drawer. Open one, then try again.";
+    case "register-not-active":
+      return "That register has been retired. Choose one that is still in use.";
     case "shift-not-closable":
       return "This shift is already closed. Open the next one to keep trading.";
     case "business-day-locked":

@@ -109,6 +109,11 @@ class CashMovement implements TenantScoped {
         return actorId;
     }
 
+    /** The key this movement was recorded under, which is also how its audit row — and its approver — is found. */
+    UUID getClientRequestId() {
+        return clientRequestId;
+    }
+
     Instant getCreatedAt() {
         return createdAt;
     }

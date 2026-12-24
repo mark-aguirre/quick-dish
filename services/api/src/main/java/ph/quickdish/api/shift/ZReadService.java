@@ -46,6 +46,11 @@ import ph.quickdish.api.tenant.TaxSettings;
  * the cutoff and committed after the read's queries is picked up by the <em>next</em> read instead of being lost to
  * both. "Every settled peso belongs to exactly one Z-read" is therefore a column a query can check.
  *
+ * <p>There is one read per business date for the whole restaurant, however many registers it runs: the drawer
+ * block sums every register's shifts that were counted inside the window, and the read is refused while any of
+ * them is still trading. A per-register reading is the X-read, which is the document a cashier takes of their own
+ * drawer.
+ *
  * <p>Taking it locks the business day for drawer and counter activity and leaves the provider rail running: no
  * shift may be opened for that date or an earlier one, which makes every cash write unreachable, while webhooks
  * keep settling and whatever settles after the cutoff is carried into the next read. Refusing a webhook to protect
@@ -264,10 +269,12 @@ public class ZReadService {
     /** No drawer may still be trading, and no read may already have closed this date or a later one. */
     private void requireGates(TenantId tenant, LocalDate businessDate) {
         transaction.executeWithoutResult(status -> {
-            shifts.findByRestaurantIdAndStatus(tenant.value(), ShiftStatus.OPEN).ifPresent(open -> {
+            // Every register, not one: a day whose second drawer is still trading is not a day that can be
+            // closed, and the document below sums every register's closed shifts.
+            if (shifts.existsByRestaurantIdAndStatus(tenant.value(), ShiftStatus.OPEN)) {
                 LOG.info("Z-read refused: a shift is still open");
                 throw ShiftRules.shiftOpen();
-            });
+            }
             zReads.findFirstByRestaurantIdOrderByBusinessDateDesc(tenant.value()).ifPresent(last -> {
                 if (!businessDate.isAfter(last.getBusinessDate())) {
                     LOG.info("Z-read refused: the business day is locked");

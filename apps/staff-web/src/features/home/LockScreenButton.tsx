@@ -1,43 +1,58 @@
 "use client";
 
 import { Lock } from "lucide-react";
-import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useSyncExternalStore } from "react";
+import { TerminalUnlockScreen } from "./TerminalUnlockScreen";
+import { LOCK_CHANGED_EVENT, LOCK_STORAGE_KEY } from "./terminal-unlock-view";
+
+interface LockScreenButtonProps {
+  /** The signed-in member, named on the locked screen so the next person sees whose shift is still running. */
+  displayName: string;
+}
+
+/** The locked flag lives in this browser, so a reload at a locked terminal comes back locked. */
+function subscribe(onChange: () => void): () => void {
+  window.addEventListener("storage", onChange);
+  window.addEventListener(LOCK_CHANGED_EVENT, onChange);
+  return () => {
+    window.removeEventListener("storage", onChange);
+    window.removeEventListener(LOCK_CHANGED_EVENT, onChange);
+  };
+}
+
+function lockedNow(): boolean {
+  return window.localStorage.getItem(LOCK_STORAGE_KEY) === "true";
+}
+
+/** The server renders an unlocked screen; the browser corrects it on its first read, with no flash of content. */
+function lockedOnServer(): boolean {
+  return false;
+}
+
+function setLocked(locked: boolean): void {
+  if (locked) window.localStorage.setItem(LOCK_STORAGE_KEY, "true");
+  else window.localStorage.removeItem(LOCK_STORAGE_KEY);
+  window.dispatchEvent(new Event(LOCK_CHANGED_EVENT));
+}
 
 /**
- * Locks the terminal between customers. QuickDish has no separate lock state, so this ends the session through
- * the same same-origin sign-out the account menu uses: the next person at this terminal signs in again.
+ * Locks the terminal between customers, keeping the session.
+ *
+ * It used to sign the member out, which meant a cashier typed their email and password every time they stepped
+ * away and a shift's session ended several times a service. The lock now covers the screen and the member comes
+ * back with their terminal PIN: the same session, the same roles, the same open drawer. Signing out is still
+ * offered on the locked screen, for a cashier who is going home or has forgotten the PIN.
  */
-export function LockScreenButton() {
-  const router = useRouter();
-  const [locking, setLocking] = useState(false);
-  const [failed, setFailed] = useState(false);
-
-  async function lock() {
-    setLocking(true);
-    setFailed(false);
-    try {
-      const response = await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
-      if (!response.ok) throw new Error("sign-out refused");
-      router.replace("/login");
-      router.refresh();
-    } catch {
-      setFailed(true);
-      setLocking(false);
-    }
-  }
+export function LockScreenButton({ displayName }: Readonly<LockScreenButtonProps>) {
+  const locked = useSyncExternalStore(subscribe, lockedNow, lockedOnServer);
 
   return (
     <div className="qh-lock">
-      {failed ? (
-        <p className="qh-lock__error" role="alert">
-          Couldn&apos;t lock the screen. Check your connection and try again.
-        </p>
-      ) : null}
-      <button type="button" className="qh-lock__button qd-focusable" disabled={locking} aria-busy={locking} onClick={() => void lock()}>
+      <button type="button" className="qh-lock__button qd-focusable" onClick={() => setLocked(true)}>
         <Lock className="qh-icon" size={20} strokeWidth={2} aria-hidden="true" focusable="false" />
-        <span>{locking ? "Locking" : "Lock screen"}</span>
+        <span>Lock screen</span>
       </button>
+      {locked ? <TerminalUnlockScreen displayName={displayName} onUnlocked={() => setLocked(false)} /> : null}
     </div>
   );
 }

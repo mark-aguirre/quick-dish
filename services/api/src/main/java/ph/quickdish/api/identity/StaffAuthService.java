@@ -57,6 +57,7 @@ public class StaffAuthService {
     private final JwtService jwt;
     private final LoginThrottle throttle;
     private final SignupThrottle signupThrottle;
+    private final TerminalUnlockService terminals;
     private final TransactionTemplate transactions;
     private final Clock clock;
     private final SecureRandom random = new SecureRandom();
@@ -64,7 +65,8 @@ public class StaffAuthService {
     StaffAuthService(StaffAccountService accounts, StaffUserRepository users,
             StaffRefreshTokenRepository refreshTokens, RestaurantDirectory restaurants,
             RestaurantProvisioningService provisioning, JwtService jwt, LoginThrottle throttle,
-            SignupThrottle signupThrottle, TransactionTemplate transactions, Clock clock) {
+            SignupThrottle signupThrottle, TerminalUnlockService terminals, TransactionTemplate transactions,
+            Clock clock) {
         this.accounts = accounts;
         this.users = users;
         this.refreshTokens = refreshTokens;
@@ -73,6 +75,7 @@ public class StaffAuthService {
         this.jwt = jwt;
         this.throttle = throttle;
         this.signupThrottle = signupThrottle;
+        this.terminals = terminals;
         this.transactions = transactions;
         this.clock = clock;
     }
@@ -135,6 +138,21 @@ public class StaffAuthService {
         // The transaction commits a family revocation too, so rejection is decided after it returns.
         Optional<StaffSession> session = transactions.execute(status -> rotate(tenant.get(), hash));
         return session.orElseThrow(() -> new ApiProblemException(HttpStatus.UNAUTHORIZED, INVALID_REFRESH_TOKEN));
+    }
+
+    /**
+     * Reopens a locked terminal for the member this request's session already names, by their PIN or badge code.
+     *
+     * <p>It is the opposite of {@link #logout}: nothing is revoked, nothing is reissued and no token changes
+     * hands. The answer is the profile the session already held, with the same roles, which is why locking a
+     * screen between customers no longer has to end a shift's session.
+     *
+     * @throws ApiProblemException 401 for a wrong code, a member with no code set and a member whose account is
+     *         gone, all of them the same refusal
+     * @throws TooManyRequestsException while a lockout from earlier wrong codes is still running
+     */
+    public StaffProfile unlockTerminal(UUID clientRequestId, String code) {
+        return terminals.unlock(clientRequestId, code);
     }
 
     /**
