@@ -22,7 +22,7 @@ describe("the audit event catalog", () => {
   it("labels every name the contract declares, and labels nothing twice", () => {
     const names = Object.keys(AUDIT_EVENT_LABELS);
 
-    expect(names).toHaveLength(72);
+    expect(names).toHaveLength(75);
     for (const name of names) {
       const label = AUDIT_EVENT_LABELS[name as keyof typeof AUDIT_EVENT_LABELS];
       expect(auditEventNameSchema.safeParse(name).success, name).toBe(true);
@@ -36,6 +36,12 @@ describe("the audit event catalog", () => {
     expect(auditEventNameSchema.safeParse("SOMETHING_NEW").success).toBe(false);
     expect(eventLabel("MENU_PRICE_CHANGED")).toBe("Price changed");
     expect(eventLabel("MANAGER_OVERRIDE_USED")).toBe("Manager approval used");
+  });
+
+  it("names the three acts a member of counter staff takes on a table's tab", () => {
+    expect(eventLabel("TAB_OPENED_BY_STAFF")).toBe("Tab opened by staff");
+    expect(eventLabel("TAB_ROUND_ADDED_BY_STAFF")).toBe("Round added by staff");
+    expect(eventLabel("TAB_SPLIT_PREPARED_BY_STAFF")).toBe("Bill split by staff");
   });
 
   it("names all six areas", () => {

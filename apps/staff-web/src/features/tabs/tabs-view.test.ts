@@ -3,17 +3,23 @@ import { describe, expect, it } from "vitest";
 import { refund as orderRefund } from "../orders/refund-fixtures";
 import {
   balanceCentavos,
+  canAddRound,
+  canPrepareBill,
   canRefundShare,
   canVoidShare,
   closeConsequence,
   closeReasonLabel,
+  hasChairlessRound,
   isLive,
+  liveRounds,
   refundableShareCentavos,
+  seatLabels,
   shareRefundRefusal,
+  splitRefusalSentence,
   statutoryDiscountCentavos,
   tabRefusalSentence,
 } from "./tabs-view";
-import type { StaffTabDetail, StaffTabShare, StaffTabSummary } from "./tabs-view";
+import type { StaffTabDetail, StaffTabRound, StaffTabShare, StaffTabSummary } from "./tabs-view";
 
 function summary(overrides: Partial<StaffTabSummary> = {}): StaffTabSummary {
   return {
@@ -60,6 +66,36 @@ function share(overrides: Partial<StaffTabShare> = {}): StaffTabShare {
 /** One refund of a share, in the two fields the refundable remainder reads. */
 function refund(amountCentavos: number, status: "PENDING" | "SUCCEEDED" | "FAILED"): StaffTabShare["refunds"][number] {
   return orderRefund({ amountCentavos, status });
+}
+
+/** One round of the tab, with the one line a by-item split would be assigned from. */
+function round(sequence: number, overrides: Partial<StaffTabRound> = {}): StaffTabRound {
+  return {
+    orderId: `4444444${sequence}-4444-4444-8444-444444444444`,
+    publicId: `5555555${sequence}-5555-4555-8555-555555555555`,
+    orderNumber: `A-00${sequence}`,
+    roundSequence: sequence,
+    chairLabel: "Chair 01",
+    status: "NEW",
+    placedAt: "2026-03-23T12:00:00Z",
+    netCentavos: 40000,
+    lines: [{
+      orderItemId: `6666666${sequence}-6666-4666-8666-666666666666`,
+      name: "Adobo",
+      quantity: 2,
+      unitPriceCentavos: 20000,
+      note: null,
+      lineTotalCentavos: 40000,
+      merchantDiscountCentavos: 0,
+      netLineTotalCentavos: 40000,
+      promotionLabel: null,
+      bundleLabel: null,
+      modifiers: [],
+      cancelledQuantity: 0,
+    }],
+    cancellable: true,
+    ...overrides,
+  };
 }
 
 describe("the tabs a restaurant is running", () => {
@@ -123,5 +159,64 @@ describe("the tabs a restaurant is running", () => {
 
   it("never offers PAID as a reason a person can choose", () => {
     expect(closeReasonLabel("PAID")).toBe("Paid in full");
+  });
+});
+
+describe("serving a table from the counter", () => {
+  it("takes a round only while the tab is open", () => {
+    expect(canAddRound({ status: "OPEN" })).toBe(true);
+    expect(canAddRound({ status: "SETTLING" })).toBe(false);
+    expect(canAddRound({ status: "CLOSED" })).toBe(false);
+  });
+
+  it("counts only the rounds that are on the bill, which are the ones a split is assigned from", () => {
+    const live = round(1);
+    const cancelled = round(2, { status: "CANCELLED", netCentavos: 0 });
+    const failed = round(3, { status: "PAYMENT_FAILED" });
+
+    expect(liveRounds({ rounds: [live, cancelled, failed] })).toEqual([live]);
+  });
+
+  it("prepares the bill only for an open tab that has food on it and no live plan", () => {
+    const rounds = [round(1)];
+    expect(canPrepareBill({ status: "OPEN", rounds, split: null })).toBe(true);
+    // Nothing has been ordered, so there is no bill to split.
+    expect(canPrepareBill({ status: "OPEN", rounds: [], split: null })).toBe(false);
+    expect(canPrepareBill({ status: "OPEN", rounds: [round(1, { status: "CANCELLED" })], split: null })).toBe(false);
+    // The shares are what gets paid once a plan is live, so the plan is not prepared twice.
+    expect(canPrepareBill({ status: "OPEN", rounds, split: { id: "33333333-3333-4333-8333-333333333333", mode: "FULL", shareCount: 1, amountDueCentavos: 40000, shares: [] } })).toBe(false);
+    expect(canPrepareBill({ status: "SETTLING", rounds, split: null })).toBe(false);
+  });
+
+  it("derives one seat per chair that ordered, first round first, folding a chair's second round in", () => {
+    const rounds = [round(1, { chairLabel: "Chair 02" }), round(2, { chairLabel: "Chair 01" }), round(3, { chairLabel: "Chair 02" })];
+
+    expect(seatLabels({ rounds })).toEqual(["Chair 02", "Chair 01"]);
+    expect(hasChairlessRound({ rounds })).toBe(false);
+  });
+
+  it("sees a round a cashier keyed as belonging to no seat, which is what refuses a seat split", () => {
+    const rounds = [round(1, { chairLabel: "Chair 01" }), round(2, { chairLabel: null })];
+
+    expect(hasChairlessRound({ rounds })).toBe(true);
+    expect(seatLabels({ rounds })).toEqual(["Chair 01"]);
+    // A cancelled chairless round is off the bill, so it refuses nothing.
+    expect(hasChairlessRound({ rounds: [round(1, { chairLabel: null, status: "CANCELLED" })] })).toBe(false);
+  });
+
+  it("explains a refused split in its own words, and falls back to the tab wording it shares", () => {
+    expect(splitRefusalSentence("tab-split-exists")).toBe("This bill is already split. Refresh to see the shares.");
+    expect(splitRefusalSentence("tab-partly-paid")).toBe("Part of this bill is already paid, so it can't be split again. Settle the rest share by share.");
+    expect(splitRefusalSentence("tab-split-paid")).toBe("Someone is already paying this bill, so the split can't be changed.");
+    expect(splitRefusalSentence("tab-share-not-payable")).toBe("One share would have nothing to pay. Choose another way to split it.");
+    expect(splitRefusalSentence("http-422")).toBe("This split can't be priced as asked. Check the units you assigned, or split it evenly.");
+    // A code the split dialog has no sentence of its own for still reads as the tab's.
+    expect(splitRefusalSentence("not-found")).toBe("This tab was not found. Refresh the list.");
+    expect(splitRefusalSentence(undefined)).toBe("Something went wrong. Refresh and try again.");
+  });
+
+  it("tells a cashier which table to open instead when one already has a tab", () => {
+    expect(tabRefusalSentence("tab-conflict")).toBe("That table already has an open tab. Open that one instead.");
+    expect(tabRefusalSentence("ordering-paused")).toBe("Ordering is paused. A manager has to resume it before a tab can be opened.");
   });
 });

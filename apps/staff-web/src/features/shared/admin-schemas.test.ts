@@ -8,6 +8,7 @@ import {
   staffOrderDetailSchema,
   staffOrderPageSchema,
   staffPaymentPageSchema,
+  staffTabDetailSchema,
 } from "./admin-schemas";
 
 /**
@@ -468,5 +469,79 @@ describe("the staff payment page schema", () => {
     expect(page.items[0].refundCount).toBe(0);
     expect(page.items[0].reconciliationCode).toBe("EXTERNAL_REFUND");
     expect(page.summary.netCollectedCentavos).toBe(0);
+  });
+});
+/** One round a by-item split is assigned from: the round's public id plus every field of its one line. */
+const TAB_ROUND = {
+  orderId: "7c1b2a3d-1111-4111-8111-111111111111",
+  publicId: "7c1b2a3d-2222-4222-8222-222222222222",
+  orderNumber: "20260323-0007",
+  roundSequence: 1,
+  chairLabel: null,
+  status: "NEW",
+  placedAt: "2026-03-23T12:00:00Z",
+  netCentavos: 36000,
+  lines: [{
+    orderItemId: "7c1b2a3d-3333-4333-8333-333333333333",
+    name: "Chicken adobo",
+    quantity: 2,
+    unitPriceCentavos: 20000,
+    note: "No garlic",
+    lineTotalCentavos: 40000,
+    merchantDiscountCentavos: 4000,
+    netLineTotalCentavos: 36000,
+    promotionLabel: "Merienda 10% off",
+    bundleLabel: null,
+    modifiers: [{ group: "Rice", name: "Garlic rice", priceDeltaCentavos: 2000 }],
+    cancelledQuantity: 0,
+  }],
+  cancellable: true,
+} as const;
+const TAB_DETAIL = {
+  id: "7c1b2a3d-4444-4444-8444-444444444444",
+  tabNumber: 7,
+  tableLabel: "Table 12",
+  status: "OPEN",
+  closedReason: null,
+  openedAt: "2026-03-23T12:00:00Z",
+  closedAt: null,
+  flaggedAt: null,
+  roundCount: 1,
+  shareCount: 0,
+  paidShareCount: 0,
+  amountDueCentavos: 36000,
+  paidCentavos: 0,
+  unpaidCentavos: 0,
+  currency: "PHP",
+  serviceChargeRateBasisPoints: 0,
+  serviceChargeCentavos: 0,
+  grossCentavos: 40000,
+  merchantDiscountCentavos: 4000,
+  payableCentavos: 36000,
+  split: null,
+  rounds: [TAB_ROUND],
+  shares: [],
+} as const;
+describe("the staff tab detail schema", () => {
+  it("keeps a round's public id and every field of its lines, which a by-item split is built from", () => {
+    const parsed = staffTabDetailSchema.parse(structuredClone(TAB_DETAIL));
+
+    expect(parsed).toEqual(TAB_DETAIL);
+    expect(parsed.rounds[0].publicId).toBe(TAB_ROUND.publicId);
+    expect(parsed.rounds[0].lines[0].orderItemId).toBe(TAB_ROUND.lines[0].orderItemId);
+    expect(Object.keys(parsed.rounds[0]).sort()).toEqual([
+      "cancellable", "chairLabel", "lines", "netCentavos", "orderId", "orderNumber", "placedAt", "publicId",
+      "roundSequence", "status",
+    ]);
+    expect(Object.keys(parsed.rounds[0].lines[0]).sort()).toEqual([
+      "bundleLabel", "cancelledQuantity", "lineTotalCentavos", "merchantDiscountCentavos", "modifiers", "name",
+      "netLineTotalCentavos", "note", "orderItemId", "promotionLabel", "quantity", "unitPriceCentavos",
+    ]);
+  });
+  it("refuses a round with no public id, because a by-item assignment could not name it", () => {
+    const round = structuredClone(TAB_ROUND) as Record<string, unknown>;
+    delete round.publicId;
+
+    expect(staffTabDetailSchema.safeParse({ ...structuredClone(TAB_DETAIL), rounds: [round] }).success).toBe(false);
   });
 });

@@ -192,6 +192,12 @@ class StaffPermissionMatrixIT {
                                 StaffPermission.PAYMENT_CASH_VOID)
                         .alsoByOverride(StaffPermission.ORDER_REFUND, StaffPermission.PAYMENT_CASH_VOID),
                 Route.get("/api/staff/v1/tabs", StaffPermission.TAB_READ),
+                // Serving a table from the counter. The round's rule names ORDER_CREATE, because a round is an
+                // order placed at a table; both the open and the split rules sit above the tab-read fallback,
+                // which is the order these three cases exist to hold in place.
+                Route.post("/api/staff/v1/tabs", StaffPermission.TAB_OPEN),
+                Route.post("/api/staff/v1/tabs/" + NOTHING + "/rounds", StaffPermission.ORDER_CREATE),
+                Route.post("/api/staff/v1/tabs/" + NOTHING + "/splits", StaffPermission.TAB_SPLIT_CREATE),
                 Route.post("/api/staff/v1/tabs/" + NOTHING + "/close", StaffPermission.TAB_CLOSE),
                 Route.post("/api/staff/v1/tabs/" + NOTHING + "/move", StaffPermission.TAB_MOVE),
                 Route.post("/api/staff/v1/tabs/" + NOTHING + "/shares/" + NOTHING + "/void",

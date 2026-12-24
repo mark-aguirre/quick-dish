@@ -92,7 +92,11 @@ export function TabsWorkspace({ initialTabId }: Readonly<TabsWorkspaceProps> = {
   }, [reread]);
 
   useEffect(() => {
-    if (initialTabId) void open(initialTabId);
+    if (!initialTabId) return undefined;
+    // Started after this effect, the way the list read above is, so the first state update is not a cascading
+    // render inside the effect body.
+    const timer = window.setTimeout(() => void open(initialTabId), 0);
+    return () => window.clearTimeout(timer);
   }, [initialTabId, open]);
 
   function applyUpdate(updated: StaffTabDetail) {

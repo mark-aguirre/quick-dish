@@ -12,6 +12,8 @@ import java.util.UUID;
 import ph.quickdish.api.discount.DiscountPreference;
 import ph.quickdish.api.discount.StatutoryClaimType;
 import ph.quickdish.api.ordering.CheckoutRequest;
+import ph.quickdish.api.ordering.CheckoutRequest.BundleRequest;
+import ph.quickdish.api.ordering.CheckoutRequest.ItemRequest;
 import ph.quickdish.api.ordering.OrderActionReason;
 import ph.quickdish.api.promotion.BundleSelection;
 
@@ -79,8 +81,10 @@ public final class TabRequests {
     }
 
     /**
-     * The claimant's acknowledgement of the privacy notice, ticked on their own device. A share is always claimed
-     * there, so this channel is never a counter attestation and the row names no staff member.
+     * The claimant's acknowledgement of the privacy notice: ticked on their own device when the diners split the
+     * bill themselves, and attested by the cashier who showed them the notice when the counter prepares it. Which
+     * of the two it was is derived from the authenticated caller and never from this body, so a request can
+     * never claim to be a counter.
      *
      * @param noticeVersion the version the claimant was shown, stored as sent
      * @param acknowledged true only; false is the same refusal as an absent consent block
@@ -120,9 +124,9 @@ public final class TabRequests {
      */
     public record StaffRoundRequest(
             @NotNull UUID clientRequestId,
-            @Size(max = MAX_LINES) List<@Valid CheckoutRequest.ItemRequest> items,
+            @Size(max = MAX_LINES) List<@Valid ItemRequest> items,
             @Size(max = MAX_PROMO_CODE) String promoCode,
-            @Size(max = BundleSelection.MAX_BUNDLES) List<@Valid CheckoutRequest.BundleRequest> bundles) {
+            @Size(max = BundleSelection.MAX_BUNDLES) List<@Valid BundleRequest> bundles) {
 
         /** The same body a diner sends, so the cart, bundle and code rules are read in exactly one place. */
         public CheckoutRequest toCheckoutRequest() {

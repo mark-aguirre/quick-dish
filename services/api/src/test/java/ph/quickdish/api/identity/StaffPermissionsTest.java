@@ -67,6 +67,27 @@ class StaffPermissionsTest {
     }
 
     @Test
+    void servingATableFromTheCounterIsTheCountersOwnWorkAndNoGrantCanReachIt() {
+        // Opening a tab starts a bill and preparing its split freezes what each share owes, so each is a
+        // permission of its own rather than part of reading the tab.
+        for (StaffRole role : List.of(StaffRole.ADMIN, StaffRole.MANAGER, StaffRole.CASHIER)) {
+            assertThat(StaffPermissions.of(role)).as(role.name())
+                    .contains(StaffPermission.TAB_OPEN, StaffPermission.TAB_SPLIT_CREATE,
+                            StaffPermission.ORDER_CREATE);
+        }
+        for (StaffRole role : List.of(StaffRole.KITCHEN, StaffRole.DEMO)) {
+            assertThat(StaffPermissions.of(role)).as(role.name())
+                    .doesNotContain(StaffPermission.TAB_OPEN, StaffPermission.TAB_SPLIT_CREATE);
+        }
+        assertThat(StaffPermissions.DEMO_REFUSED)
+                .contains(StaffPermission.TAB_OPEN, StaffPermission.TAB_SPLIT_CREATE);
+        // Neither is overridable: a manager cannot hand these to somebody the matrix refuses them to, because
+        // the three roles that may serve a table already hold both outright.
+        assertThat(StaffPermissions.isOverridable(StaffPermission.TAB_OPEN)).isFalse();
+        assertThat(StaffPermissions.isOverridable(StaffPermission.TAB_SPLIT_CREATE)).isFalse();
+    }
+
+    @Test
     void aCashierWorksTheCounterAndTakesMoneyBackOnlyUnderAManagersGrant() {
         Set<StaffPermission> cashier = StaffPermissions.of(StaffRole.CASHIER);
 

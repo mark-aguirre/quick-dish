@@ -16,6 +16,7 @@ import {
   productsInCategory,
   setCartLineNote,
   setCartLineQuantity,
+  tabRoundRefusal,
   toCheckoutItems,
   toggleModifierOption,
 } from "./order-entry-view";
@@ -170,9 +171,23 @@ describe("counter order entry", () => {
 
   it("says every refusal in the console's own words", () => {
     expect(orderEntryRefusal("staff-order-not-available")).toContain("table tabs");
+    // Table-tab mode is no longer a dead end: the sentence names the way through it.
+    expect(orderEntryRefusal("staff-order-not-available")).toContain("add a round to it");
     expect(orderEntryRefusal("ordering-paused")).toContain("paused");
     expect(orderEntryRefusal("product-sold-out")).toContain("sold out");
     expect(orderEntryRefusal("not-found")).toContain("table");
     expect(orderEntryRefusal(undefined)).toContain("Nothing was charged");
+  });
+
+  it("says a refused round in the round screen's own words, never the backend's", () => {
+    expect(tabRoundRefusal("tab-settling")).toBe("This table has asked for the bill. Pay the shares or cancel the split before adding more food.");
+    expect(tabRoundRefusal("tab-closed")).toBe("This tab is closed. Start a new tab for the table.");
+    expect(tabRoundRefusal("ordering-paused")).toContain("paused");
+    expect(tabRoundRefusal("product-sold-out")).toContain("sold out");
+    expect(tabRoundRefusal("not-found")).toContain("Tabs");
+    expect(tabRoundRefusal("request-key-reused")).toContain("already sent");
+    expect(tabRoundRefusal("forbidden")).toBe("Your account can't add rounds.");
+    // A round is cooked, not charged, so the fallback promises nothing about money.
+    expect(tabRoundRefusal(undefined)).toBe("We couldn't send this round. Nothing was ordered. Try again.");
   });
 });

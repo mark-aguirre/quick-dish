@@ -11,9 +11,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.yaml.snakeyaml.Yaml;
+import ph.quickdish.api.audit.AuditEvent;
 
 /**
  * Guards the checked-in OpenAPI baseline: it is OpenAPI 3.1, every reference resolves, the Task 3
@@ -25,14 +27,17 @@ class OpenApiContractTest {
     private static final Pattern REF = Pattern.compile("^\\s*\\$ref:\\s*'#/([^']+)'\\s*$");
 
     /** The permission each staff tab operation names, which is what its description has to state. */
-    private static final Map<String, String> TAB_PERMISSIONS = Map.of(
-            "get /api/staff/v1/tabs", "TAB_READ",
-            "get /api/staff/v1/tabs/{tabId}", "TAB_READ",
-            "post /api/staff/v1/tabs/{tabId}/close", "TAB_CLOSE",
-            "post /api/staff/v1/tabs/{tabId}/move", "TAB_MOVE",
-            "post /api/staff/v1/tabs/{tabId}/shares/{shareId}/void", "TAB_SHARE_VOID",
-            "post /api/staff/v1/tabs/{tabId}/shares/{shareId}/refunds", "TAB_SHARE_REFUND",
-            "get /api/staff/v1/tabs/{tabId}/shares/{shareId}/receipt", "RECEIPT_READ");
+    private static final Map<String, String> TAB_PERMISSIONS = Map.ofEntries(
+            Map.entry("get /api/staff/v1/tabs", "TAB_READ"),
+            Map.entry("get /api/staff/v1/tabs/{tabId}", "TAB_READ"),
+            Map.entry("post /api/staff/v1/tabs", "TAB_OPEN"),
+            Map.entry("post /api/staff/v1/tabs/{tabId}/rounds", "ORDER_CREATE"),
+            Map.entry("post /api/staff/v1/tabs/{tabId}/splits", "TAB_SPLIT_CREATE"),
+            Map.entry("post /api/staff/v1/tabs/{tabId}/close", "TAB_CLOSE"),
+            Map.entry("post /api/staff/v1/tabs/{tabId}/move", "TAB_MOVE"),
+            Map.entry("post /api/staff/v1/tabs/{tabId}/shares/{shareId}/void", "TAB_SHARE_VOID"),
+            Map.entry("post /api/staff/v1/tabs/{tabId}/shares/{shareId}/refunds", "TAB_SHARE_REFUND"),
+            Map.entry("get /api/staff/v1/tabs/{tabId}/shares/{shareId}/receipt", "RECEIPT_READ"));
 
     private static Map<String, Object> document;
 
@@ -798,14 +803,17 @@ class OpenApiContractTest {
             assertThat(at(operation, "tags")).as(route).isEqualTo(List.of("Tabs"));
             assertThat(map(at(operation, "responses")).keySet()).as(route).contains("404", "429");
         });
-        Map<String, String> staff = Map.of(
-                "get /api/staff/v1/tabs", "listStaffTabs",
-                "get /api/staff/v1/tabs/{tabId}", "getStaffTab",
-                "post /api/staff/v1/tabs/{tabId}/close", "closeTab",
-                "post /api/staff/v1/tabs/{tabId}/move", "moveTab",
-                "post /api/staff/v1/tabs/{tabId}/shares/{shareId}/void", "voidShare",
-                "post /api/staff/v1/tabs/{tabId}/shares/{shareId}/refunds", "refundShare",
-                "get /api/staff/v1/tabs/{tabId}/shares/{shareId}/receipt", "getStaffShareReceipt");
+        Map<String, String> staff = Map.ofEntries(
+                Map.entry("get /api/staff/v1/tabs", "listStaffTabs"),
+                Map.entry("get /api/staff/v1/tabs/{tabId}", "getStaffTab"),
+                Map.entry("post /api/staff/v1/tabs", "openStaffTab"),
+                Map.entry("post /api/staff/v1/tabs/{tabId}/rounds", "addStaffTabRound"),
+                Map.entry("post /api/staff/v1/tabs/{tabId}/splits", "createStaffTabSplit"),
+                Map.entry("post /api/staff/v1/tabs/{tabId}/close", "closeTab"),
+                Map.entry("post /api/staff/v1/tabs/{tabId}/move", "moveTab"),
+                Map.entry("post /api/staff/v1/tabs/{tabId}/shares/{shareId}/void", "voidShare"),
+                Map.entry("post /api/staff/v1/tabs/{tabId}/shares/{shareId}/refunds", "refundShare"),
+                Map.entry("get /api/staff/v1/tabs/{tabId}/shares/{shareId}/receipt", "getStaffShareReceipt"));
         // Reading a bill, closing it and moving it are the counter's work; voiding a share and refunding one are
         // a manager's, or a cashier's with a manager standing there.
         staff.forEach((route, operationId) -> {
@@ -825,7 +833,7 @@ class OpenApiContractTest {
         // The token is handed over once, by the operation that opens or joins the tab, and never read back.
         for (String name : List.of("Tab", "TabRound", "TabSplit", "TabShare", "StaffTabSummary", "StaffTabRound",
                 "TabShareCheckoutStart", "CreateSplitRequest", "TabSplitAssignment", "CloseTabRequest",
-                "MoveTabRequest", "VoidShareRequest")) {
+                "MoveTabRequest", "VoidShareRequest", "OpenTabRequest", "StaffTabRoundRequest")) {
             assertThat(at(schemas, name, "additionalProperties")).as(name).isEqualTo(false);
             assertThat(map(at(schemas, name, "properties")).keySet()).as(name).noneMatch(property -> property
                     .toLowerCase().matches(".*(key|bucket|secret|credential|hash|tabtoken|accesstoken|scene"
@@ -844,6 +852,19 @@ class OpenApiContractTest {
             assertThat(map(at(composed.get(1), "properties")).keySet()).as(name).noneMatch(property -> property
                     .toLowerCase().matches(".*(tabtoken|accesstoken|hash|secret|credential|customername).*"));
         }
+        // A by-item plan names a round by its public id and a line by its orderItemId, so the console cannot
+        // build one unless both are required of every staff round.
+        assertThat((List<Object>) at(schemas, "StaffTabRound", "required")).contains("publicId", "lines");
+        assertThat(at(schemas, "StaffTabRound", "properties", "lines", "items", "$ref"))
+                .isEqualTo("#/components/schemas/TabRoundItem");
+        assertThat(at(schemas, "StaffTabRound", "properties", "lines", "maxItems")).isEqualTo(200);
+        // What a member of staff may send: no price, no amount, no total, and no claim on a round.
+        assertThat((List<Object>) at(schemas, "OpenTabRequest", "required"))
+                .containsExactly("clientRequestId", "tableId");
+        assertThat((List<Object>) at(schemas, "StaffTabRoundRequest", "required"))
+                .containsExactly("clientRequestId", "items");
+        assertThat(map(at(schemas, "StaffTabRoundRequest", "properties")).keySet())
+                .containsExactlyInAnyOrder("clientRequestId", "items", "bundles", "promoCode");
         assertThat(at(schemas, "TabStatus", "enum")).isEqualTo(List.of("OPEN", "SETTLING", "CLOSED"));
         assertThat(at(schemas, "TabShareStatus", "enum")).isEqualTo(List.of("PLANNED", "PAYING", "PAID", "VOID"));
         assertThat(at(schemas, "TabSplitMode", "enum")).isEqualTo(List.of("FULL", "EVEN", "ITEMS", "SEATS"));
@@ -857,6 +878,23 @@ class OpenApiContractTest {
         assertThat(String.valueOf(at(schemas, "RestaurantSettingsRequest", "properties", "orderingMode",
                 "description"))).contains("unchanged");
         assertThat(String.valueOf(at(document, "tags").toString())).contains("tab-mode-change-blocked");
+    }
+
+    /**
+     * The trail the console reads is the trail the server writes. The console's label map is typed over the
+     * contract's enum, so a name in {@link AuditEvent} that the contract omits would be an event the staff
+     * screen could never render, and one the contract declares that Java does not would be a label for nothing.
+     */
+    @Test
+    void theContractDeclaresExactlyTheAuditEventsTheServerCanWrite() {
+        Map<String, Object> schemas = map(at(document, "components", "schemas"));
+
+        List<Object> declared = (List<Object>) at(schemas, "AuditEventName", "enum");
+
+        assertThat(declared)
+                .containsExactlyInAnyOrderElementsOf(Stream.of(AuditEvent.values()).map(Enum::name).toList());
+        assertThat(declared)
+                .contains("TAB_OPENED_BY_STAFF", "TAB_ROUND_ADDED_BY_STAFF", "TAB_SPLIT_PREPARED_BY_STAFF");
     }
 
     @Test

@@ -328,12 +328,13 @@ public class CheckoutService {
         UUID key = requireClientRequestId(command.clientRequestId());
         TenantId tenant = table.tenantId();
         OrderChannel channel = command.channel();
-        // The channel is deliberately out of the digest: a round placed before cashier entry existed stored a
-        // fingerprint computed from these six values, and a retry of one of those must still replay rather than
-        // read as a reused key. Two rounds can only collide here by sharing a request key, and `replayRound`
-        // already refuses a key that named another tab's order.
+        // A diner's round writes exactly the bytes it always did, because its channel is DINE_IN_QR and the
+        // digest only changes shape for a staff-entered one: a round placed before cashier entry existed still
+        // replays rather than reading as a reused key. A cashier's round has no chair to write, so the channel
+        // takes the chair's place — which is also what makes the same key with a different channel a different
+        // request rather than a null-pointer.
         byte[] fingerprint = fingerprint(table.tableId(), table.chairId(), command.items(), null,
-                command.promoCode(), command.bundles());
+                command.promoCode(), command.bundles(), channel);
 
         lockRequestKey(tenant, key);
         Optional<Order> earlier = orders.findByRestaurantIdAndClientRequestId(tenant.value(), key);

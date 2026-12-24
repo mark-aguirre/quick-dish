@@ -15,6 +15,7 @@ const ORDER = "66666666-6666-4666-8666-666666666666";
 const SIZE_GROUP = "77777777-7777-4777-8777-777777777777";
 const REGULAR = "88888888-8888-4888-8888-888888888888";
 const LARGE = "99999999-9999-4999-8999-999999999999";
+const TAB_ID = "21212121-2121-4121-8121-212121212121";
 
 const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }));
 const problem = (code: string, status = 409) =>
@@ -376,5 +377,173 @@ describe("the counter screen on a counter-sized display", () => {
     expect(screen.queryByTestId("order-entry-line")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Clear order" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Pay ₱0.00" })).toBeDisabled();
+  });
+});
+
+/** The tab a cashier is keying a round on, with one round already on it. */
+function tab(overrides: Record<string, unknown> = {}) {
+  return {
+    id: TAB_ID,
+    tabNumber: 7,
+    tableLabel: "Table 12",
+    status: "OPEN",
+    closedReason: null,
+    openedAt: "2026-03-23T12:00:00Z",
+    closedAt: null,
+    flaggedAt: null,
+    roundCount: 1,
+    shareCount: 0,
+    paidShareCount: 0,
+    amountDueCentavos: 9_000,
+    paidCentavos: 0,
+    unpaidCentavos: 0,
+    currency: "PHP",
+    serviceChargeRateBasisPoints: 0,
+    serviceChargeCentavos: 0,
+    grossCentavos: 9_000,
+    merchantDiscountCentavos: 0,
+    payableCentavos: 9_000,
+    split: null,
+    shares: [],
+    rounds: [{
+      orderId: "23232323-2323-4323-8323-232323232323",
+      publicId: "24242424-2424-4424-8424-242424242424",
+      orderNumber: "A-001",
+      roundSequence: 1,
+      chairLabel: null,
+      status: "NEW",
+      placedAt: "2026-03-23T12:05:00Z",
+      netCentavos: 9_000,
+      lines: [{
+        orderItemId: "25252525-2525-4525-8525-252525252525",
+        name: "Barako coffee",
+        quantity: 1,
+        unitPriceCentavos: 9_000,
+        note: null,
+        lineTotalCentavos: 9_000,
+        merchantDiscountCentavos: 0,
+        netLineTotalCentavos: 9_000,
+        promotionLabel: null,
+        bundleLabel: null,
+        modifiers: [],
+        cancelledQuantity: 0,
+      }],
+      cancellable: true,
+    }],
+    ...overrides,
+  };
+}
+
+/** Routes the two catalog reads and the tab read; the table list is deliberately not one of them. */
+function routeRoundMode(loadedTab: unknown = tab()) {
+  fetchMock.mockImplementation((input) => {
+    const url = String(input);
+    if (url.startsWith("/api/catalog/categories")) return json(page(CATEGORIES));
+    if (url.startsWith("/api/catalog/products")) return json(page(PRODUCTS));
+    if (url === `/api/tabs/${TAB_ID}`) return json(loadedTab);
+    return json({ title: "unexpected" }, 500);
+  });
+}
+
+async function openRoundWorkspace(loadedTab: unknown = tab()) {
+  routeRoundMode(loadedTab);
+  render(<OrderEntryWorkspace tabId={TAB_ID} />);
+  await screen.findByRole("navigation", { name: "Menu categories" });
+}
+
+describe("the counter screen in round mode", () => {
+  beforeEach(stubWideViewport);
+
+  it("fixes the header to the tab and offers no channel or table to choose", async () => {
+    await openRoundWorkspace();
+
+    expect(screen.getByTestId("order-entry-tab")).toHaveTextContent("Tab 7 · Table 12");
+    expect(screen.queryByRole("radio", { name: "Dine-in" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("radio", { name: "Takeout" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Choose table" })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "This round" })).toBeInTheDocument();
+    expect(screen.getByText(/goes on the table's tab and is cooked now/)).toBeInTheDocument();
+    // The table list is the one read this screen does not make: the tab fixes the table.
+    expect(fetchMock.mock.calls.some(([input]) => String(input).startsWith("/api/tables/list"))).toBe(false);
+  });
+
+  it("ends in Send round to kitchen and carries no cash, receipt or discount control", async () => {
+    await openRoundWorkspace();
+    fireEvent.click(tile(/Barako coffee/));
+
+    expect(screen.getByRole("button", { name: "Send round to kitchen · ₱90.00" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: /^Pay ₱/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Take cash" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "View receipt" })).not.toBeInTheDocument();
+    // A claim belongs to the share its holder pays, which is where the split dialog attaches it.
+    expect(screen.queryByRole("button", { name: /discount/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Back to tab" })).toHaveAttribute("href", `/tabs?tab=${TAB_ID}`);
+  });
+
+  it("sends the cart as a round and reads back what the tab now holds, with nothing paid", async () => {
+    await openRoundWorkspace();
+    fireEvent.click(tile(/Barako coffee/));
+    fireEvent.change(screen.getByLabelText("Promo code"), { target: { value: " MERIENDA " } });
+    fetchMock.mockReturnValueOnce(json(tab({
+      roundCount: 2,
+      amountDueCentavos: 18_000,
+      rounds: [...tab().rounds, { ...tab().rounds[0], orderId: "26262626-2626-4626-8626-262626262626", publicId: "27272727-2727-4727-8727-272727272727", orderNumber: "A-002", roundSequence: 2 }],
+    }), 201));
+
+    fireEvent.click(screen.getByRole("button", { name: /^Send round to kitchen/ }));
+
+    await screen.findByTestId("order-entry-sent");
+    const call = fetchMock.mock.calls.at(-1);
+    expect(String(call?.[0])).toBe(`/api/tabs/${TAB_ID}/rounds`);
+    expect(bodyOf()).toEqual({
+      clientRequestId: REQUEST_KEY,
+      items: [{ productId: COFFEE, quantity: 1 }],
+      promoCode: "MERIENDA",
+    });
+    expect(screen.getByText(/Round 2 is with the kitchen/)).toBeInTheDocument();
+    expect(screen.getByTestId("order-entry-tab-total")).toHaveTextContent("₱180.00");
+    expect(screen.getByText("Nothing is paid yet. The table pays when the bill is split.")).toBeInTheDocument();
+  });
+
+  it("offers another round and a way back to the bill once the round is with the kitchen", async () => {
+    await openRoundWorkspace();
+    fireEvent.click(tile(/Barako coffee/));
+    fetchMock.mockReturnValueOnce(json(tab({ roundCount: 2 }), 201));
+    fireEvent.click(screen.getByRole("button", { name: /^Send round to kitchen/ }));
+    await screen.findByTestId("order-entry-sent");
+
+    expect(screen.getByRole("link", { name: "Back to tab" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Add another round" }));
+
+    expect(screen.queryByTestId("order-entry-sent")).not.toBeInTheDocument();
+    expect(screen.getByText("Tap an item to start this order.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Send round to kitchen · ₱0.00" })).toBeDisabled();
+  });
+
+  it("says a refused round in the round screen's own words and sends no second one", async () => {
+    await openRoundWorkspace();
+    fireEvent.click(tile(/Barako coffee/));
+    fetchMock.mockReturnValueOnce(problem("tab-settling"));
+
+    fireEvent.click(screen.getByRole("button", { name: /^Send round to kitchen/ }));
+
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("This table has asked for the bill. Pay the shares or cancel the split before adding more food."));
+    expect(screen.queryByTestId("order-entry-sent")).not.toBeInTheDocument();
+  });
+
+  it("keeps one request key across a retry of the same round, so the API sees a replay", async () => {
+    await openRoundWorkspace();
+    fireEvent.click(tile(/Barako coffee/));
+    fetchMock.mockReturnValueOnce(problem("staff-unavailable", 503));
+    fireEvent.click(screen.getByRole("button", { name: /^Send round to kitchen/ }));
+    await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
+
+    fetchMock.mockReturnValueOnce(json(tab({ roundCount: 2 }), 201));
+    fireEvent.click(screen.getByRole("button", { name: /^Send round to kitchen/ }));
+
+    await screen.findByTestId("order-entry-sent");
+    const sends = fetchMock.mock.calls.filter(([input]) => String(input) === `/api/tabs/${TAB_ID}/rounds`);
+    expect(sends).toHaveLength(2);
+    expect(sends.map(([, init]) => JSON.parse(String(init?.body)).clientRequestId)).toEqual([REQUEST_KEY, REQUEST_KEY]);
   });
 });

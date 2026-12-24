@@ -24,23 +24,56 @@ import ph.quickdish.api.identity.StaffRole;
  * without the migration would be refused at insert time, in production, by a constraint. So the enum, the category
  * list, the role list and the overridable-permission list are each compared with the text of the migration that
  * enforces them.
+ *
+ * <p>A later migration may widen one of those lists, which it does by dropping the check and re-adding it over
+ * the whole catalog again. The files are therefore read in order and searched from the end, so the list this
+ * test compares against is always the one the database is actually left holding.
  */
 class AuditEventCatalogTest {
 
-    private static final Path MIGRATION = Path.of("src", "main", "resources", "db", "migration",
-            "V34__staff_roles_and_audit.sql");
+    /**
+     * Every migration that declares or re-declares one of these lists, oldest first: {@code V34} declares them
+     * all, {@code V39} widened the three role lists for {@code DEMO}, and {@code V40} widened the event catalog
+     * for the three acts counter staff take on a tab.
+     */
+    private static final List<Path> MIGRATIONS = List.of(
+            Path.of("src", "main", "resources", "db", "migration", "V34__staff_roles_and_audit.sql"),
+            Path.of("src", "main", "resources", "db", "migration", "V39__demo_role.sql"),
+            Path.of("src", "main", "resources", "db", "migration", "V40__cashier_assisted_tabs.sql"));
 
     private static String migration;
 
     @BeforeAll
-    static void readTheMigration() throws IOException {
-        migration = Files.readString(MIGRATION, StandardCharsets.UTF_8).replace("\r\n", "\n");
+    static void readTheMigrations() throws IOException {
+        StringBuilder text = new StringBuilder();
+        for (Path path : MIGRATIONS) {
+            text.append(Files.readString(path, StandardCharsets.UTF_8).replace("\r\n", "\n")).append('\n');
+        }
+        migration = text.toString();
     }
 
     @Test
     void theDatabaseAcceptsExactlyTheEventsTheEnumDeclares() {
         assertThat(quotedNamesIn("audit_events_event_valid"))
                 .containsExactlyInAnyOrderElementsOf(names(AuditEvent.values()));
+    }
+
+    @Test
+    void theThreeActsOfCounterStaffOnATabAreMoneyEventsTheDatabaseAccepts() {
+        List<AuditEvent> acts = List.of(AuditEvent.TAB_OPENED_BY_STAFF, AuditEvent.TAB_ROUND_ADDED_BY_STAFF,
+                AuditEvent.TAB_SPLIT_PREPARED_BY_STAFF);
+
+        assertThat(quotedNamesIn("audit_events_event_valid"))
+                .containsAll(acts.stream().map(Enum::name).toList());
+        assertThat(acts).allSatisfy(event -> {
+            assertThat(event.category()).as(event.name()).isEqualTo(AuditCategory.MONEY);
+            assertThat(event.subjectType().name()).as(event.name()).isEqualTo("TAB");
+        });
+        assertThat(AuditEvent.TAB_OPENED_BY_STAFF.detailKeys()).containsExactly("tableLabel");
+        assertThat(AuditEvent.TAB_ROUND_ADDED_BY_STAFF.detailKeys())
+                .containsExactlyInAnyOrder("roundSequence", "lineCount", "netCentavos");
+        assertThat(AuditEvent.TAB_SPLIT_PREPARED_BY_STAFF.detailKeys())
+                .containsExactlyInAnyOrder("mode", "shareCount", "amountDueCentavos");
     }
 
     @Test
@@ -99,20 +132,41 @@ class AuditEventCatalogTest {
 
     /**
      * The quoted names inside one named constraint's body, which is how every list in the file is written. The
-     * declaration is the last mention of the name, because a widened check is dropped before it is re-added, and
-     * the body runs to whichever comes first: the end of the statement, or the next constraint of the same table.
+     * declaration is the last mention of the name that carries the check itself, because a widened check is
+     * dropped and validated by name as well, and the body runs to whichever comes first: the end of the
+     * statement, or the next constraint of the same table.
      */
     private static Set<String> quotedNamesIn(String constraintName) {
-        int start = migration.lastIndexOf("constraint " + constraintName);
-        assertThat(start).as(constraintName + " is declared in " + MIGRATION).isNotNegative();
+        int start = migration.lastIndexOf("constraint " + constraintName + " check");
+        assertThat(start).as(constraintName + " is declared in one of " + MIGRATIONS).isNotNegative();
         int end = Math.min(endAt(migration.indexOf(";", start)), endAt(migration.indexOf("),\n", start)));
-        String body = migration.substring(start, end);
-        Matcher matcher = Pattern.compile("'([A-Z_]+)'").matcher(body);
         Set<String> names = new java.util.LinkedHashSet<>();
-        while (matcher.find()) {
-            names.add(matcher.group(1));
+        for (String list : listsIn(migration.substring(start, end))) {
+            Matcher matcher = Pattern.compile("'([A-Z_]+)'").matcher(list);
+            while (matcher.find()) {
+                names.add(matcher.group(1));
+            }
         }
         return names;
+    }
+
+    /**
+     * The parts of a check's body that actually enumerate the permitted names. A list is written either as
+     * {@code column in ('A', 'B')} or as {@code column <@ array['A', 'B']::text[]}, and a body may hold more than
+     * one of the second kind. Everything outside such a list is excluded, because a check may compare another
+     * column against a constant as well — {@code audit_events_actor_roles_valid} also says
+     * {@code source = 'SYSTEM'}, which is a source and not a role anybody holds.
+     */
+    private static List<String> listsIn(String body) {
+        List<String> lists = new java.util.ArrayList<>();
+        Matcher matcher = Pattern.compile("array\\[([^]]*)]").matcher(body);
+        while (matcher.find()) {
+            lists.add(matcher.group(1));
+        }
+        if (lists.isEmpty()) {
+            lists.add(body);
+        }
+        return lists;
     }
 
     private static int endAt(int index) {
