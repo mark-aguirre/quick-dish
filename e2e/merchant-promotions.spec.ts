@@ -133,7 +133,7 @@ async function signIn(page: Page) {
   await page.goto(`${staffUrl}/login`);
   await page.getByLabel("Restaurant code").fill(tenantA.slug);
   await page.getByLabel("Email").fill(tenantA.email);
-  await page.getByLabel("Password").fill(tenantA.password);
+  await page.getByRole("textbox", { name: "Password", exact: true }).fill(tenantA.password);
   await Promise.all([page.waitForURL(signedIn), page.getByRole("button", { name: "Sign in" }).click()]);
 }
 

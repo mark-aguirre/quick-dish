@@ -1,4 +1,4 @@
-﻿import AxeBuilder from "@axe-core/playwright";
+import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import type { APIRequestContext, Page } from "@playwright/test";
 import { apiUrl, e2eSecret, signedIn, staffUrl } from "./fixtures";
@@ -62,7 +62,7 @@ async function signIn(page: Page, slug: string, who: Member) {
   await page.waitForLoadState("networkidle");
   await page.getByLabel("Restaurant code").fill(slug);
   await page.getByLabel("Email").fill(who.email);
-  await page.getByLabel("Password").fill(who.password);
+  await page.getByRole("textbox", { name: "Password", exact: true }).fill(who.password);
   await Promise.all([
     page.waitForURL(signedIn, { waitUntil: "domcontentloaded" }),
     page.getByRole("button", { name: "Sign in" }).click(),

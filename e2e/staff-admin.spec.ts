@@ -8,7 +8,7 @@ async function signIn(page: import("@playwright/test").Page) {
   await page.waitForLoadState("networkidle");
   await page.getByLabel("Restaurant code").fill(tenantA.slug);
   await page.getByLabel("Email").fill(tenantA.email);
-  await page.getByLabel("Password").fill(tenantA.password);
+  await page.getByRole("textbox", { name: "Password", exact: true }).fill(tenantA.password);
   await expect(page.getByLabel("Restaurant code")).toHaveValue(tenantA.slug);
   await expect(page.getByLabel("Email")).toHaveValue(tenantA.email);
   await Promise.all([

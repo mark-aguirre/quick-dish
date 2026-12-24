@@ -63,7 +63,7 @@ async function signIn(page: Page, slug: string, who: Member) {
   await page.waitForLoadState("networkidle");
   await page.getByLabel("Restaurant code").fill(slug);
   await page.getByLabel("Email").fill(who.email);
-  await page.getByLabel("Password").fill(who.password);
+  await page.getByRole("textbox", { name: "Password", exact: true }).fill(who.password);
   await Promise.all([
     page.waitForURL(signedIn, { waitUntil: "domcontentloaded" }),
     page.getByRole("button", { name: "Sign in" }).click(),
@@ -112,11 +112,24 @@ test.beforeAll(async ({ playwright }) => {
     const cashier = await colleague(request, headers, slug, `cashier-${slug}@quickdish.test`, "CASHIER");
     const manager = await colleague(request, headers, slug, `manager-${slug}@quickdish.test`, "MANAGER");
     // One dish to sell, keyed through the API because this file is about the till rather than the menu.
-    const category = await request.post(`${apiUrl}/api/staff/v1/categories`, { headers, data: { name: "Mains", displayPosition: 0 } });
+    const category = await request.post(`${apiUrl}/api/staff/v1/categories`, {
+      headers,
+      data: { name: "Mains", position: 0, available: true },
+    });
     expect(category.status(), await category.text()).toBe(201);
     const product = await request.post(`${apiUrl}/api/staff/v1/products`, {
       headers,
-      data: { categoryId: ((await category.json()) as { id: string }).id, name: "Pancit Canton", priceCentavos: 34_200, displayPosition: 0 },
+      data: {
+        categoryId: ((await category.json()) as { id: string }).id,
+        name: "Pancit Canton",
+        priceCentavos: 34_200,
+        position: 0,
+        available: true,
+        chefRecommended: false,
+        taxTreatment: "VATABLE",
+        statutoryDiscountEligible: true,
+        modifierGroups: [],
+      },
     });
     expect(product.status(), await product.text()).toBe(201);
     counter = { slug, admin, cashier, manager, cashierId: cashier.id };

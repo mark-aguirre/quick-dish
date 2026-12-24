@@ -28,10 +28,10 @@ async function signIn(browser: Browser, baseURL: string, target: string): Promis
         await expect(async () => {
           await page.getByLabel("Restaurant code").fill(code);
           await page.getByLabel("Email").fill(email);
-          await page.getByLabel("Password").fill(password);
+          await page.getByRole("textbox", { name: "Password", exact: true }).fill(password);
           await expect(page.getByLabel("Restaurant code")).toHaveValue(code);
           await expect(page.getByLabel("Email")).toHaveValue(email);
-          await expect(page.getByLabel("Password")).toHaveValue(password);
+          await expect(page.getByRole("textbox", { name: "Password", exact: true })).toHaveValue(password);
         }).toPass({ timeout: 20_000 });
         await page.getByRole("button", { name: "Sign in" }).click();
         try {

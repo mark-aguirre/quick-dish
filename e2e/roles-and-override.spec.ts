@@ -29,7 +29,7 @@ async function signIn(page: Page, tenant: TenantFixture, who: StaffFixture) {
   await page.waitForLoadState("networkidle");
   await page.getByLabel("Restaurant code").fill(tenant.slug);
   await page.getByLabel("Email").fill(who.email);
-  await page.getByLabel("Password").fill(who.password);
+  await page.getByRole("textbox", { name: "Password", exact: true }).fill(who.password);
   await Promise.all([
     page.waitForURL(signedIn, { waitUntil: "domcontentloaded" }),
     page.getByRole("button", { name: "Sign in" }).click(),

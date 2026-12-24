@@ -91,7 +91,7 @@ async function signInAsCashier(page: Page) {
   await page.waitForLoadState("networkidle");
   await page.getByLabel("Restaurant code").fill(slug);
   await page.getByLabel("Email").fill(cashier.email);
-  await page.getByLabel("Password").fill(cashier.password);
+  await page.getByRole("textbox", { name: "Password", exact: true }).fill(cashier.password);
   await Promise.all([
     page.waitForURL(signedIn, { waitUntil: "domcontentloaded" }),
     page.getByRole("button", { name: "Sign in" }).click(),

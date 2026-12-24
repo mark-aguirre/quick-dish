@@ -17,7 +17,7 @@ export async function login(page: Page, overrides: Partial<{ code: string; email
   await page.goto("/login");
   await page.getByLabel("Restaurant code").fill(c.code);
   await page.getByLabel("Email").fill(c.email);
-  await page.getByLabel("Password").fill(c.password);
+  await page.getByRole("textbox", { name: "Password", exact: true }).fill(c.password);
   await page.getByRole("button", { name: "Sign in" }).click();
 }
 

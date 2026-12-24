@@ -17,7 +17,7 @@ async function signIn(page: Page, code: string, email: string, password: string,
   await expect(async () => {
     await page.getByLabel("Restaurant code").fill(code);
     await page.getByLabel("Email").fill(email);
-    await page.getByLabel("Password").fill(password);
+    await page.getByRole("textbox", { name: "Password", exact: true }).fill(password);
     await expect(page.getByLabel("Restaurant code")).toHaveValue(code);
     await expect(page.getByLabel("Email")).toHaveValue(email);
   }).toPass({ timeout: 10_000 });
@@ -162,7 +162,7 @@ test("an administrator invites a cook, who joins, is promoted, resets their pass
     // The old password no longer signs them in; the new one does.
     await joiningPage.getByLabel("Restaurant code").fill(tenantA.slug);
     await joiningPage.getByLabel("Email").fill(email);
-    await joiningPage.getByLabel("Password").fill(FIRST_PASSWORD);
+    await joiningPage.getByRole("textbox", { name: "Password", exact: true }).fill(FIRST_PASSWORD);
     await joiningPage.getByRole("button", { name: "Sign in" }).click();
     await expect(joiningPage.getByRole("alert").filter({ hasText: "We couldn't sign you in" })).toBeVisible();
     await signIn(joiningPage, tenantA.slug, email, SECOND_PASSWORD, "/order-entry");
@@ -183,7 +183,7 @@ test("an administrator invites a cook, who joins, is promoted, resets their pass
     await landsOnSignIn(joiningPage, "/kitchen");
     await joiningPage.getByLabel("Restaurant code").fill(tenantA.slug);
     await joiningPage.getByLabel("Email").fill(email);
-    await joiningPage.getByLabel("Password").fill(SECOND_PASSWORD);
+    await joiningPage.getByRole("textbox", { name: "Password", exact: true }).fill(SECOND_PASSWORD);
     await joiningPage.getByRole("button", { name: "Sign in" }).click();
     await expect(joiningPage.getByRole("alert").filter({ hasText: "We couldn't sign you in" })).toBeVisible();
 
