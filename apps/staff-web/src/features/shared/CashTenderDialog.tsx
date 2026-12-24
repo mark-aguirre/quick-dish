@@ -4,13 +4,25 @@ import type { components } from "@quickdish/api-client";
 import { X } from "lucide-react";
 import { useState } from "react";
 import { AdminApiError, adminRequest } from "./admin-api";
-import { cashPaymentViewSchema } from "./admin-schemas";
+import { cashAllocationViewSchema, cashPaymentViewSchema } from "./admin-schemas";
 import { AccessibleDialog } from "./AccessibleDialog";
-import { TENDER_PRESET_CENTAVOS, cashRefusalSentence, changeCentavos, tenderHint, tenderIsAcceptable } from "./cash-tender";
+import { TENDER_PRESET_CENTAVOS, allocationIsAcceptable, cashRefusalSentence, changeCentavos, tenderHint, tenderIsAcceptable } from "./cash-tender";
 import { centavosToPesos, formatPhp, pesosToCentavos } from "./format";
 import { NumberPad, applyPadKey } from "./NumberPad";
+import { TenderAllocationPanel } from "./TenderAllocationPanel";
 
 export type CashPaymentView = components["schemas"]["CashPaymentView"];
+export type SubjectSettlement = components["schemas"]["SubjectSettlement"];
+export type CashAllocationView = components["schemas"]["CashAllocationView"];
+
+/** Where a bill's allocations are posted. The path segment is the kind in the spelling the URL uses. */
+export function settlementPath(settlement: SubjectSettlement): string {
+  return `/api/settlements/${settlement.subjectKind === "ORDER" ? "orders" : "shares"}/${settlement.subjectId}`;
+}
+
+function allocationPath(settlement: SubjectSettlement): string {
+  return `${settlementPath(settlement)}/cash-allocations`;
+}
 
 interface CashTenderDialogProps {
   /** What the screen showed as owed. It is sent as `expectedAmountDueCentavos`, so money is never taken against a figure nobody saw. */
@@ -20,20 +32,40 @@ interface CashTenderDialogProps {
   /** What this settles, in the words the cashier reads: an order number, or a tab and its share. */
   subject: string;
   /**
+   * The bill as the API states it, when the caller has read it. With one the dialog takes part of the bill
+   * against `/api/settlements/...`; without one it takes the whole of it against `tenderPath`, which is the
+   * single-tender request every caller sent before mixed tender and is still what an undivided sale sends.
+   */
+  settlement?: SubjectSettlement;
+  /**
    * Reads the subject again when the server says the amount moved, and answers its current amount due. Without
    * one the dialog says the amount changed and closes the tender rather than guessing a new figure.
    */
   onAmountChanged?: () => Promise<number | undefined>;
   /** Hands the collected tender to the caller, which refreshes what it shows and opens the receipt. */
   onCollected: (payment: CashPaymentView) => void;
+  /**
+   * Hands one allocation of a split bill to the caller, which refreshes the balance. It is called instead of
+   * `onCollected` whenever a `settlement` is given, because an allocation answers with the bill rather than with
+   * the subject's new status.
+   */
+  onAllocated?: (view: CashAllocationView) => void;
   onClose: () => void;
+}
+
+/** What one tender settled, however it was taken, which is all the success screen needs. */
+interface TakenTender {
+  amountCentavos: number;
+  tenderedCentavos: number;
+  changeCentavos: number;
+  remainingCentavos: number | undefined;
 }
 
 type Phase =
   | { kind: "editing" }
   | { kind: "sending" }
   | { kind: "refused"; message: string }
-  | { kind: "collected"; payment: CashPaymentView };
+  | { kind: "collected"; taken: TakenTender };
 
 /**
  * The one dialog behind every "Take cash": the counter screen, an order still awaiting payment, and an unpaid
@@ -45,26 +77,54 @@ type Phase =
  * `cash-amount-changed` is surfaced by reading the subject again and drawing the new figure — never by retrying
  * against an amount the cashier has not been shown.
  */
-export function CashTenderDialog({ amountDueCentavos, tenderPath, subject, onAmountChanged, onCollected, onClose }: Readonly<CashTenderDialogProps>) {
+export function CashTenderDialog({ amountDueCentavos, tenderPath, subject, settlement, onAmountChanged, onCollected, onAllocated, onClose }: Readonly<CashTenderDialogProps>) {
   const [clientRequestId] = useState(() => crypto.randomUUID());
-  const [amountDue, setAmountDue] = useState(amountDueCentavos);
+  const [amountDue, setAmountDue] = useState(settlement?.remainingCentavos ?? amountDueCentavos);
   const [tender, setTender] = useState("");
+  const [allocation, setAllocation] = useState("");
   const [phase, setPhase] = useState<Phase>({ kind: "editing" });
 
   const tendered = tender === "" ? undefined : pesosToCentavos(tender);
   const inFlight = phase.kind === "sending";
-  const acceptable = tenderIsAcceptable(amountDue, tendered);
-  const change = acceptable && tendered !== undefined ? changeCentavos(amountDue, tendered) : 0;
+  const splitting = settlement !== undefined && onAllocated !== undefined;
+  // How much of the bill this tender settles: what the cashier typed, or the whole balance, which is what an
+  // undivided sale always means and what the API reads an absent amount as.
+  const allocated = !splitting || allocation === "" ? amountDue : pesosToCentavos(allocation);
+  const allocationOk = !splitting || allocationIsAcceptable(amountDue, allocated);
+  const due = allocated ?? amountDue;
+  const acceptable = allocationOk && tenderIsAcceptable(due, tendered);
+  const change = acceptable && tendered !== undefined ? changeCentavos(due, tendered) : 0;
 
   async function confirm() {
-    if (inFlight || !acceptable || tendered === undefined) return;
+    if (inFlight || !acceptable || tendered === undefined || allocated === undefined) return;
     setPhase({ kind: "sending" });
     try {
+      if (splitting) {
+        const view = await adminRequest(allocationPath(settlement), cashAllocationViewSchema, {
+          method: "POST",
+          // An amount equal to the whole balance is still sent, because the screen showed a figure and the
+          // request has to name the one it showed. `expectedRemainingCentavos` is that balance.
+          body: JSON.stringify({ clientRequestId, amountCentavos: allocated, tenderedCentavos: tendered, expectedRemainingCentavos: amountDue }),
+        });
+        setPhase({ kind: "collected", taken: {
+          amountCentavos: view.allocation.amountCentavos,
+          tenderedCentavos: view.allocation.tenderedCentavos ?? tendered,
+          changeCentavos: view.allocation.changeCentavos ?? 0,
+          remainingCentavos: view.settlement.remainingCentavos,
+        } });
+        onAllocated(view);
+        return;
+      }
       const payment = await adminRequest(tenderPath, cashPaymentViewSchema, {
         method: "POST",
         body: JSON.stringify({ clientRequestId, tenderedCentavos: tendered, expectedAmountDueCentavos: amountDue }),
       });
-      setPhase({ kind: "collected", payment });
+      setPhase({ kind: "collected", taken: {
+        amountCentavos: payment.amountDueCentavos,
+        tenderedCentavos: payment.tenderedCentavos,
+        changeCentavos: payment.changeCentavos,
+        remainingCentavos: undefined,
+      } });
       onCollected(payment);
     } catch (error) {
       const code = error instanceof AdminApiError ? error.code : undefined;
@@ -83,7 +143,7 @@ export function CashTenderDialog({ amountDueCentavos, tenderPath, subject, onAmo
   }
 
   if (phase.kind === "collected") {
-    const { payment } = phase;
+    const { taken } = phase;
     return (
       <AccessibleDialog className="qct-dialog" labelledBy="cash-tender-title" onClose={onClose}>
         <header className="qo-detail__header">
@@ -96,11 +156,14 @@ export function CashTenderDialog({ amountDueCentavos, tenderPath, subject, onAmo
         <div className="qo-detail__section">
           <p className="qct-change" data-testid="cash-change">
             <span>Change</span>
-            <strong className="qo-money">{formatPhp(payment.changeCentavos)}</strong>
+            <strong className="qo-money">{formatPhp(taken.changeCentavos)}</strong>
           </p>
           <dl className="qct-figures">
-            <div><dt>Amount due</dt><dd className="qo-money">{formatPhp(payment.amountDueCentavos)}</dd></div>
-            <div><dt>Tendered</dt><dd className="qo-money">{formatPhp(payment.tenderedCentavos)}</dd></div>
+            <div><dt>Amount due</dt><dd className="qo-money">{formatPhp(taken.amountCentavos)}</dd></div>
+            <div><dt>Tendered</dt><dd className="qo-money">{formatPhp(taken.tenderedCentavos)}</dd></div>
+            {taken.remainingCentavos === undefined ? null : (
+              <div><dt>Still to pay</dt><dd className="qo-money" data-testid="cash-remaining">{formatPhp(taken.remainingCentavos)}</dd></div>
+            )}
           </dl>
           <div className="qct-actions">
             <button type="button" className="qct-button qct-button--primary qd-focusable" data-dialog-initial-focus onClick={onClose}>Done</button>
@@ -126,8 +189,20 @@ export function CashTenderDialog({ amountDueCentavos, tenderPath, subject, onAmo
         <div className="qct-left">
           <p className="qct-due">
             <span>Amount due</span>
-            <strong className="qo-money" data-testid="cash-amount-due">{formatPhp(amountDue)}</strong>
+            <strong className="qo-money" data-testid="cash-amount-due">{formatPhp(due)}</strong>
           </p>
+
+          {splitting ? (
+            <TenderAllocationPanel
+              amountDueCentavos={settlement.amountDueCentavos}
+              remainingCentavos={amountDue}
+              allocations={settlement.allocations}
+              amount={allocation}
+              allocatedCentavos={allocation === "" ? undefined : pesosToCentavos(allocation)}
+              disabled={inFlight}
+              onAmountChange={setAllocation}
+            />
+          ) : null}
 
           <label className="qct-field">
             <span>Cash received</span>
@@ -152,7 +227,7 @@ export function CashTenderDialog({ amountDueCentavos, tenderPath, subject, onAmo
                 }}
               />
             </span>
-            <small id="cash-tender-hint">{tenderHint(amountDue, tendered, tender !== "")}</small>
+            <small id="cash-tender-hint">{tenderHint(due, tendered, tender !== "")}</small>
           </label>
 
           <div className="qct-quick" role="group" aria-label="Quick tender">
@@ -161,13 +236,13 @@ export function CashTenderDialog({ amountDueCentavos, tenderPath, subject, onAmo
               <button
                 type="button"
                 className="qct-button qd-focusable"
-                aria-pressed={tender === centavosToPesos(amountDue)}
+                aria-pressed={tender === centavosToPesos(due)}
                 disabled={inFlight}
-                onClick={() => setTender(centavosToPesos(amountDue))}
+                onClick={() => setTender(centavosToPesos(due))}
               >
                 Exact
               </button>
-              {TENDER_PRESET_CENTAVOS.filter((preset) => preset >= amountDue).map((preset) => (
+              {TENDER_PRESET_CENTAVOS.filter((preset) => preset >= due).map((preset) => (
                 <button
                   key={preset}
                   type="button"

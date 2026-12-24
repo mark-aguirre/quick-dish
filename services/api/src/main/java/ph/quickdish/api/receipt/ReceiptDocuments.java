@@ -1,6 +1,7 @@
 package ph.quickdish.api.receipt;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -12,6 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.discount.StatutoryDiscountService;
 import ph.quickdish.api.ordering.PublicOrderView;
+import ph.quickdish.api.payment.OrderPaymentQuery;
 import ph.quickdish.api.payment.OrderPaymentQuery.PaidPayment;
 import ph.quickdish.api.payment.OrderRefundQuery;
 import ph.quickdish.api.payment.OrderRefundViews;
@@ -33,6 +35,7 @@ import ph.quickdish.api.receipt.ReceiptViews.ReceiptView;
 import ph.quickdish.api.receipt.ReceiptViews.RestaurantView;
 import ph.quickdish.api.receipt.ReceiptViews.StaffReceiptView;
 import ph.quickdish.api.receipt.ReceiptViews.StatutoryDiscountView;
+import ph.quickdish.api.receipt.ReceiptViews.TenderView;
 import ph.quickdish.api.tenant.TaxSettings;
 import ph.quickdish.api.tenant.VatRegistration;
 
@@ -53,9 +56,12 @@ class ReceiptDocuments {
     private final OrderRefundQuery refunds;
     private final PromotionApplicationService promotions;
     private final StatutoryDiscountService claims;
+    private final OrderPaymentQuery payments;
 
     ReceiptDocuments(ReceiptQuery query, ReceiptPrintRepository prints, RefundLineQuery refundLines,
-            OrderRefundQuery refunds, PromotionApplicationService promotions, StatutoryDiscountService claims) {
+            OrderRefundQuery refunds, PromotionApplicationService promotions, StatutoryDiscountService claims,
+            OrderPaymentQuery payments) {
+        this.payments = payments;
         this.query = query;
         this.prints = prints;
         this.refundLines = refundLines;
@@ -129,6 +135,7 @@ class ReceiptDocuments {
                         null, null),
                 new PaymentView(receipt.getPaymentMethod(), payment.settledAt(), payment.maskedProviderId(),
                         payment.tenderedCentavos(), payment.changeCentavos()),
+                tenders(payments.paidTendersOfShare(tenant, shareId)),
                 AmountsView.of(amounts, refunded), lines(lines, Map.of(), Map.of()),
                 shareStatutoryDiscount(tenant, shareId, share, amounts), List.of(),
                 shareCreditNotes(tenant, shareId, receipt), CURRENCY);
@@ -205,6 +212,7 @@ class ReceiptDocuments {
                         order.status(), order.cancelledAt()),
                 new PaymentView(receipt.getPaymentMethod(), payment.settledAt(), payment.maskedProviderId(),
                         payment.tenderedCentavos(), payment.changeCentavos()),
+                tenders(payments.paidTendersOfOrder(tenant, orderId)),
                 AmountsView.of(amounts, refunded), lines(lines, modifiers, cancelled),
                 statutoryDiscount(tenant, orderId, order, amounts),
                 promotions.findForOrder(tenant, orderId).stream()
@@ -226,6 +234,21 @@ class ReceiptDocuments {
                 receipt.getInvoiceSeries(), receipt.getBirPermitNumber(), receipt.getBirMin(),
                 receipt.getBirSerialNumber(), receipt.getBirAccreditationNumber(),
                 receipt.getBirPermitValidUntil(), receipt.getSeriesPrefix(), receipt.getVatRegistration());
+    }
+
+    /**
+     * Every tender that settled this sale, oldest first, each with its own amount, method, tender and change. An
+     * undivided sale has exactly one, which is why nothing a diner has ever been handed changes: the block simply
+     * repeats what the payment line above already says.
+     */
+    private static List<TenderView> tenders(List<PaidPayment> settled) {
+        return settled.stream()
+                // paidTenders answers newest first, because "the payment of this sale" is the last one that
+                // settled it. A receipt reads the other way: the order the money was handed over in.
+                .sorted(Comparator.comparing(PaidPayment::settledAt))
+                .map(tender -> new TenderView(tender.method(), tender.amountCentavos(),
+                        tender.tenderedCentavos(), tender.changeCentavos(), tender.settledAt()))
+                .toList();
     }
 
     private static List<LineView> lines(List<SoldLine> lines,

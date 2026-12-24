@@ -82,6 +82,7 @@ public class CashPaymentService {
     private final StatutoryDiscountService discounts;
     private final PromotionReservationService reservations;
     private final OpenShiftLookup openShifts;
+    private final SettlementLedger ledger;
     private final AuditTrail audit;
     private final TransactionTemplate transaction;
     private final Clock clock;
@@ -89,8 +90,9 @@ public class CashPaymentService {
     CashPaymentService(PaymentStore store, PaymentRepository payments, PaymentExpiryService expiry,
             PayableOrderService orders, OrderPaymentRelease orderRelease, TabQuery tabs,
             TabPaymentRelease tabRelease, StatutoryDiscountService discounts,
-            PromotionReservationService reservations, OpenShiftLookup openShifts, AuditTrail audit,
-            PlatformTransactionManager transactionManager, Clock clock) {
+            PromotionReservationService reservations, OpenShiftLookup openShifts, SettlementLedger ledger,
+            AuditTrail audit, PlatformTransactionManager transactionManager, Clock clock) {
+        this.ledger = ledger;
         this.store = store;
         this.payments = payments;
         this.expiry = expiry;
@@ -139,6 +141,29 @@ public class CashPaymentService {
      * @throws ph.quickdish.api.common.web.ApiProblemException the order route's refusals, with the share's own
      *         states behind {@code cash-not-collectable}: a {@code PAID} or {@code VOID} share takes no cash
      */
+    /**
+     * Takes part of one bill in cash, which is the same act {@link #collectForOrder} and {@link #collectForShare}
+     * perform: an allocation of the whole remaining balance is an undivided sale, and that is what a command with
+     * no stated amount asks for. Must be called without a transaction.
+     *
+     * @param kind which bill this settles, which is the only thing the two routes differ in
+     * @throws ph.quickdish.api.common.web.ApiProblemException the refusals of the two routes, plus
+     *         {@code 409 overpayment-refused} for an allocation above the remaining balance
+     */
+    @PreAuthorize("hasAuthority('PERM_PAYMENT_CASH_COLLECT')")
+    public CashPayment addCashAllocation(SubjectKind kind, UUID subjectId, CashTenderCommand command) {
+        Objects.requireNonNull(kind, "kind");
+        Objects.requireNonNull(subjectId, "subjectId");
+        Objects.requireNonNull(command, "command");
+        if (kind == SubjectKind.ORDER) {
+            return collectForOrder(subjectId, command);
+        }
+        UUID tabId = tabs.findShare(TenantContext.requireTenantId(), subjectId)
+                .map(TabShareFacts::tabId)
+                .orElseThrow(CashRules::notFound);
+        return collectForShare(tabId, subjectId, command);
+    }
+
     @PreAuthorize("hasAuthority('PERM_PAYMENT_CASH_COLLECT')")
     public CashPayment collectForShare(UUID tabId, UUID shareId, CashTenderCommand command) {
         Objects.requireNonNull(tabId, "tabId");
@@ -166,42 +191,55 @@ public class CashPaymentService {
 
     // --------------------------------------------------------------------------------------------- settling
 
-    /** The one write of an order's tender: the payment, the release, the redemptions and the audit row. */
+    /** The one write of an order's tender: the payment, the allocation, the release and the audit row. */
     private CashPayment settleOrder(TenantId tenant, UUID orderId, CashTenderCommand command, UUID actor) {
         // The shipped freeze: idempotent, and the one place that refuses a claim still waiting for a decision.
         PayableOrder frozen = orders.freezeForPayment(tenant, orderId).orElseThrow(CashRules::notFound);
         requireAwaitingPayment(frozen.status());
         long amountDue = requirePositiveAmount(frozen.amountDueCentavos());
-        requireExpectedAmount(amountDue, command);
-        long change = CashChange.of(amountDue, command.tenderedCentavos());
+        Instant now = clock.instant();
+        // The bill's own row, locked before the payment row, which keeps this product's one global lock order
+        // intact. Everything below is decided against a balance that cannot move until this transaction commits.
+        SettlementLedger.Balance bill = ledger.lockOrOpenForOrder(tenant, orderId, amountDue, now);
+        requireExpectedBalance(bill.remainingCentavos(), command);
+        long allocated = requireWithinBalance(command.allocatedCentavos(bill.remainingCentavos()), bill);
+        long change = CashChange.of(allocated, command.tenderedCentavos());
 
         // The open drawer this money goes into, locked for the rest of this transaction: a tender that observed
         // the shift open has committed before the close, which takes the same row, can.
         ShiftRef shift = openShifts.requireOpen(tenant);
 
-        Instant now = clock.instant();
         UUID paymentId = UUID.randomUUID();
         store.insertCashPayment(new PaymentStore.CashPayment(paymentId, tenant, orderId, null, null,
-                frozen.calculationSnapshotId(), amountDue, CURRENCY, command.tenderedCentavos(), change, actor,
+                frozen.calculationSnapshotId(), allocated, CURRENCY, command.tenderedCentavos(), change, actor,
                 command.clientRequestId(), shift, now));
-        OrderPaymentRelease.Released released = orderRelease.release(tenant, orderId, frozen.orderNumber(),
-                amountDue);
-        if (released.result() != OrderPaymentRelease.Result.RELEASED) {
-            // Nothing commits: the payment row above goes with it, so no money is recorded for an order that was
-            // not released. Only a state that moved under the freeze lock can reach this.
-            LOG.warn("Cash was not collected because the order could not be released result={}",
-                    released.result());
-            throw CashRules.notCollectable("This order could no longer be paid. Read it again.");
+        SettlementLedger.Balance settled = ledger.addAllocation(tenant, bill.settlementId(), allocated, now);
+        String subjectStatus = frozen.status().name();
+        if (settled.settled()) {
+            // The allocations have reached the amount due, so the whole bill is paid and the order is released
+            // against that amount: the release compares the order's own total, never one tender's share of it.
+            OrderPaymentRelease.Released released = orderRelease.release(tenant, orderId, frozen.orderNumber(),
+                    settled.amountDueCentavos());
+            if (released.result() != OrderPaymentRelease.Result.RELEASED) {
+                // Nothing commits: the payment row above goes with it, so no money is recorded for an order that
+                // was not released. Only a state that moved under the freeze lock can reach this.
+                LOG.warn("Cash was not collected because the order could not be released result={}",
+                        released.result());
+                throw CashRules.notCollectable("This order could no longer be paid. Read it again.");
+            }
+            // The order is paid, so the capacity its promotions were holding is really spent. A share's holds were
+            // redeemed when its round was placed, which is why only this path redeems.
+            reservations.redeem(tenant, orderId, now);
+            // The status the release left it in, not a fixed NEW: an order whose every line needs no kitchen
+            // ticket is already COMPLETED when the counter's receipt is printed, and the receipt must say so.
+            subjectStatus = released.status().name();
+        } else {
+            LOG.info("Part of a bill was taken in cash remainingCentavos={}", settled.remainingCentavos());
         }
-        // The order is paid, so the capacity its promotions were holding is really spent. A share's holds were
-        // redeemed when its round was placed, which is why only this path redeems.
-        reservations.redeem(tenant, orderId, now);
-        recordCollection(paymentId, frozen.orderNumber(), SubjectKind.ORDER, amountDue,
+        recordCollection(paymentId, frozen.orderNumber(), SubjectKind.ORDER, allocated,
                 command.tenderedCentavos(), change, command.clientRequestId());
-        // The status the release left it in, not a fixed NEW: an order whose every line needs no kitchen ticket
-        // is already COMPLETED when the counter's receipt is printed, and the receipt must say so.
-        return new CashPayment(paymentId, SubjectKind.ORDER, frozen.orderNumber(), null, amountDue,
-                command.tenderedCentavos(), change, now, released.status().name(), true, false);
+        return new CashPayment(paymentId, SubjectKind.ORDER, frozen.orderNumber(), null, allocated,
+                command.tenderedCentavos(), change, now, subjectStatus, settled.settled(), false);
     }
 
     /** The same write for a share. The amount due is its frozen calculation's; a share has no freeze step. */
@@ -217,26 +255,34 @@ public class CashPaymentService {
         }
         requireShareClaimDecided(tenant, shareId, share);
         long amountDue = requirePositiveAmount(share.amountDueCentavos());
-        requireExpectedAmount(amountDue, command);
-        long change = CashChange.of(amountDue, command.tenderedCentavos());
+        Instant now = clock.instant();
+        SettlementLedger.Balance bill = ledger.lockOrOpenForShare(tenant, shareId, amountDue, now);
+        requireExpectedBalance(bill.remainingCentavos(), command);
+        long allocated = requireWithinBalance(command.allocatedCentavos(bill.remainingCentavos()), bill);
+        long change = CashChange.of(allocated, command.tenderedCentavos());
 
         ShiftRef shift = openShifts.requireOpen(tenant);
 
-        Instant now = clock.instant();
         UUID paymentId = UUID.randomUUID();
         store.insertCashPayment(new PaymentStore.CashPayment(paymentId, tenant, null, tabId, shareId,
-                share.calculationSnapshotId(), amountDue, CURRENCY, command.tenderedCentavos(), change, actor,
+                share.calculationSnapshotId(), allocated, CURRENCY, command.tenderedCentavos(), change, actor,
                 command.clientRequestId(), shift, now));
-        TabPaymentRelease.Result released = tabRelease.release(tenant, shareId, share.paymentReference(),
-                amountDue);
-        if (released != TabPaymentRelease.Result.RELEASED) {
-            LOG.warn("Cash was not collected because the share could not be released result={}", released);
-            throw CashRules.notCollectable("This share could no longer be paid. Read the bill again.");
+        SettlementLedger.Balance settled = ledger.addAllocation(tenant, bill.settlementId(), allocated, now);
+        if (settled.settled()) {
+            TabPaymentRelease.Result released = tabRelease.release(tenant, shareId, share.paymentReference(),
+                    settled.amountDueCentavos());
+            if (released != TabPaymentRelease.Result.RELEASED) {
+                LOG.warn("Cash was not collected because the share could not be released result={}", released);
+                throw CashRules.notCollectable("This share could no longer be paid. Read the bill again.");
+            }
+        } else {
+            LOG.info("Part of a share was taken in cash remainingCentavos={}", settled.remainingCentavos());
         }
-        recordCollection(paymentId, share.paymentReference(), SubjectKind.TAB_SHARE, amountDue,
+        recordCollection(paymentId, share.paymentReference(), SubjectKind.TAB_SHARE, allocated,
                 command.tenderedCentavos(), change, command.clientRequestId());
-        return new CashPayment(paymentId, SubjectKind.TAB_SHARE, null, share.paymentReference(), amountDue,
-                command.tenderedCentavos(), change, now, "PAID", true, false);
+        return new CashPayment(paymentId, SubjectKind.TAB_SHARE, null, share.paymentReference(), allocated,
+                command.tenderedCentavos(), change, now, settled.settled() ? "PAID" : share.status().name(),
+                settled.settled(), false);
     }
 
     // ------------------------------------------------------------------------------------------------ gates
@@ -247,16 +293,24 @@ public class CashPaymentService {
      * with no provider call at all.
      */
     private void closeAnyLiveCheckout(TenantId tenant, UUID subjectId, boolean share) {
-        Optional<Payment> settleable = share
-                ? payments.findByRestaurantIdAndTabShareId(tenant.value(), subjectId)
-                : payments.findByRestaurantIdAndOrderId(tenant.value(), subjectId);
-        if (settleable.isEmpty()) {
-            return;
-        }
-        PaymentStatus status = settleable.get().getStatus();
-        if (status == PaymentStatus.PAID) {
+        boolean settledInFull = (share ? ledger.findForShare(tenant, subjectId)
+                : ledger.findForOrder(tenant, subjectId))
+                .map(SettlementLedger.Balance::settled)
+                // A bill that predates the ledger has no row, and for it a PAID payment is still the whole story:
+                // nothing could have taken part of it, because partial tender did not exist when it was created.
+                .orElseGet(() -> (share ? payments.findByRestaurantIdAndTabShareId(tenant.value(), subjectId)
+                        : payments.findByRestaurantIdAndOrderId(tenant.value(), subjectId))
+                        .filter(payment -> payment.getStatus() == PaymentStatus.PAID)
+                        .isPresent());
+        if (settledInFull) {
             LOG.info("Cash refused: this subject is already paid");
             throw CashRules.alreadySettled();
+        }
+        Optional<Payment> live = share
+                ? payments.findLiveByRestaurantIdAndTabShareId(tenant.value(), subjectId)
+                : payments.findLiveByRestaurantIdAndOrderId(tenant.value(), subjectId);
+        if (live.isEmpty()) {
+            return;
         }
         PaymentExpiryService.Outcome outcome = share
                 ? expiry.closeShareForCounterSettlement(tenant, subjectId)
@@ -266,6 +320,21 @@ public class CashPaymentService {
             case PAID -> throw CashRules.alreadySettled();
             case ONGOING -> throw CashRules.paymentInProgress();
         }
+    }
+
+    /**
+     * An allocation above what the bill still owes is refused here and unrepresentable in the database, so a bill
+     * can never be settled twice however the request arrived.
+     */
+    private static long requireWithinBalance(long allocatedCentavos, SettlementLedger.Balance bill) {
+        if (allocatedCentavos <= 0) {
+            throw CashRules.notCollectable("There is nothing left to pay here.");
+        }
+        if (allocatedCentavos > bill.remainingCentavos()) {
+            LOG.info("Cash refused: the tender is more than the bill still owes");
+            throw CashRules.overpaymentRefused(bill.remainingCentavos());
+        }
+        return allocatedCentavos;
     }
 
     private static void requireAwaitingPayment(OrderStatus status) {
@@ -301,12 +370,17 @@ public class CashPaymentService {
         return amountDueCentavos;
     }
 
-    /** The amount the cashier was shown is the amount taken, compared under the lock that froze it. */
-    private static void requireExpectedAmount(long amountDue, CashTenderCommand command) {
-        if (amountDue != command.expectedAmountDueCentavos()) {
-            LOG.info("Cash refused: the amount changed expectedCentavos={} amountDueCentavos={}",
-                    command.expectedAmountDueCentavos(), amountDue);
-            throw CashRules.amountChanged(amountDue);
+    /**
+     * The figure the cashier was shown is the figure the tender is taken against, compared under the lock that
+     * froze it. It is the bill's <em>remaining</em> balance, which on an undivided sale is its whole amount due:
+     * a sale nobody has split sends and is compared against exactly the number it always was. On a bill another
+     * tender or a refund moved under the screen, nothing is taken and the answer names the current figure.
+     */
+    private static void requireExpectedBalance(long remainingCentavos, CashTenderCommand command) {
+        if (remainingCentavos != command.expectedAmountDueCentavos()) {
+            LOG.info("Cash refused: the balance changed expectedCentavos={} remainingCentavos={}",
+                    command.expectedAmountDueCentavos(), remainingCentavos);
+            throw CashRules.amountChanged(remainingCentavos);
         }
     }
 

@@ -4,7 +4,10 @@ import type { components } from "@quickdish/api-client";
 import { ArrowRight, Armchair, Banknote, Clock3, ReceiptText, TriangleAlert, Undo2, X } from "lucide-react";
 import { useState } from "react";
 import { AccessibleDialog } from "../shared/AccessibleDialog";
+import { adminRequest } from "../shared/admin-api";
+import { subjectSettlementSchema } from "../shared/admin-schemas";
 import { CashTenderDialog } from "../shared/CashTenderDialog";
+import type { SubjectSettlement } from "../shared/CashTenderDialog";
 import { useDemoControlProps } from "../shared/demo";
 import { formatManilaDateTime, formatPhp } from "../shared/format";
 import { OrderStatusBadge } from "./OrderStatusBadge";
@@ -55,6 +58,19 @@ export function OrderDetailsDialog({ detail, onClose, onRefreshed }: Readonly<{ 
   const [intent, setIntent] = useState<RefundIntent>();
   const [receiptOpen, setReceiptOpen] = useState(false);
   const [tendering, setTendering] = useState(false);
+  const [bill, setBill] = useState<SubjectSettlement>();
+
+  /**
+   * Opens the tender with this order's bill: what it owes, what has been tendered and what is left. The balance
+   * the dialog draws is the server's own figure, never this screen's subtraction. An order that predates the
+   * settlement ledger answers nothing, and the whole-amount tender opens instead, which is what it always did.
+   */
+  function takeCash() {
+    setTendering(true);
+    void adminRequest(`/api/settlements/orders/${detail.id}`, subjectSettlementSchema)
+      .then(setBill)
+      .catch(() => setBill(undefined));
+  }
 
   const refundable = refundableCentavos(detail);
   const canViewReceipt = receiptReadable(detail);
@@ -180,7 +196,7 @@ export function OrderDetailsDialog({ detail, onClose, onRefreshed }: Readonly<{ 
         {canCancel || canRefund || canViewReceipt || canTakeCash ? (
           <footer className="qo-detail__actions">
             {canTakeCash ? (
-              <button type="button" className="qo-detail__action qo-detail__action--primary qd-focusable" data-testid="order-take-cash" {...demo} onClick={() => setTendering(true)}>
+              <button type="button" className="qo-detail__action qo-detail__action--primary qd-focusable" data-testid="order-take-cash" {...demo} onClick={takeCash}>
                 <Banknote aria-hidden="true" />Take cash
               </button>
             ) : null}
@@ -214,7 +230,9 @@ export function OrderDetailsDialog({ detail, onClose, onRefreshed }: Readonly<{ 
           amountDueCentavos={detail.totalCentavos}
           tenderPath={`/api/orders/${detail.id}/cash-payment`}
           subject={`Order ${detail.orderNumber}`}
+          {...(bill ? { settlement: bill } : {})}
           onCollected={() => onRefreshed?.()}
+          onAllocated={() => onRefreshed?.()}
           onClose={() => setTendering(false)}
         />
       ) : null}

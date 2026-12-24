@@ -108,6 +108,12 @@ export const STAFF_OPERATIONS = {
   // the API, which holds the permission the chosen act actually needs; no act here marks anything paid.
   listPaymentAttention: operation({ method: "get", path: "/api/staff/v1/payments/attention", roles: COUNTER, body: "none", response: "json" }),
   actOnPaymentAttention: operation({ method: "post", path: "/api/staff/v1/payments/{paymentId}/attention-action", roles: COUNTER, body: "json", response: "json" }),
+  // Settling one bill across several tenders. Reading the balance is the counter's, and so is each allocation:
+  // the API holds PAYMENT_READ for the read and PAYMENT_CASH_COLLECT for both allocations, and nothing here
+  // marks a bill paid — a cash allocation is money in the drawer and an online one waits for its webhook.
+  getSubjectSettlement: operation({ method: "get", path: "/api/staff/v1/settlements/{subjectKind}/{subjectId}", roles: COUNTER, body: "none", response: "json" }),
+  addCashAllocation: operation({ method: "post", path: "/api/staff/v1/settlements/{subjectKind}/{subjectId}/cash-allocations", roles: COUNTER, body: "json", response: "json" }),
+  startOnlineAllocation: operation({ method: "post", path: "/api/staff/v1/settlements/{subjectKind}/{subjectId}/online-allocations", roles: COUNTER, body: "json", response: "json" }),
   // The drawer is the counter's: a cashier opens a shift, moves cash in and out of it, counts it and takes an
   // X-read. Closing a business day is a manager's act, so the Z-reads and a variance approval stop at the
   // counter even though they are read from the same screen.

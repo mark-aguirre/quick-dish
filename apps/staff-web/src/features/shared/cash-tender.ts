@@ -38,6 +38,25 @@ export function tenderHint(amountDueCentavos: number, tenderedCentavos: number |
 }
 
 /**
+ * How much of a bill one tender may settle, given what the bill still owes. An allocation above the balance is
+ * refused by the API and unrepresentable in its database; checking it here is what disables Confirm instead of
+ * letting a cashier take money the server will not record.
+ */
+export function allocationIsAcceptable(remainingCentavos: number, allocatedCentavos: number | undefined): boolean {
+  if (allocatedCentavos === undefined) return false;
+  return allocatedCentavos >= 1 && allocatedCentavos <= remainingCentavos;
+}
+
+/** What the amount field says about an allocation that cannot be confirmed, or undefined when it can. */
+export function allocationHint(remainingCentavos: number, allocatedCentavos: number | undefined, typed: boolean): string | undefined {
+  if (!typed) return `Leave this to settle the whole ${formatPhp(remainingCentavos)} balance.`;
+  if (allocatedCentavos === undefined) return "Enter the amount in pesos, such as 500 or 500.50.";
+  if (allocatedCentavos < 1) return "An allocation has to be at least ₱0.01.";
+  if (allocatedCentavos > remainingCentavos) return `This bill only has ${formatPhp(remainingCentavos)} left to pay.`;
+  return undefined;
+}
+
+/**
  * What staff read when a tender is refused. The console says it in its own words: the API's detail names
  * amounts and states a cashier has no use for, and nothing from the backend is ever shown as prose.
  */
@@ -54,6 +73,10 @@ export function cashRefusalSentence(code: string | undefined): string {
       return "Someone may still be paying for this online. Wait a moment and try again.";
     case "payment-already-settled":
       return "This has already been paid. Take no money and refresh.";
+    case "overpayment-refused":
+      return "That's more than this bill still owes. Take the balance, or less.";
+    case "shift-not-open":
+      return "Open a shift before taking cash.";
     case "request-key-reused":
       return "That request key was already used for another tender. Close this and try again.";
     case "forbidden":

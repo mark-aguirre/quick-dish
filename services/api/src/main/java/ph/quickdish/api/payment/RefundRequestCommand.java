@@ -18,9 +18,14 @@ import ph.quickdish.api.ordering.OrderActionReason;
  *        documented minimum. Its ceiling is the arithmetic guard, not a money rule
  * @param lines required for {@link RefundMode#LINES} and forbidden otherwise; whole units of the order's own
  *        lines, each line named once
+ * @param paymentId which tender of the bill this refund reverses, or null for a bill settled by a single one,
+ *        which is every bill nobody split. A refund has always targeted one payment through
+ *        {@code order_refunds.payment_id}; naming it only became something a caller has to do when a bill could
+ *        hold several tenders
  */
 public record RefundRequestCommand(UUID clientRequestId, long expectedVersion, OrderActionReason reasonCode,
-        String note, RefundMode mode, Long amountCentavos, List<Line> lines, String managerOverrideToken) {
+        String note, RefundMode mode, Long amountCentavos, List<Line> lines, String managerOverrideToken,
+        UUID paymentId) {
 
     /** The most lines one refund may name, which is also the most lines an order may have. */
     public static final int MAX_LINES = 50;
@@ -47,7 +52,14 @@ public record RefundRequestCommand(UUID clientRequestId, long expectedVersion, O
     /** A refund by a member who holds the act outright, so no manager approval rides along. */
     public RefundRequestCommand(UUID clientRequestId, long expectedVersion, OrderActionReason reasonCode,
             String note, RefundMode mode, Long amountCentavos, List<Line> lines) {
-        this(clientRequestId, expectedVersion, reasonCode, note, mode, amountCentavos, lines, null);
+        this(clientRequestId, expectedVersion, reasonCode, note, mode, amountCentavos, lines, null, null);
+    }
+
+    /** A refund of a bill settled by a single tender, which is the shape every caller sent before mixed tender. */
+    public RefundRequestCommand(UUID clientRequestId, long expectedVersion, OrderActionReason reasonCode,
+            String note, RefundMode mode, Long amountCentavos, List<Line> lines, String managerOverrideToken) {
+        this(clientRequestId, expectedVersion, reasonCode, note, mode, amountCentavos, lines,
+                managerOverrideToken, null);
     }
 
     /**

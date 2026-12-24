@@ -1,6 +1,7 @@
 package ph.quickdish.api.payment;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -202,6 +203,126 @@ public class PaymentCheckoutService {
     /** What one share's checkout answers: a state, the share, the hosted page when there is one, and the amount. */
     public record TabShareCheckout(CheckoutStart.State state, UUID shareId, String checkoutUrl,
             long amountCentavos) {
+    }
+
+    /**
+     * The hosted checkout one allocation of a split bill opened.
+     *
+     * @param checkoutUrl a capability: it is never logged and never answered by any query but the one that made it
+     */
+    public record AllocationCheckout(UUID paymentId, long amountCentavos, String checkoutUrl, Instant expiresAt) {
+    }
+
+    /**
+     * Opens a hosted checkout for part of one bill, which is the same provider request a whole bill uses with a
+     * smaller integer amount in it: {@code line_items[].amount} is centavos, and nothing about the body, the
+     * headers or the response parsing differs. No new provider endpoint, request field or status reading is
+     * introduced, and the subject stays unsettled until that allocation's own verified webhook arrives, because
+     * the provider is the authority on whether it was paid.
+     *
+     * <p>A subject may hold only one live session at a time, which the narrowed
+     * {@code payments_restaurant_order_key} and {@code payments_restaurant_share_key} enforce at the database and
+     * {@link PaymentStore#claimAllocation} states in its guard. A second one is {@code 409 payment-in-progress}.
+     *
+     * <p>Like every other provider path it runs with no transaction open.
+     *
+     * @param lineName what the provider shows the customer: the bill, never the dishes, because an allocation is
+     *        a portion of a bill and a line list of portions would not add up to the amount being charged
+     * @throws ApiProblemException {@code 409 payment-in-progress} when a session is already open for this bill,
+     *         {@code 422} when payment cannot be started
+     * @throws ServiceUnavailableException {@code 503} when the provider is unavailable or busy; repeating is safe
+     */
+    public AllocationCheckout startAllocation(AllocationSubject subject, long amountCentavos,
+            UUID clientRequestId, String lineName) {
+        Objects.requireNonNull(subject, "subject");
+        Objects.requireNonNull(clientRequestId, "clientRequestId");
+        PaymentProperties.Reservation reservation = properties.reservation();
+        long deadline = System.nanoTime() + reservation.maxWait().toNanos();
+        while (true) {
+            Claim claim = store.claimAllocation(subject.tenant(), subject.orderId(), subject.tabId(),
+                    subject.shareId(), subject.calculationSnapshotId(), amountCentavos, clientRequestId,
+                    gateway.provider(), properties.environment(), reservation.lease());
+            switch (claim) {
+                case Claim.Existing existing -> {
+                    return answer(subject, existing.session(), amountCentavos);
+                }
+                case Claim.Reserved reserved -> {
+                    return answer(subject, createAllocationSession(subject, amountCentavos, lineName),
+                            amountCentavos);
+                }
+                case Claim.Closed closed -> {
+                    LOG.info("An allocation was refused: the payment is closed paymentStatus={}", closed.status());
+                    throw paymentUnavailable();
+                }
+                case Claim.Busy busy -> {
+                    if (System.nanoTime() - deadline >= 0) {
+                        LOG.info("An allocation was refused: this bill already has a live checkout");
+                        throw CashRules.paymentInProgress();
+                    }
+                    pause(reservation.pollInterval());
+                }
+            }
+        }
+    }
+
+    /**
+     * The bill an allocation settles, as the allocation path needs it. Exactly one of {@code orderId} and
+     * {@code shareId} is set, which is what the settlement row and the payment row both say.
+     *
+     * @param reference the restaurant's own reference for the bill: an order number, or a share's payment
+     *        reference. It is the number the provider reports back, which the webhook settler compares
+     */
+    public record AllocationSubject(TenantId tenant, UUID orderId, UUID tabId, UUID shareId,
+            UUID calculationSnapshotId, UUID publicId, String reference) {
+
+        public AllocationSubject {
+            Objects.requireNonNull(tenant, "tenant");
+            Objects.requireNonNull(reference, "reference");
+            if ((orderId == null) == (shareId == null)) {
+                throw new IllegalArgumentException("An allocation settles exactly one order or one share");
+            }
+        }
+
+        UUID subjectId() {
+            return orderId != null ? orderId : shareId;
+        }
+    }
+
+    private AllocationCheckout answer(AllocationSubject subject, HostedCheckoutSession session,
+            long amountCentavos) {
+        UUID paymentId = store.findPaymentIdOfSession(subject.tenant(), session.providerSessionId())
+                .orElseThrow(() -> new IllegalStateException("The payment of a stored session disappeared"));
+        return new AllocationCheckout(paymentId, amountCentavos, session.checkoutUrl(), session.expiresAt());
+    }
+
+    private HostedCheckoutSession createAllocationSession(AllocationSubject subject, long amountCentavos,
+            String lineName) {
+        CreateHostedCheckoutCommand command = new CreateHostedCheckoutCommand(subject.tenant(),
+                properties.environment(), subject.subjectId(), subject.publicId(), subject.reference(),
+                amountCentavos, List.of(new Line(lineName, null, amountCentavos, 1)),
+                subject.orderId() != null ? links.orderReturnUrl(subject.publicId(), false)
+                        : links.tabShareReturnUrl(subject.shareId(), false),
+                subject.orderId() != null ? links.orderReturnUrl(subject.publicId(), true)
+                        : links.tabShareReturnUrl(subject.shareId(), true));
+        HostedCheckoutSession session;
+        try {
+            session = gateway.createHostedCheckout(command);
+        } catch (PaymentGatewayException e) {
+            store.releaseAllocation(subject.tenant(), subject.orderId(), subject.shareId(), e.failureCode());
+            metrics.paymentStartFailed(e.kind() == PaymentGatewayException.Kind.RETRYABLE ? "timeout" : "provider");
+            throw e.kind() == PaymentGatewayException.Kind.RETRYABLE ? busyException() : paymentUnavailable();
+        } catch (RuntimeException e) {
+            store.releaseAllocation(subject.tenant(), subject.orderId(), subject.shareId(), "INTERNAL_ERROR");
+            metrics.paymentStartFailed("other");
+            throw e;
+        }
+        Claim stored = subject.orderId() != null
+                ? store.complete(subject.tenant(), subject.orderId(), session)
+                : store.completeShare(subject.tenant(), subject.shareId(), session);
+        if (stored instanceof Claim.Existing existing) {
+            return existing.session();
+        }
+        throw paymentUnavailable();
     }
 
     private boolean awaitingVerification(TenantId tenant, UUID shareId) {

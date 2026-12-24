@@ -2,6 +2,7 @@ package ph.quickdish.api.payment;
 
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -39,35 +40,48 @@ public class OrderPaymentQuery {
      */
     @Transactional(readOnly = true)
     public Optional<PaidPayment> paidSharePayment(TenantId tenant, UUID shareId) {
-        Objects.requireNonNull(tenant, "tenant");
-        Objects.requireNonNull(shareId, "shareId");
-        return jdbc.sql("""
-                select p.payment_method, p.paid_at, p.provider_payment_id, p.tendered_centavos, p.change_centavos
-                  from payments p
-                 where p.restaurant_id = :tenant and p.tab_share_id = :shareId
-                   and %s
-                """.formatted(PAID_PREDICATE))
-                .param("tenant", tenant.value())
-                .param("shareId", shareId)
-                .query((rs, row) -> paidPayment(rs))
-                .optional();
+        return paidTendersOfShare(tenant, shareId).stream().findFirst();
     }
 
     /** The settled payment of one order, or empty when the order was never paid. */
     @Transactional(readOnly = true)
     public Optional<PaidPayment> paidPayment(TenantId tenant, UUID orderId) {
+        return paidTendersOfOrder(tenant, orderId).stream().findFirst();
+    }
+
+    /**
+     * Every tender that settled one order, newest first. A bill may be paid with several since {@code V42}
+     * narrowed the live-state unique indexes, and a receipt prints all of them; "the payment of this order" is the
+     * first of this list, which on an undivided sale is the only row there has ever been.
+     */
+    @Transactional(readOnly = true)
+    public List<PaidPayment> paidTendersOfOrder(TenantId tenant, UUID orderId) {
         Objects.requireNonNull(tenant, "tenant");
         Objects.requireNonNull(orderId, "orderId");
+        return paidTenders(tenant, "order_id", orderId);
+    }
+
+    /** Every tender that settled one share of a tab, newest first. */
+    @Transactional(readOnly = true)
+    public List<PaidPayment> paidTendersOfShare(TenantId tenant, UUID shareId) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(shareId, "shareId");
+        return paidTenders(tenant, "tab_share_id", shareId);
+    }
+
+    private List<PaidPayment> paidTenders(TenantId tenant, String subjectColumn, UUID subjectId) {
         return jdbc.sql("""
-                select p.payment_method, p.paid_at, p.provider_payment_id, p.tendered_centavos, p.change_centavos
+                select p.payment_method, p.paid_at, p.provider_payment_id, p.amount_centavos,
+                       p.tendered_centavos, p.change_centavos
                   from payments p
-                 where p.restaurant_id = :tenant and p.order_id = :orderId
+                 where p.restaurant_id = :tenant and p.%s = :subjectId
                    and %s
-                """.formatted(PAID_PREDICATE))
+                 order by p.paid_at desc, p.id desc
+                """.formatted(subjectColumn, PAID_PREDICATE))
                 .param("tenant", tenant.value())
-                .param("orderId", orderId)
+                .param("subjectId", subjectId)
                 .query((rs, row) -> paidPayment(rs))
-                .optional();
+                .list();
     }
 
     /**
@@ -79,7 +93,8 @@ public class OrderPaymentQuery {
                 rs.getObject("paid_at", OffsetDateTime.class).toInstant(),
                 ProviderIds.mask(rs.getString("provider_payment_id")),
                 rs.getObject("tendered_centavos", Long.class),
-                rs.getObject("change_centavos", Long.class));
+                rs.getObject("change_centavos", Long.class),
+                rs.getLong("amount_centavos"));
     }
 
     /**
@@ -92,9 +107,10 @@ public class OrderPaymentQuery {
      * @param tenderedCentavos what the customer handed over, for a cash payment; null for a provider payment
      * @param changeCentavos what was given back, for a cash payment; null for a provider payment. Zero is a tender
      *        with no change, which is not the same answer as null
+     * @param amountCentavos how much of the bill this tender settled, which on an undivided sale is all of it
      */
     public record PaidPayment(String method, Instant settledAt, String maskedProviderId, Long tenderedCentavos,
-            Long changeCentavos) {
+            Long changeCentavos, long amountCentavos) {
 
         public PaidPayment {
             Objects.requireNonNull(settledAt, "settledAt");
@@ -102,7 +118,7 @@ public class OrderPaymentQuery {
 
         /** A payment that reached a provider, which has no tender and no change of its own. */
         public PaidPayment(String method, Instant settledAt, String maskedProviderId) {
-            this(method, settledAt, maskedProviderId, null, null);
+            this(method, settledAt, maskedProviderId, null, null, 0);
         }
     }
 }

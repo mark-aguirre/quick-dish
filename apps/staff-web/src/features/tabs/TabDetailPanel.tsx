@@ -31,10 +31,26 @@ interface TabDetailPanelProps {
   onTakeCash(share: StaffTabShare): void;
   onRefundShare(share: StaffTabShare): void;
   onViewReceipt(share: StaffTabShare): void;
+  /**
+   * What each share still owes, by share id, for the shares the caller has read a settlement for. A share
+   * settled by one tender owes either all of its amount or none of it, so it is absent and the amount beside it
+   * is the whole story; a share part-paid across several tenders is the only one that needs a balance of its own.
+   */
+  shareBalances?: Readonly<Record<string, number>>;
+}
+
+/**
+ * What one share still owes, when that is not simply its whole amount. A share nobody has part-paid says nothing
+ * here: the amount beside it already is its balance, and repeating it would read as a second figure.
+ */
+function shareRemaining(balances: Readonly<Record<string, number>> | undefined, share: StaffTabShare): number | undefined {
+  const remaining = balances?.[share.id];
+  if (remaining === undefined || remaining === share.amountDueCentavos || remaining === 0) return undefined;
+  return remaining;
 }
 
 /** One tab in full: what it owes, the rounds the kitchen has, and the shares the money hangs off. */
-export function TabDetailPanel({ detail, busy, onClose, onCloseTab, onMoveTab, onPrepareBill, onVoidShare, onTakeCash, onRefundShare, onViewReceipt }: Readonly<TabDetailPanelProps>) {
+export function TabDetailPanel({ detail, busy, onClose, onCloseTab, onMoveTab, onPrepareBill, onVoidShare, onTakeCash, onRefundShare, onViewReceipt, shareBalances }: Readonly<TabDetailPanelProps>) {
   const demo = useDemoControlProps();
   const balance = balanceCentavos(detail);
   const statutory = statutoryDiscountCentavos(detail);
@@ -106,6 +122,9 @@ export function TabDetailPanel({ detail, busy, onClose, onCloseTab, onMoveTab, o
                       <p className="qtb-shares__label">{share.label}</p>
                       <p className="qtb-hint">{shareStatusLabel(share.status)}{share.receiptNumber ? ` · Receipt ${share.receiptNumber}` : ""}</p>
                       {share.statutoryClaim ? <p className="qtb-hint">{share.statutoryClaim.type === "SENIOR_CITIZEN" ? "Senior Citizen" : "PWD"} claim · {share.statutoryClaim.status.toLowerCase()}</p> : null}
+                      {shareRemaining(shareBalances, share) === undefined ? null : (
+                        <p className="qtb-hint" data-testid="share-balance">{formatPhp(shareRemaining(shareBalances, share)!)} still to pay</p>
+                      )}
                     </div>
                     <span className="qo-money">{formatPhp(share.amountDueCentavos)}</span>
                     <span className="qtb-shares__actions">

@@ -24,6 +24,12 @@ import ph.quickdish.api.common.tenant.TenantId;
  *
  * <p>The lock order of this product is extended to refund row, then payment, then <strong>tab</strong>, then order.
  * Nothing that holds a tab lock ever reaches back for a payment, which is what keeps that statement a statement.
+ *
+ * <p>{@link #release} takes the share's <strong>whole</strong> amount due, never one tender's share of it. Since a
+ * share may be settled across several tenders, its callers record each one against
+ * {@code payment.SettlementLedger} first and reach this only when the allocations have reached the amount due; a
+ * part-paid share stays payable. The amount check below is what makes that a rule rather than a convention: a
+ * caller that released on one partial tender would be answered {@link Result#AMOUNT_MISMATCH} and change nothing.
  */
 @Service
 public class TabPaymentRelease {

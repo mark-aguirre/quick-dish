@@ -38,6 +38,16 @@ import ph.quickdish.api.shift.ShiftViews.ReadVoidsView;
  * <p>The VAT classes and the receipted sales are summed from the frozen {@code receipts} rows and never
  * recomputed. The rate is national law, the inclusive-price arithmetic belongs to the receipt, and a read that
  * re-derived either could disagree with the document in a diner's hand.
+ *
+ * <p><strong>A sale is counted once; a tender is counted once.</strong> Since {@code V42} a bill may be settled by
+ * several payments, so {@code paid} holds one row per tender rather than one per sale. The tender block and the
+ * channel split are summed over every row, which is exactly what makes PHP 500 in cash and PHP 300 on a card show
+ * up as one cash tender and one card tender that still reconcile to the drawer; the sale block, the discount
+ * block, the tax block and every count of sales are summed over {@code tender_seq = 1} only, so a bill is one sale
+ * however many tenders settled it. The identity a Z-read asserts — receipted sales equal what those sales were
+ * paid — therefore still holds: the left side is each receipt's frozen total counted once, the right side is every
+ * tender of those same bills, and a settled bill's tenders add up to its amount due by constraint. On an undivided
+ * sale {@code tender_seq} is always 1 and every figure is the figure it always was.
  */
 @Service
 class ShiftReadQuery {
@@ -58,6 +68,8 @@ class ShiftReadQuery {
                 select o.id                             as subject_id,
                        o.id                             as order_id,
                        null::uuid                       as tab_share_id,
+                       row_number() over (partition by p.restaurant_id, p.order_id
+                                          order by p.paid_at, p.id) as tender_seq,
                        p.payment_method,
                        p.provider,
                        p.amount_centavos,
@@ -77,6 +89,8 @@ class ShiftReadQuery {
                 select s.id                             as subject_id,
                        null::uuid                       as order_id,
                        s.id                             as tab_share_id,
+                       row_number() over (partition by p.restaurant_id, p.tab_share_id
+                                          order by p.paid_at, p.id) as tender_seq,
                        p.payment_method,
                        p.provider,
                        p.amount_centavos,
@@ -139,33 +153,43 @@ class ShiftReadQuery {
     Sales sales(TenantId tenant, Scope scope) {
         String paid = PAID.formatted(scope.paymentPredicate(), scope.paymentPredicate());
         return bind(jdbc.sql(paid + """
-                select count(*)                                                        as sale_count,
-                       coalesce(sum(pd.gross_centavos), 0)                             as gross_centavos,
-                       coalesce(sum(pd.merchant_discount_centavos), 0)                 as merchant_discount,
+                select count(*) filter (where pd.tender_seq = 1)                       as sale_count,
+                       coalesce(sum(pd.gross_centavos)
+                           filter (where pd.tender_seq = 1), 0)                        as gross_centavos,
+                       coalesce(sum(pd.merchant_discount_centavos)
+                           filter (where pd.tender_seq = 1), 0)                        as merchant_discount,
                        -- The statutory discount is taken from the frozen receipts, not from the calculations,
                        -- and split by the claim the sale was priced under. Taking it from the calculations would
                        -- include a sale whose receipt is not issued yet, whose VAT classes are absent, and the
                        -- class identity this block has to satisfy would break on exactly that sale.
-                       coalesce(sum(rc.statutory_discount_centavos), 0)                as statutory_discount,
                        coalesce(sum(rc.statutory_discount_centavos)
-                           filter (where pd.claim_type = 'SENIOR_CITIZEN'), 0)         as senior_discount,
-                       coalesce(sum(rc.statutory_discount_centavos)
-                           filter (where pd.claim_type = 'PWD'), 0)                    as pwd_discount,
-                       coalesce(sum(pd.service_charge_centavos), 0)                    as service_charge,
-                       coalesce(sum(rc.vatable_sales_centavos), 0)                     as vatable_sales,
-                       coalesce(sum(rc.vat_amount_centavos), 0)                        as vat_amount,
-                       coalesce(sum(rc.vat_exempt_sales_centavos), 0)                  as vat_exempt_sales,
-                       coalesce(sum(rc.zero_rated_sales_centavos), 0)                  as zero_rated_sales,
-                       coalesce(sum(rc.non_vat_sales_centavos), 0)                     as non_vat_sales,
-                       coalesce(sum(rc.total_due_centavos), 0)                         as receipted_sales,
+                           filter (where pd.tender_seq = 1), 0)                        as statutory_discount,
+                       coalesce(sum(rc.statutory_discount_centavos) filter (
+                           where pd.tender_seq = 1 and pd.claim_type = 'SENIOR_CITIZEN'), 0) as senior_discount,
+                       coalesce(sum(rc.statutory_discount_centavos) filter (
+                           where pd.tender_seq = 1 and pd.claim_type = 'PWD'), 0)      as pwd_discount,
+                       coalesce(sum(pd.service_charge_centavos)
+                           filter (where pd.tender_seq = 1), 0)                        as service_charge,
+                       coalesce(sum(rc.vatable_sales_centavos)
+                           filter (where pd.tender_seq = 1), 0)                        as vatable_sales,
+                       coalesce(sum(rc.vat_amount_centavos)
+                           filter (where pd.tender_seq = 1), 0)                        as vat_amount,
+                       coalesce(sum(rc.vat_exempt_sales_centavos)
+                           filter (where pd.tender_seq = 1), 0)                        as vat_exempt_sales,
+                       coalesce(sum(rc.zero_rated_sales_centavos)
+                           filter (where pd.tender_seq = 1), 0)                        as zero_rated_sales,
+                       coalesce(sum(rc.non_vat_sales_centavos)
+                           filter (where pd.tender_seq = 1), 0)                        as non_vat_sales,
+                       coalesce(sum(rc.total_due_centavos)
+                           filter (where pd.tender_seq = 1), 0)                        as receipted_sales,
                        -- What those same sales were actually paid: the third identity a Z-read asserts, which is
                        -- what ties the document's tax block to money that moved rather than to a calculation.
                        coalesce(sum(pd.amount_centavos) filter (where rc.id is not null), 0)
                                                                                        as receipted_payments,
-                       count(rc.id)                                                    as receipt_count,
+                       count(rc.id) filter (where pd.tender_seq = 1)                   as receipt_count,
                        min(rc.sequence_number)                                         as first_sequence,
                        max(rc.sequence_number)                                         as last_sequence,
-                       count(*) filter (where rc.id is null)                           as unreceipted_count,
+                       count(*) filter (where pd.tender_seq = 1 and rc.id is null)     as unreceipted_count,
                        coalesce(sum(pd.amount_centavos) filter (where rc.id is null), 0) as unreceipted_amount,
                        coalesce(sum(pd.amount_centavos)
                            filter (where pd.provider = 'CASH'), 0)                     as cash_centavos,

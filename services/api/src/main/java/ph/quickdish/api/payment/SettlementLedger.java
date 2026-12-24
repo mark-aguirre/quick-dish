@@ -75,6 +75,48 @@ public class SettlementLedger {
     }
 
     /**
+     * The order's bill, locked, opening it against the amount currently frozen on the order when there is none.
+     *
+     * <p>{@code V42} built {@code subject_settlements} empty: no order or share that existed when the ledger
+     * arrived has a row, so an absent row means "this bill predates the ledger" rather than "this bill does not
+     * exist". Such a bill is opened here, at its first tender, which is the first moment anything needs it. A row
+     * that is already there wins, and a frozen amount that disagrees with the order's is refused rather than
+     * quietly re-based: the two disagreeing is exactly the case {@code cash-amount-changed} exists for.
+     *
+     * @param amountDueCentavos the amount due as the order's frozen calculation now states it
+     * @throws ph.quickdish.api.common.web.ApiProblemException {@code 409 cash-amount-changed} when the bill was
+     *         opened against a different amount
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Balance lockOrOpenForOrder(TenantId tenant, UUID orderId, long amountDueCentavos, Instant now) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(orderId, "orderId");
+        return settlements.lockByRestaurantIdAndOrderId(tenant.value(), orderId)
+                .map(settlement -> agreed(settlement, amountDueCentavos))
+                .orElseGet(() -> balanceOf(settlements.saveAndFlush(
+                        SubjectSettlement.forOrder(tenant, orderId, amountDueCentavos, now))));
+    }
+
+    /** The same for one share of a split bill, whose amount the split plan froze. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Balance lockOrOpenForShare(TenantId tenant, UUID tabShareId, long amountDueCentavos, Instant now) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(tabShareId, "tabShareId");
+        return settlements.lockByRestaurantIdAndTabShareId(tenant.value(), tabShareId)
+                .map(settlement -> agreed(settlement, amountDueCentavos))
+                .orElseGet(() -> balanceOf(settlements.saveAndFlush(
+                        SubjectSettlement.forShare(tenant, tabShareId, amountDueCentavos, now))));
+    }
+
+    private static Balance agreed(SubjectSettlement settlement, long amountDueCentavos) {
+        if (settlement.getAmountDueCentavos() != amountDueCentavos) {
+            LOG.warn("A bill's frozen amount no longer matches its subject's");
+            throw CashRules.amountChanged(settlement.getAmountDueCentavos());
+        }
+        return balanceOf(settlement);
+    }
+
+    /**
      * The order's bill, locked for the rest of the caller's transaction.
      *
      * @throws ph.quickdish.api.common.web.ApiProblemException {@code 404} when this restaurant has no settlement
@@ -127,6 +169,45 @@ public class SettlementLedger {
         }
         settlement.allocate(amountCentavos, now);
         return balanceOf(settlements.saveAndFlush(settlement));
+    }
+
+    /** The order's bill, locked, or empty when it has none because it predates the ledger. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Optional<Balance> lockIfPresentForOrder(TenantId tenant, UUID orderId) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(orderId, "orderId");
+        return settlements.lockByRestaurantIdAndOrderId(tenant.value(), orderId)
+                .map(SettlementLedger::balanceOf);
+    }
+
+    /** The share's bill, locked, or empty when it has none. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Optional<Balance> lockIfPresentForShare(TenantId tenant, UUID tabShareId) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(tabShareId, "tabShareId");
+        return settlements.lockByRestaurantIdAndTabShareId(tenant.value(), tabShareId)
+                .map(SettlementLedger::balanceOf);
+    }
+
+    /**
+     * {@link #addAllocation} for a caller that has to record a refusal rather than raise one: the webhook settler
+     * stores an outcome on the inbox row, and a thrown refusal there would be read as "try again" for ever.
+     *
+     * @return the bill as it now stands, or empty when the allocation would take it past what it owes
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Optional<Balance> tryAddAllocation(TenantId tenant, UUID settlementId, long amountCentavos,
+            Instant now) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(settlementId, "settlementId");
+        SubjectSettlement settlement = settlements.lockByRestaurantIdAndId(tenant.value(), settlementId)
+                .orElseThrow(CashRules::notFound);
+        if (amountCentavos <= 0 || amountCentavos > settlement.remainingCentavos()) {
+            LOG.error("An allocation was refused: it is more than the bill still owes");
+            return Optional.empty();
+        }
+        settlement.allocate(amountCentavos, now);
+        return Optional.of(balanceOf(settlements.saveAndFlush(settlement)));
     }
 
     /** The order's bill without a lock, for a read. Empty when the order has no settlement row. */

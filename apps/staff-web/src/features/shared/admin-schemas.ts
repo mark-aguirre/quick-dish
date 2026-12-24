@@ -93,6 +93,42 @@ export const cashPaymentViewSchema: z.ZodType<components["schemas"]["CashPayment
   receiptAvailable: z.boolean(),
 });
 
+// One bill and every tender against it. An undivided sale answers with exactly one allocation, which is why
+// nothing about one changes: mixed tender is several of these, not a different shape. `remainingCentavos` is the
+// server's own subtraction and is the only figure the split-tender screen draws a balance from.
+export const paymentAllocationSchema: z.ZodType<components["schemas"]["PaymentAllocation"]> = z.object({
+  paymentId: uuid,
+  status: z.enum(["CREATING", "PENDING", "PAID", "FAILED", "EXPIRED"]),
+  method: settledPaymentMethodName.nullable(),
+  amountCentavos: z.number().int().min(1),
+  tenderedCentavos: z.number().int().min(0).nullable(),
+  changeCentavos: z.number().int().min(0).nullable(),
+  collectedBy: cashCollectorSchema.nullable(),
+  createdAt: z.string(),
+  paidAt: z.string().nullable(),
+});
+export const subjectSettlementSchema: z.ZodType<components["schemas"]["SubjectSettlement"]> = z.object({
+  subjectKind: z.enum(["ORDER", "TAB_SHARE"]),
+  subjectId: uuid,
+  subjectLabel: z.string().max(120),
+  amountDueCentavos: z.number().int().min(0),
+  settledCentavos: z.number().int().min(0),
+  remainingCentavos: z.number().int().min(0),
+  status: z.enum(["OPEN", "SETTLED"]),
+  allocations: z.array(paymentAllocationSchema),
+});
+export const cashAllocationViewSchema: z.ZodType<components["schemas"]["CashAllocationView"]> = z.object({
+  allocation: paymentAllocationSchema,
+  settlement: subjectSettlementSchema,
+});
+export const onlineAllocationStartSchema: z.ZodType<components["schemas"]["OnlineAllocationStart"]> = z.object({
+  paymentId: uuid,
+  amountCentavos: z.number().int().min(1),
+  checkoutUrl: z.string(),
+  expiresAt: z.string(),
+  settlement: subjectSettlementSchema,
+});
+
 const paymentMethodName = z.enum(["card", "gcash", "paymaya", "qrph"]);
 const openingHourSchema: z.ZodType<components["schemas"]["OpeningHour"]> = z.object({ dayOfWeek: z.number().int().min(1).max(7), opensAt: z.string(), closesAt: z.string() });
 export const orderingStateSchema: z.ZodType<components["schemas"]["OrderingState"]> = z.object({ acceptingOrders: z.boolean(), pausedAt: z.string().nullable(), note: z.string().nullable(), updatedAt: z.string() });

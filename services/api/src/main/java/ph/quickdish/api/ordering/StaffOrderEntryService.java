@@ -1,5 +1,6 @@
 package ph.quickdish.api.ordering;
 
+import java.time.Clock;
 import java.util.Objects;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -24,6 +25,7 @@ import ph.quickdish.api.discount.StatutoryDiscountService.CurrentCalculation;
 import ph.quickdish.api.identity.CurrentStaff;
 import ph.quickdish.api.ordering.StaffOrderEntryViews.StaffOrderCreated;
 import ph.quickdish.api.payment.CheckoutStart;
+import ph.quickdish.api.payment.SettlementLedger;
 
 /**
  * An order entered at the counter. It is the diner's checkout transaction with a channel and an author on it, and
@@ -53,14 +55,18 @@ public class StaffOrderEntryService {
     private final CheckoutService checkouts;
     private final ServicePointService servicePoints;
     private final StatutoryDiscountService discounts;
+    private final SettlementLedger settlements;
     private final AuditTrail audit;
+    private final Clock clock;
 
     StaffOrderEntryService(CheckoutService checkouts, ServicePointService servicePoints,
-            StatutoryDiscountService discounts, AuditTrail audit) {
+            StatutoryDiscountService discounts, SettlementLedger settlements, AuditTrail audit, Clock clock) {
         this.checkouts = checkouts;
         this.servicePoints = servicePoints;
         this.discounts = discounts;
+        this.settlements = settlements;
         this.audit = audit;
+        this.clock = clock;
     }
 
     /**
@@ -100,6 +106,12 @@ public class StaffOrderEntryService {
         int rate = pending.serviceChargeRateBasisPoints();
         long payable = calculation.calculation().payableCentavos();
         long serviceCharge = ServiceCharge.on(payable, rate);
+        // What this sale owes, frozen now rather than at checkout: a counter claim is decided a few lines above,
+        // in this same transaction, so the amount the cashier will take a tender against is only final here. The
+        // insert is idempotent, so the row the checkout already opened for an unclaimed sale wins and this is a
+        // read.
+        settlements.openForOrder(tenant, pending.orderId(), Math.addExact(payable, serviceCharge),
+                clock.instant());
         audit.record(AuditEvent.ORDER_CREATED_BY_STAFF, pending.orderId(), pending.orderNumber(),
                 AuditDetails.of(AuditEvent.ORDER_CREATED_BY_STAFF)
                         .text("channel", channel.name())

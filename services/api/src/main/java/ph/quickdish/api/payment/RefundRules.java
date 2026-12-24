@@ -93,6 +93,21 @@ final class RefundRules {
         return new ApiProblemException(HttpStatus.CONFLICT, clientMessage, "refund-mode-conflict");
     }
 
+    /**
+     * The bill was settled by more than one tender, so "refund this bill" does not name an amount: every refund
+     * targets one payment, and its ceiling is that tender's own amount less what it has already given back. The
+     * console names the tender; this refuses the request that does not.
+     */
+    static ApiProblemException allocationRequired() {
+        return allocationRequired("This bill was paid with more than one tender. "
+                + "Choose which tender to refund.");
+    }
+
+    /** The same refusal with the sentence that fits the act, which for a cancel is not "choose a tender". */
+    static ApiProblemException allocationRequired(String message) {
+        return new ApiProblemException(HttpStatus.CONFLICT, message, "refund-allocation-required");
+    }
+
     /** More than what is left to refund. The sentence states the real number, which is the caller's own money. */
     static ApiProblemException refundExceedsRefundable(long refundableCentavos) {
         return new ApiProblemException(HttpStatus.CONFLICT,

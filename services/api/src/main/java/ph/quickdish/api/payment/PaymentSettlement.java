@@ -2,6 +2,7 @@ package ph.quickdish.api.payment;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Optional;
 import org.springframework.stereotype.Component;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.ordering.OrderPaymentRelease;
@@ -52,11 +53,14 @@ class PaymentSettlement {
     private final OrderPaymentRelease orders;
     private final TabPaymentRelease tabs;
     private final PromotionReservationService reservations;
+    private final SettlementLedger ledger;
     private final PaymentProperties properties;
     private final Clock clock;
 
     PaymentSettlement(PaymentRepository payments, OrderPaymentRelease orders, TabPaymentRelease tabs,
-            PromotionReservationService reservations, PaymentProperties properties, Clock clock) {
+            PromotionReservationService reservations, SettlementLedger ledger, PaymentProperties properties,
+            Clock clock) {
+        this.ledger = ledger;
         this.tabs = tabs;
         this.payments = payments;
         this.orders = orders;
@@ -104,8 +108,22 @@ class PaymentSettlement {
         if (payment.getTabShareId() != null) {
             return settleShare(tenant, payment, event);
         }
+        Instant now = clock.instant();
+        // What this tender settles of the bill, recorded before anything is released. A bill that predates the
+        // ledger has no row at all, and for it this payment is the whole bill, exactly as it was.
+        Allocated allocated = allocate(tenant, ledger.lockIfPresentForOrder(tenant, payment.getOrderId()),
+                payment, now);
+        if (allocated.refused()) {
+            return Outcome.failed("OVERPAYMENT");
+        }
+        if (!allocated.settled()) {
+            // Money arrived for part of a bill. The payment is paid, the order is not released and the counter
+            // takes the rest; only the allocations reaching the amount due releases anything.
+            payment.markPaid(event.providerPaymentId(), event.paymentMethod(), now);
+            return Outcome.processed("ALLOCATED");
+        }
         OrderPaymentRelease.Result result = orders.release(tenant, payment.getOrderId(), event.reference(),
-                payment.getAmountCentavos()).result();
+                allocated.amountDueCentavos()).result();
         return switch (result) {
             case RELEASED -> {
                 Instant paidAt = clock.instant();
@@ -132,8 +150,18 @@ class PaymentSettlement {
      * operator returns through the refund path — the one path in this product that moves money back.
      */
     private Outcome settleShare(TenantId tenant, Payment payment, InboxEvent event) {
+        Instant now = clock.instant();
+        Allocated allocated = allocate(tenant, ledger.lockIfPresentForShare(tenant, payment.getTabShareId()),
+                payment, now);
+        if (allocated.refused()) {
+            return Outcome.failed("OVERPAYMENT");
+        }
+        if (!allocated.settled()) {
+            payment.markPaid(event.providerPaymentId(), event.paymentMethod(), now);
+            return Outcome.processed("ALLOCATED");
+        }
         TabPaymentRelease.Result result = tabs.release(tenant, payment.getTabShareId(), event.reference(),
-                payment.getAmountCentavos());
+                allocated.amountDueCentavos());
         return switch (result) {
             case RELEASED -> {
                 payment.markPaid(event.providerPaymentId(), event.paymentMethod(), clock.instant());
@@ -146,5 +174,32 @@ class PaymentSettlement {
             case SHARE_NOT_PAYABLE -> Outcome.failed("TAB_SHARE_NOT_PAYABLE");
             case OVERPAYMENT -> Outcome.failed("TAB_OVERPAYMENT");
         };
+    }
+
+    /**
+     * Records this tender against its bill and says what that leaves.
+     *
+     * @param bill the subject's settlement, or empty when it has none because it predates the ledger
+     */
+    private Allocated allocate(TenantId tenant, Optional<SettlementLedger.Balance> bill, Payment payment,
+            Instant now) {
+        if (bill.isEmpty()) {
+            // No ledger row, so no allocation to record and no arithmetic to do: this payment is the bill, which
+            // is what every bill created before mixed tender existed is.
+            return new Allocated(false, true, payment.getAmountCentavos());
+        }
+        return ledger.tryAddAllocation(tenant, bill.get().settlementId(), payment.getAmountCentavos(), now)
+                .map(settled -> new Allocated(false, settled.settled(), settled.amountDueCentavos()))
+                .orElseGet(() -> new Allocated(true, false, 0));
+    }
+
+    /**
+     * What recording one tender left behind.
+     *
+     * @param refused the tender is more than the bill still owes, which an operator has to look at
+     * @param settled the allocations have now reached the amount due, which is when the subject is released
+     * @param amountDueCentavos the whole bill, which is the figure a release is compared against
+     */
+    private record Allocated(boolean refused, boolean settled, long amountDueCentavos) {
     }
 }

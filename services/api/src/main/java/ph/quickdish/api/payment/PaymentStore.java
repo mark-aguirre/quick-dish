@@ -87,9 +87,11 @@ class PaymentStore {
                         + "where not exists (select 1 from payments "
                         + "where restaurant_id = :restaurantId and order_id = :orderId) "
                         + "on conflict (restaurant_id, order_id) "
-                        // The conflict target names the settleable index's whole predicate, status included; it is
-                        // what keeps two callers racing on a first attempt to a single row.
-                        + "where order_id is not null and status in ('CREATING', 'PENDING', 'PAID') do nothing")
+                        // The conflict target names the live index's whole predicate, status included; it is what
+                        // keeps two callers racing on a first attempt to a single row. Since V42 that predicate
+                        // is the two live states: a stated predicate wider than the index's infers no index at
+                        // all, so naming PAID here would make every first checkout a 500.
+                        + "where order_id is not null and status in ('CREATING', 'PENDING') do nothing")
                 .param("id", UUID.randomUUID())
                 .param("restaurantId", tenant.value())
                 .param("orderId", orderId)
@@ -99,11 +101,14 @@ class PaymentStore {
                 .param("amount", amountCentavos)
                 .param("now", OffsetDateTime.ofInstant(now, ZoneOffset.UTC))
                 .update();
-        Optional<Payment> settleable = payments.lockByRestaurantIdAndOrderId(tenant.value(), orderId);
-        if (settleable.isEmpty()) {
+        // The live row, not "the payment of this order": since V42 a subject may also carry settled tenders, and
+        // a hosted checkout has nothing to say about one. An order the counter has already taken part of in cash
+        // reads as closed here, which is what refuses the diner a second rail for a bill the counter is finishing.
+        Optional<Payment> live = payments.lockLiveByRestaurantIdAndOrderId(tenant.value(), orderId);
+        if (live.isEmpty()) {
             return closed(tenant, "order_id", orderId);
         }
-        Payment payment = settleable.get();
+        Payment payment = live.get();
         if (payment.getAmountCentavos() != amountCentavos) {
             throw new IllegalStateException("The existing payment amount differs from the frozen order calculation");
         }
@@ -169,7 +174,7 @@ class PaymentStore {
                  where not exists (select 1 from payments
                                     where restaurant_id = :restaurantId and tab_share_id = :shareId)
                 on conflict (restaurant_id, tab_share_id)
-                where tab_share_id is not null and status in ('CREATING', 'PENDING', 'PAID') do nothing
+                where tab_share_id is not null and status in ('CREATING', 'PENDING') do nothing
                 """)
                 .param("id", UUID.randomUUID())
                 .param("restaurantId", tenant.value())
@@ -181,13 +186,81 @@ class PaymentStore {
                 .param("amount", amountCentavos)
                 .param("now", OffsetDateTime.ofInstant(now, ZoneOffset.UTC))
                 .update();
-        Optional<Payment> settleable = payments.lockByRestaurantIdAndTabShareId(tenant.value(), shareId);
-        if (settleable.isEmpty()) {
+        Optional<Payment> live = payments.lockLiveByRestaurantIdAndTabShareId(tenant.value(), shareId);
+        if (live.isEmpty()) {
             return closed(tenant, "tab_share_id", shareId);
         }
-        Payment payment = settleable.get();
+        Payment payment = live.get();
         if (payment.getAmountCentavos() != amountCentavos) {
             throw new IllegalStateException("The existing payment amount differs from the share's amount due");
+        }
+        return decide(payment, provider, environment, lease, now);
+    }
+
+    /**
+     * Reserves one <em>allocation</em> of a bill the counter is settling across several tenders: an ordinary
+     * {@code payments} row for part of the amount due, which then flows through the same provider call, webhook,
+     * expiry and reconciliation plumbing as any other.
+     *
+     * <p>It differs from {@link #claim} and {@link #claimShare} in one predicate. Those refuse a second hosted
+     * checkout for a subject that already spent an attempt ("one hosted checkout per order, ever"), which is right
+     * for a diner's own link; a split bill needs the opposite, because PHP 500 in cash followed by PHP 300 online
+     * is two rows against one subject. What is still forbidden is a second <em>live</em> session, which the
+     * narrowed {@code payments_restaurant_order_key} and {@code payments_restaurant_share_key} enforce at the
+     * database and the {@code not exists} guard states here.
+     *
+     * <p>The request key is written onto the row, so a repeat of the same key is answered from the session it
+     * already opened rather than reaching the unique index.
+     *
+     * @param orderId the order this allocation settles, or null for a share
+     * @param shareId the share this allocation settles, or null for an order
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    Claim claimAllocation(TenantId tenant, UUID orderId, UUID tabId, UUID shareId, UUID calculationSnapshotId,
+            long amountCentavos, UUID clientRequestId, String provider, PaymentEnvironment environment,
+            Duration lease) {
+        Instant now = clock.instant();
+        String subjectColumn = orderId != null ? "order_id" : "tab_share_id";
+        UUID subjectId = orderId != null ? orderId : shareId;
+        jdbc.sql("""
+                insert into payments (id, restaurant_id, order_id, tab_id, tab_share_id,
+                        calculation_snapshot_id, provider, environment, status, amount_centavos,
+                        client_request_id, created_at, updated_at)
+                select :id, :restaurantId, :orderId, :tabId, :shareId, :snapshotId, :provider, :environment,
+                        'CREATING', :amount, :clientRequestId, :now, :now
+                 where not exists (select 1 from payments
+                                    where restaurant_id = :restaurantId and %s = :subjectId
+                                      and status in ('CREATING', 'PENDING'))
+                on conflict (restaurant_id, %s)
+                where %s is not null and status in ('CREATING', 'PENDING') do nothing
+                """.formatted(subjectColumn, subjectColumn, subjectColumn))
+                .param("id", UUID.randomUUID())
+                .param("restaurantId", tenant.value())
+                .param("orderId", orderId)
+                .param("tabId", tabId)
+                .param("shareId", shareId)
+                .param("subjectId", subjectId)
+                .param("snapshotId", calculationSnapshotId)
+                .param("provider", provider)
+                .param("environment", environment.name())
+                .param("amount", amountCentavos)
+                .param("clientRequestId", clientRequestId)
+                .param("now", OffsetDateTime.ofInstant(now, ZoneOffset.UTC))
+                .update();
+        Optional<Payment> live = orderId != null
+                ? payments.lockLiveByRestaurantIdAndOrderId(tenant.value(), orderId)
+                : payments.lockLiveByRestaurantIdAndTabShareId(tenant.value(), shareId);
+        if (live.isEmpty()) {
+            // The insert was refused by its own guard and nothing live is there to find, which only a row that
+            // closed between the two statements produces. The caller tries again.
+            return new Claim.Busy();
+        }
+        Payment payment = live.get();
+        if (payment.getAmountCentavos() != amountCentavos) {
+            // A live session for a different slice of the same bill. One subject may hold only one, so this is
+            // the counter being told to wait rather than a defect.
+            LOG.info("An allocation found a live session for another amount");
+            return new Claim.Busy();
         }
         return decide(payment, provider, environment, lease, now);
     }
@@ -198,6 +271,32 @@ class PaymentStore {
         Payment payment = payments.lockByRestaurantIdAndTabShareId(tenant.value(), shareId)
                 .orElseThrow(() -> new IllegalStateException("The payment of a share disappeared"));
         return store(payment, session);
+    }
+
+    /** Gives an allocation's reservation back after a failed attempt, whichever subject it names. */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    void releaseAllocation(TenantId tenant, UUID orderId, UUID shareId, String failureCode) {
+        if (orderId != null) {
+            release(tenant, orderId, failureCode);
+            return;
+        }
+        releaseShare(tenant, shareId, failureCode);
+    }
+
+    /**
+     * The payment a stored session belongs to. The session id is the provider's and is unique per provider and
+     * environment, which is how the webhook locator already finds a payment from an event.
+     */
+    @Transactional(readOnly = true)
+    Optional<UUID> findPaymentIdOfSession(TenantId tenant, String providerSessionId) {
+        return jdbc.sql("""
+                select id from payments
+                 where restaurant_id = :restaurantId and provider_session_id = :sessionId
+                """)
+                .param("restaurantId", tenant.value())
+                .param("sessionId", providerSessionId)
+                .query((rs, row) -> rs.getObject("id", UUID.class))
+                .optional();
     }
 
     /** Gives a share payment's reservation back after a failed attempt and records why, as a short code. */

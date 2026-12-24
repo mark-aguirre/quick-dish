@@ -39,6 +39,7 @@ export function receipt(overrides: Partial<Receipt> = {}): Receipt {
       cancelledAt: null,
     },
     payment: { method: "gcash", settledAt: "2026-03-23T03:52:00Z", maskedProviderId: "pay_••••3210", tenderedCentavos: null, changeCentavos: null },
+    tenders: [{ method: "gcash", amountCentavos: 45000, tenderedCentavos: null, changeCentavos: null, settledAt: "2026-03-23T03:52:00Z" }],
     amounts: {
       grossCentavos: 45000,
       merchantDiscountCentavos: 0,

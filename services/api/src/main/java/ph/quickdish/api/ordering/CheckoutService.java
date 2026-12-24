@@ -44,6 +44,7 @@ import ph.quickdish.api.discount.StatutoryCalculation;
 import ph.quickdish.api.discount.StatutoryDiscountService;
 import ph.quickdish.api.discount.StatutoryDiscountService.CurrentCalculation;
 import ph.quickdish.api.discount.StatutoryDiscountService.PendingClaim;
+import ph.quickdish.api.discount.StatutoryClaimStatus;
 import ph.quickdish.api.discount.UnlawfulDiscountPreferenceException;
 import ph.quickdish.api.kitchen.StationQuery;
 import ph.quickdish.api.kitchen.StationQuery.Routing;
@@ -55,6 +56,7 @@ import ph.quickdish.api.promotion.PromotionApplicationService;
 import ph.quickdish.api.promotion.PromotionApplicationService.OrderBundles;
 import ph.quickdish.api.promotion.PromotionApplicationService.OrderPromotions;
 import ph.quickdish.api.promotion.PromotionContext.BundleInstance;
+import ph.quickdish.api.payment.SettlementLedger;
 import ph.quickdish.api.promotion.PromotionReservationService;
 import ph.quickdish.api.tenant.OrderingMode;
 
@@ -114,6 +116,7 @@ public class CheckoutService {
     private final PromotionReservationService reservations;
     private final StationQuery stations;
     private final OrderTicketService tickets;
+    private final SettlementLedger settlements;
     private final ApplicationEventPublisher published;
     private final JdbcClient jdbc;
     private final Clock clock;
@@ -124,10 +127,10 @@ public class CheckoutService {
             OrderStatusEventRepository events, OrderPricingService pricing, PromotionApplicationService promotions,
             StatutoryDiscountService discounts, OrderNumbers numbers, OrderTokenSealer sealer,
             OrderableTableService tables, ProductStockService stock, PromotionReservationService reservations,
-            StationQuery stations, OrderTicketService tickets,
+            StationQuery stations, OrderTicketService tickets, SettlementLedger settlements,
             ApplicationEventPublisher published, JdbcClient jdbc, Clock clock) {
         this(orders, items, modifiers, events, pricing, promotions, discounts, numbers, sealer, tables, stock,
-                reservations, stations, tickets, published, jdbc, clock, new SecureRandom());
+                reservations, stations, tickets, settlements, published, jdbc, clock, new SecureRandom());
     }
 
     /** For tests that need a scripted source of randomness. */
@@ -135,9 +138,10 @@ public class CheckoutService {
             OrderStatusEventRepository events, OrderPricingService pricing, PromotionApplicationService promotions,
             StatutoryDiscountService discounts, OrderNumbers numbers, OrderTokenSealer sealer,
             OrderableTableService tables, ProductStockService stock, PromotionReservationService reservations,
-            StationQuery stations, OrderTicketService tickets,
+            StationQuery stations, OrderTicketService tickets, SettlementLedger settlements,
             ApplicationEventPublisher published, JdbcClient jdbc, Clock clock,
             RandomGenerator random) {
+        this.settlements = settlements;
         this.stations = stations;
         this.tickets = tickets;
         this.reservations = reservations;
@@ -280,6 +284,7 @@ public class CheckoutService {
         // The same pure function the calculation path wrote the order's own column with, from the same two
         // inputs, so the response and the stored row agree by construction rather than by a second read.
         long serviceCharge = ServiceCharge.on(payable, serviceChargeRate);
+        openSettlement(tenant, orderId, currentCalculation, Math.addExact(payable, serviceCharge), now);
         LOG.info("Pending order created orderNumber={} channel={} lines={} rewardLines={} "
                         + "merchantDiscountCentavos={} promotions={} codeOutcome={} totalCentavos={} "
                         + "serviceChargeCentavos={} claimStatus={}",
@@ -610,6 +615,23 @@ public class CheckoutService {
      * Whole centavos as pesos, for the one problem detail that names an amount. Exact: an integer count of
      * centavos moved two places is never rounded, so this introduces no rounding point.
      */
+    /**
+     * Records what this new bill owes, in the transaction that created it, so every tender against it is measured
+     * against one frozen figure rather than against a calculation that could be re-derived differently later.
+     *
+     * <p>An order whose statutory claim is still waiting for verification is deliberately left without a
+     * settlement row: its amount due is not final until the claim is decided, and freezing the provisional figure
+     * here would cap or refuse a tender against an amount nobody will ever be charged. Such a bill gets its row at
+     * its first tender, when the decided amount is the only one there is.
+     */
+    private void openSettlement(TenantId tenant, UUID orderId, CurrentCalculation calculation,
+            long amountDueCentavos, Instant now) {
+        if (calculation.claimStatus() == StatutoryClaimStatus.PENDING) {
+            return;
+        }
+        settlements.openForOrder(tenant, orderId, amountDueCentavos, now);
+    }
+
     private static String pesos(long centavos) {
         return BigDecimal.valueOf(centavos).movePointLeft(2).toPlainString();
     }

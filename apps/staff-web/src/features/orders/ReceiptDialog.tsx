@@ -17,6 +17,7 @@ import {
   receiptHeading,
   reprintTooltip,
   statutoryLabel,
+  tenderRows,
 } from "./receipt-view";
 import { REASON_OPTIONS } from "./refund-view";
 
@@ -166,6 +167,23 @@ export function ReceiptDialog({ orderId, orderNumber, receiptPath, printsPath, e
             <div><dt>Paid with</dt><dd>{paymentMethodLabel(receipt.payment.method)}</dd></div>
             <div><dt>Payment confirmed · Manila</dt><dd>{formatManilaDateTime(receipt.payment.settledAt)}</dd></div>
           </dl>
+
+          <section className="qo-receipt__section" aria-labelledby="receipt-tenders-title">
+            <h3 id="receipt-tenders-title">Tenders</h3>
+            <dl className="qo-receipt__amounts" data-testid="staff-receipt-tenders">
+              {tenderRows(receipt).map((tender) => (
+                <div key={tender.key} data-testid="staff-receipt-tender">
+                  <dt>
+                    {tender.label}
+                    {tender.tenderedCentavos === null || tender.changeCentavos === null
+                      ? null
+                      : ` · tendered ${formatPhp(tender.tenderedCentavos)}, change ${formatPhp(tender.changeCentavos)}`}
+                  </dt>
+                  <dd className="qo-money">{formatPhp(tender.amountCentavos)}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
 
           <section className="qo-receipt__section" aria-labelledby="receipt-items-title">
             <h3 id="receipt-items-title">Items</h3>

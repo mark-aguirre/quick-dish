@@ -28,7 +28,9 @@ import ph.quickdish.api.discount.StatutoryCalculation;
 import ph.quickdish.api.discount.StatutoryClaimRejectedEvent;
 import ph.quickdish.api.discount.StatutoryDiscountService;
 import ph.quickdish.api.discount.UnlawfulDiscountPreferenceException;
+import ph.quickdish.api.discount.StatutoryClaimStatus;
 import ph.quickdish.api.ordering.PublicOrderView;
+import ph.quickdish.api.payment.SettlementLedger;
 import ph.quickdish.api.promotion.PromotionPolicy;
 import ph.quickdish.api.tab.TabRequests.AssignmentRequest;
 import ph.quickdish.api.tab.TabRequests.CreateSplitRequest;
@@ -65,12 +67,14 @@ public class TabSplitService {
     private final TabShareItemRepository shareItems;
     private final TabStore store;
     private final StatutoryDiscountService discounts;
+    private final SettlementLedger settlements;
     private final TabShareViews views;
     private final Clock clock;
 
     TabSplitService(TabRepository tabs, TabSplitRepository splits, TabShareRepository shares,
             TabShareItemRepository shareItems, TabStore store, StatutoryDiscountService discounts,
-            TabShareViews views, Clock clock) {
+            SettlementLedger settlements, TabShareViews views, Clock clock) {
+        this.settlements = settlements;
         this.tabs = tabs;
         this.splits = splits;
         this.shares = shares;
@@ -196,7 +200,14 @@ public class TabSplitService {
                         line.merchantDiscountCentavos(), line.taxTreatment(), line.statutoryDiscountEligible(),
                         now));
             }
-            record(tenant, stored, pricing, attestation);
+            StatutoryClaimStatus claimStatus = record(tenant, stored, pricing, attestation);
+            if (claimStatus != StatutoryClaimStatus.PENDING) {
+                // What this share owes, frozen in the transaction that froze the plan, so every tender against it
+                // is measured against one figure. A share whose claim is still waiting for verification is left
+                // without a row on purpose: its amount is not final until the claim is decided, and it gets its
+                // row at its first tender instead.
+                settlements.openForShare(tenant, shareId, amounts.amountDueCentavos(), now);
+            }
         }
 
         tab.startSettling(money.amountDueCentavos(), now);
@@ -461,14 +472,22 @@ public class TabSplitService {
         return new Priced(share, selection.selected(), selection, claim);
     }
 
-    /** Writes the calculation, and the claim and decision behind it, then points the share at them. */
-    private void record(TenantId tenant, TabShare share, Priced priced, CounterAttestation attestation) {
+    /**
+     * Writes the calculation, and the claim and decision behind it, then points the share at them.
+     *
+     * @return where the share's claim stands, or null for a share that carries none
+     */
+    private StatutoryClaimStatus record(TenantId tenant, TabShare share, Priced priced,
+            CounterAttestation attestation) {
         String policyVersion = priced.share().merchantDiscountCentavos() == 0 ? null : PromotionPolicy.VERSION;
         if (priced.selection() == null) {
             UUID snapshotId = discounts.recordRegularShareCalculation(tenant, share.getId(),
                     priced.calculation(), policyVersion);
             share.attachCalculation(snapshotId, null, clock.instant());
-        } else {
+            shares.saveAndFlush(share);
+            return null;
+        }
+        {
             ShareClaimRequest claim = priced.claim();
             StatutoryDiscountService.ClaimedShare recorded = discounts.recordClaimedShareCalculation(tenant,
                     share.getId(), priced.selection(),
@@ -480,8 +499,9 @@ public class TabSplitService {
             LOG.info("A claimed share was priced from one selected candidate selectedOption={} shareIndex={}",
                     priced.selection().selectedOption() == DiscountSelectionOption.STATUTORY ? "STATUTORY"
                             : "MERCHANT", share.getShareIndex());
+            shares.saveAndFlush(share);
+            return recorded.status();
         }
-        shares.saveAndFlush(share);
     }
 
     // -------------------------------------------------------------------------------------- the body rules

@@ -55,6 +55,43 @@ export function creditNoteStatusLabel(status: ReceiptCreditNote["status"]): stri
   return CREDIT_NOTE_STATUS_LABELS[status];
 }
 
+/** One tender of the sale, as the document prints it. */
+export interface TenderRow {
+  key: string;
+  label: string;
+  amountCentavos: number;
+  tenderedCentavos: number | null;
+  changeCentavos: number | null;
+  settledAt: string;
+}
+
+/**
+ * Every tender that settled this sale, oldest first. A receipt issued before mixed tender existed carries none,
+ * and its own payment block is then the one tender there was, so the list is derived from that instead: a
+ * document already handed over never changes shape because the server learned to hold several.
+ */
+export function tenderRows(receipt: Receipt): TenderRow[] {
+  const tenders = receipt.tenders ?? [];
+  if (tenders.length > 0) {
+    return tenders.map((tender, index) => ({
+      key: `${tender.settledAt}-${index}`,
+      label: paymentMethodLabel(tender.method),
+      amountCentavos: tender.amountCentavos,
+      tenderedCentavos: tender.tenderedCentavos,
+      changeCentavos: tender.changeCentavos,
+      settledAt: tender.settledAt,
+    }));
+  }
+  return [{
+    key: receipt.payment.settledAt,
+    label: paymentMethodLabel(receipt.payment.method),
+    amountCentavos: receipt.amounts.totalDueCentavos,
+    tenderedCentavos: receipt.payment.tenderedCentavos,
+    changeCentavos: receipt.payment.changeCentavos,
+    settledAt: receipt.payment.settledAt,
+  }];
+}
+
 /** Statuses an order only reaches once its payment was confirmed. */
 const PAID_STATUSES: ReadonlySet<string> = new Set(["NEW", "ACCEPTED", "PREPARING", "READY", "COMPLETED"]);
 
@@ -108,9 +145,10 @@ export function amountRows(receipt: Receipt): AmountRow[] {
   rows.push({ key: "totalDue", label: "Total due", centavos: amounts.totalDueCentavos, total: true });
   // The cash trio sits under the total, where a counter receipt prints it. A provider payment carries neither
   // figure; a cash sale carries both, and a change of zero is an exact tender, so the pair is shown together or
-  // not at all.
+  // not at all. On a bill settled by several tenders the tender block below states each one, so the pair here
+  // would repeat only the last of them and is left out.
   const { tenderedCentavos, changeCentavos } = receipt.payment;
-  if (tenderedCentavos !== null && changeCentavos !== null) {
+  if (tenderRows(receipt).length < 2 && tenderedCentavos !== null && changeCentavos !== null) {
     rows.push({ key: "tendered", label: "Cash tendered", centavos: tenderedCentavos });
     rows.push({ key: "change", label: "Change", centavos: changeCentavos });
   }

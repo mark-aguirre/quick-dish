@@ -42,30 +42,51 @@ public class ReceiptIssuance {
      * charge snapshot, because the issuer refuses one without marking it, so every pre-snapshot order would
      * occupy the batch for ever; the share branch requires the share's own frozen calculation for the same
      * reason. A restaurant filter is appended by the caller that has one.
+     *
+     * <p>A <em>settled</em> sale is one whose tenders have reached its amount due, which since mixed tender is not
+     * the same thing as one PAID payment: a bill paid in part has a PAID tender and is still owed, and issuing its
+     * receipt would freeze a document stating a total nobody has handed over. Such a bill is excluded by its open
+     * settlement row, and the rows of a bill that was settled with several tenders are collapsed to one.
      */
     private static final String DUE = """
-            select p.restaurant_id, p.order_id, null::uuid as tab_share_id, p.payment_method, p.paid_at
-              from payments p
-             where %1$s
-               and p.order_id is not null
-               and p.paid_at <= :paidBefore
-               %2$s
-               and exists (select 1 from orders o
-                            where o.restaurant_id = p.restaurant_id and o.id = p.order_id
-                              and o.frozen_calculation_snapshot_id is not null)
-               and not exists (select 1 from receipts r
-                                where r.restaurant_id = p.restaurant_id and r.order_id = p.order_id)
-            union all
-            select p.restaurant_id, null::uuid as order_id, p.tab_share_id, p.payment_method, p.paid_at
-              from payments p
-              join tab_shares s on s.restaurant_id = p.restaurant_id and s.id = p.tab_share_id
-             where %1$s
-               and p.tab_share_id is not null
-               and p.paid_at <= :paidBefore
-               %2$s
-               and s.calculation_snapshot_id is not null
-               and not exists (select 1 from receipts r
-                                where r.restaurant_id = p.restaurant_id and r.tab_share_id = p.tab_share_id)
+            select restaurant_id, order_id, tab_share_id, payment_method, paid_at
+              from (
+                select p.restaurant_id, p.order_id, null::uuid as tab_share_id, p.payment_method, p.paid_at,
+                       row_number() over (partition by p.restaurant_id, p.order_id
+                                          order by p.paid_at desc, p.id desc) as tender_rank
+                  from payments p
+                 where %1$s
+                   and p.order_id is not null
+                   and p.paid_at <= :paidBefore
+                   %2$s
+                   and exists (select 1 from orders o
+                                where o.restaurant_id = p.restaurant_id and o.id = p.order_id
+                                  and o.frozen_calculation_snapshot_id is not null)
+                   and not exists (select 1 from subject_settlements ss
+                                    where ss.restaurant_id = p.restaurant_id and ss.order_id = p.order_id
+                                      and ss.status <> 'SETTLED')
+                   and not exists (select 1 from receipts r
+                                    where r.restaurant_id = p.restaurant_id and r.order_id = p.order_id)
+                union all
+                select p.restaurant_id, null::uuid as order_id, p.tab_share_id, p.payment_method, p.paid_at,
+                       row_number() over (partition by p.restaurant_id, p.tab_share_id
+                                          order by p.paid_at desc, p.id desc) as tender_rank
+                  from payments p
+                  join tab_shares s on s.restaurant_id = p.restaurant_id and s.id = p.tab_share_id
+                 where %1$s
+                   and p.tab_share_id is not null
+                   and p.paid_at <= :paidBefore
+                   %2$s
+                   and s.calculation_snapshot_id is not null
+                   and not exists (select 1 from subject_settlements ss
+                                    where ss.restaurant_id = p.restaurant_id and ss.tab_share_id = p.tab_share_id
+                                      and ss.status <> 'SETTLED')
+                   and not exists (select 1 from receipts r
+                                    where r.restaurant_id = p.restaurant_id and r.tab_share_id = p.tab_share_id)
+              ) due
+             -- One row per sale, not one per tender: a bill settled by cash and a card is two PAID payments and
+             -- still one receipt, named after the tender that completed it.
+             where tender_rank = 1
              order by paid_at, order_id, tab_share_id
              limit :batchSize
             """;

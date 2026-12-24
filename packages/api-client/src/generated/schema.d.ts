@@ -6158,6 +6158,11 @@ export interface components {
             amountCentavos?: components["schemas"]["OrderCentavos"];
             /** @description Required for LINES and forbidden otherwise. Whole units of the order's own lines, each line named once. */
             lines?: components["schemas"]["RefundLineRequest"][];
+            /**
+             * Format: uuid
+             * @description Which tender of the bill this refund reverses. A refund has always targeted one payment, and its ceiling is that tender's own amount less what it has already given back; naming it only became something a caller has to do when a bill could hold several. Absent or null means the bill's single tender, which is every bill nobody split. A bill settled by more than one tender answers `409 refund-allocation-required` when none is named, and a payment that is not this bill's is a `404`.
+             */
+            paymentId?: string | null;
             /** @description Needed only by a member who may refund solely under a manager's authority. One grant approves one refund, of whichever order or share this request names. */
             managerOverrideToken?: components["schemas"]["ManagerOverrideToken"];
         };
@@ -7319,6 +7324,8 @@ export interface components {
             restaurant: components["schemas"]["ReceiptRestaurant"];
             order: components["schemas"]["ReceiptOrder"];
             payment: components["schemas"]["ReceiptPayment"];
+            /** @description Every tender that settled this sale, oldest first, each with its own amount, method, tender and change. A bill may be paid with several — PHP 500 in cash and PHP 300 on a card are two of them — and a document naming only the last would understate what the diner handed over. An undivided sale has exactly one entry, which repeats the `payment` block rather than contradicting it. */
+            tenders: components["schemas"]["ReceiptTender"][];
             amounts: components["schemas"]["ReceiptAmounts"];
             lines: components["schemas"]["ReceiptLine"][];
             /** @description The Senior or PWD claim as it was charged, or null for an order with no claim. */
@@ -7392,6 +7399,28 @@ export interface components {
              * @description What was given back, printed under the tender. Null for a provider payment; zero for an exact tender.
              */
             changeCentavos: number | null;
+        };
+        /** @description One tender that settled this sale. It carries no payment identifier and no unmasked provider reference, and on a single-tender sale it states the same figures as `payment`. */
+        ReceiptTender: {
+            /** @description The rail this tender arrived on, or null when the paid event named none. */
+            method: components["schemas"]["SettledPaymentMethodName"] | null;
+            /**
+             * Format: int64
+             * @description How much of the bill this tender settled, in whole centavos. For cash that is not what was handed over, which `tenderedCentavos` states.
+             */
+            amountCentavos: number;
+            /**
+             * Format: int64
+             * @description What the customer handed over for a cash tender. Null for a provider tender.
+             */
+            tenderedCentavos: number | null;
+            /**
+             * Format: int64
+             * @description What went back, computed against this tender alone and never against the whole bill. Null for a provider tender; zero for an exact tender.
+             */
+            changeCentavos: number | null;
+            /** Format: date-time */
+            settledAt: string;
         };
         /**
          * @description The BIR amount block, every value whole PHP centavos. `totalDueCentavos` is what the order was charged and
@@ -9656,8 +9685,11 @@ export interface components {
          *     (the order already has refunds of another mode), `refund-exceeds-refundable` (more than what is left to
          *     refund; the sentence states the real number), `refund-order-too-large` (the order's charged payable or
          *     gross exceeds the configured arithmetic guard, above which the exact proration could overflow; an
-         *     operator's case, not a staff member's) and `refund-line-unknown` (a line id is not this order's, or the
-         *     quantity exceeds what is left on it).
+         *     operator's case, not a staff member's), `refund-line-unknown` (a line id is not this order's, or the
+         *     quantity exceeds what is left on it) and `refund-allocation-required` (the bill was settled by more than
+         *     one tender, so no single payment is "the" payment of it; `createOrderRefund` wants `paymentId`, and a
+         *     cancel, which reverses the whole bill in one act, cannot be expressed at all and refuses so that each
+         *     tender is refunded on its own).
          *
          *     Only `createOrderRefund` returns `refund-in-progress` (another refund of this payment is still `REQUESTED`
          *     or `PENDING`; the provider refuses concurrent refunds of one payment), `refund-below-provider-minimum` (the

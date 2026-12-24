@@ -5,6 +5,8 @@ import { adminRequest } from "../shared/admin-api";
 import { staffTabDetailSchema, staffTabPageSchema } from "../shared/admin-schemas";
 import { formatManilaDateTime, formatPhp } from "../shared/format";
 import { CashTenderDialog } from "../shared/CashTenderDialog";
+import type { SubjectSettlement } from "../shared/CashTenderDialog";
+import { subjectSettlementSchema } from "../shared/admin-schemas";
 import { ReceiptDialog } from "../orders/ReceiptDialog";
 import { ShareRefundDialog } from "./ShareRefundDialog";
 import { SplitPlanDialog } from "./SplitPlanDialog";
@@ -39,6 +41,8 @@ export function TabsWorkspace({ initialTabId }: Readonly<TabsWorkspaceProps> = {
   const [refunding, setRefunding] = useState<StaffTabShare>();
   const [tendering, setTendering] = useState<StaffTabShare>();
   const [receiptShare, setReceiptShare] = useState<StaffTabShare>();
+  const [tenderingBill, setTenderingBill] = useState<SubjectSettlement>();
+  const [shareBalances, setShareBalances] = useState<Readonly<Record<string, number>>>({});
   const [splitting, setSplitting] = useState(false);
   const [starting, setStarting] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -68,17 +72,39 @@ export function TabsWorkspace({ initialTabId }: Readonly<TabsWorkspaceProps> = {
     };
   }, [load]);
 
+  /** One share's bill as the API states it: what it owes, what has been tendered, and what is left. */
+  const readBill = useCallback(async (shareId: string): Promise<SubjectSettlement | undefined> => {
+    try {
+      return await adminRequest(`/api/settlements/shares/${shareId}`, subjectSettlementSchema);
+    } catch {
+      // A share that predates the settlement ledger has no bill to read. The whole-amount tender still works,
+      // which is what the dialog falls back to when it is given no settlement.
+      return undefined;
+    }
+  }, []);
+
   /** Reads one tab and shows it, answering what was read so a caller can look inside it as well. */
   const reread = useCallback(async (id: string): Promise<StaffTabDetail | undefined> => {
     try {
       const loaded = await adminRequest(`/api/tabs/${id}`, staffTabDetailSchema);
-      if (openId.current === id) setDetail(loaded);
+      if (openId.current === id) {
+        setDetail(loaded);
+        // What each payable share still owes, so a part-paid share says so on the panel rather than showing its
+        // whole amount as though nothing had been taken.
+        const payable = loaded.shares.filter((share) => share.status === "PLANNED" || share.status === "PAYING");
+        const bills = await Promise.all(payable.map((share) => readBill(share.id)));
+        if (openId.current === id) {
+          setShareBalances(Object.fromEntries(bills
+            .filter((bill): bill is SubjectSettlement => bill !== undefined)
+            .map((bill) => [bill.subjectId, bill.remainingCentavos])));
+        }
+      }
       return loaded;
     } catch {
       setNotice("That tab could not be opened. Refresh and try again.");
       return undefined;
     }
-  }, []);
+  }, [readBill]);
 
   const open = useCallback(async (id: string) => {
     openId.current = id;
@@ -183,9 +209,15 @@ export function TabsWorkspace({ initialTabId }: Readonly<TabsWorkspaceProps> = {
           onMoveTab={() => setAction({ action: "move" })}
           onPrepareBill={() => setSplitting(true)}
           onVoidShare={(share) => setAction({ action: "void", share })}
-          onTakeCash={setTendering}
+          onTakeCash={(share) => {
+            setTendering(share);
+            // The bill is read before the dialog opens, so the balance it draws is the server's own figure and
+            // never this screen's subtraction. A share with no bill opens the whole-amount tender instead.
+            void readBill(share.id).then((bill) => setTenderingBill(bill));
+          }}
           onRefundShare={setRefunding}
           onViewReceipt={setReceiptShare}
+          shareBalances={shareBalances}
         />
       ) : null}
 
@@ -194,13 +226,15 @@ export function TabsWorkspace({ initialTabId }: Readonly<TabsWorkspaceProps> = {
           amountDueCentavos={tendering.amountDueCentavos}
           tenderPath={`/api/tabs/${detail.id}/shares/${tendering.id}/cash-payment`}
           subject={`Tab ${detail.tabNumber} · ${tendering.label}`}
+          {...(tenderingBill ? { settlement: tenderingBill } : {})}
           onAmountChanged={async () => {
             if (!openId.current) return undefined;
             const current = await reread(openId.current);
             return current?.shares.find((share) => share.id === tendering.id)?.amountDueCentavos;
           }}
           onCollected={() => { if (openId.current) void open(openId.current); }}
-          onClose={() => setTendering(undefined)}
+          onAllocated={() => { if (openId.current) void open(openId.current); }}
+          onClose={() => { setTendering(undefined); setTenderingBill(undefined); }}
         />
       ) : null}
 

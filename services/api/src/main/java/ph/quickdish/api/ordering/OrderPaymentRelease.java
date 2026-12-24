@@ -22,6 +22,13 @@ import ph.quickdish.api.common.tenant.TenantId;
  * {@code NEW}; the timeline gets its next entry and one {@link OrderReleasedEvent} is published. Any other state, or a
  * mismatch, changes nothing and is reported, so a repeat can never release an order twice.
  *
+ * <p>It releases against the order's <strong>whole</strong> amount due, never one tender's share of it. Since a
+ * bill may be settled across several tenders, its callers record each one against
+ * {@code payment.SettlementLedger} first and reach this only when the allocations have reached the amount due; a
+ * part-paid order stays {@code AWAITING_PAYMENT} and no ticket is opened for it. The amount check below is what
+ * makes that a rule rather than a convention: a caller that released on one partial tender would be answered
+ * {@link Result#AMOUNT_MISMATCH} and change nothing.
+ *
  * <p>Releasing is also where an order's work is opened: one {@link OrderTicketService} ticket per destination its
  * lines were routed to. An order whose every line needs no ticket has no work at all, so it is completed in this
  * same transaction and reaches no board; that is the one case the call leaves it {@code COMPLETED} rather than

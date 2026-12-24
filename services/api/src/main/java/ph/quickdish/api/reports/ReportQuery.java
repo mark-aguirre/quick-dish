@@ -27,10 +27,23 @@ import ph.quickdish.api.reports.ReportViews.StatutoryTotals;
  *
  * <p>All of it starts from one definition of a sale, the {@code paid} expression below: a payment this restaurant
  * took that reached {@code PAID}, joined to its order and to the frozen {@code CHARGE} calculation the payment was
- * bound to. {@code payments_restaurant_order_key} makes that exactly one payment per order, so nothing here can
- * count an order twice, and {@code payments_paid_has_paid_at} guarantees the business date exists. The money is the
+ * bound to. {@code payments_paid_has_paid_at} guarantees the business date exists. The money is the
  * snapshot's, never today's catalog's and never {@code orders.total_centavos} (the pre-discount cart), so a report
  * total is the sum of the same numbers the receipts printed.
+ *
+ * <p><strong>One row per tender, not per sale.</strong> {@code V42} narrowed the live-state unique indexes, so a bill
+ * may now carry several {@code PAID} payments and {@code paid} several rows for one sale. Every figure is therefore
+ * summed over exactly one of the two:
+ * <ul>
+ *   <li><em>money that moved</em> — {@code amount_centavos} and the payment-method split — is summed over every row,
+ *       which is what makes a cash-plus-card sale appear once under each rail;</li>
+ *   <li><em>what was sold</em> — the gross, the discounts, the service charge, the VAT classes read from the frozen
+ *       receipt, and every count of sales — is summed over {@code tender_seq = 1} only, the bill's first tender, so
+ *       one sale is counted once however many tenders settled it.</li>
+ * </ul>
+ * On an undivided sale, which is every sale nobody split, {@code tender_seq} is always 1 and every figure is the
+ * figure it always was. Refunds are joined by {@code payment_id} rather than by subject for the same reason: a
+ * refund already targets one tender, so joining it to the bill would count it once per tender.
  *
  * <p>The VAT amounts come from the frozen {@code receipts} rows rather than being recomputed, which makes the tax
  * block identical to the issued documents by definition instead of by a second implementation that could drift. A
@@ -52,6 +65,9 @@ class ReportQuery {
                 select o.id                                                   as subject_id,
                        o.id                                                   as order_id,
                        null::uuid                                             as tab_share_id,
+                       p.id                                                   as payment_id,
+                       row_number() over (partition by p.restaurant_id, p.order_id
+                                          order by p.paid_at, p.id)            as tender_seq,
                        (p.paid_at at time zone 'Asia/Manila')::date           as business_date,
                        extract(hour from (p.paid_at at time zone 'Asia/Manila'))::int as business_hour,
                        p.payment_method,
@@ -78,6 +94,9 @@ class ReportQuery {
                 select s.id                                                   as subject_id,
                        null::uuid                                             as order_id,
                        s.id                                                   as tab_share_id,
+                       p.id                                                   as payment_id,
+                       row_number() over (partition by p.restaurant_id, p.tab_share_id
+                                          order by p.paid_at, p.id)            as tender_seq,
                        (p.paid_at at time zone 'Asia/Manila')::date           as business_date,
                        extract(hour from (p.paid_at at time zone 'Asia/Manila'))::int as business_hour,
                        p.payment_method,
@@ -110,43 +129,52 @@ class ReportQuery {
      */
     private static final String REFUNDS = """
             , refunds as (
-                select coalesce(r.tab_share_id, r.order_id) as subject_id,
+                select r.payment_id,
                        coalesce(sum(r.amount_centavos) filter (where r.status = 'SUCCEEDED'), 0)
                            as refunded_centavos,
                        coalesce(sum(r.amount_centavos) filter (where r.status in ('REQUESTED', 'PENDING')), 0)
                            as refund_pending_centavos
                   from order_refunds r
-                  join paid pd on pd.subject_id = coalesce(r.tab_share_id, r.order_id)
+                  join paid pd on pd.payment_id = r.payment_id
                  where r.restaurant_id = :tenant
-                 group by coalesce(r.tab_share_id, r.order_id)
+                 group by r.payment_id
             )
             """;
 
     /** One row per restaurant-local day that saw a confirmed payment. */
     private static final String DAILY_SALES = PAID + REFUNDS + """
             select pd.business_date,
-                   sum(pd.gross_centavos)                                                as gross_centavos,
-                   sum(pd.merchant_discount_centavos)                                    as merchant_discount,
-                   sum(pd.discount_centavos)                                             as statutory_discount,
+                   coalesce(sum(pd.gross_centavos) filter (where pd.tender_seq = 1), 0)   as gross_centavos,
+                   coalesce(sum(pd.merchant_discount_centavos)
+                       filter (where pd.tender_seq = 1), 0)                              as merchant_discount,
                    coalesce(sum(pd.discount_centavos)
-                       filter (where pd.claim_type = 'SENIOR_CITIZEN'), 0)               as senior_discount,
-                   coalesce(sum(pd.discount_centavos) filter (where pd.claim_type = 'PWD'), 0) as pwd_discount,
-                   sum(pd.service_charge_centavos)                                       as service_charge,
-                   coalesce(sum(rc.vatable_sales_centavos), 0)                           as vatable_sales,
-                   coalesce(sum(rc.vat_amount_centavos), 0)                              as vat_amount,
-                   coalesce(sum(rc.vat_exempt_sales_centavos), 0)                        as vat_exempt_sales,
-                   coalesce(sum(rc.zero_rated_sales_centavos), 0)                        as zero_rated_sales,
-                   coalesce(sum(rc.non_vat_sales_centavos), 0)                           as non_vat_sales,
-                   sum(pd.payable_centavos + pd.service_charge_centavos)                 as charged_centavos,
+                       filter (where pd.tender_seq = 1), 0)                              as statutory_discount,
+                   coalesce(sum(pd.discount_centavos) filter (
+                       where pd.tender_seq = 1 and pd.claim_type = 'SENIOR_CITIZEN'), 0)  as senior_discount,
+                   coalesce(sum(pd.discount_centavos) filter (
+                       where pd.tender_seq = 1 and pd.claim_type = 'PWD'), 0)             as pwd_discount,
+                   coalesce(sum(pd.service_charge_centavos)
+                       filter (where pd.tender_seq = 1), 0)                              as service_charge,
+                   coalesce(sum(rc.vatable_sales_centavos)
+                       filter (where pd.tender_seq = 1), 0)                              as vatable_sales,
+                   coalesce(sum(rc.vat_amount_centavos) filter (where pd.tender_seq = 1), 0) as vat_amount,
+                   coalesce(sum(rc.vat_exempt_sales_centavos)
+                       filter (where pd.tender_seq = 1), 0)                              as vat_exempt_sales,
+                   coalesce(sum(rc.zero_rated_sales_centavos)
+                       filter (where pd.tender_seq = 1), 0)                              as zero_rated_sales,
+                   coalesce(sum(rc.non_vat_sales_centavos)
+                       filter (where pd.tender_seq = 1), 0)                              as non_vat_sales,
+                   coalesce(sum(pd.payable_centavos + pd.service_charge_centavos)
+                       filter (where pd.tender_seq = 1), 0)                              as charged_centavos,
                    coalesce(sum(rf.refunded_centavos), 0)                                as refunded_centavos,
                    coalesce(sum(rf.refund_pending_centavos), 0)                          as refund_pending_centavos,
-                   count(*)                                                              as paid_order_count,
-                   count(rc.id)                                                          as receipted_order_count,
+                   count(*) filter (where pd.tender_seq = 1)                             as paid_order_count,
+                   count(rc.id) filter (where pd.tender_seq = 1)                         as receipted_order_count,
                    coalesce(sum(pd.amount_centavos) filter (where pd.tab_share_id is not null), 0)
                                                                                          as tabs_settled_centavos,
                    0::bigint                                                             as tabs_unsettled_centavos
               from paid pd
-              left join refunds rf on rf.subject_id = pd.subject_id
+              left join refunds rf on rf.payment_id = pd.payment_id
               left join receipts rc on rc.restaurant_id = :tenant
                                    and coalesce(rc.tab_share_id, rc.order_id) = pd.subject_id
              group by pd.business_date
@@ -219,6 +247,7 @@ class ReportQuery {
                   from paid pd
                   join receipts rc on rc.restaurant_id = :tenant
                               and coalesce(rc.tab_share_id, rc.order_id) = pd.subject_id
+                 where pd.tender_seq = 1
                 """).query(Long.class).single();
     }
 
@@ -299,7 +328,7 @@ class ReportQuery {
                        sum(pd.amount_centavos)                      as collected_centavos,
                        coalesce(sum(rf.refunded_centavos), 0)       as refunded_centavos
                   from paid pd
-                  left join refunds rf on rf.subject_id = pd.subject_id
+                  left join refunds rf on rf.payment_id = pd.payment_id
                  group by pd.payment_method
                  order by collected_centavos desc, pd.payment_method
                 """)
@@ -317,7 +346,7 @@ class ReportQuery {
         return window(tenant, range, PAID + """
                 select r.status, count(*) as refund_count, sum(r.amount_centavos) as amount_centavos
                   from order_refunds r
-                  join paid pd on pd.subject_id = coalesce(r.tab_share_id, r.order_id)
+                  join paid pd on pd.payment_id = r.payment_id
                  where r.restaurant_id = :tenant
                  group by r.status
                  order by r.status
@@ -335,7 +364,7 @@ class ReportQuery {
                        coalesce(sum(rf.refunded_centavos), 0)            as refunded_centavos,
                        coalesce(sum(rf.refund_pending_centavos), 0)      as refund_pending_centavos
                   from paid pd
-                  left join refunds rf on rf.subject_id = pd.subject_id
+                  left join refunds rf on rf.payment_id = pd.payment_id
                 """)
                 .query((rs, row) -> new Collected(rs.getLong("collected_centavos"), rs.getLong("refunded_centavos"),
                         rs.getLong("refund_pending_centavos")))
@@ -353,6 +382,7 @@ class ReportQuery {
                   from paid pd
                   join statutory_claims sc on sc.restaurant_id = :tenant
                     and coalesce(sc.tab_share_id, sc.order_id) = pd.subject_id
+                 where pd.tender_seq = 1
                  group by sc.claim_type, sc.status
                  order by sc.claim_type, sc.status
                 """)
@@ -375,6 +405,7 @@ class ReportQuery {
                   from paid pd
                   join statutory_claims sc on sc.restaurant_id = :tenant
                     and coalesce(sc.tab_share_id, sc.order_id) = pd.subject_id
+                 where pd.tender_seq = 1
                  group by pd.business_date
                  order by pd.business_date
                 """)
@@ -432,6 +463,7 @@ class ReportQuery {
                                  oi.line_total_centavos as gross_centavos, oi.merchant_discount_centavos
                             from paid pd
                             join order_items oi on oi.restaurant_id = :tenant and oi.order_id = pd.order_id
+                           where pd.tender_seq = 1
                           union all
                           select pd.subject_id, oi.restaurant_id, oi.product_id, oi.product_name,
                                  coalesce(a.quantity, 0) as quantity, a.gross_centavos,
@@ -441,6 +473,7 @@ class ReportQuery {
                               on a.restaurant_id = :tenant and a.share_id = pd.tab_share_id
                             join order_items oi on oi.restaurant_id = a.restaurant_id
                                  and oi.order_id = a.order_id and oi.id = a.order_item_id
+                           where pd.tender_seq = 1
                       ) i
                     %s
                      group by 1
@@ -449,13 +482,16 @@ class ReportQuery {
         }
         return PAID + REFUNDS + """
                 select %s                                                      as label,
-                       count(*)                                                as paid_order_count,
+                       count(*) filter (where pd.tender_seq = 1)               as paid_order_count,
                        0::bigint                                               as quantity,
-                       sum(pd.gross_centavos)                                  as gross_centavos,
-                       sum(pd.merchant_discount_centavos) + sum(pd.discount_centavos) as discount_centavos,
-                       sum(pd.payable_centavos) - coalesce(sum(rf.refunded_centavos), 0) as net_centavos
+                       coalesce(sum(pd.gross_centavos) filter (where pd.tender_seq = 1), 0) as gross_centavos,
+                       coalesce(sum(pd.merchant_discount_centavos) filter (where pd.tender_seq = 1), 0)
+                           + coalesce(sum(pd.discount_centavos) filter (where pd.tender_seq = 1), 0)
+                                                                               as discount_centavos,
+                       coalesce(sum(pd.payable_centavos) filter (where pd.tender_seq = 1), 0)
+                           - coalesce(sum(rf.refunded_centavos), 0)            as net_centavos
                   from paid pd
-                  left join refunds rf on rf.subject_id = pd.subject_id
+                  left join refunds rf on rf.payment_id = pd.payment_id
                  group by 1
                  order by %s
                 """.formatted(dimension.groupExpression(), dimension.orderExpression());

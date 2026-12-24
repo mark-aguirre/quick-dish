@@ -60,6 +60,21 @@ export const receiptSchema: z.ZodType<Receipt> = z.object({
     tenderedCentavos: centavos().nullable().default(null),
     changeCentavos: centavos().nullable().default(null),
   }),
+  // Every tender that settled the sale, oldest first. A bill may be paid with several, and a document naming
+  // only the last would understate what the diner handed over. It defaults to an empty list so a receipt issued
+  // before mixed tender existed still parses, and the document falls back to the payment block for it.
+  tenders: z
+    .array(
+      z.object({
+        method: z.enum(["card", "gcash", "paymaya", "qrph", "cash"]).nullable(),
+        amountCentavos: centavos(),
+        tenderedCentavos: centavos().nullable().default(null),
+        changeCentavos: centavos().nullable().default(null),
+        settledAt: z.string().max(64),
+      }),
+    )
+    .max(20)
+    .default([]),
   amounts: z.object({
     grossCentavos: centavos(),
     merchantDiscountCentavos: centavos(),

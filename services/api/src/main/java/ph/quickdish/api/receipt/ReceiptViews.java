@@ -42,6 +42,7 @@ public final class ReceiptViews {
             RestaurantView restaurant,
             OrderView order,
             PaymentView payment,
+            List<TenderView> tenders,
             AmountsView amounts,
             List<LineView> lines,
             StatutoryDiscountView statutoryDiscount,
@@ -89,6 +90,20 @@ public final class ReceiptViews {
      */
     public record PaymentView(String method, Instant settledAt, String maskedProviderId, Long tenderedCentavos,
             Long changeCentavos) {
+    }
+
+    /**
+     * One tender that settled this sale. A bill may be paid with several — PHP 500 in cash and PHP 300 on a card
+     * are two of them — and a receipt has to show every one, because a document that named only the last would
+     * understate what the diner handed over. An undivided sale has exactly one, which repeats the
+     * {@code payment} block above rather than contradicting it.
+     *
+     * @param amountCentavos how much of the bill this tender settled, which for cash is not what was handed over
+     * @param tenderedCentavos what the customer handed over for a cash tender; null for a provider tender
+     * @param changeCentavos what went back, computed against this tender alone; null for a provider tender
+     */
+    public record TenderView(String method, long amountCentavos, Long tenderedCentavos, Long changeCentavos,
+            Instant settledAt) {
     }
 
     /**

@@ -2,9 +2,9 @@
 
 import type { components } from "@quickdish/api-client";
 import { Copy, Minus, Plus, X } from "lucide-react";
-import { useState } from "react";
-import { AdminApiError, adminRequestWithStatus } from "../shared/admin-api";
-import { orderRefundSchema, staffOrderDetailSchema } from "../shared/admin-schemas";
+import { useEffect, useState } from "react";
+import { AdminApiError, adminRequest, adminRequestWithStatus } from "../shared/admin-api";
+import { orderRefundSchema, staffOrderDetailSchema, subjectSettlementSchema } from "../shared/admin-schemas";
 import { AccessibleDialog } from "../shared/AccessibleDialog";
 import { ManagerOverrideDialog } from "../shared/ManagerOverrideDialog";
 import { formatPhp, pesosToCentavos } from "../shared/format";
@@ -24,6 +24,10 @@ import type { OrderActionReason, RefundMode } from "./refund-view";
 
 type Detail = components["schemas"]["StaffOrderDetail"];
 type Refund = components["schemas"]["OrderRefund"];
+type PaymentAllocation = components["schemas"]["PaymentAllocation"];
+
+/** The rails a tender may arrive on, by the words a cashier reads rather than the provider's own. */
+const TENDER_LABELS: Readonly<Record<string, string>> = { cash: "Cash", card: "Card", gcash: "GCash", paymaya: "Maya", qrph: "QR Ph" };
 
 export type RefundIntent = "refund" | "cancel";
 
@@ -65,7 +69,26 @@ export function RefundDialog({ detail, intent, initialMode, onClose, onSettled }
   const [quantities, setQuantities] = useState<Readonly<Record<string, number>>>({});
   const [phase, setPhase] = useState<Phase>({ kind: "editing" });
   const [copied, setCopied] = useState(false);
+  const [tenders, setTenders] = useState<readonly PaymentAllocation[]>([]);
+  const [paymentId, setPaymentId] = useState("");
 
+  // Which tenders settled this bill. A refund has always targeted one payment; a bill settled by several has to
+  // say which. A bill that predates the settlement ledger answers nothing, and the picker stays hidden, which is
+  // every sale this console refunded before mixed tender existed.
+  useEffect(() => {
+    let live = true;
+    void adminRequest(`/api/settlements/orders/${detail.id}`, subjectSettlementSchema)
+      .then((settlement) => {
+        if (!live) return;
+        const settled = settlement.allocations.filter((allocation) => allocation.status === "PAID");
+        setTenders(settled);
+        if (settled.length === 1) setPaymentId(settled[0]!.paymentId);
+      })
+      .catch(() => undefined);
+    return () => { live = false; };
+  }, [detail.id]);
+
+  const splitBill = tenders.length > 1;
   const refundable = refundableCentavos(detail);
   const cancelling = intent === "cancel";
   const refundableLines = detail.items.filter((item) => item.refundableQuantity > 0);
@@ -82,6 +105,7 @@ export function RefundDialog({ detail, intent, initialMode, onClose, onSettled }
     && (amountCentavos === undefined || amountCentavos < PROVIDER_MINIMUM_CENTAVOS || amountCentavos > refundable);
   const incomplete = reasonCode === ""
     || (noteRequired && note.trim() === "")
+    || (splitBill && !cancelling && paymentId === "")
     || amountInvalid
     || (!cancelling && mode === "LINES" && lines.length === 0)
     || (!cancelling && mode === "FULL" && refundable <= 0);
@@ -117,6 +141,9 @@ export function RefundDialog({ detail, intent, initialMode, onClose, onSettled }
     if (note.trim()) body.note = note.trim();
     if (!cancelling) {
       body.mode = mode;
+      // Only when the bill was settled by several tenders. A bill with one needs no `paymentId`, and sending
+      // one would make this request differ from the one every undivided sale has always sent.
+      if (splitBill) body.paymentId = paymentId;
       if (mode === "AMOUNT") body.amountCentavos = amountCentavos;
       if (mode === "LINES") body.lines = lines.map(({ item, quantity }) => ({ orderItemId: item.orderItemId, quantity }));
     }
@@ -194,6 +221,25 @@ export function RefundDialog({ detail, intent, initialMode, onClose, onSettled }
 
       <div className="qo-detail__section">
         {phase.kind === "refused" ? <p className="qo-refund__error" role="alert">{phase.message}</p> : null}
+
+        {splitBill && !cancelling ? (
+          <fieldset className="qo-refund__modes" data-testid="refund-tenders">
+            <legend>Which tender to refund</legend>
+            {tenders.map((tender) => (
+              <label key={tender.paymentId} className="qo-refund__mode">
+                <input
+                  type="radio"
+                  name="refund-tender"
+                  value={tender.paymentId}
+                  checked={paymentId === tender.paymentId}
+                  disabled={inFlight}
+                  onChange={() => setPaymentId(tender.paymentId)}
+                />
+                <span>{`${TENDER_LABELS[tender.method ?? ""] ?? "Online"} · ${formatPhp(tender.amountCentavos)}`}</span>
+              </label>
+            ))}
+          </fieldset>
+        ) : null}
 
         {cancelling ? null : (
           <fieldset className="qo-refund__modes">

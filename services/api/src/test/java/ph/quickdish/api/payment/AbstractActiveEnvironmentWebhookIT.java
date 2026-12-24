@@ -75,6 +75,8 @@ abstract class AbstractActiveEnvironmentWebhookIT {
     @Autowired
     private PromotionReservationService reservations;
     @Autowired
+    private SettlementLedger ledger;
+    @Autowired
     private WebhookInboxStore inboxStore;
     @Autowired
     private RefundSettlement refundSettlement;
@@ -263,7 +265,8 @@ abstract class AbstractActiveEnvironmentWebhookIT {
         PaymentProperties switched = new PaymentProperties(environment, properties.paymongo(),
                 properties.reservation(), properties.fake());
         return new PaymentWebhookWorker(inboxStore,
-                new PaymentSettlement(payments, orderRelease, tabRelease, reservations, switched, clock), refundSettlement,
+                new PaymentSettlement(payments, orderRelease, tabRelease, reservations, ledger, switched, clock),
+                refundSettlement,
                 transactions, webhookProperties, clock);
     }
 

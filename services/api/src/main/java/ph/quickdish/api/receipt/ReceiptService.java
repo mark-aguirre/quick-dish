@@ -22,6 +22,7 @@ import ph.quickdish.api.ordering.PublicOrderService;
 import ph.quickdish.api.ordering.PublicOrderService.AuthorizedOrder;
 import ph.quickdish.api.payment.OrderPaymentQuery;
 import ph.quickdish.api.payment.OrderPaymentQuery.PaidPayment;
+import ph.quickdish.api.payment.SettlementLedger;
 import ph.quickdish.api.receipt.ReceiptViews.PrintView;
 import ph.quickdish.api.receipt.ReceiptViews.ReceiptView;
 import ph.quickdish.api.receipt.ReceiptViews.StaffReceiptView;
@@ -50,6 +51,7 @@ public class ReceiptService {
     private final ReceiptPrintRepository prints;
     private final ReceiptQuery query;
     private final OrderPaymentQuery payments;
+    private final SettlementLedger ledger;
     private final PublicOrderService orders;
     private final QuickDishMetrics metrics;
     private final AuditTrail audit;
@@ -57,7 +59,9 @@ public class ReceiptService {
 
     ReceiptService(ReceiptRepository receipts, ReceiptIssuer issuer, ReceiptDocuments documents,
             ReceiptPrintRepository prints, ReceiptQuery query, OrderPaymentQuery payments,
-            PublicOrderService orders, QuickDishMetrics metrics, AuditTrail audit, Clock clock) {
+            SettlementLedger ledger, PublicOrderService orders, QuickDishMetrics metrics, AuditTrail audit,
+            Clock clock) {
+        this.ledger = ledger;
         this.receipts = receipts;
         this.issuer = issuer;
         this.documents = documents;
@@ -167,10 +171,24 @@ public class ReceiptService {
 
     /** Whether this share's own payment arrived, which is the one condition under which its receipt exists. */
     private PaidPayment paidSharePayment(TenantId tenant, UUID shareId) {
+        requireSettled(ledger.findForShare(tenant, shareId));
         return payments.paidSharePayment(tenant, shareId).orElseThrow(() -> {
             LOG.debug("A receipt was asked for a share with no confirmed payment");
             return ReceiptProblems.notAvailable();
         });
+    }
+
+    /**
+     * A bill paid in part has no receipt yet. Since a bill may be settled across several tenders, "money arrived"
+     * is no longer the same question as "this sale is paid for": issuing on the first of three tenders would
+     * freeze a document stating a total nobody has handed over yet, and consume a gap-free number doing it. A bill
+     * that predates the ledger has no settlement row and keeps the original gate, which for it is the same answer.
+     */
+    private static void requireSettled(Optional<SettlementLedger.Balance> bill) {
+        if (bill.isPresent() && !bill.get().settled()) {
+            LOG.debug("A receipt was asked for a bill that is only part paid");
+            throw ReceiptProblems.notAvailable();
+        }
     }
 
     private void requireShare(TenantId tenant, UUID shareId) {
@@ -200,6 +218,7 @@ public class ReceiptService {
 
     /** Whether this order is paid, which is the one condition under which a receipt exists or can be issued. */
     private PaidPayment paidPayment(TenantId tenant, UUID orderId) {
+        requireSettled(ledger.findForOrder(tenant, orderId));
         return payments.paidPayment(tenant, orderId).orElseThrow(() -> {
             LOG.debug("A receipt was asked for an order with no confirmed payment");
             return ReceiptProblems.notAvailable();

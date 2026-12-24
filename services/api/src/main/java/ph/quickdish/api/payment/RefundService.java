@@ -188,6 +188,13 @@ public class RefundService {
             return new Plan.Replayed(replay.get());
         }
         requireCaps(tenant, orderId, false);
+        if (payments.findSettledByRestaurantIdAndOrderId(tenant.value(), orderId).size() > 1) {
+            // A cancel reverses the whole bill, and a bill settled across several tenders has no single payment
+            // to reverse: each refund targets one of them, with its own ceiling and possibly its own rail. Giving
+            // back only one tender's worth would state the sale was unmade when most of the money is still held.
+            throw RefundRules.allocationRequired("This bill was paid with more than one tender, so it can't be "
+                    + "cancelled in one act. Refund each tender instead.");
+        }
         Optional<Payment> payment = payments.findByRestaurantIdAndOrderId(tenant.value(), orderId);
         if (payment.isEmpty()) {
             // No payment row at all. A zero-pay order a promotion covered completely takes the paid flow, because
@@ -228,6 +235,42 @@ public class RefundService {
     /** Money taken at the counter, which reached no provider: the one fact both cash branches turn on. */
     private static boolean isCash(Payment payment) {
         return payment != null && CASH_PROVIDER.equals(payment.getProvider());
+    }
+
+    /**
+     * The tender of an order this refund reverses, locked. A refund has always targeted one payment through
+     * {@code order_refunds.payment_id}, and its ceiling is that payment's own amount less what it has already
+     * refunded, which {@code RefundStore.Counters} has always computed. What mixed tender adds is only the
+     * question of <em>which</em> payment: a bill settled by one tender answers it by itself, and a bill settled by
+     * several has to be told.
+     *
+     * @param paymentId the tender the console named, or null
+     * @throws ph.quickdish.api.common.web.ApiProblemException {@code 409 refund-allocation-required} when the bill
+     *         carries several tenders and none was named, {@code 404} for a payment that is not this bill's
+     */
+    private Payment lockTenderOfOrder(TenantId tenant, UUID orderId, UUID paymentId) {
+        if (paymentId != null) {
+            return payments.lockByRestaurantIdAndId(tenant.value(), paymentId)
+                    .filter(payment -> orderId.equals(payment.getOrderId()))
+                    .orElseThrow(CashRules::notFound);
+        }
+        if (payments.lockSettledByRestaurantIdAndOrderId(tenant.value(), orderId).size() > 1) {
+            throw RefundRules.allocationRequired();
+        }
+        return payments.lockByRestaurantIdAndOrderId(tenant.value(), orderId).orElse(null);
+    }
+
+    /** The same for one share of a tab. */
+    private Payment lockTenderOfShare(TenantId tenant, UUID shareId, UUID paymentId) {
+        if (paymentId != null) {
+            return payments.lockByRestaurantIdAndId(tenant.value(), paymentId)
+                    .filter(payment -> shareId.equals(payment.getTabShareId()))
+                    .orElseThrow(CashRules::notFound);
+        }
+        if (payments.lockSettledByRestaurantIdAndTabShareId(tenant.value(), shareId).size() > 1) {
+            throw RefundRules.allocationRequired();
+        }
+        return payments.lockByRestaurantIdAndTabShareId(tenant.value(), shareId).orElse(null);
     }
 
     /** The unpaid cancel is the expiry service's three steps: nothing is closed until the provider confirms it. */
@@ -324,7 +367,7 @@ public class RefundService {
         UUID actor = CurrentStaff.current().userId();
         Written written = transaction.execute(status -> {
             Instant now = clock.instant();
-            Payment payment = payments.lockByRestaurantIdAndOrderId(tenant.value(), orderId).orElse(null);
+            Payment payment = lockTenderOfOrder(tenant, orderId, command.paymentId());
             Optional<UUID> replay = replayedRefund(tenant, orderId, command.clientRequestId());
             if (replay.isPresent()) {
                 return Written.replayedRefund(replay.get());
@@ -412,7 +455,7 @@ public class RefundService {
             Instant now = clock.instant();
             // The lock order of this product, extended: refund row, then payment, then tab, then order. This
             // transaction inserts its refund row, so it starts at the payment.
-            Payment payment = payments.lockByRestaurantIdAndTabShareId(tenant.value(), shareId).orElse(null);
+            Payment payment = lockTenderOfShare(tenant, shareId, command.paymentId());
             Optional<UUID> replay = replayedShareRefund(tenant, shareId, command.clientRequestId());
             if (replay.isPresent()) {
                 return Written.replayedRefund(replay.get());
