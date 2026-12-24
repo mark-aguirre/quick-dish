@@ -39,7 +39,7 @@ class ModuleBoundaryTest {
     private static final String ROOT = "ph.quickdish.api.";
     private static final List<String> FEATURES = List.of(
             "tenant", "identity", "catalog", "diningtable", "ordering", "payment", "kitchen", "discount",
-            "promotion", "receipt", "reports", "tab", "shift", "privacy");
+            "promotion", "receipt", "reports", "tab", "shift", "privacy", "printing", "offline");
 
     @ArchTest
     static final ArchRule featuresDoNotUseEachOthersEntitiesOrRepositories =

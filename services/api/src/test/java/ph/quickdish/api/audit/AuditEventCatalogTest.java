@@ -33,13 +33,15 @@ class AuditEventCatalogTest {
 
     /**
      * Every migration that declares or re-declares one of these lists, oldest first: {@code V34} declares them
-     * all, {@code V39} widened the three role lists for {@code DEMO}, and {@code V40} widened the event catalog
-     * for the three acts counter staff take on a tab.
+     * all, {@code V39} widened the three role lists for {@code DEMO}, {@code V40} widened the event catalog for
+     * the three acts counter staff take on a tab, and {@code V45} widened it again for the seventeen acts of the
+     * cashier program.
      */
     private static final List<Path> MIGRATIONS = List.of(
             Path.of("src", "main", "resources", "db", "migration", "V34__staff_roles_and_audit.sql"),
             Path.of("src", "main", "resources", "db", "migration", "V39__demo_role.sql"),
-            Path.of("src", "main", "resources", "db", "migration", "V40__cashier_assisted_tabs.sql"));
+            Path.of("src", "main", "resources", "db", "migration", "V40__cashier_assisted_tabs.sql"),
+            Path.of("src", "main", "resources", "db", "migration", "V45__cashier_program_audit_events.sql"));
 
     private static String migration;
 

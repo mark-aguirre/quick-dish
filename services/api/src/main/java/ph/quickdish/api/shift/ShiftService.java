@@ -69,17 +69,20 @@ public class ShiftService {
     private final ZReadRepository zReads;
     private final ShiftReadQuery query;
     private final RegisterReads reads;
+    private final RegisterLookup registers;
     private final OverrideService overrides;
     private final AuditTrail audit;
     private final Clock clock;
 
     ShiftService(ShiftRepository shifts, CashMovementRepository movements, ZReadRepository zReads,
-            ShiftReadQuery query, RegisterReads reads, OverrideService overrides, AuditTrail audit, Clock clock) {
+            ShiftReadQuery query, RegisterReads reads, RegisterLookup registers, OverrideService overrides,
+            AuditTrail audit, Clock clock) {
         this.shifts = shifts;
         this.movements = movements;
         this.zReads = zReads;
         this.query = query;
         this.reads = reads;
+        this.registers = registers;
         this.overrides = overrides;
         this.audit = audit;
         this.clock = clock;
@@ -117,9 +120,13 @@ public class ShiftService {
             throw ShiftRules.shiftAlreadyOpen(query.staffDisplayName(tenant, open.getOpenedBy()));
         });
 
+        // Which drawer is being opened. Until the console names one, it is the restaurant's single live register,
+        // which is the drawer this product has always had and the one V41 gave every existing restaurant.
+        UUID registerId = registers.resolveDefault(tenant).id();
+
         Shift shift;
         try {
-            shift = shifts.saveAndFlush(Shift.open(tenant, businessDate, actor,
+            shift = shifts.saveAndFlush(Shift.open(tenant, registerId, businessDate, actor,
                     command.openingFloatCentavos(), command.clientRequestId(), now));
         } catch (DataIntegrityViolationException conflict) {
             // The partial unique index settled a race two reads could not: somebody else opened the drawer

@@ -17,6 +17,7 @@ class ShiftStateTest {
     private static final TenantId TENANT = new TenantId(UUID.fromString("11111111-1111-4111-8111-111111111111"));
     private static final UUID CASHIER = UUID.fromString("22222222-2222-4222-8222-222222222222");
     private static final UUID MANAGER = UUID.fromString("33333333-3333-4333-8333-333333333333");
+    private static final UUID REGISTER = UUID.fromString("44444444-4444-4444-8444-444444444444");
     private static final LocalDate BUSINESS_DATE = LocalDate.of(2026, 2, 16);
     private static final Instant OPENED_AT = Instant.parse("2026-02-16T09:00:00Z");
     private static final Instant CLOSED_AT = Instant.parse("2026-02-16T17:00:00Z");
@@ -89,6 +90,7 @@ class ShiftStateTest {
     }
 
     private static Shift open(long openingFloatCentavos) {
-        return Shift.open(TENANT, BUSINESS_DATE, CASHIER, openingFloatCentavos, UUID.randomUUID(), OPENED_AT);
+        return Shift.open(TENANT, REGISTER, BUSINESS_DATE, CASHIER, openingFloatCentavos, UUID.randomUUID(),
+                OPENED_AT);
     }
 }

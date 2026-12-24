@@ -39,6 +39,17 @@ final class CashRules {
                 "Someone may still be paying for this online. Try again in a moment.", "payment-in-progress");
     }
 
+    /**
+     * The tender is more than the bill still owes. It is refused here and unrepresentable in the database, so a
+     * bill can never be settled twice however the request arrived.
+     */
+    static ApiProblemException overpaymentRefused(long remainingCentavos) {
+        return new ApiProblemException(HttpStatus.CONFLICT,
+                "This bill only has PHP %s left to pay. Take that, or less."
+                        .formatted(Money.pesos(remainingCentavos)),
+                "overpayment-refused");
+    }
+
     /** The subject already has a paid payment, which two cashiers racing for one order is one way to reach. */
     static ApiProblemException alreadySettled() {
         return new ApiProblemException(HttpStatus.CONFLICT,

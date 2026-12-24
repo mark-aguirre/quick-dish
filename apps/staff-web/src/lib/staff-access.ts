@@ -16,7 +16,7 @@ export interface StaffProfile {
   roles: StaffRole[];
 }
 
-export type StaffRouteId = "home" | "order-entry" | "shift" | "menu" | "categories" | "tables" | "orders" | "tabs" | "discounts" | "promotions" | "payments" | "reports" | "audit" | "privacy" | "kitchen" | "staff" | "settings";
+export type StaffRouteId = "home" | "order-entry" | "shift" | "menu" | "categories" | "tables" | "orders" | "tabs" | "discounts" | "promotions" | "payments" | "reports" | "audit" | "privacy" | "kitchen" | "staff" | "settings" | "registers" | "printers";
 
 /** The tile launchers, one per role that starts its shift on a terminal rather than in the console. */
 export type RoleHomeId = "cashier" | "kitchen";
@@ -77,6 +77,11 @@ export const STAFF_ROUTES: readonly StaffRoute[] = [
   { id: "privacy", href: "/privacy", label: "Privacy", group: "administration", roles: ["ADMIN"] },
   { id: "staff", href: "/staff", label: "Staff", group: "administration", roles: ["ADMIN"] },
   { id: "settings", href: "/settings", label: "Settings", group: "administration", roles: ["ADMIN"] },
+  // Last in declaration order, so adding them moves nobody's landing screen. A shift lead is listed beside the
+  // owner on both: naming the drawers and pairing the printers is floor work, and a manager is who does it when
+  // a device is swapped mid-service.
+  { id: "registers", href: "/registers", label: "Registers", group: "administration", roles: ["ADMIN", "MANAGER"] },
+  { id: "printers", href: "/printers", label: "Printers", group: "administration", roles: ["ADMIN", "MANAGER"] },
 ];
 
 export const STAFF_ROLE_LABELS: Readonly<Record<StaffRole, string>> = {

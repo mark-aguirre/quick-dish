@@ -96,6 +96,27 @@ public enum StaffPermission {
     CASH_VARIANCE_APPROVE,
     CASH_DRAWER_ADJUST,
 
+    // ------------------------------------------------------------------ registers and terminals (phase 5)
+    /** Reading the restaurant's named drawers, which every role that opens a shift has to do to choose one. */
+    REGISTER_READ,
+    /** Adding, renaming or retiring a drawer. It changes where money is attributed, so the counter does not hold it. */
+    REGISTER_WRITE,
+    /**
+     * Reopening a locked terminal with a PIN or badge code. It is held by the counter because it identifies nobody
+     * new: the session already names the member, and unlocking widens no permission and grants no role.
+     */
+    TERMINAL_UNLOCK,
+    /** Reading which printers a register has, which the receipt and ticket paths need before they queue anything. */
+    PRINTER_READ,
+    /** Pairing, repairing or retiring a printer, which is a configuration act rather than a counter act. */
+    PRINTER_WRITE,
+    /** Sending a failed document to the printer again. It produces no new document and no new number. */
+    PRINT_JOB_RETRY,
+    /** Trading from a stored catalog while the network is down, and queueing the cash-only acts that allows. */
+    OFFLINE_OPERATE,
+    /** Deciding what happens to a queued act the server refused, which is a correction of a sale and not a sale. */
+    OFFLINE_RESOLVE,
+
     // -------------------------------------------------------------------------------------- privacy (phase 4)
     PRIVACY_WRITE,
     DSR_HANDLE;

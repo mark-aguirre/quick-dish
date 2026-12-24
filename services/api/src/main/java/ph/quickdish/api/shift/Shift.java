@@ -32,6 +32,13 @@ class Shift implements TenantScoped {
     @Column(name = "restaurant_id", nullable = false, updatable = false)
     private UUID restaurantId;
 
+    /**
+     * The drawer this trading period belongs to. It never moves: a shift opened on one register and closed against
+     * another would make its count meaningless.
+     */
+    @Column(name = "register_id", nullable = false, updatable = false)
+    private UUID registerId;
+
     /** The Manila date the shift was opened on. A shift that trades past midnight keeps it. */
     @Column(name = "business_date", nullable = false, updatable = false)
     private LocalDate businessDate;
@@ -83,11 +90,12 @@ class Shift implements TenantScoped {
     }
 
     /** The row one open writes. The float is what was counted into the drawer, and zero is a real answer. */
-    static Shift open(TenantId tenant, LocalDate businessDate, UUID openedBy, long openingFloatCentavos,
-            UUID clientRequestId, Instant now) {
+    static Shift open(TenantId tenant, UUID registerId, LocalDate businessDate, UUID openedBy,
+            long openingFloatCentavos, UUID clientRequestId, Instant now) {
         Shift shift = new Shift();
         shift.id = UUID.randomUUID();
         shift.restaurantId = tenant.value();
+        shift.registerId = registerId;
         shift.businessDate = businessDate;
         shift.status = ShiftStatus.OPEN;
         shift.openedBy = openedBy;
@@ -141,6 +149,10 @@ class Shift implements TenantScoped {
 
     UUID getId() {
         return id;
+    }
+
+    UUID getRegisterId() {
+        return registerId;
     }
 
     LocalDate getBusinessDate() {

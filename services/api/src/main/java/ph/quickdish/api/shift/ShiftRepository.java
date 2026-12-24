@@ -33,6 +33,19 @@ interface ShiftRepository extends Repository<Shift, UUID> {
     @Query("select s from Shift s where s.restaurantId = :restaurantId and s.status = 'OPEN'")
     Optional<Shift> lockOpenByRestaurantId(@Param("restaurantId") UUID restaurantId);
 
+    /** One register's open shift, locked. The partial unique index on (restaurant, register) makes it at most one. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select s from Shift s where s.restaurantId = :restaurantId and s.registerId = :registerId"
+            + " and s.status = 'OPEN'")
+    Optional<Shift> lockOpenByRestaurantIdAndRegisterId(@Param("restaurantId") UUID restaurantId,
+            @Param("registerId") UUID registerId);
+
+    /** One register's open shift, read without a lock. */
+    @Query("select s from Shift s where s.restaurantId = :restaurantId and s.registerId = :registerId"
+            + " and s.status = 'OPEN'")
+    Optional<Shift> findOpenByRestaurantIdAndRegisterId(@Param("restaurantId") UUID restaurantId,
+            @Param("registerId") UUID registerId);
+
     List<Shift> findByRestaurantIdAndBusinessDateBetweenOrderByOpenedAtDesc(UUID restaurantId, LocalDate from,
             LocalDate to, Pageable pageable);
 

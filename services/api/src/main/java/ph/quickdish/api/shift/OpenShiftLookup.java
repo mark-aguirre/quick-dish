@@ -2,6 +2,7 @@ package ph.quickdish.api.shift;
 
 import java.util.Objects;
 import java.util.Optional;
+import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -28,24 +29,45 @@ public class OpenShiftLookup {
     private static final Logger LOG = LoggerFactory.getLogger(OpenShiftLookup.class);
 
     private final ShiftRepository shifts;
+    private final RegisterLookup registers;
 
-    OpenShiftLookup(ShiftRepository shifts) {
+    OpenShiftLookup(ShiftRepository shifts, RegisterLookup registers) {
         this.shifts = shifts;
+        this.registers = registers;
     }
 
     /**
-     * The restaurant's open shift, locked for the rest of the caller's transaction. It must be called inside the
-     * transaction that writes the cash, so the lock covers the write.
+     * The open shift of the restaurant's one live drawer, locked for the rest of the caller's transaction. It must
+     * be called inside the transaction that writes the cash, so the lock covers the write.
+     *
+     * <p>It resolves the tenant's single live register and delegates to {@link #requireOpen(TenantId, UUID)}, so a
+     * caller written before drawers had names keeps behaving exactly as it did: on a restaurant with one register
+     * — which is every restaurant until a second is added — the shift it finds is the same row.
      *
      * @throws ph.quickdish.api.common.web.ApiProblemException {@code 409 shift-not-open} when no shift is open
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public ShiftRef requireOpen(TenantId tenant) {
         Objects.requireNonNull(tenant, "tenant");
-        return shifts.lockOpenByRestaurantId(tenant.value())
+        return requireOpen(tenant, registers.resolveDefault(tenant).id());
+    }
+
+    /**
+     * The open shift of one named drawer, locked for the rest of the caller's transaction. This is the form a cash
+     * write at a named register takes, and it is what makes two counters able to trade at once: the lock is per
+     * drawer, so one register's tender never waits behind another's count.
+     *
+     * @throws ph.quickdish.api.common.web.ApiProblemException {@code 409 shift-not-open} when that drawer has no
+     *         open shift
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public ShiftRef requireOpen(TenantId tenant, UUID registerId) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(registerId, "registerId");
+        return shifts.lockOpenByRestaurantIdAndRegisterId(tenant.value(), registerId)
                 .map(shift -> new ShiftRef(shift.getId()))
                 .orElseThrow(() -> {
-                    LOG.info("Cash refused: no shift is open");
+                    LOG.info("Cash refused: no shift is open on this register");
                     return ShiftRules.shiftNotOpen("Open a shift before taking or returning cash.");
                 });
     }
@@ -55,6 +77,15 @@ public class OpenShiftLookup {
     public Optional<ShiftRef> findOpen(TenantId tenant) {
         Objects.requireNonNull(tenant, "tenant");
         return shifts.findByRestaurantIdAndStatus(tenant.value(), ShiftStatus.OPEN)
+                .map(shift -> new ShiftRef(shift.getId()));
+    }
+
+    /** One drawer's open shift, or empty when it has none. A read: it takes no lock and writes nothing. */
+    @Transactional(readOnly = true)
+    public Optional<ShiftRef> findOpen(TenantId tenant, UUID registerId) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(registerId, "registerId");
+        return shifts.findOpenByRestaurantIdAndRegisterId(tenant.value(), registerId)
                 .map(shift -> new ShiftRef(shift.getId()));
     }
 }

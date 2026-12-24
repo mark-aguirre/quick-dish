@@ -32,6 +32,12 @@ final class ShiftRules {
         return new ApiProblemException(HttpStatus.CONFLICT, message, "shift-not-open");
     }
 
+    /** A retired drawer takes no shift, no cash and no printer. It is kept only because it named past money. */
+    static ApiProblemException registerNotActive() {
+        return new ApiProblemException(HttpStatus.CONFLICT,
+                "This register has been retired. Choose one that is still in use.", "register-not-active");
+    }
+
     /** A Z-read states what a counted drawer held, so every shift has to be closed first. */
     static ApiProblemException shiftOpen() {
         return new ApiProblemException(HttpStatus.CONFLICT,

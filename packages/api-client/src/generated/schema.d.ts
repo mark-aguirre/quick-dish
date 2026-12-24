@@ -3520,6 +3520,558 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/staff/v1/held-carts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the carts parked at this restaurant's counters
+         * @description Requires `ORDER_CREATE` (`ADMIN`, `MANAGER`, `CASHIER`). One page of carts a member of staff parked rather than placed, newest first. A held cart is not an order: it reserves no stock, holds no promotion, charges nobody and appears on no kitchen board. Each row names who held it and how many lines it carries, so the counter can pick the right one back up without opening each.
+         */
+        get: operations["listHeldCarts"];
+        put?: never;
+        /**
+         * Park the cart in progress so the next customer can be served
+         * @description Requires `ORDER_CREATE` (`ADMIN`, `MANAGER`, `CASHIER`). Stores the lines, modifiers, notes, promotion code
+         *     and channel of a cart that has not been placed, so a cashier can serve somebody else and come back to it.
+         *
+         *     It prices nothing and reserves nothing: the cart is re-priced against the live catalog when it is recalled
+         *     and placed, which is why a held cart can never hold a stale total. A pending statutory claim is kept by
+         *     reference only — the claim's own evidence is never copied into a cart. Repeating the same
+         *     `clientRequestId` answers `200` with the cart it already held.
+         */
+        post: operations["holdCart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/held-carts/{cartId}/recall": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A cart held at this restaurant's counter. Another restaurant's id looks exactly like one that does not exist. */
+                cartId: components["parameters"]["HeldCartId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pick a held cart back up at the counter
+         * @description Requires `ORDER_CREATE` (`ADMIN`, `MANAGER`, `CASHIER`). Returns the cart's lines so the point of sale can reload them, and marks it recalled so two terminals cannot work the same cart. It places no order and takes no money: the cashier still reviews and confirms, and the server prices it then. A cart already recalled elsewhere is `409 held-cart-recalled`. Repeating the same `clientRequestId` answers with the same cart.
+         */
+        post: operations["recallCart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/held-carts/{cartId}/discard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A cart held at this restaurant's counter. Another restaurant's id looks exactly like one that does not exist. */
+                cartId: components["parameters"]["HeldCartId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Throw a held cart away
+         * @description Requires `ORDER_CREATE` (`ADMIN`, `MANAGER`, `CASHIER`). Discards a parked cart and records `HELD_CART_DISCARDED` in the audit trail, because a cart thrown away at the counter is the one held-cart act worth being able to look up later. Nothing is refunded and nothing is cancelled: a held cart never charged anybody. Repeating the same `clientRequestId` answers `204` again.
+         */
+        post: operations["discardHeldCart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/orders/{orderId}/correction": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description An order of the signed-in restaurant. Another restaurant's id looks exactly like one that does not exist. */
+                orderId: components["parameters"]["OrderId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Correct an unpaid counter sale
+         * @description Requires `ORDER_CREATE` and `ORDER_CANCEL_UNPAID` (`ADMIN`, `MANAGER`, `CASHIER`). Replaces an unpaid staff
+         *     order with a corrected one in a single transaction: the original is cancelled through the ordinary
+         *     cancel-unpaid path, so its stock and its promotion holds go back exactly as they do today, and a successor
+         *     order is created from the submitted cart and priced from scratch.
+         *
+         *     It is a cancel-and-recreate, never an edit. An order's lines are immutable by database trigger, and paid
+         *     history, kitchen history and issued receipts are never rewritten. Only an order still `AWAITING_PAYMENT`
+         *     can be corrected: anything paid, cancelled or already on a kitchen board is `409 order-not-correctable`,
+         *     and a version that moved is `409 order-changed`. The answer names both order numbers, so the counter can
+         *     tell the customer which number to listen for. Repeating the same `clientRequestId` answers `200` with the
+         *     correction it already made.
+         */
+        post: operations["correctStaffOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/payments/attention": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the payments that need somebody to look at them
+         * @description Requires `PAYMENT_READ` (`ADMIN`, `MANAGER`, `CASHIER`). The queue the counter works when a customer says
+         *     "it did not go through": payments still `CREATING` or `PENDING` past the staleness window, and `FAILED` or
+         *     `EXPIRED` payments whose subject has nothing settled against it. Tab-share payments appear here beside
+         *     order payments.
+         *
+         *     Each row carries the stable code of the last failure and of the last reconciliation pass, so the cause is
+         *     on the screen rather than in a log, and the actions that are actually available on it. There is no
+         *     "mark paid": whether a provider payment succeeded is the provider's answer, and this product never
+         *     overrides it.
+         */
+        get: operations["listPaymentAttention"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/payments/{paymentId}/attention-action": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A payment of the signed-in restaurant. Another restaurant's id looks exactly like one that does not exist. */
+                paymentId: components["parameters"]["PaymentId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take one of the three safe acts on a stuck payment
+         * @description Requires the permission the chosen action already needs and nothing new: `PAYMENT_CASH_COLLECT` for
+         *     `COLLECT_CASH`, `ORDER_CANCEL_UNPAID` for `CANCEL_UNPAID_ORDER`, `ORDER_CREATE` for `RECREATE_ORDER`. No
+         *     permission was invented for this queue, because none of its acts is new.
+         *
+         *     `COLLECT_CASH` takes the money at the counter through the ordinary cash path, which expires the live
+         *     provider session first. `CANCEL_UNPAID_ORDER` cancels through the ordinary cancel path. `RECREATE_ORDER`
+         *     returns the original lines as a held cart for the counter to re-place. Every act records
+         *     `PAYMENT_RECOVERY_ACTED`. A payment that may still be completing at the provider is
+         *     `409 payment-in-progress`, and one that has settled since the screen was drawn is
+         *     `409 payment-already-settled`. Repeating the same `clientRequestId` replays the act.
+         */
+        post: operations["actOnPaymentAttention"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/settlements/{subjectKind}/{subjectId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Which kind of bill the settlement belongs to. An order and a tab share are the only two things this product asks anybody to pay for, and each has its own settlement row. */
+                subjectKind: components["parameters"]["SettlementSubjectKind"];
+                /** @description The order's or the share's id, matched together with the signed-in restaurant. A subject of another restaurant looks exactly like one that does not exist. */
+                subjectId: components["parameters"]["SettlementSubjectId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Read what a bill owes and what has been tendered against it
+         * @description Requires `PAYMENT_READ` (`ADMIN`, `MANAGER`, `CASHIER`). The settlement of one order or one tab share: the amount frozen when it was created, what has been settled so far, what is left, and every tender that got it there. `remainingCentavos` is the number the split-tender screen draws, and it is the server's, never a client's subtraction.
+         */
+        get: operations["getSubjectSettlement"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/settlements/{subjectKind}/{subjectId}/cash-allocations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Which kind of bill the settlement belongs to. An order and a tab share are the only two things this product asks anybody to pay for, and each has its own settlement row. */
+                subjectKind: components["parameters"]["SettlementSubjectKind"];
+                /** @description The order's or the share's id, matched together with the signed-in restaurant. A subject of another restaurant looks exactly like one that does not exist. */
+                subjectId: components["parameters"]["SettlementSubjectId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take part of a bill in cash
+         * @description Requires `PAYMENT_CASH_COLLECT` (`ADMIN`, `MANAGER`, `CASHIER`) and an open shift, exactly as a full cash
+         *     tender does. `amountCentavos` is how much of the bill this tender settles and defaults to the whole
+         *     remaining balance, so an undivided sale behaves as it does today. Change is computed only against the
+         *     amount allocated, never against the whole bill.
+         *
+         *     An allocation above the remaining balance is `409 overpayment-refused`, which the database makes
+         *     unrepresentable rather than merely refusing: a bill can never be settled for more than it owes. The subject
+         *     is released only when the allocations reach the amount due, and the receipt then lists every tender.
+         *     `expectedRemainingCentavos` is what the screen showed; if the balance moved under it the answer is
+         *     `409 cash-amount-changed` with the current figure. Repeating the same `clientRequestId` replays the tender.
+         */
+        post: operations["addCashAllocation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/settlements/{subjectKind}/{subjectId}/online-allocations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Which kind of bill the settlement belongs to. An order and a tab share are the only two things this product asks anybody to pay for, and each has its own settlement row. */
+                subjectKind: components["parameters"]["SettlementSubjectKind"];
+                /** @description The order's or the share's id, matched together with the signed-in restaurant. A subject of another restaurant looks exactly like one that does not exist. */
+                subjectId: components["parameters"]["SettlementSubjectId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start a hosted checkout for part of a bill
+         * @description Requires `PAYMENT_CASH_COLLECT` (`ADMIN`, `MANAGER`, `CASHIER`), which is the counter's authority to settle
+         *     a bill at all. Opens an ordinary hosted checkout for the allocated amount through the same provider path
+         *     every online payment uses: no new provider field, no new request shape and no new status reading.
+         *
+         *     The bill stays unsettled until that allocation's own webhook arrives, because the provider is the authority
+         *     on whether it was paid. A subject that already has a live checkout open cannot start a second one — the
+         *     database enforces one live session per subject — and that is `409 payment-in-progress`. An allocation above
+         *     the remaining balance is `409 overpayment-refused`. Repeating the same `clientRequestId` answers with the
+         *     session it already started.
+         */
+        post: operations["startOnlineAllocation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/registers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List this restaurant's named drawers
+         * @description Requires `REGISTER_READ` (`ADMIN`, `MANAGER`, `CASHIER`). Every register of the signed-in restaurant, retired ones included, by name. A cashier reads it to choose which drawer they are opening; a manager reads it to see which drawers are still trading. Each row states whether a shift is open on it, because that is what stops it being retired.
+         */
+        get: operations["listRegisters"];
+        put?: never;
+        /**
+         * Add a drawer, or rename or retire one
+         * @description Requires `REGISTER_WRITE` (`ADMIN`, `MANAGER`, never under an override). One operation for both acts, told
+         *     apart by `registerId`: absent creates a register and records `REGISTER_CREATED`, present renames or retires
+         *     the one it names and records `REGISTER_UPDATED` with the fields that changed.
+         *
+         *     A register is never deleted, because a retired drawer still names the shifts, payments and Z-reads it took.
+         *     Retiring one that still has an open shift is `409 register-has-open-shift`: count it and close it first. A
+         *     name another register of this restaurant already holds is `409 register-name-taken`, and the name of a
+         *     retired register stays reserved, because reusing it would make two different drawers read as one. Repeating
+         *     the same `clientRequestId` replays the act.
+         */
+        post: operations["saveRegister"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/registers/{registerId}/printers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A register of the signed-in restaurant, retired ones included. Another restaurant's id looks exactly like one that does not exist. */
+                registerId: components["parameters"]["RegisterId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List the printers paired to one register
+         * @description Requires `PRINTER_READ` (`ADMIN`, `MANAGER`, `CASHIER`). The receipt printer and the kitchen printers paired to this register, with the paper width and transport each was paired on. It carries no serial number and no device path: the browser holds the device handle, and this is what the pairing means.
+         */
+        get: operations["listRegisterPrinters"];
+        put?: never;
+        /**
+         * Pair a printer to a register, or repair or retire one
+         * @description Requires `PRINTER_WRITE` (`ADMIN`, `MANAGER`). Absent `printerId` pairs a new printer; present repairs or
+         *     retires the one it names. Every save records `PRINTER_CONFIGURED` with the fields that changed.
+         *
+         *     A register has at most one live receipt printer and at most one live kitchen printer per station, counting
+         *     "every station" as its own slot, so a sale can never print its receipt on two devices at once. A second one
+         *     is `409 printer-slot-taken`. `stationId` may only be set on a `KITCHEN` printer. `BROWSER` is the declared
+         *     fallback transport, which prints through the browser's own dialog on a register with no paired device.
+         *     Repeating the same `clientRequestId` replays the act.
+         */
+        post: operations["saveRegisterPrinter"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/print-jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Queue a receipt or a kitchen ticket for a register's printer
+         * @description Requires `RECEIPT_REPRINT` for a receipt job and `KITCHEN_BOARD` for a kitchen ticket. A `RECEIPT` job
+         *     names the receipt it prints and a `KITCHEN_TICKET` job names the order, which the server checks against the
+         *     job's kind.
+         *
+         *     Queueing records `RECEIPT_PRINT_QUEUED`. It does not replace the print trail: a receipt's print is still
+         *     recorded before anything is sent, so an unrecorded print never happened, and the job is the record of the
+         *     attempt beside it. A register with no printer paired for that kind still accepts the job and reports it
+         *     `OFFLINE`, because the document is still printable once a device returns. Repeating the same
+         *     `clientRequestId` answers with the job it already queued.
+         */
+        post: operations["queuePrintJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/print-jobs/{printJobId}/result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A print job of the signed-in restaurant. Another restaurant's id looks exactly like one that does not exist. */
+                printJobId: components["parameters"]["PrintJobId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report what the printer did with a queued job
+         * @description Requires `PRINTER_READ` (`ADMIN`, `MANAGER`, `CASHIER`): reporting an outcome produces no document and takes no money, so it is held wherever printing is. The browser reports `PRINTED`, `FAILED` with a stable error code such as `DEVICE_NOT_FOUND` or `WRITE_TIMEOUT`, or `OFFLINE` when no device could be reached at all. A failure records `RECEIPT_PRINT_FAILED`, which is the fact this product could not state before: a receipt that never left the printer used to look exactly like one nobody asked for. A job that is already settled is `409 print-job-settled`. Repeating the same `clientRequestId` answers with the job unchanged.
+         */
+        post: operations["reportPrintJobResult"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/print-jobs/{printJobId}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A print job of the signed-in restaurant. Another restaurant's id looks exactly like one that does not exist. */
+                printJobId: components["parameters"]["PrintJobId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a failed document to the printer again
+         * @description Requires `PRINT_JOB_RETRY` (`ADMIN`, `MANAGER`, `CASHIER`). Puts a `FAILED` or `OFFLINE` job back to `QUEUED` and raises its attempt count. It produces no new document, allocates no number and never marks a receipt as reprinted a second time: the document is the one already recorded. A job that printed is `409 print-job-settled`. Repeating the same `clientRequestId` answers with the job unchanged.
+         */
+        post: operations["retryPrintJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/tabs/{tabId}/shares/{shareId}/receipt/prints": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tab's id, as the staff list returns it. Always matched together with the signed-in restaurant. */
+                tabId: components["parameters"]["TabId"];
+                /** @description The share's id, as the split plan returns it. Always matched together with its tab. */
+                shareId: components["parameters"]["TabShareId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record a print of a share's receipt
+         * @description Requires `RECEIPT_REPRINT` (`ADMIN`, `MANAGER`, `CASHIER`). Closes the gap that an order's receipt has had a print trail since `V28` while a share's receipt had none: a share receipt is an ordinary receipt row, so it is recorded the same way, insert-only, with the second and later prints marked `reprint: true` and a `RECEIPT_REPRINTED` audit row beside them. The print is recorded before anything is printed, so an unrecorded print never happened. A share with no issued receipt is `409 receipt-not-available`.
+         */
+        post: operations["recordShareReceiptPrint"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/staff/{staffId}/terminal-pin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A staff member of the signed-in restaurant. A member of another restaurant looks exactly like one that does not exist. */
+                staffId: components["parameters"]["StaffId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set a member's terminal re-entry code
+         * @description A member may set their own code with no extra permission; setting another member's requires `STAFF_WRITE`
+         *     (`ADMIN`). The code is a 4 to 12 digit PIN or badge code, hashed with the same algorithm the password path
+         *     uses and stored only as a digest. It is `writeOnly`: nothing ever reads it back.
+         *
+         *     One active code per member — setting a new one replaces the old, so "the member's code" is never two values
+         *     at once — and setting one clears any lockout. The code is quick re-entry for an already identified member,
+         *     not a second way to sign in: it widens no permission and grants no role. `TERMINAL_PIN_SET` is recorded.
+         *     Repeating the same `clientRequestId` answers with the state it already set.
+         */
+        post: operations["setTerminalPin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/auth/unlock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reopen a locked terminal for the member already signed in
+         * @description Requires `TERMINAL_UNLOCK` (`ADMIN`, `MANAGER`, `CASHIER`) and a valid session: the terminal was locked,
+         *     not signed out, so the member is already identified and this only proves they are still the one standing
+         *     at it. It returns the same identity and the same roles it was given, and widens nothing.
+         *
+         *     Attempts are throttled the way sign-in is, and too many wrong codes lock that member out for a configured
+         *     period, recording `TERMINAL_LOCKED_OUT`; a correct code records `TERMINAL_UNLOCKED` and clears the counter.
+         *     A wrong code and a member with no code set answer the same `401`, so neither reveals which applied. A
+         *     locked-out member gets `429` with `Retry-After`. The lock screen always offers Sign out as the way past it.
+         */
+        post: operations["unlockTerminal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/offline/catalog-snapshot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Fetch the signed catalog a terminal may trade from while offline
+         * @description Requires `OFFLINE_OPERATE` (`ADMIN`, `MANAGER`, `CASHIER`). The restaurant's live catalog snapshot, with the version and digest the terminal stores beside it and the signature the server checks when the terminal comes back. The signature is the server's and is verified by the server alone: no verification key ships to a browser, so a tampered snapshot is caught at sync rather than trusted at the till. Issuing one records `CATALOG_SNAPSHOT_ISSUED`. A price, availability or promotion change retires the snapshot, and a command priced against a retired one is refused.
+         */
+        get: operations["getCatalogSnapshot"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/offline/commands": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Replay the cash-only acts a terminal queued while offline
+         * @description Requires `OFFLINE_OPERATE` (`ADMIN`, `MANAGER`, `CASHIER`). Submits a batch of queued acts for one register.
+         *     Each command carries the id the terminal generated when the cashier confirmed it, which is its idempotency
+         *     key: the same command may be sent any number of times and is applied at most once.
+         *
+         *     Only cash acts are representable — take cash for an order, take cash for a share, record a drawer movement,
+         *     hold a cart — so no provider payment can ever be queued offline. Every command names the snapshot version
+         *     it priced against, and one whose snapshot this server did not issue, or has since retired, is refused. Each
+         *     command is answered individually with `APPLIED` or `REJECTED` plus a stable `conflictCode`, so a batch is
+         *     never all-or-nothing. A shift close and a Z-read are refused while any command for that register is still
+         *     queued.
+         */
+        post: operations["syncOfflineCommands"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/v1/offline/conflicts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the offline acts the server refused
+         * @description Requires `OFFLINE_RESOLVE` (`ADMIN`, `MANAGER`). One page of refused commands, newest first, each with the stable conflict code that explains it: stock that is no longer available, a promotion that has lapsed or run out of budget, a claim that needs verification, a receipt already issued, a shift closed elsewhere, or a snapshot this server did not issue or has retired. A refused act took no money and wrote nothing; the manager decides what to do about the sale it describes.
+         */
+        get: operations["listOfflineConflicts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -6180,7 +6732,7 @@ export interface components {
          * @description The act, as one stable name. The list is the whole catalog, including the names only later versions emit, so a client can map every name it will ever see. A row is never renamed.
          * @enum {string}
          */
-        AuditEventName: "MENU_CATEGORY_CREATED" | "MENU_CATEGORY_UPDATED" | "MENU_CATEGORY_DELETED" | "MENU_CATEGORY_REORDERED" | "MENU_ITEM_CREATED" | "MENU_ITEM_UPDATED" | "MENU_ITEM_DELETED" | "MENU_PRICE_CHANGED" | "MENU_AVAILABILITY_CHANGED" | "MENU_STOCK_RESTOCKED" | "MENU_IMAGE_UPLOADED" | "ORDER_CANCELLED" | "ORDER_REFUNDED" | "TAB_CLOSED" | "TAB_MOVED" | "TAB_OPENED_BY_STAFF" | "TAB_ROUND_ADDED_BY_STAFF" | "TAB_SPLIT_PREPARED_BY_STAFF" | "TAB_SHARE_VOIDED" | "TAB_SHARE_REFUNDED" | "RECEIPT_REPRINTED" | "DISCOUNT_CLAIM_VERIFIED" | "DISCOUNT_CLAIM_REJECTED" | "CLAIM_EVIDENCE_VIEWED" | "PROMOTION_CREATED" | "PROMOTION_UPDATED" | "PROMOTION_PUBLISHED" | "PROMOTION_PAUSED" | "PROMOTION_RESUMED" | "PROMOTION_ARCHIVED" | "REPORT_EXPORTED" | "ORDER_CREATED_BY_STAFF" | "CASH_PAYMENT_COLLECTED" | "CASH_PAYMENT_VOIDED" | "COUNTER_PAYMENT_RECORDED" | "SETTINGS_UPDATED" | "TAX_IDENTITY_UPDATED" | "PAYMENT_CREDENTIALS_UPDATED" | "ORDERING_PAUSED" | "ORDERING_RESUMED" | "TABLE_CREATED" | "TABLE_UPDATED" | "TABLE_TOKEN_REGENERATED" | "CHAIR_TOKEN_REGENERATED" | "CHAIR_ARCHIVED" | "KITCHEN_STATION_CREATED" | "KITCHEN_STATION_UPDATED" | "KITCHEN_STATION_DELETED" | "BIR_PERMIT_UPDATED" | "RECEIPT_SERIES_CHANGED" | "STAFF_INVITED" | "STAFF_INVITE_RESENT" | "STAFF_ROLES_CHANGED" | "STAFF_DEACTIVATED" | "STAFF_REACTIVATED" | "STAFF_PASSWORD_RESET_SENT" | "MANAGER_OVERRIDE_GRANTED" | "MANAGER_OVERRIDE_USED" | "MANAGER_OVERRIDE_DENIED" | "SHIFT_OPENED" | "SHIFT_CLOSED" | "X_READ_TAKEN" | "Z_READ_TAKEN" | "CASH_COUNT_RECORDED" | "CASH_VARIANCE_APPROVED" | "CASH_DRAWER_ADJUSTED" | "BUSINESS_DAY_LOCKED" | "RETENTION_POLICY_CHANGED" | "PRIVACY_NOTICE_PUBLISHED" | "CLAIM_EVIDENCE_PURGED" | "DSR_RECEIVED" | "DSR_FULFILLED" | "DSR_REFUSED" | "STAFF_DATA_EXPORTED" | "STAFF_DATA_ERASED";
+        AuditEventName: "MENU_CATEGORY_CREATED" | "MENU_CATEGORY_UPDATED" | "MENU_CATEGORY_DELETED" | "MENU_CATEGORY_REORDERED" | "MENU_ITEM_CREATED" | "MENU_ITEM_UPDATED" | "MENU_ITEM_DELETED" | "MENU_PRICE_CHANGED" | "MENU_AVAILABILITY_CHANGED" | "MENU_STOCK_RESTOCKED" | "MENU_IMAGE_UPLOADED" | "ORDER_CANCELLED" | "ORDER_REFUNDED" | "TAB_CLOSED" | "TAB_MOVED" | "TAB_OPENED_BY_STAFF" | "TAB_ROUND_ADDED_BY_STAFF" | "TAB_SPLIT_PREPARED_BY_STAFF" | "TAB_SHARE_VOIDED" | "TAB_SHARE_REFUNDED" | "RECEIPT_REPRINTED" | "DISCOUNT_CLAIM_VERIFIED" | "DISCOUNT_CLAIM_REJECTED" | "CLAIM_EVIDENCE_VIEWED" | "PROMOTION_CREATED" | "PROMOTION_UPDATED" | "PROMOTION_PUBLISHED" | "PROMOTION_PAUSED" | "PROMOTION_RESUMED" | "PROMOTION_ARCHIVED" | "REPORT_EXPORTED" | "ORDER_CREATED_BY_STAFF" | "CASH_PAYMENT_COLLECTED" | "CASH_PAYMENT_VOIDED" | "COUNTER_PAYMENT_RECORDED" | "ORDER_CORRECTED" | "HELD_CART_DISCARDED" | "PAYMENT_RECOVERY_ACTED" | "PAYMENT_ALLOCATION_ADDED" | "RECEIPT_PRINT_QUEUED" | "RECEIPT_PRINT_FAILED" | "SETTINGS_UPDATED" | "TAX_IDENTITY_UPDATED" | "PAYMENT_CREDENTIALS_UPDATED" | "ORDERING_PAUSED" | "ORDERING_RESUMED" | "TABLE_CREATED" | "TABLE_UPDATED" | "TABLE_TOKEN_REGENERATED" | "CHAIR_TOKEN_REGENERATED" | "CHAIR_ARCHIVED" | "KITCHEN_STATION_CREATED" | "KITCHEN_STATION_UPDATED" | "KITCHEN_STATION_DELETED" | "BIR_PERMIT_UPDATED" | "RECEIPT_SERIES_CHANGED" | "REGISTER_CREATED" | "REGISTER_UPDATED" | "PRINTER_CONFIGURED" | "STAFF_INVITED" | "STAFF_INVITE_RESENT" | "STAFF_ROLES_CHANGED" | "STAFF_DEACTIVATED" | "STAFF_REACTIVATED" | "STAFF_PASSWORD_RESET_SENT" | "MANAGER_OVERRIDE_GRANTED" | "MANAGER_OVERRIDE_USED" | "MANAGER_OVERRIDE_DENIED" | "TERMINAL_PIN_SET" | "TERMINAL_UNLOCKED" | "TERMINAL_LOCKED_OUT" | "SHIFT_OPENED" | "SHIFT_CLOSED" | "X_READ_TAKEN" | "Z_READ_TAKEN" | "CASH_COUNT_RECORDED" | "CASH_VARIANCE_APPROVED" | "CASH_DRAWER_ADJUSTED" | "BUSINESS_DAY_LOCKED" | "OFFLINE_MODE_ENTERED" | "OFFLINE_MODE_EXITED" | "OFFLINE_COMMAND_APPLIED" | "OFFLINE_COMMAND_REJECTED" | "CATALOG_SNAPSHOT_ISSUED" | "RETENTION_POLICY_CHANGED" | "PRIVACY_NOTICE_PUBLISHED" | "CLAIM_EVIDENCE_PURGED" | "DSR_RECEIVED" | "DSR_FULFILLED" | "DSR_REFUSED" | "STAFF_DATA_EXPORTED" | "STAFF_DATA_ERASED";
         /** @description The staff member who performed the act, with the roles they held at that moment, which is what an auditor needs and what a current role list cannot answer. It carries no email. */
         AuditActor: {
             /** Format: uuid */
@@ -7960,6 +8512,617 @@ export interface components {
             totalElements: number;
             totalPages: number;
         };
+        /**
+         * @description HELD: parked and available to any terminal of the restaurant. RECALLED: a terminal has picked it up and is working it, so a second terminal is refused rather than two cashiers keying the same sale.
+         * @enum {string}
+         */
+        HeldCartState: "HELD" | "RECALLED";
+        /** @description A cart to park. It is the staff order request without the commitment: the same channel, lines, bundles and promotion code, and no price, discount, VAT or total field, because nothing here is priced until the cart is recalled and placed. */
+        HoldCartRequest: {
+            clientRequestId: components["schemas"]["ClientRequestId"];
+            /** @description What the cashier wants to find it by, such as a customer's first name or "blue shirt". Optional, trimmed and free of control characters. It is shown on a staff screen only. */
+            label?: string | null;
+            channel: components["schemas"]["StaffOrderChannel"];
+            /**
+             * Format: uuid
+             * @description The table a dine-in cart is for, under the same rules the staff order path applies.
+             */
+            tableId?: string | null;
+            items: components["schemas"]["CheckoutItemRequest"][];
+            bundles?: components["schemas"]["CheckoutBundleRequest"][] | null;
+            /** @description The code the customer presented, kept as text and applied only when the cart is placed. */
+            promoCode?: string | null;
+            /**
+             * Format: uuid
+             * @description A claim already captured for this sale, by reference only. The claim's own evidence — the holder's name and ID reference — is never copied into a cart, which is why this is an id and not a claim body.
+             */
+            statutoryClaimId?: string | null;
+        };
+        /** @description Picking a parked cart back up. It names no content, because the cart is the content. */
+        RecallCartRequest: {
+            clientRequestId: components["schemas"]["ClientRequestId"];
+        };
+        /** @description Throwing a parked cart away. */
+        DiscardHeldCartRequest: {
+            clientRequestId: components["schemas"]["ClientRequestId"];
+            /** @description The cashier's own explanation, for the audit row. It never reaches a diner. */
+            note?: string | null;
+        };
+        /** @description One parked cart, with everything the point of sale needs to reload it. It carries no amount: a held cart has no price until it is placed, and a stored total would be a figure nothing guarantees. */
+        HeldCart: {
+            /** Format: uuid */
+            id: string;
+            label: string | null;
+            state: components["schemas"]["HeldCartState"];
+            channel: components["schemas"]["StaffOrderChannel"];
+            /** Format: uuid */
+            tableId: string | null;
+            /** @description The table's label as it stood when the cart was held, for the counter to read. */
+            tableLabel: string | null;
+            /** @description How many lines the cart holds, so a list can show it without sending every line. */
+            lineCount: number;
+            items: components["schemas"]["CheckoutItemRequest"][];
+            bundles: components["schemas"]["CheckoutBundleRequest"][];
+            promoCode: string | null;
+            /** Format: uuid */
+            statutoryClaimId: string | null;
+            /** @description The staff member who parked it, by display name. No email and no role. */
+            heldBy: components["schemas"]["CashCollector"];
+            /** Format: date-time */
+            heldAt: string;
+            /**
+             * Format: date-time
+             * @description When a terminal picked it up, or null while it is still parked.
+             */
+            recalledAt: string | null;
+        };
+        /** @description One row of the held-cart list. It carries no lines, so the list stays small. */
+        HeldCartSummary: {
+            /** Format: uuid */
+            id: string;
+            label: string | null;
+            state: components["schemas"]["HeldCartState"];
+            channel: components["schemas"]["StaffOrderChannel"];
+            tableLabel: string | null;
+            lineCount: number;
+            heldBy: components["schemas"]["CashCollector"];
+            /** Format: date-time */
+            heldAt: string;
+        };
+        HeldCartPage: {
+            items: components["schemas"]["HeldCartSummary"][];
+            page: number;
+            size: number;
+            totalElements: number;
+            totalPages: number;
+        };
+        /** @description The corrected sale, keyed again in full. It is a new order request, not a patch: an order's lines are immutable by database trigger, so a correction cancels the original and creates a successor rather than editing anything. Every amount is still the server's. */
+        CorrectStaffOrderRequest: {
+            clientRequestId: components["schemas"]["ClientRequestId"];
+            /**
+             * Format: int64
+             * @description The version the console read. If the order moved under it — paid, cancelled or sent to the kitchen by somebody else — the answer is `409 order-changed` and nothing is cancelled.
+             */
+            expectedVersion: number;
+            /** @description Why the sale is being corrected, recorded on the original order's own staff-action trail. */
+            reasonCode?: components["schemas"]["OrderActionReason"];
+            /** @description The staff member's own explanation. It never reaches a diner or a provider. */
+            note?: string | null;
+            channel: components["schemas"]["StaffOrderChannel"];
+            /** Format: uuid */
+            tableId?: string | null;
+            items: components["schemas"]["CheckoutItemRequest"][];
+            bundles?: components["schemas"]["CheckoutBundleRequest"][] | null;
+            promoCode?: string | null;
+            /** @description The claim for the corrected sale, decided again by the member holding the ID card. The cancelled order's claim is not carried over, because a cancelled order's claim verified nothing. */
+            statutoryClaim?: components["schemas"]["StatutoryClaimRequest"] | null;
+        };
+        /** @description What the correction produced: the order that was cancelled, and the one that replaces it. Both numbers are named so the counter can tell the customer which one to listen for. */
+        StaffOrderCorrection: {
+            /**
+             * Format: uuid
+             * @description The original order, now cancelled. Its history and its number are untouched.
+             */
+            correctedOrderId: string;
+            correctedOrderNumber: string;
+            /** @description The successor order, priced from scratch and awaiting payment. */
+            order: components["schemas"]["StaffOrderCreated"];
+        };
+        /**
+         * @description Why the payment is in the queue. STALE_CREATING: reserved but the provider never answered. STALE_PENDING: waiting for the customer past the staleness window. FAILED_UNSETTLED and EXPIRED_UNSETTLED: the attempt closed without payment and nothing has settled against the subject since.
+         * @enum {string}
+         */
+        PaymentAttentionReason: "STALE_CREATING" | "STALE_PENDING" | "FAILED_UNSETTLED" | "EXPIRED_UNSETTLED";
+        /**
+         * @description The three safe acts. There is deliberately no "mark paid": whether a provider payment succeeded is the provider's answer, and a figure this product invented would sit in the reports and on a receipt with nothing to reconcile it against.
+         * @enum {string}
+         */
+        PaymentAttentionAction: "COLLECT_CASH" | "CANCEL_UNPAID_ORDER" | "RECREATE_ORDER";
+        /** @description One payment needing attention, with the cause on the row rather than in a log. Provider identifiers are masked exactly as the payments list masks them, and no checkout URL is ever included. */
+        PaymentAttentionRow: {
+            /** Format: uuid */
+            paymentId: string;
+            reason: components["schemas"]["PaymentAttentionReason"];
+            subjectKind: components["schemas"]["CashPaymentSubjectKind"];
+            /**
+             * Format: uuid
+             * @description The order or the share this payment is for.
+             */
+            subjectId: string;
+            /** @description The order number, or the tab's table and share, as it stood then. Never a diner's name. */
+            subjectLabel: string;
+            status: components["schemas"]["StaffPaymentStatus"];
+            /** Format: int64 */
+            amountCentavos: number;
+            /** @description The rail the attempt was started on, or null when the provider never answered. */
+            method: components["schemas"]["SettledPaymentMethodName"] | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** @description A stable code such as `HTTP_401` or `TIMEOUT`; never a provider body and never a secret. */
+            lastFailureCode: string | null;
+            /** @description What the last reconciliation pass concluded, as a stable code. */
+            reconciliationCode: string | null;
+            /** @description Which of the three acts this row actually allows, decided by the server from the payment and its subject. A console disables the rest rather than discovering the refusal. */
+            availableActions: components["schemas"]["PaymentAttentionAction"][];
+        };
+        PaymentAttentionPage: {
+            items: components["schemas"]["PaymentAttentionRow"][];
+            page: number;
+            size: number;
+            totalElements: number;
+            totalPages: number;
+        };
+        /** @description One act on one stuck payment. */
+        PaymentAttentionActionRequest: {
+            clientRequestId: components["schemas"]["ClientRequestId"];
+            action: components["schemas"]["PaymentAttentionAction"];
+            /**
+             * Format: int64
+             * @description What the customer handed over, in whole centavos. Required for `COLLECT_CASH` and absent for the other two. The change is the server's arithmetic, never the client's.
+             */
+            tenderedCentavos?: number | null;
+            /** @description Required for `CANCEL_UNPAID_ORDER`, recorded on the order's own staff-action trail. */
+            reasonCode?: components["schemas"]["OrderActionReason"];
+            note?: string | null;
+        };
+        /** @description What the act produced, so the console knows where to go next. */
+        PaymentAttentionOutcome: {
+            /** Format: uuid */
+            paymentId: string;
+            action: components["schemas"]["PaymentAttentionAction"];
+            /** @description The payment's status once the act committed. */
+            paymentStatus: components["schemas"]["StaffPaymentStatus"];
+            /**
+             * Format: uuid
+             * @description The order the act settled or cancelled, when it named one.
+             */
+            orderId: string | null;
+            /**
+             * Format: uuid
+             * @description For `RECREATE_ORDER`, the cart the original lines were parked as. The counter recalls it, reviews it and places it, so the customer sees the sale before it is priced again.
+             */
+            heldCartId: string | null;
+            /**
+             * Format: int64
+             * @description Change due for `COLLECT_CASH`, in whole centavos; null for the other two acts.
+             */
+            changeCentavos: number | null;
+        };
+        /**
+         * @description Which kind of bill a settlement belongs to, in the spelling the URL uses. An order and a tab share are the only two things this product asks anybody to pay for.
+         * @enum {string}
+         */
+        SettlementSubjectKind: "orders" | "shares";
+        /**
+         * @description OPEN: the bill still owes something. SETTLED: the allocations have reached the amount due, which is the only state in which the subject is released. The two can never disagree with the figures beside them: the database states them as one fact.
+         * @enum {string}
+         */
+        SettlementStatus: "OPEN" | "SETTLED";
+        /** @description One tender against a bill. A single-tender sale has exactly one of these, which is why nothing about an undivided sale changes: mixed tender is many of them, not a different shape. */
+        PaymentAllocation: {
+            /** Format: uuid */
+            paymentId: string;
+            status: components["schemas"]["StaffPaymentStatus"];
+            /** @description The rail this tender arrived on, or null while a provider session has not answered. */
+            method: components["schemas"]["SettledPaymentMethodName"] | null;
+            /**
+             * Format: int64
+             * @description How much of the bill this tender settles, in whole centavos.
+             */
+            amountCentavos: number;
+            /**
+             * Format: int64
+             * @description What the customer handed over for a cash tender; null for a provider tender.
+             */
+            tenderedCentavos: number | null;
+            /**
+             * Format: int64
+             * @description Change given back, computed against this allocation alone and never against the whole bill; null for a provider tender.
+             */
+            changeCentavos: number | null;
+            /** @description The member who took the cash, or null when the provider settled it with nobody at a counter. */
+            collectedBy: components["schemas"]["CashCollector"] | null;
+            /** Format: date-time */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @description When it settled. For a provider tender that is when its verified webhook arrived.
+             */
+            paidAt: string | null;
+        };
+        /** @description What one bill owes, what has been tendered against it and what is left. `remainingCentavos` is the server's own subtraction, and a bill can never be settled for more than it owes: the database makes overpayment unrepresentable rather than refusing it after the fact. */
+        SubjectSettlement: {
+            subjectKind: components["schemas"]["CashPaymentSubjectKind"];
+            /** Format: uuid */
+            subjectId: string;
+            /** @description The order number, or the tab's table and share. Never a diner's name. */
+            subjectLabel: string;
+            /**
+             * Format: int64
+             * @description Frozen when the bill was created, in whole centavos. Zero is a real answer.
+             */
+            amountDueCentavos: number;
+            /** Format: int64 */
+            settledCentavos: number;
+            /**
+             * Format: int64
+             * @description amountDueCentavos minus settledCentavos. Never negative, by constraint.
+             */
+            remainingCentavos: number;
+            status: components["schemas"]["SettlementStatus"];
+            /** @description Every tender against this bill, oldest first, including those that failed or expired. */
+            allocations: components["schemas"]["PaymentAllocation"][];
+        };
+        /** @description Part of a bill, taken in cash. It states no price, VAT figure or change amount: the server holds the amount due and computes the change from the tender. */
+        CashAllocationRequest: {
+            clientRequestId: components["schemas"]["ClientRequestId"];
+            /**
+             * Format: int64
+             * @description How much of the bill this tender settles, in whole centavos. Absent or null means the whole remaining balance, so an undivided sale behaves exactly as it does today. More than the balance is `409 overpayment-refused`.
+             */
+            amountCentavos?: number | null;
+            /**
+             * Format: int64
+             * @description What the customer handed over. Change is computed against `amountCentavos` alone.
+             */
+            tenderedCentavos: number;
+            /**
+             * Format: int64
+             * @description The balance the screen showed. If it moved — another tender landed, or a refund did — the answer is `409 cash-amount-changed` with the current figure and nothing is taken.
+             */
+            expectedRemainingCentavos: number;
+            /** @description Sent only by a member who reaches this act through an override. */
+            managerOverrideToken?: components["schemas"]["ManagerOverrideToken"];
+        };
+        /** @description The tender that was taken, and the bill as it now stands. */
+        CashAllocationView: {
+            allocation: components["schemas"]["PaymentAllocation"];
+            settlement: components["schemas"]["SubjectSettlement"];
+        };
+        /** @description Part of a bill, to be paid online. It names no provider field of any kind: the session is created through the same hosted-checkout path every online payment uses. */
+        OnlineAllocationRequest: {
+            clientRequestId: components["schemas"]["ClientRequestId"];
+            /**
+             * Format: int64
+             * @description How much of the bill to collect online. Absent or null means the whole remaining balance.
+             */
+            amountCentavos?: number | null;
+            /** Format: int64 */
+            expectedRemainingCentavos: number;
+            /** @description The rail to offer, when the restaurant's setup supports more than one and the customer has chosen. Null leaves the hosted page to offer whatever is enabled. */
+            method?: components["schemas"]["PaymentMethodName"] | null;
+        };
+        /** @description The hosted checkout opened for one allocation. The bill stays unsettled until that allocation's verified webhook arrives, because the provider is the authority on whether it was paid. */
+        OnlineAllocationStart: {
+            /** Format: uuid */
+            paymentId: string;
+            /** Format: int64 */
+            amountCentavos: number;
+            /**
+             * Format: uri
+             * @description Where the customer pays. It is a capability, so it is never logged and never returned by any staff query other than the one that created it.
+             */
+            checkoutUrl: string;
+            /** Format: date-time */
+            expiresAt: string;
+            /** @description The bill as it stands while the session is open, still owing the allocated amount. */
+            settlement: components["schemas"]["SubjectSettlement"];
+        };
+        /** @description One named drawer. It is not a device: the terminal, the printer and the person are attached to it elsewhere. A retired register is kept, never deleted, because it still names the shifts, payments and Z-reads it took. */
+        Register: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description False once it has been retired. A retired drawer cannot be opened and takes no printers. */
+            active: boolean;
+            /** Format: date-time */
+            createdAt: string;
+            /**
+             * Format: uuid
+             * @description The shift currently open on this drawer, or null. A register with one cannot be retired, and at most one shift can ever be open on it, which the database enforces.
+             */
+            openShiftId: string | null;
+        };
+        /** @description Every register of the restaurant, by name. There is no pagination, because a restaurant has a handful. */
+        RegisterList: {
+            items: components["schemas"]["Register"][];
+        };
+        /** @description Adding a drawer, or renaming or retiring one. `registerId` is what tells the two apart, which keeps "the restaurant's drawers" one operation rather than three. */
+        SaveRegisterRequest: {
+            clientRequestId: components["schemas"]["ClientRequestId"];
+            /**
+             * Format: uuid
+             * @description Absent or null creates a register; present renames or retires the one it names.
+             */
+            registerId?: string | null;
+            /** @description How the drawer is named on a report and in the register chooser. Trimmed, free of control characters, and unique within the restaurant including against retired drawers. */
+            name: string;
+            /**
+             * @description False retires the drawer. A drawer with an open shift cannot be retired.
+             * @default true
+             */
+            active: boolean;
+        };
+        /**
+         * @description RECEIPT: the customer's document, at the counter. KITCHEN: the pass's ticket, optionally for one station's work only.
+         * @enum {string}
+         */
+        PrinterRole: "RECEIPT" | "KITCHEN";
+        /**
+         * @description The roll width the pairing was made on, which decides the character width of the byte stream built for it.
+         * @enum {string}
+         */
+        PrinterPaper: "58MM" | "80MM";
+        /**
+         * @description How the browser reaches the device. WEBSERIAL is tried first and WEBUSB second; BROWSER is the declared fallback that prints through the browser's own dialog, which is what the kitchen board already does today.
+         * @enum {string}
+         */
+        PrinterTransport: "WEBSERIAL" | "WEBUSB" | "BROWSER";
+        /** @description One printer paired to one register. It carries no serial number and no device path: the browser holds the device handle, and this row is what the pairing means. */
+        RegisterPrinter: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            registerId: string;
+            role: components["schemas"]["PrinterRole"];
+            paper: components["schemas"]["PrinterPaper"];
+            transport: components["schemas"]["PrinterTransport"];
+            /**
+             * Format: uuid
+             * @description The station whose tickets this printer takes. Only a `KITCHEN` printer may name one, and a kitchen printer that names none takes every station's tickets, which is what a restaurant with one pass does.
+             */
+            stationId: string | null;
+            stationName: string | null;
+            /** @description The name a person reads on the settings screen, such as "Counter 1 - Epson". */
+            deviceLabel: string;
+            active: boolean;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        RegisterPrinterList: {
+            items: components["schemas"]["RegisterPrinter"][];
+        };
+        /** @description Pairing a printer to a register, or repairing or retiring one. */
+        SaveRegisterPrinterRequest: {
+            clientRequestId: components["schemas"]["ClientRequestId"];
+            /**
+             * Format: uuid
+             * @description Absent or null pairs a new printer; present repairs or retires the one it names.
+             */
+            printerId?: string | null;
+            role: components["schemas"]["PrinterRole"];
+            paper: components["schemas"]["PrinterPaper"];
+            transport: components["schemas"]["PrinterTransport"];
+            /**
+             * Format: uuid
+             * @description Only valid on a `KITCHEN` printer; anything else is `409 printer-station-invalid`.
+             */
+            stationId?: string | null;
+            deviceLabel: string;
+            /** @default true */
+            active: boolean;
+        };
+        /**
+         * @description Which document the job prints. A `RECEIPT` job names a receipt and a `KITCHEN_TICKET` job names an order.
+         * @enum {string}
+         */
+        PrintJobKind: "RECEIPT" | "KITCHEN_TICKET";
+        /**
+         * @description QUEUED: accepted and not yet reported on. PRINTED: the bytes went out. FAILED: the device answered an error. OFFLINE: no printer could be reached at all, which is a different fact from a failure, because the document is still printable once the device returns.
+         * @enum {string}
+         */
+        PrintJobState: "QUEUED" | "PRINTED" | "FAILED" | "OFFLINE";
+        /** @description One attempt to produce one document. It does not replace the receipt print trail: a receipt's print is recorded before anything is sent, and this is the record of the attempt beside it. */
+        PrintJob: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            registerId: string;
+            kind: components["schemas"]["PrintJobKind"];
+            state: components["schemas"]["PrintJobState"];
+            attempts: number;
+            /** @description A stable code such as `DEVICE_NOT_FOUND` or `WRITE_TIMEOUT`; never a device message and never any part of the document. Only a failed job carries one, and every failed job does. */
+            lastErrorCode: string | null;
+            /** Format: uuid */
+            receiptId: string | null;
+            /** Format: uuid */
+            orderId: string | null;
+            requestedBy: components["schemas"]["CashCollector"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        /** @description A document to send to one register's printer. */
+        QueuePrintJobRequest: {
+            clientRequestId: components["schemas"]["ClientRequestId"];
+            /** Format: uuid */
+            registerId: string;
+            kind: components["schemas"]["PrintJobKind"];
+            /**
+             * Format: uuid
+             * @description Required for a `RECEIPT` job and refused otherwise.
+             */
+            receiptId?: string | null;
+            /**
+             * Format: uuid
+             * @description Required for a `KITCHEN_TICKET` job and refused otherwise.
+             */
+            orderId?: string | null;
+            /**
+             * Format: uuid
+             * @description Which station's ticket to print, when the order's work is split across boards. Null prints the whole order's ticket, which is what a restaurant with one pass does.
+             */
+            stationId?: string | null;
+        };
+        /** @description What the printer did. The browser reports it; the server records it. */
+        PrintJobResultRequest: {
+            clientRequestId: components["schemas"]["ClientRequestId"];
+            /**
+             * @description `QUEUED` is not reportable: it is the state the job was accepted in.
+             * @enum {string}
+             */
+            state: "PRINTED" | "FAILED" | "OFFLINE";
+            /** @description Required when `state` is `FAILED` and refused otherwise. A stable code only: no device message, and nothing of the document. */
+            errorCode?: string | null;
+        };
+        /** @description Sending a failed or offline document again. It produces no new document and never marks a receipt as reprinted a second time: the document is the one already recorded. */
+        RetryPrintJobRequest: {
+            clientRequestId: components["schemas"]["ClientRequestId"];
+        };
+        /** @description A member's terminal re-entry code. The code is hashed with the same algorithm the password path uses and stored only as a digest; nothing ever reads it back. */
+        SetTerminalPinRequest: {
+            clientRequestId: components["schemas"]["ClientRequestId"];
+            /** @description A 4 to 12 digit PIN or badge code. Write-only: it appears in no response, no log and no audit row, and setting a new one replaces the old so a member never has two codes at once. */
+            code: string;
+        };
+        /** @description That a member has an active terminal code, and nothing about what it is. */
+        TerminalCredentialState: {
+            /** Format: uuid */
+            staffId: string;
+            /** Format: date-time */
+            setAt: string;
+            /** @description True when the member chose their own code, false when a manager issued it. It is the fact a reviewer wants and the one the code itself can never answer. */
+            setBySelf: boolean;
+            /**
+             * Format: date-time
+             * @description When a lockout from too many wrong codes expires, or null when there is none.
+             */
+            lockedUntil: string | null;
+        };
+        /** @description Proving that the member the session already names is still the one standing at the terminal. It identifies nobody new, widens no permission and grants no role. */
+        TerminalUnlockRequest: {
+            clientRequestId: components["schemas"]["ClientRequestId"];
+            /** @description The member's terminal code. A wrong code and no code set answer the same `401`. */
+            code: string;
+        };
+        /** @description The catalog a terminal may price against while it cannot reach the API, with the version and digest it stores beside it. The signature is the server's own and is verified by the server alone: no verification key ships to a browser, so a tampered snapshot is caught at sync rather than trusted at the till. */
+        CatalogSnapshot: {
+            /**
+             * Format: int64
+             * @description Counted per restaurant. Every queued command names the version it priced against.
+             */
+            version: number;
+            /** @description A hex digest of `document`, for the terminal to prove which copy it holds. */
+            digest: string;
+            /** Format: date-time */
+            issuedAt: string;
+            /** @description What the register may sell and at what price, as the server produced it. Its shape is the server's own and a terminal only stores and replays it; the signature it is checked against never leaves the server. */
+            document: {
+                [key: string]: unknown;
+            };
+        };
+        /**
+         * @description The only four acts a terminal may perform offline, all of them cash. The database restricts the column to this list, so a card or e-wallet payment is not merely refused by a screen: it cannot be queued at all.
+         * @enum {string}
+         */
+        OfflineCommandKind: "COLLECT_ORDER_CASH" | "COLLECT_SHARE_CASH" | "RECORD_DRAWER_MOVEMENT" | "HOLD_CART";
+        /**
+         * @description QUEUED: accepted and waiting to be replayed. APPLIED: written exactly once. REJECTED: refused, with a conflict code that says why. A shift close and a Z-read are refused while any command for that register is still queued.
+         * @enum {string}
+         */
+        OfflineCommandState: "QUEUED" | "APPLIED" | "REJECTED";
+        /**
+         * @description Why an offline act could not be applied: the stock has gone, the promotion has lapsed or run out of budget, a statutory claim still needs verification, a receipt for that subject was already issued, the shift was closed elsewhere, the snapshot was never issued by this server or has since been retired, or the bill had already been paid.
+         * @enum {string}
+         */
+        OfflineConflictCode: "STOCK_UNAVAILABLE" | "PROMOTION_LAPSED" | "CLAIM_NEEDS_VERIFICATION" | "RECEIPT_ALREADY_ISSUED" | "SHIFT_CLOSED_ELSEWHERE" | "SNAPSHOT_UNKNOWN" | "SNAPSHOT_RETIRED" | "SUBJECT_ALREADY_SETTLED";
+        /** @description One queued act. Its `id` is the key the terminal generated when the cashier confirmed it, and it is what makes applying the same act twice impossible however many times a flaky connection resends the batch. */
+        OfflineCommandSubmission: {
+            /** @description The terminal's own key for this act, kept through every retry. */
+            id: components["schemas"]["ClientRequestId"];
+            kind: components["schemas"]["OfflineCommandKind"];
+            /** Format: int64 */
+            snapshotVersion: number;
+            /** @description What the act asked for, as the terminal recorded it. Every figure in it is a claim by a terminal: the server re-prices and re-checks before it writes anything, so an amount here is never an amount this product has accepted. */
+            payload: {
+                [key: string]: unknown;
+            };
+            /**
+             * Format: date-time
+             * @description When the cashier confirmed it at the till, by the terminal's clock. It is recorded as stated and is never used to decide a business date, a receipt number or a shift: those are the server's.
+             */
+            occurredAt: string;
+        };
+        /** @description A batch of queued acts for one register. */
+        SyncOfflineCommandsRequest: {
+            clientRequestId: components["schemas"]["ClientRequestId"];
+            /** Format: uuid */
+            registerId: string;
+            /**
+             * Format: int64
+             * @description The snapshot the terminal was trading on. One this server did not issue is `409 snapshot-unknown`, and one it has retired is `409 snapshot-retired`.
+             */
+            snapshotVersion: number;
+            commands: components["schemas"]["OfflineCommandSubmission"][];
+        };
+        /** @description What happened to one command of the batch. */
+        OfflineCommandResult: {
+            /** Format: uuid */
+            id: string;
+            state: components["schemas"]["OfflineCommandState"];
+            /** @description Set only when `state` is `REJECTED`, and always set then. */
+            conflictCode: components["schemas"]["OfflineConflictCode"] | null;
+            /** Format: date-time */
+            appliedAt: string | null;
+        };
+        /** @description The batch, command by command. It is never all-or-nothing: one act that cannot be applied does not hold up the rest, which is what keeps a night of offline sales from failing on a single lapsed promotion. */
+        OfflineSyncResult: {
+            appliedCount: number;
+            rejectedCount: number;
+            results: components["schemas"]["OfflineCommandResult"][];
+            /** @description How many commands for this register are still queued after the batch, which is the count the console shell shows and the gate that holds a shift close. */
+            unsyncedCount: number;
+        };
+        /** @description One refused offline act, for the manager who decides what to do about the sale it describes. It took no money and wrote nothing. */
+        OfflineConflict: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            registerId: string;
+            registerName: string;
+            kind: components["schemas"]["OfflineCommandKind"];
+            conflictCode: components["schemas"]["OfflineConflictCode"];
+            /**
+             * Format: date-time
+             * @description When the cashier confirmed it at the till, by the terminal's clock.
+             */
+            occurredAt: string;
+            /**
+             * Format: date-time
+             * @description When the server recorded the refusal.
+             */
+            createdAt: string;
+            /** @description A short, server-written description of what the act was for, such as the order number and the amount tendered. It is written from this restaurant's own rows and never carries a diner's name. */
+            summary: string;
+        };
+        OfflineConflictPage: {
+            items: components["schemas"]["OfflineConflict"][];
+            page: number;
+            size: number;
+            totalElements: number;
+            totalPages: number;
+        };
     };
     responses: {
         /**
@@ -8766,6 +9929,140 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
+        /**
+         * @description This restaurant has no held cart with this id. A cart of another restaurant, an id that never existed and a
+         *     cart already discarded get this same response, so nothing is revealed about which applied.
+         */
+        HeldCartNotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /**
+         * @description Nothing was changed. The problem `type` names which rule refused it:
+         *     `urn:quickdish:problem:held-cart-recalled` (another terminal already picked this cart up),
+         *     `urn:quickdish:problem:held-cart-limit-reached` (this restaurant already holds the most parked carts it
+         *     may; place or discard one first) or `urn:quickdish:problem:request-key-reused` (this `clientRequestId`
+         *     already did something else).
+         */
+        HeldCartConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /**
+         * @description Nothing was changed, and no money moved. The problem `type` names which rule refused it:
+         *     `urn:quickdish:problem:payment-in-progress` (the provider session could not be confirmed closed, so
+         *     somebody may still be paying online: try again in a moment),
+         *     `urn:quickdish:problem:payment-already-settled` (it has been paid since the screen was drawn: read it
+         *     again before doing anything),
+         *     `urn:quickdish:problem:cash-not-collectable` (the subject cannot take cash, for example an order that is
+         *     no longer awaiting payment),
+         *     `urn:quickdish:problem:shift-not-open` (taking cash needs an open drawer),
+         *     `urn:quickdish:problem:order-not-cancellable` (the order moved on) or
+         *     `urn:quickdish:problem:request-key-reused`.
+         */
+        PaymentAttentionConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /**
+         * @description Nothing was changed, and no money moved. The problem `type` names which rule refused it:
+         *     `urn:quickdish:problem:overpayment-refused` (the allocation is more than the bill still owes; the database
+         *     makes a settlement above the amount due unrepresentable, so this can never be stored),
+         *     `urn:quickdish:problem:cash-amount-changed` (the remaining balance moved between the screen being drawn and
+         *     the tender being confirmed; `detail` names the current figure),
+         *     `urn:quickdish:problem:payment-in-progress` (a live hosted checkout for this bill is still open, and a
+         *     subject may only have one),
+         *     `urn:quickdish:problem:payment-already-settled` (the bill is paid in full),
+         *     `urn:quickdish:problem:cash-not-collectable` (the subject cannot take money at all),
+         *     `urn:quickdish:problem:shift-not-open` (a cash allocation needs an open drawer) or
+         *     `urn:quickdish:problem:request-key-reused`.
+         */
+        SettlementConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /**
+         * @description Nothing was changed. The problem `type` names which rule refused it:
+         *     `urn:quickdish:problem:register-name-taken` (another register of this restaurant already holds that name,
+         *     ignoring case and surrounding spaces, including a retired one, because reusing a name would make two
+         *     different drawers read as one),
+         *     `urn:quickdish:problem:register-has-open-shift` (a drawer still trading cannot be retired: count it and
+         *     close it first),
+         *     `urn:quickdish:problem:register-limit-reached` (this restaurant already holds the most registers it may) or
+         *     `urn:quickdish:problem:request-key-reused`.
+         */
+        RegisterConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /**
+         * @description Nothing was changed. The problem `type` names which rule refused it:
+         *     `urn:quickdish:problem:printer-slot-taken` (this register already has a live printer for that role and
+         *     station; repair that one instead),
+         *     `urn:quickdish:problem:printer-station-invalid` (only a `KITCHEN` printer may name a station, and the
+         *     station must be a live one of this restaurant),
+         *     `urn:quickdish:problem:register-not-active` (a retired register takes no printers) or
+         *     `urn:quickdish:problem:request-key-reused`.
+         */
+        PrinterConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /**
+         * @description Nothing was changed, and nothing was printed twice. The problem `type` names which rule refused it:
+         *     `urn:quickdish:problem:print-job-settled` (the job already printed, so there is nothing to report or
+         *     retry),
+         *     `urn:quickdish:problem:print-subject-invalid` (the named receipt or order does not match the job's kind, or
+         *     the receipt has not been issued yet) or `urn:quickdish:problem:request-key-reused`.
+         */
+        PrintJobConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /**
+         * @description The whole batch was refused and nothing was applied; an individual command that cannot be applied is
+         *     reported inside a `200` answer instead, with its own `conflictCode`. The problem `type` names which rule
+         *     refused the batch: `urn:quickdish:problem:snapshot-unknown` (this server did not issue that snapshot
+         *     version), `urn:quickdish:problem:snapshot-retired` (it did, but the catalog has moved since; fetch a fresh
+         *     snapshot and re-price), `urn:quickdish:problem:register-not-active` (the register the batch names is
+         *     retired) or `urn:quickdish:problem:offline-batch-too-large` (split it).
+         */
+        OfflineSyncConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
     };
     parameters: {
         /**
@@ -8818,6 +10115,20 @@ export interface components {
         ZReadId: string;
         /** @description The tab's access token. Absent on the first round of a table, which opens the tab; required from the second round on. A present but wrong token gets the same non-disclosing 404 a wrong scene token gets. */
         OptionalTabToken: string;
+        /** @description An order of the signed-in restaurant. Another restaurant's id looks exactly like one that does not exist. */
+        OrderId: string;
+        /** @description A payment of the signed-in restaurant. Another restaurant's id looks exactly like one that does not exist. */
+        PaymentId: string;
+        /** @description A cart held at this restaurant's counter. Another restaurant's id looks exactly like one that does not exist. */
+        HeldCartId: string;
+        /** @description A register of the signed-in restaurant, retired ones included. Another restaurant's id looks exactly like one that does not exist. */
+        RegisterId: string;
+        /** @description A print job of the signed-in restaurant. Another restaurant's id looks exactly like one that does not exist. */
+        PrintJobId: string;
+        /** @description Which kind of bill the settlement belongs to. An order and a tab share are the only two things this product asks anybody to pay for, and each has its own settlement row. */
+        SettlementSubjectKind: components["schemas"]["SettlementSubjectKind"];
+        /** @description The order's or the share's id, matched together with the signed-in restaurant. A subject of another restaurant looks exactly like one that does not exist. */
+        SettlementSubjectId: string;
     };
     requestBodies: never;
     headers: never;
@@ -13376,6 +14687,801 @@ export interface operations {
             401: components["responses"]["StaffUnauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["ZReadNotFound"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    listHeldCarts: {
+        parameters: {
+            query?: {
+                /** @description Zero-based page number. */
+                page?: components["parameters"]["Page"];
+                /** @description Items per page. */
+                size?: components["parameters"]["PageSize"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of held carts. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeldCartPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    holdCart: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HoldCartRequest"];
+            };
+        };
+        responses: {
+            /** @description A replay of the same `clientRequestId`. The cart it already held, unchanged. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeldCart"];
+                };
+            };
+            /** @description The cart is held. */
+            201: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeldCart"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["HeldCartConflict"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    recallCart: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A cart held at this restaurant's counter. Another restaurant's id looks exactly like one that does not exist. */
+                cartId: components["parameters"]["HeldCartId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecallCartRequest"];
+            };
+        };
+        responses: {
+            /** @description The cart, with its lines, ready to reload into the point of sale. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeldCart"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["HeldCartNotFound"];
+            409: components["responses"]["HeldCartConflict"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    discardHeldCart: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A cart held at this restaurant's counter. Another restaurant's id looks exactly like one that does not exist. */
+                cartId: components["parameters"]["HeldCartId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DiscardHeldCartRequest"];
+            };
+        };
+        responses: {
+            /** @description The cart is gone. No body. */
+            204: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["HeldCartNotFound"];
+            409: components["responses"]["HeldCartConflict"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    correctStaffOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description An order of the signed-in restaurant. Another restaurant's id looks exactly like one that does not exist. */
+                orderId: components["parameters"]["OrderId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CorrectStaffOrderRequest"];
+            };
+        };
+        responses: {
+            /** @description A replay of the same `clientRequestId`. The correction it already made, unchanged. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffOrderCorrection"];
+                };
+            };
+            /** @description The original is cancelled and the corrected order is priced and awaiting payment. */
+            201: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffOrderCorrection"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["StaffOrderNotFound"];
+            409: components["responses"]["StaffOrderEntryConflict"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    listPaymentAttention: {
+        parameters: {
+            query?: {
+                /** @description Zero-based page number. */
+                page?: components["parameters"]["Page"];
+                /** @description Items per page. */
+                size?: components["parameters"]["PageSize"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of payments needing attention, oldest first. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentAttentionPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    actOnPaymentAttention: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A payment of the signed-in restaurant. Another restaurant's id looks exactly like one that does not exist. */
+                paymentId: components["parameters"]["PaymentId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaymentAttentionActionRequest"];
+            };
+        };
+        responses: {
+            /** @description The act was taken, or replayed. The answer names what it produced. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentAttentionOutcome"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["PaymentAttentionConflict"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    getSubjectSettlement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Which kind of bill the settlement belongs to. An order and a tab share are the only two things this product asks anybody to pay for, and each has its own settlement row. */
+                subjectKind: components["parameters"]["SettlementSubjectKind"];
+                /** @description The order's or the share's id, matched together with the signed-in restaurant. A subject of another restaurant looks exactly like one that does not exist. */
+                subjectId: components["parameters"]["SettlementSubjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The subject's settlement and its allocations, oldest first. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubjectSettlement"];
+                };
+            };
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    addCashAllocation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Which kind of bill the settlement belongs to. An order and a tab share are the only two things this product asks anybody to pay for, and each has its own settlement row. */
+                subjectKind: components["parameters"]["SettlementSubjectKind"];
+                /** @description The order's or the share's id, matched together with the signed-in restaurant. A subject of another restaurant looks exactly like one that does not exist. */
+                subjectId: components["parameters"]["SettlementSubjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CashAllocationRequest"];
+            };
+        };
+        responses: {
+            /** @description A replay of the same `clientRequestId`. The tender it already took, unchanged. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CashAllocationView"];
+                };
+            };
+            /** @description The cash is taken and the bill's remaining balance is restated. */
+            201: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CashAllocationView"];
+                };
+            };
+            400: components["responses"]["CashTenderInvalid"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["SettlementConflict"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    startOnlineAllocation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Which kind of bill the settlement belongs to. An order and a tab share are the only two things this product asks anybody to pay for, and each has its own settlement row. */
+                subjectKind: components["parameters"]["SettlementSubjectKind"];
+                /** @description The order's or the share's id, matched together with the signed-in restaurant. A subject of another restaurant looks exactly like one that does not exist. */
+                subjectId: components["parameters"]["SettlementSubjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OnlineAllocationRequest"];
+            };
+        };
+        responses: {
+            /** @description A replay of the same `clientRequestId`. The session it already started, unchanged. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnlineAllocationStart"];
+                };
+            };
+            /** @description The hosted checkout is open for the allocated amount. */
+            201: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnlineAllocationStart"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["SettlementConflict"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["CheckoutUnavailable"];
+        };
+    };
+    listRegisters: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The restaurant's registers. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegisterList"];
+                };
+            };
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    saveRegister: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveRegisterRequest"];
+            };
+        };
+        responses: {
+            /** @description The register as it now stands. Also the answer to a replayed `clientRequestId`. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Register"];
+                };
+            };
+            /** @description The register exists and may be opened. */
+            201: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Register"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["RegisterConflict"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    listRegisterPrinters: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A register of the signed-in restaurant, retired ones included. Another restaurant's id looks exactly like one that does not exist. */
+                registerId: components["parameters"]["RegisterId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The register's printers. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegisterPrinterList"];
+                };
+            };
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    saveRegisterPrinter: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A register of the signed-in restaurant, retired ones included. Another restaurant's id looks exactly like one that does not exist. */
+                registerId: components["parameters"]["RegisterId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveRegisterPrinterRequest"];
+            };
+        };
+        responses: {
+            /** @description The printer as it now stands. Also the answer to a replayed `clientRequestId`. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegisterPrinter"];
+                };
+            };
+            /** @description The printer is paired to this register. */
+            201: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegisterPrinter"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["PrinterConflict"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    queuePrintJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QueuePrintJobRequest"];
+            };
+        };
+        responses: {
+            /** @description A replay of the same `clientRequestId`. The job it already queued, unchanged. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrintJob"];
+                };
+            };
+            /** @description The job is queued. */
+            201: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrintJob"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["PrintJobConflict"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    reportPrintJobResult: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A print job of the signed-in restaurant. Another restaurant's id looks exactly like one that does not exist. */
+                printJobId: components["parameters"]["PrintJobId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PrintJobResultRequest"];
+            };
+        };
+        responses: {
+            /** @description The job carries its outcome. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrintJob"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["PrintJobConflict"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    retryPrintJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A print job of the signed-in restaurant. Another restaurant's id looks exactly like one that does not exist. */
+                printJobId: components["parameters"]["PrintJobId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RetryPrintJobRequest"];
+            };
+        };
+        responses: {
+            /** @description The job is queued again. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrintJob"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["PrintJobConflict"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    recordShareReceiptPrint: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tab's id, as the staff list returns it. Always matched together with the signed-in restaurant. */
+                tabId: components["parameters"]["TabId"];
+                /** @description The share's id, as the split plan returns it. Always matched together with its tab. */
+                shareId: components["parameters"]["TabShareId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReceiptPrintRequest"];
+            };
+        };
+        responses: {
+            /** @description The print is recorded. */
+            201: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReceiptPrint"];
+                };
+            };
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["TabNotFound"];
+            409: components["responses"]["ReceiptNotAvailable"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    setTerminalPin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A staff member of the signed-in restaurant. A member of another restaurant looks exactly like one that does not exist. */
+                staffId: components["parameters"]["StaffId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetTerminalPinRequest"];
+            };
+        };
+        responses: {
+            /** @description The member has an active terminal code. The code itself is never in the answer. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TerminalCredentialState"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["StaffMemberNotFound"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    unlockTerminal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TerminalUnlockRequest"];
+            };
+        };
+        responses: {
+            /** @description The terminal is unlocked. The profile is the one the session already held. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffProfile"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["InvalidCredentials"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    getCatalogSnapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The live snapshot. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogSnapshot"];
+                };
+            };
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    syncOfflineCommands: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SyncOfflineCommandsRequest"];
+            };
+        };
+        responses: {
+            /** @description Every command in the batch, with what happened to it. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OfflineSyncResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["OfflineSyncConflict"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    listOfflineConflicts: {
+        parameters: {
+            query?: {
+                /** @description Zero-based page number. */
+                page?: components["parameters"]["Page"];
+                /** @description Items per page. */
+                size?: components["parameters"]["PageSize"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of refused offline acts. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OfflineConflictPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["StaffUnauthorized"];
+            403: components["responses"]["Forbidden"];
             429: components["responses"]["RateLimited"];
         };
     };

@@ -14,6 +14,8 @@ import static ph.quickdish.api.identity.StaffPermission.DSR_HANDLE;
 import static ph.quickdish.api.identity.StaffPermission.KITCHEN_BOARD;
 import static ph.quickdish.api.identity.StaffPermission.KITCHEN_STATION_WRITE;
 import static ph.quickdish.api.identity.StaffPermission.MANAGER_OVERRIDE_GRANT;
+import static ph.quickdish.api.identity.StaffPermission.OFFLINE_OPERATE;
+import static ph.quickdish.api.identity.StaffPermission.OFFLINE_RESOLVE;
 import static ph.quickdish.api.identity.StaffPermission.ORDERING_PAUSE;
 import static ph.quickdish.api.identity.StaffPermission.ORDER_CANCEL_PAID;
 import static ph.quickdish.api.identity.StaffPermission.ORDER_CANCEL_UNPAID;
@@ -24,11 +26,16 @@ import static ph.quickdish.api.identity.StaffPermission.PAYMENT_CASH_COLLECT;
 import static ph.quickdish.api.identity.StaffPermission.PAYMENT_CASH_VOID;
 import static ph.quickdish.api.identity.StaffPermission.PAYMENT_CREDENTIALS_WRITE;
 import static ph.quickdish.api.identity.StaffPermission.PAYMENT_READ;
+import static ph.quickdish.api.identity.StaffPermission.PRINTER_READ;
+import static ph.quickdish.api.identity.StaffPermission.PRINTER_WRITE;
+import static ph.quickdish.api.identity.StaffPermission.PRINT_JOB_RETRY;
 import static ph.quickdish.api.identity.StaffPermission.PRIVACY_WRITE;
 import static ph.quickdish.api.identity.StaffPermission.PROMOTION_READ;
 import static ph.quickdish.api.identity.StaffPermission.PROMOTION_WRITE;
 import static ph.quickdish.api.identity.StaffPermission.RECEIPT_READ;
 import static ph.quickdish.api.identity.StaffPermission.RECEIPT_REPRINT;
+import static ph.quickdish.api.identity.StaffPermission.REGISTER_READ;
+import static ph.quickdish.api.identity.StaffPermission.REGISTER_WRITE;
 import static ph.quickdish.api.identity.StaffPermission.REPORT_EXPORT;
 import static ph.quickdish.api.identity.StaffPermission.REPORT_READ;
 import static ph.quickdish.api.identity.StaffPermission.SETTINGS_READ;
@@ -51,6 +58,7 @@ import static ph.quickdish.api.identity.StaffPermission.TAB_READ;
 import static ph.quickdish.api.identity.StaffPermission.TAB_SHARE_REFUND;
 import static ph.quickdish.api.identity.StaffPermission.TAB_SHARE_VOID;
 import static ph.quickdish.api.identity.StaffPermission.TAB_SPLIT_CREATE;
+import static ph.quickdish.api.identity.StaffPermission.TERMINAL_UNLOCK;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -102,6 +110,8 @@ public final class StaffPermissions {
      *       public ordering API is open to whoever holds one: a visitor who could read it could place real diner
      *       orders in the demo tenant, which is the data entry this feature forbids.</li>
      *   <li>{@code RECEIPT_REPRINT} is a write.</li>
+     *   <li>{@code TERMINAL_UNLOCK} is a write as well: it spends an attempt against a member's lockout counter,
+     *       and a demo session has no terminal credential to spend one on.</li>
      * </ul>
      *
      * <p>{@code DEMO_GRANTED} and {@link #DEMO_REFUSED} are declared separately rather than as a set and its
@@ -114,7 +124,10 @@ public final class StaffPermissions {
             PAYMENT_READ, DISCOUNT_CLAIM_READ, PROMOTION_READ,
             REPORT_READ, REPORT_EXPORT, AUDIT_READ,
             SETTINGS_READ, SHIFT_READ_X, SHIFT_READ_Z,
-            STAFF_READ, DSR_HANDLE);
+            STAFF_READ, DSR_HANDLE,
+            // The two configuration reads of the cashier program. A drawer's name and a printer's paper width
+            // are facts about the restaurant's own setup: they hold no credential and open no ordering path.
+            REGISTER_READ, PRINTER_READ);
 
     /** Everything the demo visitor is refused. Together with {@link #DEMO_GRANTED} this partitions the enum. */
     public static final Set<StaffPermission> DEMO_REFUSED = Set.of(
@@ -127,6 +140,7 @@ public final class StaffPermissions {
             SETTINGS_WRITE, SETTINGS_TAX_WRITE, PAYMENT_CREDENTIALS_WRITE, ORDERING_PAUSE,
             STAFF_WRITE, MANAGER_OVERRIDE_GRANT,
             SHIFT_OPEN, SHIFT_CLOSE, CASH_COUNT_SUBMIT, CASH_VARIANCE_APPROVE, CASH_DRAWER_ADJUST,
+            REGISTER_WRITE, TERMINAL_UNLOCK, PRINTER_WRITE, PRINT_JOB_RETRY, OFFLINE_OPERATE, OFFLINE_RESOLVE,
             PRIVACY_WRITE);
 
     private static final Map<StaffRole, Set<StaffPermission>> HELD = held();
@@ -220,7 +234,13 @@ public final class StaffPermissions {
                 PROMOTION_READ, REPORT_READ, REPORT_EXPORT, AUDIT_READ,
                 SETTINGS_READ, ORDERING_PAUSE, STAFF_READ, MANAGER_OVERRIDE_GRANT,
                 SHIFT_OPEN, SHIFT_CLOSE, SHIFT_READ_X, SHIFT_READ_Z,
-                CASH_COUNT_SUBMIT, CASH_VARIANCE_APPROVE, CASH_DRAWER_ADJUST));
+                CASH_COUNT_SUBMIT, CASH_VARIANCE_APPROVE, CASH_DRAWER_ADJUST,
+                // Everything the counter holds below, plus the three acts that change how a restaurant is set
+                // up: which drawers exist, which printers they have, and what happens to an offline act the
+                // server refused.
+                REGISTER_READ, REGISTER_WRITE, TERMINAL_UNLOCK,
+                PRINTER_READ, PRINTER_WRITE, PRINT_JOB_RETRY,
+                OFFLINE_OPERATE, OFFLINE_RESOLVE));
         matrix.put(StaffRole.CASHIER, EnumSet.of(
                 CATALOG_READ, TABLE_READ, TABLE_SCENE_READ,
                 ORDER_READ, ORDER_CREATE, ORDER_CANCEL_UNPAID,
@@ -228,7 +248,11 @@ public final class StaffPermissions {
                 TAB_READ, TAB_OPEN, TAB_CLOSE, TAB_MOVE, TAB_SPLIT_CREATE,
                 PAYMENT_READ, PAYMENT_CASH_COLLECT,
                 DISCOUNT_CLAIM_READ, DISCOUNT_CLAIM_DECIDE,
-                SHIFT_OPEN, SHIFT_CLOSE, SHIFT_READ_X, CASH_COUNT_SUBMIT));
+                SHIFT_OPEN, SHIFT_CLOSE, SHIFT_READ_X, CASH_COUNT_SUBMIT,
+                // The counter chooses a drawer, unlocks its own terminal, sees the printers it prints on, sends
+                // a failed document again and keeps selling for cash when the network drops. It does not decide
+                // which drawers or printers exist, and it does not settle a refused offline act.
+                REGISTER_READ, TERMINAL_UNLOCK, PRINTER_READ, PRINT_JOB_RETRY, OFFLINE_OPERATE));
         matrix.put(StaffRole.KITCHEN, EnumSet.of(KITCHEN_BOARD, ORDER_READ));
         matrix.put(StaffRole.DEMO, EnumSet.copyOf(DEMO_GRANTED));
         matrix.replaceAll((role, permissions) -> Set.copyOf(permissions));

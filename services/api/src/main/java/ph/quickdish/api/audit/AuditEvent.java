@@ -82,6 +82,34 @@ public enum AuditEvent {
      * and on a receipt that nothing can reconcile. Cash is verified, because the cashier is holding it.
      */
     COUNTER_PAYMENT_RECORDED(AuditCategory.MONEY, AuditSubject.PAYMENT),
+    /**
+     * An unpaid staff sale was corrected, which this product performs as one atomic cancel-and-recreate rather
+     * than an edit: {@code order_items} is immutable by trigger, so the successor order is a new order that names
+     * the one it corrects. The row is written against the successor, because that is the order that now exists.
+     */
+    ORDER_CORRECTED(AuditCategory.MONEY, AuditSubject.ORDER, "correctsOrderNumber", "lineCount",
+            "payableCentavos"),
+    /** A cart a cashier held and then threw away. Holding and recalling one charges nobody and records nothing. */
+    HELD_CART_DISCARDED(AuditCategory.MONEY, AuditSubject.HELD_CART, "lineCount"),
+    /**
+     * One of the three safe acts taken on a payment that needed attention: take the cash, cancel the unpaid order,
+     * or recreate it. There is no "mark paid" act, because provider payment truth is the provider's.
+     */
+    PAYMENT_RECOVERY_ACTED(AuditCategory.MONEY, AuditSubject.PAYMENT, "action", "paymentStatus", "subjectKind"),
+    /**
+     * One tender of a split bill. {@code remainingCentavos} is what the subject still owes after it, so a trail
+     * reader can follow a mixed tender to zero without summing the rows themselves.
+     */
+    PAYMENT_ALLOCATION_ADDED(AuditCategory.MONEY, AuditSubject.PAYMENT, "amountCentavos", "remainingCentavos",
+            "method", "subjectKind"),
+    /** A document was queued to a paired printer. The print itself is recorded first, as it always was. */
+    RECEIPT_PRINT_QUEUED(AuditCategory.MONEY, AuditSubject.PRINT_JOB, "kind", "receiptNumber", "attempts"),
+    /**
+     * A queued document the printer refused. This is the fact the product could not state before: a receipt that
+     * never left the printer used to look exactly like one nobody asked for.
+     */
+    RECEIPT_PRINT_FAILED(AuditCategory.MONEY, AuditSubject.PRINT_JOB, "kind", "receiptNumber", "errorCode",
+            "attempts"),
 
     // --------------------------------------------------------------------------------------------- SETTINGS
     SETTINGS_UPDATED(AuditCategory.SETTINGS, AuditSubject.RESTAURANT, "changedSections"),
@@ -101,6 +129,16 @@ public enum AuditEvent {
     /** Field names only: a permit number is the restaurant's registration data, not a fact for a trail row. */
     BIR_PERMIT_UPDATED(AuditCategory.SETTINGS, AuditSubject.RESTAURANT, "changedFields"),
     RECEIPT_SERIES_CHANGED(AuditCategory.SETTINGS, AuditSubject.RESTAURANT, "changedFields"),
+    /** A named drawer was added. The name it was given is the subject label, not a detail key. */
+    REGISTER_CREATED(AuditCategory.SETTINGS, AuditSubject.REGISTER),
+    /** A drawer was renamed or retired. Field names only, as every other settings edit records. */
+    REGISTER_UPDATED(AuditCategory.SETTINGS, AuditSubject.REGISTER, "changedFields"),
+    /**
+     * A printer was paired to a register, repaired or retired. Never a serial number or a device path: the role,
+     * the paper width and the transport are what a person reviewing the configuration needs.
+     */
+    PRINTER_CONFIGURED(AuditCategory.SETTINGS, AuditSubject.PRINTER, "changedFields", "role", "paper",
+            "transport"),
 
     // ------------------------------------------------------------------------------------------------ STAFF
     STAFF_INVITED(AuditCategory.STAFF, AuditSubject.STAFF_MEMBER, "roles"),
@@ -119,6 +157,19 @@ public enum AuditEvent {
     MANAGER_OVERRIDE_USED(AuditCategory.STAFF, AuditSubject.OVERRIDE_GRANT, "permission", "clientRequestId"),
     MANAGER_OVERRIDE_DENIED(AuditCategory.STAFF, AuditSubject.OVERRIDE_GRANT, "permission", "clientRequestId",
             "reason"),
+    /**
+     * A terminal re-entry code was set for a member. {@code setBySelf} tells apart a member choosing their own PIN
+     * from a manager issuing one, which is the fact a reviewer wants; the code itself is never stored in the
+     * clear, let alone in a trail row.
+     */
+    TERMINAL_PIN_SET(AuditCategory.STAFF, AuditSubject.STAFF_MEMBER, "setBySelf"),
+    /**
+     * A locked terminal was reopened by the member already identified in the session. It widens no permission and
+     * grants no role, which is why it carries neither.
+     */
+    TERMINAL_UNLOCKED(AuditCategory.STAFF, AuditSubject.STAFF_MEMBER),
+    /** Too many wrong codes in a row. The terminal refuses that member until the lockout expires. */
+    TERMINAL_LOCKED_OUT(AuditCategory.STAFF, AuditSubject.STAFF_MEMBER, "failedAttempts", "lockedUntil"),
 
     // ------------------------------------------------------------------------------------------------ SHIFT
     SHIFT_OPENED(AuditCategory.SHIFT, AuditSubject.SHIFT, "openingFloatCentavos", "businessDate"),
@@ -136,6 +187,17 @@ public enum AuditEvent {
     CASH_VARIANCE_APPROVED(AuditCategory.SHIFT, AuditSubject.SHIFT, "varianceCentavos"),
     CASH_DRAWER_ADJUSTED(AuditCategory.SHIFT, AuditSubject.SHIFT, "kind", "amountCentavos", "reasonCode"),
     BUSINESS_DAY_LOCKED(AuditCategory.SHIFT, AuditSubject.RESTAURANT, "businessDate", "zNumber"),
+    /** A register began trading on a stored catalog because it could not reach the API. */
+    OFFLINE_MODE_ENTERED(AuditCategory.SHIFT, AuditSubject.REGISTER, "snapshotVersion"),
+    /** A register came back. The count is what it still had to replay at that moment. */
+    OFFLINE_MODE_EXITED(AuditCategory.SHIFT, AuditSubject.REGISTER, "queuedCommandCount"),
+    /** One offline cash act replayed and written. Applying it twice is impossible: its id is the client's key. */
+    OFFLINE_COMMAND_APPLIED(AuditCategory.SHIFT, AuditSubject.OFFLINE_COMMAND, "kind", "snapshotVersion"),
+    /** One offline cash act the server refused, with the stable conflict code the review screen branches on. */
+    OFFLINE_COMMAND_REJECTED(AuditCategory.SHIFT, AuditSubject.OFFLINE_COMMAND, "kind", "conflictCode",
+            "snapshotVersion"),
+    /** A signed catalog was issued to the terminals of one restaurant. The signing key never leaves the server. */
+    CATALOG_SNAPSHOT_ISSUED(AuditCategory.SHIFT, AuditSubject.RESTAURANT, "snapshotVersion"),
 
     // ---------------------------------------------------------------------------------------------- PRIVACY
     RETENTION_POLICY_CHANGED(AuditCategory.PRIVACY, AuditSubject.RESTAURANT, "changedFields",
@@ -178,7 +240,17 @@ public enum AuditEvent {
         STAFF_MEMBER,
         OVERRIDE_GRANT,
         SHIFT,
-        DATA_SUBJECT_REQUEST
+        DATA_SUBJECT_REQUEST,
+        /** A cart a cashier parked, which is not an order and charges nobody until it is recalled and placed. */
+        HELD_CART,
+        /** One attempt to produce one document on a paired printer. */
+        PRINT_JOB,
+        /** A printer paired to a register, which is a configuration row rather than a device. */
+        PRINTER,
+        /** A named drawer. A shift, a printer and an offline queue all belong to one. */
+        REGISTER,
+        /** One cash-only act a terminal queued while it could not reach the API. */
+        OFFLINE_COMMAND
     }
 
     private final AuditCategory category;
