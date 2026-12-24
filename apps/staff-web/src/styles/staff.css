@@ -440,6 +440,44 @@
     height: 100dvh;
     /* Scroll the rail vertically only; a long label must never push a sideways scrollbar. */
     overflow: hidden auto;
+    scrollbar-color: transparent transparent;
+    scrollbar-gutter: stable;
+  }
+
+  .qs-chrome:hover {
+    scrollbar-color: var(--qd-mango, #ffd966) var(--qd-green);
+  }
+
+  .qs-chrome::-webkit-scrollbar {
+    width: 18px;
+  }
+
+  .qs-chrome::-webkit-scrollbar-track,
+  .qs-chrome::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+
+  .qs-chrome::-webkit-scrollbar-thumb {
+    border-color: transparent;
+    background-color: transparent;
+    background-image: none;
+    box-shadow: none;
+  }
+
+  .qs-chrome::-webkit-scrollbar-button:single-button {
+    display: none;
+  }
+
+  .qs-chrome:hover::-webkit-scrollbar-track,
+  .qs-chrome:hover::-webkit-scrollbar-corner {
+    background: var(--qd-green);
+  }
+
+  .qs-chrome:hover::-webkit-scrollbar-thumb {
+    border-color: var(--qd-green);
+    background-color: var(--qd-mango, #ffd966);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='14'%3E%3Cpath d='M1 2h8M1 7h8M1 12h8' stroke='%2303483d' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");
+    box-shadow: inset 0 0 0 2px var(--qd-mango, #ffd966);
   }
 
   .qs-chrome > * {
