@@ -21,6 +21,10 @@ export const MANAGER_PROFILE: StaffProfile = { ...ADMIN_PROFILE, id: "2d3e4f50-0
 export const CASHIER_PROFILE: StaffProfile = { ...ADMIN_PROFILE, id: "3e4f5061-0000-4000-8000-00000000cdef", email: "counter@casa-verde.test", displayName: "Dina Santos", roles: ["CASHIER"] };
 /** The public read-only demo visitor. Its roles are exactly `["DEMO"]`; the sign-in route refuses anything else. */
 export const DEMO_PROFILE: StaffProfile = { ...ADMIN_PROFILE, id: "4f506172-0000-4000-8000-00000000def0", email: "demo-visitor@quickdish.test", displayName: "Demo visitor", roles: ["DEMO"] };
+/** The visitor who chose the counter demo. The second role picks the launcher; the API still refuses every write. */
+export const DEMO_CASHIER_PROFILE: StaffProfile = { ...ADMIN_PROFILE, id: "50617283-0000-4000-8000-00000000ef01", email: "demo-cashier@quickdish.test", displayName: "Demo cashier", roles: ["DEMO", "CASHIER"] };
+/** The visitor who chose the kitchen demo. */
+export const DEMO_KITCHEN_PROFILE: StaffProfile = { ...ADMIN_PROFILE, id: "61728394-0000-4000-8000-00000000f012", email: "demo-kitchen@quickdish.test", displayName: "Demo kitchen", roles: ["DEMO", "KITCHEN"] };
 
 export const ACCESS_TOKEN = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhZG1pbiJ9.access-signature-value";
 export const REFRESH_TOKEN = "refresh_token_value_0123456789_ABCDEFGHIJKLMN";

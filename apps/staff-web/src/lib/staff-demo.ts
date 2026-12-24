@@ -1,11 +1,9 @@
+import { DEMO_EXPERIENCES } from "./demo-experiences";
+import type { DemoExperience } from "./demo-experiences";
 import type { StaffRole } from "./staff-access";
 import { StaffConfigError } from "./staff-env";
 
-/**
- * Which demo a visitor chose on the sign-in page. One experience is one server-configured account; the
- * browser only ever knows which of three same-origin paths to post to.
- */
-export type DemoExperience = "admin" | "cashier" | "kitchen";
+export type { DemoExperience };
 
 /**
  * Where a demo choice signs a visitor in, and as whom. Server-only: the password is held in this process and
@@ -38,18 +36,15 @@ interface ExperienceConfig {
 }
 
 /**
- * The three experiences in display order, with the variables that configure each. Admin keeps the original
- * variable names, so a deployment that only configured the read-only visitor behaves exactly as before and
- * the other two choices simply never appear.
+ * The variables that configure each experience. Admin keeps the original variable names, so a deployment that
+ * only configured the read-only visitor behaves exactly as before and the other two choices simply never
+ * appear.
  */
-const EXPERIENCES: ReadonlyArray<readonly [DemoExperience, ExperienceConfig]> = [
-  ["admin", { emailVariable: "QUICKDISH_DEMO_VISITOR_EMAIL", passwordVariable: "QUICKDISH_DEMO_VISITOR_PASSWORD", expectedRoles: ["DEMO"], optional: false }],
-  ["cashier", { emailVariable: "QUICKDISH_DEMO_CASHIER_EMAIL", passwordVariable: "QUICKDISH_DEMO_CASHIER_PASSWORD", expectedRoles: ["DEMO", "CASHIER"], optional: true }],
-  ["kitchen", { emailVariable: "QUICKDISH_DEMO_KITCHEN_EMAIL", passwordVariable: "QUICKDISH_DEMO_KITCHEN_PASSWORD", expectedRoles: ["DEMO", "KITCHEN"], optional: true }],
-];
-
-/** The experiences a visitor may be offered, in the order the sign-in page stacks them. */
-export const DEMO_EXPERIENCES: readonly DemoExperience[] = EXPERIENCES.map(([experience]) => experience);
+const EXPERIENCES: Readonly<Record<DemoExperience, ExperienceConfig>> = {
+  admin: { emailVariable: "QUICKDISH_DEMO_VISITOR_EMAIL", passwordVariable: "QUICKDISH_DEMO_VISITOR_PASSWORD", expectedRoles: ["DEMO"], optional: false },
+  cashier: { emailVariable: "QUICKDISH_DEMO_CASHIER_EMAIL", passwordVariable: "QUICKDISH_DEMO_CASHIER_PASSWORD", expectedRoles: ["DEMO", "CASHIER"], optional: true },
+  kitchen: { emailVariable: "QUICKDISH_DEMO_KITCHEN_EMAIL", passwordVariable: "QUICKDISH_DEMO_KITCHEN_PASSWORD", expectedRoles: ["DEMO", "KITCHEN"], optional: true },
+};
 
 /** The demo restaurant when nobody names one. The seed tools default to the same slug. */
 const DEFAULT_SLUG = "demo";
@@ -99,7 +94,7 @@ export function demoLoginSettings(experience: DemoExperience, env: NodeJS.Proces
     throw error;
   }
 
-  const config = EXPERIENCES.find(([candidate]) => candidate === experience)?.[1];
+  const config = Object.hasOwn(EXPERIENCES, experience) ? EXPERIENCES[experience] : undefined;
   if (!config) return null;
 
   // An optional experience nobody started configuring is silent; one that was started and left half written

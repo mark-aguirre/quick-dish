@@ -1,7 +1,7 @@
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { homePathFor, roleHomeFor } from "../../../lib/staff-access";
-import { ADMIN_PROFILE, CASHIER_PROFILE, DEMO_PROFILE, KITCHEN_PROFILE, MANAGER_PROFILE, sessionCookies, useStaffEnvironment } from "../../../test/session-fixtures";
+import { ADMIN_PROFILE, CASHIER_PROFILE, DEMO_CASHIER_PROFILE, DEMO_KITCHEN_PROFILE, DEMO_PROFILE, KITCHEN_PROFILE, MANAGER_PROFILE, sessionCookies, useStaffEnvironment } from "../../../test/session-fixtures";
 import { ForbiddenSignal, navigation, setRequestCookies } from "../../../test/next-mocks";
 import RoleHomePage from "./page";
 
@@ -126,6 +126,42 @@ describe("demo home", () => {
     expect(screen.queryByRole("button", { name: "Lock screen" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /menu for/ })).not.toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("demo station home", () => {
+  it("routes each station demo to its own launcher and leaves the station-less visitor in the console", () => {
+    expect(homePathFor(["DEMO", "CASHIER"])).toBe("/home");
+    expect(roleHomeFor(["DEMO", "CASHIER"])).toBe("cashier");
+    expect(homePathFor(["DEMO", "KITCHEN"])).toBe("/home");
+    expect(roleHomeFor(["DEMO", "KITCHEN"])).toBe("kitchen");
+    expect(homePathFor(["DEMO"])).toBe("/orders");
+    expect(roleHomeFor(["DEMO"])).toBeNull();
+  });
+
+  it("gives a demo cashier the counter launcher itself, with the read-only banner on top of it", async () => {
+    setRequestCookies(sessionCookies(DEMO_CASHIER_PROFILE));
+    render(await RoleHomePage());
+
+    expect(screen.getAllByRole("main")).toHaveLength(1);
+    expect(screen.getByRole("heading", { level: 1, name: "Cashier home" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Kitchen home" })).not.toBeInTheDocument();
+    expect(tiles().map((tile) => tile.getAttribute("href"))).toEqual(["/order-entry", "/tabs", "/orders", "/payments", "/discounts", "/shift"]);
+
+    // The banner is the first thing in the main region, so what the session is cannot be missed.
+    const main = screen.getByRole("main");
+    expect(main.firstElementChild).toHaveClass("qs-demo-banner");
+    expect(within(main).getByText("Demo (read-only)")).toBeInTheDocument();
+    expect(within(main).getByRole("button", { name: "Sign out" })).toBeInTheDocument();
+  });
+
+  it("gives a demo kitchen visitor the board launcher the kitchen starts on", async () => {
+    setRequestCookies(sessionCookies(DEMO_KITCHEN_PROFILE));
+    render(await RoleHomePage());
+
+    expect(screen.getByRole("heading", { level: 1, name: "Kitchen home" })).toBeInTheDocument();
+    expect(tiles().map((tile) => tile.getAttribute("href"))).toEqual(["/kitchen", "/kitchen#column-new", "/kitchen#column-preparing"]);
+    expect(screen.getByText("Demo (read-only)")).toBeInTheDocument();
   });
 });
 

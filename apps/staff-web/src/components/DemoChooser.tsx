@@ -3,7 +3,7 @@
 import { Button } from "@quickdish/ui";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import type { DemoExperience } from "../lib/staff-demo";
+import type { DemoExperience } from "../lib/demo-experiences";
 
 const UNAVAILABLE = "The demo isn't available right now. Try again in a moment.";
 

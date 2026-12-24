@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { STAFF_ROLE_LABELS, STAFF_ROUTE_GROUPS, STAFF_ROUTES, canAccessRoute, groupedRoutesFor, homePathFor, routesFor } from "./staff-access";
+import { STAFF_ROLE_LABELS, STAFF_ROUTE_GROUPS, STAFF_ROUTES, canAccessRoute, groupedRoutesFor, homePathFor, roleHomeFor, routesFor } from "./staff-access";
 import type { StaffRole, StaffRouteId } from "./staff-access";
 
 describe("staff route access policy", () => {
@@ -91,6 +91,17 @@ describe("staff route access policy", () => {
     expect(homePathFor(["CASHIER"])).toBe("/home");
     expect(homePathFor(["KITCHEN"])).toBe("/home");
     expect(homePathFor(["CASHIER", "KITCHEN"])).toBe("/home");
+  });
+
+  it("starts a demo visitor where the experience they chose starts", () => {
+    // A visitor with no station works the sidebar, so they land on an area inside the console shell; one who
+    // chose a station lands on that station's launcher, which is the screen the demo is of.
+    expect(homePathFor(["DEMO"])).toBe("/orders");
+    expect(roleHomeFor(["DEMO"])).toBeNull();
+    expect(homePathFor(["DEMO", "CASHIER"])).toBe("/home");
+    expect(roleHomeFor(["DEMO", "CASHIER"])).toBe("cashier");
+    expect(homePathFor(["DEMO", "KITCHEN"])).toBe("/home");
+    expect(roleHomeFor(["DEMO", "KITCHEN"])).toBe("kitchen");
   });
 
   it("keeps the launcher to the two roles that work a terminal", () => {

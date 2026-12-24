@@ -69,6 +69,30 @@ describe("Staff sign-in page", () => {
     await expect(LoginPage(props())).rejects.toBeInstanceOf(RedirectSignal);
   });
 
+  it("ships no demo markup at all when the deployment has the demo off", async () => {
+    const { container } = render(await LoginPage(props()));
+
+    expect(container.querySelector(".qs-demo-start")).toBeNull();
+    expect(screen.queryByText("Admin dashboard")).not.toBeInTheDocument();
+    expect(container.innerHTML).not.toContain("/api/auth/demo");
+  });
+
+  it("offers only the demo experiences this deployment configured", async () => {
+    vi.stubEnv("QUICKDISH_DEMO_LOGIN_ENABLED", "true");
+    vi.stubEnv("QUICKDISH_DEMO_VISITOR_EMAIL", "demo-visitor@quickdish.test");
+    vi.stubEnv("QUICKDISH_DEMO_VISITOR_PASSWORD", "a-demo-visitor-password");
+    vi.stubEnv("QUICKDISH_DEMO_KITCHEN_EMAIL", "demo-kitchen@quickdish.test");
+    vi.stubEnv("QUICKDISH_DEMO_KITCHEN_PASSWORD", "a-demo-kitchen-password");
+
+    const { container } = render(await LoginPage(props()));
+
+    // The cashier account is not configured here, so that choice is never rendered rather than rendered broken.
+    expect([...container.querySelectorAll(".qs-demo-start__choice")].map((choice) => choice.textContent)).toEqual([
+      "Admin dashboardExplore menus, orders, reports, and settings.",
+      "Kitchen displayExplore incoming orders and food preparation.",
+    ]);
+  });
+
   it("never renders credentials", async () => {
     setRequestCookies(sessionCookies(ADMIN_PROFILE, { session: "v1.AAAA.BBBB.CCCC" }));
     const { container } = render(await LoginPage(props()));

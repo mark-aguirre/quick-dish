@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { recordDemoSignIn, resetDemoThrottle } from "../../../../lib/demo-throttle";
 import { DEMO_READ_ONLY_CODE, DEMO_READ_ONLY_MESSAGE, canAccessRoute, homePathFor, isDemoRole, roleHomeFor, routesFor, STAFF_ROUTES } from "../../../../lib/staff-access";
-import { demoLoginEnabled, demoLoginSettings, resetDemoConfigWarnings } from "../../../../lib/staff-demo";
+import { demoExperiencesAvailable, demoLoginEnabled, demoLoginSettings, resetDemoConfigWarnings } from "../../../../lib/staff-demo";
 import { openStaffSession } from "../../../../lib/staff-session";
 import {
   ADMIN_PROFILE,
@@ -18,20 +18,40 @@ import {
   useStaffEnvironment,
 } from "../../../../test/session-fixtures";
 import { POST } from "./route";
+import { POST as cashierPOST } from "./cashier/route";
+import { POST as kitchenPOST } from "./kitchen/route";
 
 const fetchMock = vi.fn<typeof fetch>();
 
 const VISITOR_EMAIL = "demo-visitor@quickdish.test";
 const VISITOR_PASSWORD = "a-demo-visitor-password";
+const CASHIER_EMAIL = "demo-cashier@quickdish.test";
+const CASHIER_PASSWORD = "a-demo-cashier-password";
+const KITCHEN_EMAIL = "demo-kitchen@quickdish.test";
+const KITCHEN_PASSWORD = "a-demo-kitchen-password";
 const DEMO_PROFILE = { ...ADMIN_PROFILE, email: VISITOR_EMAIL, displayName: "Demo visitor", roles: ["DEMO" as const] };
+const DEMO_CASHIER_PROFILE = { ...ADMIN_PROFILE, email: CASHIER_EMAIL, displayName: "Demo cashier", roles: ["DEMO" as const, "CASHIER" as const] };
+const DEMO_KITCHEN_PROFILE = { ...ADMIN_PROFILE, email: KITCHEN_EMAIL, displayName: "Demo kitchen", roles: ["DEMO" as const, "KITCHEN" as const] };
 
-/** Turns the feature on with a complete, valid configuration. */
+/** Turns the feature on with a complete, valid configuration of the console visitor. */
 function enableDemo(overrides: Record<string, string> = {}): void {
   const values: Record<string, string> = {
     QUICKDISH_DEMO_LOGIN_ENABLED: "true",
     QUICKDISH_DEMO_SLUG: "demo",
     QUICKDISH_DEMO_VISITOR_EMAIL: VISITOR_EMAIL,
     QUICKDISH_DEMO_VISITOR_PASSWORD: VISITOR_PASSWORD,
+    ...overrides,
+  };
+  for (const [name, value] of Object.entries(values)) vi.stubEnv(name, value);
+}
+
+/** Adds the two station accounts, which a deployment may configure on top of the console visitor. */
+function enableStations(overrides: Record<string, string> = {}): void {
+  const values: Record<string, string> = {
+    QUICKDISH_DEMO_CASHIER_EMAIL: CASHIER_EMAIL,
+    QUICKDISH_DEMO_CASHIER_PASSWORD: CASHIER_PASSWORD,
+    QUICKDISH_DEMO_KITCHEN_EMAIL: KITCHEN_EMAIL,
+    QUICKDISH_DEMO_KITCHEN_PASSWORD: KITCHEN_PASSWORD,
     ...overrides,
   };
   for (const [name, value] of Object.entries(values)) vi.stubEnv(name, value);
@@ -98,6 +118,50 @@ describe("demo configuration", () => {
 
     vi.stubEnv("QUICKDISH_DEMO_SLUG", "");
     expect(demoLoginSettings("admin")?.restaurantSlug).toBe("demo");
+  });
+
+  it("reads each experience from its own pair of variables, and names the roles its session must hold", () => {
+    enableDemo();
+    enableStations();
+
+    expect(demoLoginSettings("cashier")).toEqual({ experience: "cashier", restaurantSlug: "demo", email: CASHIER_EMAIL, password: CASHIER_PASSWORD, expectedRoles: ["DEMO", "CASHIER"] });
+    expect(demoLoginSettings("kitchen")).toEqual({ experience: "kitchen", restaurantSlug: "demo", email: KITCHEN_EMAIL, password: KITCHEN_PASSWORD, expectedRoles: ["DEMO", "KITCHEN"] });
+  });
+
+  it("offers the configured experiences in display order and resolves each one on its own", () => {
+    enableDemo();
+    enableStations();
+    expect(demoExperiencesAvailable()).toEqual(["admin", "cashier", "kitchen"]);
+
+    // One unusable account leaves the others working: the choice it would have rendered simply never appears.
+    vi.stubEnv("QUICKDISH_DEMO_CASHIER_PASSWORD", "short");
+    expect(demoExperiencesAvailable()).toEqual(["admin", "kitchen"]);
+    expect(demoLoginSettings("cashier")).toBeNull();
+    expect(demoLoginEnabled()).toBe(true);
+  });
+
+  it("keeps a deployment that configured only the console visitor exactly as it was", () => {
+    enableDemo();
+
+    expect(demoExperiencesAvailable()).toEqual(["admin"]);
+    expect(demoLoginEnabled()).toBe(true);
+    // A station nobody started configuring is a deployment choice, not a mistake, so it costs no log line.
+    expect(vi.mocked(console.warn)).not.toHaveBeenCalled();
+  });
+
+  it("names each half-configured station once, by variable and never by value", () => {
+    const warn = vi.mocked(console.warn);
+    enableDemo();
+    enableStations({ QUICKDISH_DEMO_CASHIER_PASSWORD: "short", QUICKDISH_DEMO_KITCHEN_EMAIL: "   " });
+
+    expect(demoExperiencesAvailable()).toEqual(["admin"]);
+    expect(demoExperiencesAvailable()).toEqual(["admin"]);
+
+    const named = warn.mock.calls.map((call) => String(call[0]));
+    expect(named).toHaveLength(2);
+    expect(named.join(" ")).toContain("QUICKDISH_DEMO_CASHIER_PASSWORD");
+    expect(named.join(" ")).toContain("QUICKDISH_DEMO_KITCHEN_EMAIL");
+    for (const line of named) expect(line).not.toContain("short");
   });
 });
 
@@ -180,6 +244,19 @@ describe("POST /api/auth/demo", () => {
     expect((await POST(demoRequest())).status).toBe(503);
   });
 
+  it("refuses a station session on the console route, because each route expects its own exact role set", async () => {
+    enableDemo();
+    enableStations();
+    fetchMock.mockResolvedValueOnce(jsonResponse(backendSession({ profile: DEMO_CASHIER_PROFILE })));
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+
+    const response = await POST(demoRequest());
+
+    expect(response.status).toBe(503);
+    expect(Object.keys(setCookies(response))).toEqual([]);
+    expect(String(fetchMock.mock.calls[1][0])).toContain("/api/staff/v1/auth/logout");
+  });
+
   it("limits sign-ins per address and says when to come back", async () => {
     enableDemo();
     // A fresh Response per call: a body can only be read once, and each sign-in reads its own.
@@ -194,6 +271,67 @@ describe("POST /api/auth/demo", () => {
     expect(Number(refused.headers.get("Retry-After"))).toBeGreaterThan(0);
     // Another address still gets its own allowance.
     expect((await POST(demoRequest({ headers: { ...sameOriginInit("POST", undefined).headers as Record<string, string>, "x-forwarded-for": "198.51.100.4" } }))).status).toBe(204);
+  });
+});
+
+describe("the station demo routes", () => {
+  function stationRequest(path: string): Request {
+    return new Request(`${STAFF_ORIGIN}${path}`, sameOriginInit("POST", undefined));
+  }
+
+  it.each([
+    ["cashier", "/api/auth/demo/cashier", CASHIER_EMAIL, CASHIER_PASSWORD, DEMO_CASHIER_PROFILE],
+    ["kitchen", "/api/auth/demo/kitchen", KITCHEN_EMAIL, KITCHEN_PASSWORD, DEMO_KITCHEN_PROFILE],
+  ] as const)("signs the %s visitor in with that experience's own server-held account", async (experience, path, email, password, profile) => {
+    enableDemo();
+    enableStations();
+    fetchMock.mockResolvedValueOnce(jsonResponse(backendSession({ profile })));
+
+    const handler = experience === "cashier" ? cashierPOST : kitchenPOST;
+    const response = await handler(stationRequest(path));
+
+    expect(response.status).toBe(204);
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({ restaurantSlug: "demo", email, password });
+    const sealed = decodeURIComponent(setCookies(response).qd_staff_session.split(";")[0].split("=")[1]);
+    expect(openStaffSession(sealed)).toMatchObject({ restaurantSlug: "demo", profile });
+  });
+
+  it("refuses the console visitor on a station route, and ends that session upstream", async () => {
+    enableDemo();
+    enableStations();
+    fetchMock.mockResolvedValueOnce(jsonResponse(backendSession({ profile: DEMO_PROFILE })));
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+
+    const response = await cashierPOST(stationRequest("/api/auth/demo/cashier"));
+
+    expect(response.status).toBe(503);
+    expect((await problemOf(response)).type).toBe("urn:quickdish:problem:demo-unavailable");
+    expect(Object.keys(setCookies(response))).toEqual([]);
+    expect(String(fetchMock.mock.calls[1][0])).toContain("/api/staff/v1/auth/logout");
+  });
+
+  it("refuses the other station's visitor too, so the two accounts cannot be swapped by mistake", async () => {
+    enableDemo();
+    enableStations();
+    fetchMock.mockResolvedValueOnce(jsonResponse(backendSession({ profile: DEMO_KITCHEN_PROFILE })));
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+
+    expect((await cashierPOST(stationRequest("/api/auth/demo/cashier"))).status).toBe(503);
+  });
+
+  it.each([
+    ["cashier", "/api/auth/demo/cashier"],
+    ["kitchen", "/api/auth/demo/kitchen"],
+  ] as const)("answers 404 on the %s route when that experience is not configured", async (experience, path) => {
+    // Only the console visitor is configured, which is every deployment that predates the chooser.
+    enableDemo();
+    const handler = experience === "cashier" ? cashierPOST : kitchenPOST;
+
+    const response = await handler(stationRequest(path));
+
+    expect(response.status).toBe(404);
+    expect((await problemOf(response)).type).toBe("urn:quickdish:problem:not-found");
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
 
@@ -240,6 +378,19 @@ describe("the BFF write gate", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("refuses them for a station demo session too, because the gate keys on the role and not on the station", async () => {
+    const proxy = await backendProxy();
+    // A cashier may create an order; a demo cashier may not, and the refusal happens before the request leaves.
+    const cookie = sessionCookies(DEMO_CASHIER_PROFILE);
+
+    for (const operation of ["createStaffOrder", "openShift", "createCategory"] as const) {
+      const response = await proxy(new Request(CATEGORIES, { ...sameOriginInit("POST", cookie, { "content-type": "application/json" }), body: "{}" }), operation);
+      expect(response.status, operation).toBe(403);
+      expect(((await response.json()) as { type: string }).type, operation).toBe(`urn:quickdish:problem:${DEMO_READ_ONLY_CODE}`);
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("lets a demo session read an operation its roles list does not name", async () => {
     const proxy = await backendProxy();
     // `listPromotions` names ADMIN and MANAGER only. The demo reads it anyway and the API decides: adding
@@ -272,6 +423,16 @@ describe("what a demo session may open", () => {
   it("lands inside the console shell rather than on the sidebar-less launcher", () => {
     expect(homePathFor(["DEMO"])).toBe("/orders");
     expect(roleHomeFor(["DEMO"])).toBeNull();
+  });
+
+  it("lands a station visitor on the very launcher that station's staff start their shift on", () => {
+    expect(homePathFor(["DEMO", "CASHIER"])).toBe("/home");
+    expect(roleHomeFor(["DEMO", "CASHIER"])).toBe("cashier");
+    expect(homePathFor(["DEMO", "KITCHEN"])).toBe("/home");
+    expect(roleHomeFor(["DEMO", "KITCHEN"])).toBe("kitchen");
+    // Still every area: the second role picks the first screen, it does not narrow what may be read.
+    expect(routesFor(["DEMO", "KITCHEN"]).map((route) => route.id)).toEqual(STAFF_ROUTES.map((route) => route.id));
+    expect(isDemoRole(["DEMO", "CASHIER"])).toBe(true);
   });
 
   it("leaves every other role's access exactly as it was", () => {
