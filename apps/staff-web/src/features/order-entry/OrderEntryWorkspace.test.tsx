@@ -128,6 +128,35 @@ function closeOrder() {
   fireEvent.click(within(screen.getByRole("dialog", { name: "This order" })).getByRole("button", { name: "Close" }));
 }
 
+/** The floor is chosen in a dialog, from the trigger in the top bar that names the chosen table. */
+function openTables(trigger: string | RegExp = "Choose table") {
+  fireEvent.click(screen.getByRole("button", { name: trigger }));
+  return screen.getByRole("dialog", { name: "Choose a table" });
+}
+
+function closeTables() {
+  fireEvent.click(within(screen.getByRole("dialog", { name: "Choose a table" })).getByRole("button", { name: "Close" }));
+}
+
+/** The menu tiles, scoped away from the receipt, whose stepper buttons also name the product. */
+function tile(name: RegExp) {
+  return within(screen.getByRole("list", { name: "Menu items" })).getByRole("button", { name });
+}
+
+/** A counter-sized screen, which is the one the receipt and the action rail are laid out for. */
+function stubWideViewport() {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query === "(min-width: 900px)",
+    media: query,
+    onchange: null,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    addListener: () => {},
+    removeListener: () => {},
+    dispatchEvent: () => false,
+  }));
+}
+
 function bodyOf(call = -1) {
   return JSON.parse(String(fetchMock.mock.calls.at(call)?.[1]?.body)) as Record<string, unknown>;
 }
@@ -144,41 +173,44 @@ describe("the counter screen", () => {
   it("asks which table only for a dine-in order", async () => {
     await openWorkspace();
 
-    expect(screen.queryByRole("group", { name: "Table" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Choose table" })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("radio", { name: "Dine-in" }));
 
+    openTables();
     expect(screen.getByRole("group", { name: "Table" })).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "Table 04" })).toBeInTheDocument();
+    closeTables();
     expect(screen.getByText("Served at a table, so the restaurant's service charge applies.")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("radio", { name: "Takeout" }));
 
-    expect(screen.queryByRole("group", { name: "Table" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Choose table" })).not.toBeInTheDocument();
     expect(screen.getByText("Carried out from the counter. No service charge.")).toBeInTheDocument();
   });
 
   it("will not create a dine-in order until a table is named", async () => {
     await openWorkspace();
     fireEvent.click(screen.getByRole("radio", { name: "Dine-in" }));
-    fireEvent.click(screen.getByRole("button", { name: /Barako coffee/ }));
+    fireEvent.click(tile(/Barako coffee/));
     openOrder();
 
-    expect(screen.getByRole("button", { name: "Create order" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /^Pay ₱/ })).toBeDisabled();
     expect(screen.getByText("Choose a table before creating this order.")).toBeInTheDocument();
 
     closeOrder();
+    openTables();
     fireEvent.click(screen.getByRole("radio", { name: "Table 04" }));
     openOrder();
 
-    expect(screen.getByRole("button", { name: "Create order" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /^Pay ₱/ })).toBeEnabled();
   });
 
   it("adds a one-tap item and totals the menu value, saying whose figure that is", async () => {
     await openWorkspace();
 
-    fireEvent.click(screen.getByRole("button", { name: /Barako coffee/ }));
-    fireEvent.click(screen.getByRole("button", { name: /Barako coffee/ }));
+    fireEvent.click(tile(/Barako coffee/));
+    fireEvent.click(tile(/Barako coffee/));
 
     // The bar along the bottom keeps the count and the menu value in view while the sheet is closed.
     expect(screen.getByRole("button", { name: /^This order/ })).toHaveTextContent("2 items");
@@ -209,23 +241,27 @@ describe("the counter screen", () => {
     const floor = Array.from({ length: 40 }, (_, index) => ({ ...TABLES[0], id: `55555555-5555-4555-8555-${String(index).padStart(12, "0")}`, label: `Table ${index + 1}` }));
     await openWorkspace(PRODUCTS, floor);
     fireEvent.click(screen.getByRole("radio", { name: "Dine-in" }));
+    openTables();
 
     expect(screen.getAllByRole("radio", { name: /^Table / })).toHaveLength(40);
     expect(screen.queryByRole("searchbox", { name: "Find a table" })).not.toBeInTheDocument();
     expect(screen.getByText("40 tables")).toBeInTheDocument();
     expect(screen.queryByTestId("order-entry-table-check")).not.toBeInTheDocument();
 
+    // Naming the table is the only thing to do here, so choosing closes the dialog and the bar carries the choice.
     fireEvent.click(screen.getByRole("radio", { name: "Table 37" }));
 
+    expect(screen.queryByRole("dialog", { name: "Choose a table" })).not.toBeInTheDocument();
+    openTables("Table 37");
     expect(screen.getByText("Chosen: Table 37")).toBeInTheDocument();
-    // The chosen tile carries a check as well as the mint fill, and only that tile does.
+    // The chosen tile carries a check as well as the fill, and only that tile does.
     expect(screen.getByTestId("order-entry-table-check").closest("label")).toHaveTextContent("Table 37");
   });
 
   it("makes a product with a required group choose from it before the line is added", async () => {
     await openWorkspace();
     fireEvent.click(screen.getByRole("button", { name: "Mains" }));
-    fireEvent.click(screen.getByRole("button", { name: /Pork adobo/ }));
+    fireEvent.click(tile(/Pork adobo/));
 
     const add = await screen.findByRole("button", { name: "Add · ₱250.00" });
     expect(add).toBeDisabled();
@@ -243,13 +279,13 @@ describe("the counter screen", () => {
 
   it("sends the cart as the contract's lines and shows the server's own amounts", async () => {
     await openWorkspace();
-    fireEvent.click(screen.getByRole("button", { name: /Barako coffee/ }));
+    fireEvent.click(tile(/Barako coffee/));
     openOrder();
     fireEvent.change(screen.getByLabelText("Note for Barako coffee"), { target: { value: "extra hot" } });
     fireEvent.change(screen.getByLabelText("Promo code"), { target: { value: " MERIENDA " } });
     fetchMock.mockReturnValueOnce(json(created(), 201));
 
-    fireEvent.click(screen.getByRole("button", { name: "Create order" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Pay ₱/ }));
 
     await screen.findByTestId("order-entry-created");
     expect(bodyOf()).toEqual({
@@ -264,11 +300,11 @@ describe("the counter screen", () => {
 
   it("says a refusal in the console's own words and charges nothing", async () => {
     await openWorkspace();
-    fireEvent.click(screen.getByRole("button", { name: /Barako coffee/ }));
+    fireEvent.click(tile(/Barako coffee/));
     fetchMock.mockReturnValueOnce(problem("product-sold-out"));
     openOrder();
 
-    fireEvent.click(screen.getByRole("button", { name: "Create order" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Pay ₱/ }));
 
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Something on this order is sold out."));
     expect(screen.queryByTestId("order-entry-created")).not.toBeInTheDocument();
@@ -281,5 +317,45 @@ describe("the counter screen", () => {
     expect(screen.queryByRole("searchbox", { name: "Search the menu" })).not.toBeInTheDocument();
     openOrder();
     expect(screen.getByText("Tap an item to start this order.")).toBeInTheDocument();
+  });
+});
+
+describe("the counter screen on a counter-sized display", () => {
+  beforeEach(stubWideViewport);
+
+  it("keeps the order as a receipt beside the menu, with no sheet to open", async () => {
+    await openWorkspace();
+
+    fireEvent.click(tile(/Barako coffee/));
+
+    expect(screen.getByRole("heading", { level: 2, name: "Current order" })).toBeInTheDocument();
+    expect(screen.getByTestId("order-entry-line")).toHaveTextContent("Barako coffee");
+    expect(screen.getByTestId("order-entry-preview-total")).toHaveTextContent("₱90.00");
+    expect(screen.getByRole("button", { name: "Pay ₱90.00" })).toBeEnabled();
+    // The order bar and its sheet are the narrow fallback, so neither is mounted beside the receipt.
+    expect(screen.queryByRole("button", { name: /^This order/ })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("order-entry-bar-total")).not.toBeInTheDocument();
+  });
+
+  it("says on a product's own tile how many of it the order already holds", async () => {
+    await openWorkspace();
+
+    fireEvent.click(tile(/Barako coffee/));
+    fireEvent.click(tile(/Barako coffee/));
+
+    expect(tile(/Barako coffee/)).toHaveAccessibleName(/2 on this order/);
+    expect(tile(/Pork adobo/)).not.toHaveAccessibleName(/on this order/);
+  });
+
+  it("empties the cart from Clear order in the rail", async () => {
+    await openWorkspace();
+    fireEvent.click(tile(/Barako coffee/));
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear order" }));
+
+    expect(screen.getByText("Tap an item to start this order.")).toBeInTheDocument();
+    expect(screen.queryByTestId("order-entry-line")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Clear order" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Pay ₱0.00" })).toBeDisabled();
   });
 });

@@ -73,7 +73,7 @@ test("a takeout sale is paid in cash, the drawer is counted and the day is close
   await noCriticalAxeViolations(page, "order entry");
   await page.getByRole("radio", { name: /takeout/i }).check();
   await page.getByRole("button", { name: /Garlic Rice/ }).first().click();
-  await page.getByRole("button", { name: /^Create order$|^Create the order$/ }).click();
+  await page.getByRole("button", { name: /^Pay ₱/ }).click();
 
   const amountDue = page.getByTestId("order-entry-amount-due");
   await expect(amountDue).toBeVisible({ timeout: 20_000 });

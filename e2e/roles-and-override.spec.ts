@@ -200,7 +200,7 @@ test("a cashier's cash refund asks for a manager and the approval is accepted", 
   await expect(page.getByText("Loading the menu…")).toHaveCount(0, { timeout: 20_000 });
   await page.getByRole("radio", { name: /takeout/i }).check();
   await page.getByRole("button", { name: /Garlic Rice/ }).first().click();
-  await page.getByRole("button", { name: /^Create order$|^Create the order$/ }).click();
+  await page.getByRole("button", { name: /^Pay ₱/ }).click();
   await expect(page.getByTestId("order-entry-amount-due")).toBeVisible({ timeout: 20_000 });
   await page.getByRole("button", { name: "Take cash" }).click();
   await expect(page.getByRole("heading", { name: "Take cash", level: 2 })).toBeVisible();

@@ -4,6 +4,7 @@ import {
   MAX_LINES,
   addCartLine,
   cartPreviewCentavos,
+  cartQuantityByProduct,
   cartUnitCount,
   channelNeedsTable,
   lineKey,
@@ -98,6 +99,19 @@ describe("counter order entry", () => {
     expect(lineUnitPriceCentavos(product(), chosen)).toBe(11_000);
     expect(cartPreviewCentavos([line({ quantity: 2 }), line({ key: "second", unitPriceCentavos: 11_000 })])).toBe(29_000);
     expect(cartUnitCount([line({ quantity: 2 }), line({ key: "second" })])).toBe(3);
+  });
+
+  it("counts a product's units across every line of it, so its tile can say what the order holds", () => {
+    const large = [{ id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2", group: "Size", name: "Large", priceDeltaCentavos: 2000 }];
+    const counts = cartQuantityByProduct([
+      line({ quantity: 2 }),
+      line({ key: lineKey(COFFEE, [large[0].id]), unitPriceCentavos: 11_000, modifiers: large }),
+      line({ key: lineKey(ADOBO, []), productId: ADOBO, name: "Adobo", quantity: 3 }),
+    ]);
+
+    expect(counts.get(COFFEE)).toBe(3);
+    expect(counts.get(ADOBO)).toBe(3);
+    expect(cartQuantityByProduct([]).size).toBe(0);
   });
 
   it("drops a line whose quantity reaches zero and keeps its note otherwise", () => {
