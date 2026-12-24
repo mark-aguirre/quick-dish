@@ -23,8 +23,8 @@ interface OrderTicketProps {
   transitionsDisabled: boolean;
   now: number;
   recent?: boolean;
-  /** Where "Print ticket" goes: the print route, for the board's station and this device's paper. */
-  ticketHref?: string;
+  /** Prints this order for the board's station on this device's selected paper. */
+  onPrint?: () => void;
   /** Names each line's station, which only helps once the restaurant has more than one. */
   showStations?: boolean;
   /** The board this card is on: it decides which lines and which ticket actions the card carries. */
@@ -38,7 +38,7 @@ export function OrderTicket({
   transitionsDisabled,
   now,
   recent = false,
-  ticketHref,
+  onPrint,
   showStations = false,
   board = ALL_STATIONS,
   onAdvance,
@@ -101,17 +101,16 @@ export function OrderTicket({
         ))}
       </ul>
 
-      {ticketHref && (
-        <a
+      {onPrint && (
+        <button
+          type="button"
           className="qk-ticket__print qd-focusable"
-          href={ticketHref}
-          target="_blank"
-          rel="noopener"
+          onClick={onPrint}
           aria-label={`Print ticket for ${order.orderNumber}`}
         >
           <Printer aria-hidden="true" />
           <span>Print ticket</span>
-        </a>
+        </button>
       )}
 
       <div className="qk-actions">

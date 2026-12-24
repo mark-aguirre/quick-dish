@@ -22,7 +22,7 @@ async function signIn(page: Page, tenant: TenantFixture) {
   await page.waitForLoadState("networkidle");
   await page.getByLabel("Restaurant code").fill(tenant.slug);
   await page.getByLabel("Email").fill(tenant.email);
-  await page.getByLabel("Password").fill(tenant.password);
+  await page.locator('input[name="password"]').fill(tenant.password);
   await Promise.all([
     page.waitForURL(signedIn, { waitUntil: "domcontentloaded" }),
     page.getByRole("button", { name: "Sign in" }).click(),
@@ -120,13 +120,12 @@ test("the kitchen prints a ticket from the board, and the next copy is marked a 
   await page.goto(`${staffUrl}/kitchen`);
   await expect(page.getByText(`Order #${orderNumber}`)).toBeVisible({ timeout: 30_000 });
 
-  const [ticket] = await Promise.all([
-    page.context().waitForEvent("page"),
-    page.getByRole("link", { name: `Print ticket for ${orderNumber}` }).click(),
-  ]);
-  await ticket.waitForLoadState("domcontentloaded");
+  const pageCount = page.context().pages().length;
+  await page.getByRole("button", { name: `Print ticket for ${orderNumber}` }).click();
+  const ticket = page.frameLocator('iframe[title="Kitchen ticket being printed"]');
 
   await expect(ticket.getByTestId("kitchen-ticket-order")).toHaveText(orderNumber, { timeout: 20_000 });
+  expect(page.context().pages()).toHaveLength(pageCount);
   await expect(ticket.getByTestId("kitchen-ticket-banner")).toHaveText("NEW TICKET");
   await expect(ticket.getByText("Garlic Rice")).toBeVisible();
   await expect(ticket.getByText("Table", { exact: true })).toBeVisible();
@@ -135,12 +134,12 @@ test("the kitchen prints a ticket from the board, and the next copy is marked a 
   expect(await ticket.locator("style").first().textContent()).toContain("@page");
   // A kitchen ticket carries no money.
   expect(await ticket.locator("[data-testid='kitchen-ticket']").innerText()).not.toMatch(/₱|PHP/);
-  await noCriticalAxeViolations(ticket, "kitchen ticket");
+  await noCriticalAxeViolations(page, "kitchen ticket");
 
-  // The device recorded the print, so the next copy of the same order says it is a copy.
-  await ticket.reload();
+  // The device recorded the print, so another click reloads the hidden frame and labels the copy honestly.
+  await page.getByRole("button", { name: `Print ticket for ${orderNumber}` }).click();
   await expect(ticket.getByTestId("kitchen-ticket-banner")).toHaveText("REPRINT", { timeout: 20_000 });
-  await ticket.close();
+  expect(page.context().pages()).toHaveLength(pageCount);
 });
 
 // 3. Station routing: an administrator adds a station, assigns a category to it, and the board filters by it.

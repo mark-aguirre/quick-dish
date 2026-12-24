@@ -1028,10 +1028,74 @@ it("flushes a bar-board completion with its station when the board unmounts", as
   });
 });
 
-it("offers a print link per ticket, for the chosen station and paper", async () => {
+it("prints a ticket in the hidden frame when automatic printing is off", async () => {
   fetchMock.mockImplementation(() => response(board([order("NEW")])));
   render(<KitchenBoard />);
 
-  const print = await screen.findByRole("link", { name: "Print ticket for 20261123-NEW" });
-  expect(print).toHaveAttribute("href", `/kitchen/tickets/${ids.NEW}?station=all&paper=80mm`);
+  const print = await screen.findByRole("button", { name: "Print ticket for 20261123-NEW" });
+  expect(screen.queryByRole("link", { name: "Print ticket for 20261123-NEW" })).not.toBeInTheDocument();
+
+  fireEvent.click(print);
+
+  expect(screen.getByTitle("Kitchen ticket being printed")).toHaveAttribute(
+    "src",
+    `/kitchen/tickets/${ids.NEW}?station=all&paper=80mm&autoprint=1`,
+  );
+});
+
+it("prints with the board and paper selected on this device", async () => {
+  stations = [{ id: BAR, name: "Bar", displayPosition: 1, destination: "SEPARATE_BOARD" }];
+  fetchMock.mockImplementation(() => response(board([splitOrder()])));
+  render(<KitchenBoard />);
+  await screen.findByText("Order #20261123-SPLIT");
+
+  const settings = await inSettings();
+  fireEvent.change(await settings.findByLabelText("Board"), { target: { value: BAR } });
+  fireEvent.change(settings.getByLabelText("Paper"), { target: { value: "a4" } });
+  fireEvent.click(screen.getByRole("button", { name: "Print ticket for 20261123-SPLIT" }));
+
+  expect(screen.getByTitle("Kitchen ticket being printed")).toHaveAttribute(
+    "src",
+    `/kitchen/tickets/${splitOrder().id}?station=${BAR}&paper=a4&autoprint=1`,
+  );
+});
+
+it("reloads the hidden frame when the same ticket is printed again", async () => {
+  fetchMock.mockImplementation(() => response(board([order("NEW")])));
+  render(<KitchenBoard />);
+
+  const print = await screen.findByRole("button", { name: "Print ticket for 20261123-NEW" });
+  fireEvent.click(print);
+  const firstFrame = screen.getByTitle("Kitchen ticket being printed");
+
+  vi.useFakeTimers();
+  fireEvent.load(firstFrame);
+  await act(async () => { await vi.advanceTimersByTimeAsync(4_000); });
+  fireEvent.click(print);
+
+  const secondFrame = screen.getByTitle("Kitchen ticket being printed");
+  expect(secondFrame).not.toBe(firstFrame);
+  expect(secondFrame).toHaveAttribute(
+    "src",
+    `/kitchen/tickets/${ids.NEW}?station=all&paper=80mm&autoprint=1`,
+  );
+});
+
+it("queues a manual ticket behind the print job using the hidden frame", async () => {
+  fetchMock.mockImplementation(() => response(board([order("NEW"), order("PREPARING")])));
+  render(<KitchenBoard />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Print ticket for 20261123-NEW" }));
+  const firstFrame = screen.getByTitle("Kitchen ticket being printed");
+  fireEvent.click(screen.getByRole("button", { name: "Print ticket for 20261123-PREPARING" }));
+  expect(screen.getByTitle("Kitchen ticket being printed")).toBe(firstFrame);
+
+  vi.useFakeTimers();
+  fireEvent.load(firstFrame);
+  await act(async () => { await vi.advanceTimersByTimeAsync(4_000); });
+
+  expect(screen.getByTitle("Kitchen ticket being printed")).toHaveAttribute(
+    "src",
+    `/kitchen/tickets/${ids.PREPARING}?station=all&paper=80mm&autoprint=1`,
+  );
 });

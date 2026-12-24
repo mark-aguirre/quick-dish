@@ -105,7 +105,7 @@ export function KitchenBoard() {
   const [state, setState] = useState<ViewState>("loading");
   const [busyKey, setBusyKey] = useState<string>();
   const [stations, setStations] = useState<readonly KitchenStation[]>([]);
-  const [printSrc, setPrintSrc] = useState<string>();
+  const [printJob, setPrintJob] = useState<{ id: number; src: string }>();
   const [query, setQuery] = useState("");
   const [fulfillment, setFulfillment] = useState<FulfillmentFilter>("all");
   const [selectedStage, setSelectedStage] = useState<KitchenStage>("new");
@@ -128,6 +128,7 @@ export function KitchenBoard() {
   const loadDirty = useRef(false);
   const inFlight = useRef(new Set<string>());
   const printQueue = useRef<string[]>([]);
+  const nextPrintJobId = useRef(0);
   const printing = useRef(false);
   const recentTimer = useRef<number | undefined>(undefined);
   const commitCompletionRef = useRef<(completion: PendingCompletion) => void>(() => undefined);
@@ -212,8 +213,14 @@ export function KitchenBoard() {
     const next = printQueue.current.shift();
     if (!next) return;
     printing.current = true;
-    setPrintSrc(next);
+    nextPrintJobId.current += 1;
+    setPrintJob({ id: nextPrintJobId.current, src: next });
   }, []);
+
+  const enqueuePrint = useCallback((src: string) => {
+    printQueue.current.push(src);
+    pumpPrintQueue();
+  }, [pumpPrintQueue]);
 
   /**
    * The next job waits for the frame that is printing. The browser tells a page nothing about its own print
@@ -232,10 +239,9 @@ export function KitchenBoard() {
     if (!autoPrint) return;
     for (const order of arrivals) {
       if (!servesStation(order, stationId)) continue;
-      printQueue.current.push(ticketHref(order.id, { station: stationId, paper, autoPrint: true }));
+      enqueuePrint(ticketHref(order.id, { station: stationId, paper, autoPrint: true }));
     }
-    pumpPrintQueue();
-  }, [pumpPrintQueue]);
+  }, [enqueuePrint]);
 
   const markRecent = useCallback((ids: string[]) => {
     if (ids.length === 0) return;
@@ -547,12 +553,13 @@ export function KitchenBoard() {
         }}
       />
 
-      {printSrc && (
+      {printJob && (
         <iframe
+          key={printJob.id}
           className="qk-print-frame"
           title="Kitchen ticket being printed"
           aria-hidden="true"
-          src={printSrc}
+          src={printJob.src}
           onLoad={() => releasePrintSlot()}
         />
       )}
@@ -679,7 +686,11 @@ export function KitchenBoard() {
                 newBadge={stage === "new" ? alerts.newCount : 0}
                 showStations={stations.length > 0}
                 board={prefs.stationId}
-                ticketHref={(order) => ticketHref(order.id, { station: prefs.stationId, paper: prefs.paper })}
+                onPrint={(order) => enqueuePrint(ticketHref(order.id, {
+                  station: prefs.stationId,
+                  paper: prefs.paper,
+                  autoPrint: true,
+                }))}
                 onAdvance={(order, target, stationId) => {
                   if (target === "COMPLETED") beginCompletion(order, stationId);
                   else void advance(order, target, stationId);

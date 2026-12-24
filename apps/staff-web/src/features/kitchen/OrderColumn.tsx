@@ -30,7 +30,7 @@ interface OrderColumnProps {
   recentIds: ReadonlySet<string>;
   /** Unseen arrivals, shown as a badge on the New column. */
   newBadge?: number;
-  ticketHref?: (order: KitchenOrder) => string;
+  onPrint?: (order: KitchenOrder) => void;
   showStations?: boolean;
   /** The board this column belongs to, which decides the lines and the actions each card carries. */
   board?: StationFilter;
@@ -46,7 +46,7 @@ export function OrderColumn({
   now,
   recentIds,
   newBadge = 0,
-  ticketHref,
+  onPrint,
   showStations = false,
   board = ALL_STATIONS,
   onAdvance,
@@ -99,7 +99,7 @@ export function OrderColumn({
               transitionsDisabled={transitionsDisabled}
               now={now}
               recent={recentIds.has(order.id)}
-              ticketHref={ticketHref?.(order)}
+              onPrint={onPrint ? () => onPrint(order) : undefined}
               showStations={showStations}
               board={board}
               onAdvance={onAdvance}
