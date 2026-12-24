@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ADMIN_PROFILE, KITCHEN_PROFILE, MANAGER_PROFILE } from "../test/session-fixtures";
+import { ADMIN_PROFILE, DEMO_PROFILE, KITCHEN_PROFILE, MANAGER_PROFILE } from "../test/session-fixtures";
 import { navigation } from "../test/next-mocks";
 import { AppShell } from "./AppShell";
 
@@ -83,6 +83,16 @@ describe("AppShell", () => {
     expect(links.map((link) => link.getAttribute("href"))).toEqual(["/menu", "/categories", "/tables", "/discounts", "/promotions", "/payments", "/reports", "/audit", "/privacy", "/staff", "/settings"]);
     expect(screen.queryByRole("link", { name: "Orders" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Menu" })).not.toHaveAttribute("aria-current");
+  });
+
+  it("applies the administrator sidebar rule to demo Admin", () => {
+    renderShell(DEMO_PROFILE);
+    const primaryNavigation = within(screen.getByRole("navigation", { name: "Primary" }));
+
+    expect(primaryNavigation.queryByText("Operations")).not.toBeInTheDocument();
+    for (const label of ["New order", "Shift", "Orders", "Tabs", "Kitchen"]) {
+      expect(primaryNavigation.queryByRole("link", { name: label })).not.toBeInTheDocument();
+    }
   });
 
   it("bands the areas under their group headings", () => {

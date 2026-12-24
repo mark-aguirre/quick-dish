@@ -14,6 +14,17 @@ describe("staff route access policy", () => {
     expect(routesFor(["ADMIN"])).toHaveLength(STAFF_ROUTES.length - 1);
   });
 
+  it("hides Operations from demo Admin navigation without revoking route access", () => {
+    expect(groupedRoutesFor(["DEMO"]).map((group) => group.id)).toEqual(["setup", "sales", "administration"]);
+    expect(routesFor(["DEMO"])).toHaveLength(STAFF_ROUTES.length);
+    expect(homePathFor(["DEMO"])).toBe("/orders");
+  });
+
+  it("keeps Operations navigation for the two station demos", () => {
+    expect(groupedRoutesFor(["DEMO", "CASHIER"]).map((group) => group.id)).toContain("operations");
+    expect(groupedRoutesFor(["DEMO", "KITCHEN"]).map((group) => group.id)).toContain("operations");
+  });
+
   it("gives a manager the floor, the menu, the reports and the audit log, but not staff or settings", () => {
     expect(routesFor(["MANAGER"]).map((route) => route.id)).toEqual([
       "order-entry",

@@ -123,9 +123,11 @@ export function routesFor(roles: readonly StaffRole[]): StaffRoute[] {
 /** The same routes as `routesFor`, banded by group. Groups a role cannot open at all are left out. */
 export function groupedRoutesFor(roles: readonly StaffRole[]): Array<StaffRouteGroup & { routes: StaffRoute[] }> {
   const granted = routesFor(roles);
-  // An administrator does not work the floor, so the Operations band is left out of their navigation. The
-  // routes stay granted: only the sidebar band is hidden, and the first screen after sign-in is unchanged.
-  const hidden: StaffRouteGroupId | null = roles.includes("ADMIN") ? "operations" : null;
+  // Administrators and the demo Admin experience do not work the floor, so Operations stays out of their
+  // navigation. Station demos keep the band for their role-specific workflow. Routes stay granted: only the
+  // sidebar band is hidden, and the first screen after sign-in is unchanged.
+  const hidesOperations = roles.includes("ADMIN") || (roles.length === 1 && isDemoRole(roles));
+  const hidden: StaffRouteGroupId | null = hidesOperations ? "operations" : null;
   return STAFF_ROUTE_GROUPS.filter((group) => group.id !== hidden)
     .map((group) => ({ ...group, routes: granted.filter((route) => route.group === group.id) }))
     .filter((group) => group.routes.length > 0);
