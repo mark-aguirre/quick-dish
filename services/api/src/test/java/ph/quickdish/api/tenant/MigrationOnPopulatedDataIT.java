@@ -2208,13 +2208,20 @@ class MigrationOnPopulatedDataIT {
         // probe would have to compose a whole valid audit row and would then be testing that row's shape.
         String rule = jdbc.queryForObject("select pg_get_constraintdef(oid) from pg_constraint "
                 + "where conname = 'audit_events_event_valid'", String.class);
-        assertThat(rule).as("the widened rule is the one the step wrote").isNotBlank();
-        // Every name V45 lists is admitted by the constraint the database now holds, and nothing else is: the two
-        // are read against each other, so a name added to the file and not to the column cannot pass unnoticed.
-        for (String event : eventsNamedBy("V45__cashier_program_audit_events.sql")) {
-            assertThat(rule).as("%s is admitted", event).contains("'" + event + "'");
-        }
-        assertThat(rule).doesNotContain("SOMETHING_NEW");
+        // The fifteen events this program records, each named here rather than derived from the file, so the
+        // list and the column are two statements that have to agree instead of one copied twice.
+        assertThat(rule).contains("'ORDER_CORRECTED'", "'HELD_CART_DISCARDED'", "'PAYMENT_RECOVERY_ACTED'",
+                "'PAYMENT_ALLOCATION_ADDED'", "'RECEIPT_PRINT_QUEUED'", "'RECEIPT_PRINT_FAILED'",
+                "'REGISTER_CREATED'", "'REGISTER_UPDATED'", "'PRINTER_CONFIGURED'", "'TERMINAL_PIN_SET'",
+                "'TERMINAL_UNLOCKED'", "'TERMINAL_LOCKED_OUT'", "'OFFLINE_COMMAND_APPLIED'",
+                "'OFFLINE_COMMAND_REJECTED'", "'CATALOG_SNAPSHOT_ISSUED'");
+        // And the trail is still closed: a name no migration declares cannot be stored, which is what makes the
+        // catalogue a rule rather than a convention.
+        assertThat(rule).doesNotContain("SOMETHING_NEW", "HELD_CART_RECALLED", "MARK_PAID");
+        // The events the four earlier phases wrote are still admitted: the step replaced the constraint, so a
+        // name dropped from the new list would read as "this product no longer audits that".
+        assertThat(rule).contains("'CASH_PAYMENT_COLLECTED'", "'Z_READ_TAKEN'", "'MANAGER_OVERRIDE_USED'",
+                "'ORDER_REFUNDED'", "'DSR_FULFILLED'");
     }
 
     @Test
@@ -2290,24 +2297,6 @@ class MigrationOnPopulatedDataIT {
                         + "amount_centavos, created_at, updated_at) "
                         + "values (?, ?, ?, 'FAKE', 'TEST', ?, 1000, now(), now())",
                 UUID.randomUUID(), restaurantId, orderId, status);
-    }
-
-    /** Every quoted event name one migration lists, which is the set its CHECK is supposed to admit. */
-    private static List<String> eventsNamedBy(String migration) {
-        try (var stream = new org.springframework.core.io.ClassPathResource("db/migration/" + migration)
-                .getInputStream()) {
-            String sql = new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-            java.util.regex.Matcher names = java.util.regex.Pattern.compile("'([A-Z][A-Z0-9_]{3,})'")
-                    .matcher(sql);
-            List<String> events = new ArrayList<>();
-            while (names.find()) {
-                events.add(names.group(1));
-            }
-            assertThat(events).as("the step names the events it admits").isNotEmpty();
-            return events;
-        } catch (java.io.IOException problem) {
-            throw new IllegalStateException(problem);
-        }
     }
 
     private int insertAuditEvent(String event) {
