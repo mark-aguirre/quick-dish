@@ -2948,6 +2948,28 @@
   content: "";
 }
 
+/* One choice per demo experience. Label and hint both sit inside the button, so the whole two-line block is
+   the target and there is nothing beside it to mis-tap. */
+.qs-demo-start__choice {
+  flex-direction: column;
+  gap: var(--qd-space-1);
+  width: 100%;
+  min-height: 56px;
+  padding-block: var(--qd-space-3);
+  text-align: center;
+}
+
+.qs-demo-start__choice-label {
+  font-weight: 700;
+}
+
+.qs-demo-start__choice-hint {
+  color: inherit;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  opacity: 0.85;
+}
+
 .qs-demo-start__note {
   margin: 0;
   color: var(--qd-muted);

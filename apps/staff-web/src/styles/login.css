@@ -194,6 +194,14 @@
 .qs-signin .qs-demo-start__divider::after {
   background: #cbe3d3;
 }
+/* The two-line choices are taller than the form's buttons, and their hint reads in the same green as the
+   label so the pair stays one block rather than a button with a caption under it. */
+.qs-signin .qs-demo-start__choice {
+  min-height: 60px;
+}
+.qs-signin .qs-demo-start__choice-hint {
+  color: var(--qs-signin-green);
+}
 .qs-signin .qs-link {
   color: var(--qs-signin-green);
   text-decoration-color: var(--qs-signin-orange);

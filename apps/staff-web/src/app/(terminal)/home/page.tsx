@@ -10,11 +10,14 @@ import { requireStaffRoute } from "../../../lib/staff-guard";
 export default async function RoleHomePage() {
   const session = await requireStaffRoute("home");
 
-  // A demo visitor belongs to neither station, so there is no single launcher to show them — and "every
-  // feature" includes both. They get the two tile sets in one outline rather than two stacked pages, which
+  // A console demo visitor belongs to neither station, so there is no single launcher to show them — and
+  // "every feature" includes both. They get the two tile sets in one outline rather than two stacked pages, which
   // would duplicate `id="main"` and the page heading. This route group has no layout, so the banner and the
   // way back into the console are the page's own.
-  if (isDemoRole(session.profile.roles)) {
+  const id = roleHomeFor(session.profile.roles);
+  const demo = isDemoRole(session.profile.roles);
+
+  if (demo && !id) {
     return (
       <DemoProvider isDemo>
         <div className="qh-shell">
@@ -44,7 +47,15 @@ export default async function RoleHomePage() {
     );
   }
 
-  const id = roleHomeFor(session.profile.roles);
   if (!id) forbidden();
+  // A station demo starts on the very launcher the real station does, so the screen is the same one, with the
+  // read-only banner at the top of it. This route group has no layout, so the banner is the page's own.
+  if (demo) {
+    return (
+      <DemoProvider isDemo>
+        <RoleHome id={id} profile={session.profile} restaurantSlug={session.restaurantSlug} banner={<DemoBanner />} />
+      </DemoProvider>
+    );
+  }
   return <RoleHome id={id} profile={session.profile} restaurantSlug={session.restaurantSlug} />;
 }

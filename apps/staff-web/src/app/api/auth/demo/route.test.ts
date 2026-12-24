@@ -66,7 +66,7 @@ describe("demo configuration", () => {
     expect(demoLoginEnabled({} as NodeJS.ProcessEnv)).toBe(false);
 
     enableDemo();
-    expect(demoLoginSettings()).toEqual({ restaurantSlug: "demo", email: VISITOR_EMAIL, password: VISITOR_PASSWORD });
+    expect(demoLoginSettings("admin")).toEqual({ experience: "admin", restaurantSlug: "demo", email: VISITOR_EMAIL, password: VISITOR_PASSWORD, expectedRoles: ["DEMO"] });
   });
 
   it.each([
@@ -94,10 +94,10 @@ describe("demo configuration", () => {
 
   it("defaults the tenant to the demo restaurant and lowercases what it is given", () => {
     enableDemo({ QUICKDISH_DEMO_SLUG: "  Casa-Verde  " });
-    expect(demoLoginSettings()?.restaurantSlug).toBe("casa-verde");
+    expect(demoLoginSettings("admin")?.restaurantSlug).toBe("casa-verde");
 
     vi.stubEnv("QUICKDISH_DEMO_SLUG", "");
-    expect(demoLoginSettings()?.restaurantSlug).toBe("demo");
+    expect(demoLoginSettings("admin")?.restaurantSlug).toBe("demo");
   });
 });
 

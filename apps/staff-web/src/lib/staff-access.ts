@@ -138,8 +138,9 @@ export function canAccessRoute(roles: readonly StaffRole[], id: StaffRouteId): b
 /** Where a person lands after signing in, or `null` when no role grants any area. */
 export function homePathFor(roles: readonly StaffRole[]): string | null {
   // A demo visitor is granted every route, so the first one in declaration order would be the tile launcher
-  // at /home — a screen with no sidebar and no way back into the console. Name their landing area instead.
-  if (isDemoRole(roles)) return DEMO_HOME_PATH;
+  // at /home — a screen with no sidebar and no way back into the console. Name their landing area instead,
+  // unless they chose a station demo, which is the launcher by definition.
+  if (isDemoRole(roles)) return roleHomeFor(roles) ? "/home" : DEMO_HOME_PATH;
   return routesFor(roles)[0]?.href ?? null;
 }
 
@@ -148,9 +149,14 @@ export function homePathFor(roles: readonly StaffRole[]): string | null {
  * cooks gets the cashier launcher, because it is the larger of the two jobs and the kitchen board is one tap away.
  */
 export function roleHomeFor(roles: readonly StaffRole[]): RoleHomeId | null {
-  // A demo visitor may open the launcher, but does not belong to either station: they work the console, with
-  // its sidebar, and visit /home to see what the two terminals look like.
-  if (isDemoRole(roles)) return null;
+  // A demo visitor who chose a station demo holds that station's role alongside DEMO, and starts where the
+  // real station does. One who chose the console belongs to neither: they work the sidebar, and visit /home
+  // to see what both terminals look like.
+  if (isDemoRole(roles)) {
+    if (roles.includes("CASHIER")) return "cashier";
+    if (roles.includes("KITCHEN")) return "kitchen";
+    return null;
+  }
   if (!canAccessRoute(roles, "home")) return null;
   return roles.includes("CASHIER") ? "cashier" : "kitchen";
 }

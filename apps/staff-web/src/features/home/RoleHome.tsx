@@ -1,5 +1,6 @@
 import { ChevronRight } from "lucide-react";
 import Link from "next/link";
+import type { ReactNode } from "react";
 import { canAccessRoute } from "../../lib/staff-access";
 import type { RoleHomeId, StaffProfile, StaffRole } from "../../lib/staff-access";
 import { roleHomeScreen } from "./home-tiles";
@@ -60,8 +61,11 @@ export function RoleHomeTiles({ id, roles, headingId = "qh-home-title", headingL
  * tiles open in `TerminalShell`, which shares this top bar.
  *
  * The shift pill appears only for a role that may open the shift screen; the kitchen has no drawer to report.
+ *
+ * `banner` is for a caller that has something to say about the whole session — the read-only demo says what
+ * this one is and how to leave it — and renders as the first thing inside the main region.
  */
-export function RoleHome({ id, profile, restaurantSlug }: Readonly<{ id: RoleHomeId; profile: StaffProfile; restaurantSlug: string }>) {
+export function RoleHome({ id, profile, restaurantSlug, banner }: Readonly<{ id: RoleHomeId; profile: StaffProfile; restaurantSlug: string; banner?: ReactNode }>) {
   const role = HOME_ROLE[id];
 
   return (
@@ -82,6 +86,7 @@ export function RoleHome({ id, profile, restaurantSlug }: Readonly<{ id: RoleHom
         </div>
       </header>
       <main id="main" className="qh-home" tabIndex={-1} aria-labelledby="qh-home-title">
+        {banner}
         <RoleHomeTiles id={id} roles={profile.roles} />
         <footer className="qh-home__footer">
           <LockScreenButton />
