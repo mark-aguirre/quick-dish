@@ -26,7 +26,7 @@ export function OrderEntryCart({ lines, busy, onQuantityChange, onNoteChange }: 
   }
 
   return (
-    <>
+    <div className="qoe-cart">
       <ul className="qoe-cart__lines" aria-label="Order lines">
         {lines.map((line) => (
           <li key={line.key} data-testid="order-entry-line">
@@ -56,15 +56,17 @@ export function OrderEntryCart({ lines, busy, onQuantityChange, onNoteChange }: 
         ))}
       </ul>
 
-      <p className="qoe-cart__total">
-        <span>Menu value · {units} {units === 1 ? "item" : "items"}</span>
-        <strong className="qo-money" data-testid="order-entry-preview-total">{formatPhp(cartPreviewCentavos(lines))}</strong>
-      </p>
-      <p className="qoe-cart__hint">
-        Deals, Senior Citizen and PWD discounts, VAT and the service charge are worked out by QuickDish when the
-        order is created.
-      </p>
-      {lines.length >= MAX_LINES ? <p className="qoe-cart__hint" role="status">This order is at the {MAX_LINES}-line limit.</p> : null}
-    </>
+      <div className="qoe-cart__summary">
+        <p className="qoe-cart__total">
+          <span>Menu value · {units} {units === 1 ? "item" : "items"}</span>
+          <strong className="qo-money" data-testid="order-entry-preview-total">{formatPhp(cartPreviewCentavos(lines))}</strong>
+        </p>
+        <p className="qoe-cart__hint">
+          Deals, Senior Citizen and PWD discounts, VAT and the service charge are worked out by QuickDish when the
+          order is created.
+        </p>
+        {lines.length >= MAX_LINES ? <p className="qoe-cart__hint" role="status">This order is at the {MAX_LINES}-line limit.</p> : null}
+      </div>
+    </div>
   );
 }

@@ -70,6 +70,17 @@ export function cartUnitCount(lines: readonly CartLine[]): number {
 }
 
 /**
+ * How many of each product the cart holds, so a product's own tile can say it is already on the order. Two lines
+ * of the same product with different options are the same product to a cashier looking at the menu, so they
+ * count together.
+ */
+export function cartQuantityByProduct(lines: readonly CartLine[]): ReadonlyMap<string, number> {
+  const counts = new Map<string, number>();
+  for (const line of lines) counts.set(line.productId, (counts.get(line.productId) ?? 0) + line.quantity);
+  return counts;
+}
+
+/**
  * Adds one keyed line, merging it into the matching line when there is one. A cart already at the 50-line cap
  * takes no new line, which is the contract's own limit rather than a screen's opinion.
  */

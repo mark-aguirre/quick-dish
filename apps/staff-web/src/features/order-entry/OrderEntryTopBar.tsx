@@ -1,0 +1,87 @@
+"use client";
+
+import { Search } from "lucide-react";
+import { CHANNEL_HINTS, CHANNEL_LABELS, channelNeedsTable } from "./order-entry-view";
+import type { StaffOrderChannel } from "./order-entry-view";
+
+const CHANNELS: readonly StaffOrderChannel[] = ["DINE_IN_STAFF", "TAKEOUT"];
+
+interface OrderEntryTopBarProps {
+  channel: StaffOrderChannel;
+  /** The chosen table's label, or undefined while a dine-in order has none. */
+  tableLabel: string | undefined;
+  /** The cashier's search over the whole menu. Owned by the workspace so a category tap can clear it. */
+  query: string;
+  /** False while the menu is empty, which is when there is nothing to search. */
+  searchable: boolean;
+  disabled: boolean;
+  onChannelChange: (channel: StaffOrderChannel) => void;
+  onOpenTables: () => void;
+  onQueryChange: (query: string) => void;
+}
+
+/**
+ * The band across the top of the counter screen: what kind of order this is, which table it is for, and the
+ * search a cashier reaches for when they know the item's name but not its category. It is deliberately one row —
+ * every other pixel of the screen belongs to the order on the left and the menu on the right.
+ *
+ * The table itself is chosen in a dialog: a floor of forty tables cannot be a row of tiles, and the trigger keeps
+ * the chosen one in view.
+ */
+export function OrderEntryTopBar({
+  channel,
+  tableLabel,
+  query,
+  searchable,
+  disabled,
+  onChannelChange,
+  onOpenTables,
+  onQueryChange,
+}: Readonly<OrderEntryTopBarProps>) {
+  return (
+    <div className="qoe-bar">
+      <fieldset className="qoe-bar__channel" disabled={disabled}>
+        <legend className="qd-sr-only">Order type</legend>
+        {CHANNELS.map((option) => (
+          <label key={option} className="qoe-tile qoe-bar__option">
+            <input
+              type="radio"
+              name="order-channel"
+              checked={channel === option}
+              onChange={() => onChannelChange(option)}
+            />
+            <span>{CHANNEL_LABELS[option]}</span>
+          </label>
+        ))}
+      </fieldset>
+
+      {channelNeedsTable(channel) ? (
+        <button
+          type="button"
+          className="qoe-bar__table qd-focusable"
+          aria-haspopup="dialog"
+          disabled={disabled}
+          onClick={onOpenTables}
+        >
+          {tableLabel ?? "Choose table"}
+        </button>
+      ) : null}
+
+      <p className="qoe-bar__hint">{CHANNEL_HINTS[channel]}</p>
+
+      {searchable ? (
+        <label className="qoe-search">
+          <Search aria-hidden="true" focusable="false" />
+          <span className="qd-sr-only">Search the menu</span>
+          <input
+            type="search"
+            placeholder="Search all items"
+            autoComplete="off"
+            value={query}
+            onChange={(event) => onQueryChange(event.target.value)}
+          />
+        </label>
+      ) : null}
+    </div>
+  );
+}
