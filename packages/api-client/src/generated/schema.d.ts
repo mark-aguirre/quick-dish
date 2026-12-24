@@ -53,6 +53,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/internal/v1/restaurants/{restaurantId}/demo-visitor": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Create or update a restaurant's public read-only demo visitor
+         * @description Creates, or updates in place, a staff account the public "Explore demo" chooser signs visitors in as. The
+         *     account is active and always holds `DEMO`; the roles are **not** a field of the body, they are fixed by
+         *     the server, so this route cannot mint an administrator.
+         *     Which console the visitor sees is chosen with `experience`, from a fixed server-side list: `FULL` stores
+         *     roles `["DEMO"]`, `CASHIER` stores `["DEMO","CASHIER"]` and `KITCHEN` stores `["DEMO","KITCHEN"]`. An
+         *     absent `experience` means `FULL`, so a caller written before the chooser existed provisions exactly what
+         *     it always did. The second role widens only which areas the console offers: what a session holding `DEMO`
+         *     may read is clamped to the demo permission set, and every unsafe method is still refused.
+         *
+         *     It exists because neither existing path can produce this account: provisioning creates an `ADMIN`, and an
+         *     invited member has no password until they follow a mailed link, so nobody could sign a stranger in.
+         *
+         *     Idempotent by email: a repeat sets the password again and leaves the account active, so re-running the
+         *     seed converges. An email that already belongs to an account holding any other role is `409`
+         *     `urn:quickdish:problem:demo-visitor-conflict` — the operator picks another address rather than have a
+         *     real member silently turned into a read-only visitor.
+         *
+         *     Point it only at the demo restaurant. A `DEMO` account in a live tenant could read that tenant's orders,
+         *     payments, reports, audit log and settings; `scripts/seed-demo-data.ps1` therefore refuses to call this
+         *     unless the target restaurant's slug **and** name both match what the operator asked for.
+         */
+        put: operations["putDemoVisitor"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/staff/v1/auth/signup": {
         parameters: {
             query?: never;
@@ -610,7 +649,13 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** Download one chair's labeled QR card as SVG */
+        /**
+         * Download one chair's labeled QR card as SVG
+         * @description Requires `TABLE_SCENE_READ` (`ADMIN`, `MANAGER`, `CASHIER`), not `TABLE_READ`. The code encodes a working
+         *     scene token and the public ordering routes accept one with no staff token at all, so this read hands the
+         *     caller a way to place diner orders; it is therefore its own permission, and a role that may only look at
+         *     the console (`DEMO`) is refused it.
+         */
         get: operations["downloadChairQr"];
         put?: never;
         post?: never;
@@ -630,7 +675,12 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** Copy one chair's opaque guest ordering link */
+        /**
+         * Copy one chair's opaque guest ordering link
+         * @description Requires `TABLE_SCENE_READ` (`ADMIN`, `MANAGER`, `CASHIER`), not `TABLE_READ`, for the same reason as
+         *     `downloadChairQr`: the URL carries a live scene token and the public ordering routes accept one without a
+         *     staff token, so reading it is a write path in disguise. `DEMO` is refused.
+         */
         get: operations["getChairOrderingLink"];
         put?: never;
         post?: never;
@@ -677,7 +727,10 @@ export interface paths {
         };
         /**
          * Download the table's QR code as SVG
-         * @description Requires `TABLE_READ` (`ADMIN`, `MANAGER`, `CASHIER`). Returns a self-contained SVG of the table's current
+         * @description Requires `TABLE_SCENE_READ` (`ADMIN`, `MANAGER`, `CASHIER`), not `TABLE_READ`: the code carries a live
+         *     scene token that the public ordering routes accept with no staff token, so this read is an ordering
+         *     credential and a read-only role such as `DEMO` is refused it.
+         *     Returns a self-contained SVG of the table's current
          *     token. The QR code encodes exactly `{CUSTOMER_BASE_URL}/t/{scene}` at the highest error-correction level
          *     (H); the address holds no restaurant or table identifier. The human table label is printed under the code
          *     and is not part of the encoded content. The SVG contains no script, style sheet or external reference. The
@@ -3903,7 +3956,28 @@ export interface components {
             id: string;
             email: string;
             displayName: string;
-            roles: ("ADMIN" | "KITCHEN")[];
+            /**
+             * @description Every role name the server can store. It is deliberately wider than `StaffRoleName`, which is what a
+             *     restaurant may assign: `DEMO` appears here because the operator-only demo-visitor route returns it,
+             *     and is absent there because no administrator can grant it.
+             */
+            roles: ("ADMIN" | "MANAGER" | "CASHIER" | "KITCHEN" | "DEMO")[];
+        };
+        /**
+         * @description The demo visitor's sign-in details. There is no roles field on purpose: `DEMO` is fixed by the server, so
+         *     this request can never be used to create an account with any other access.
+         */
+        DemoVisitorRequest: {
+            email: string;
+            displayName: string;
+            /** @description Held only in the operator's secret store and in the staff-web server process. It is never returned, never logged and never sent to a browser. */
+            password: string;
+            /**
+             * @description Which console this visitor is shown: `FULL` stores roles `["DEMO"]`, `CASHIER` stores `["DEMO","CASHIER"]` and `KITCHEN` stores `["DEMO","KITCHEN"]`. Absent means `FULL`. The role names themselves are never a field of this body.
+             * @default FULL
+             * @enum {string}
+             */
+            experience: "FULL" | "CASHIER" | "KITCHEN";
         };
         PaymentCredentialsRequest: {
             /** @enum {string} */
@@ -3983,7 +4057,11 @@ export interface components {
             restaurantId: string;
             email: string;
             displayName: string;
-            roles: ("ADMIN" | "KITCHEN")[];
+            /**
+             * @description The roles the signed-in session actually holds. Wider than `StaffRoleName` for the same reason as
+             *     `StaffAccount.roles`: a public demo session carries exactly `["DEMO"]`, which no restaurant assigns.
+             */
+            roles: ("ADMIN" | "MANAGER" | "CASHIER" | "KITCHEN" | "DEMO")[];
         };
         CategoryRequest: {
             /** @description Trimmed; control characters are rejected. */
@@ -5879,6 +5957,10 @@ export interface components {
          *     approval needed for money that goes back.
          *     KITCHEN works the order board and nothing else.
          *     No role implies another.
+         *     These four are the roles a restaurant may assign. There is a fifth name the server can store, DEMO, the
+         *     public read-only visitor of the demo restaurant; it is deliberately absent here, because the staff
+         *     directory refuses it on an invitation and on a role change, so a console role picker must never offer it.
+         *     It appears only in StaffAccount.roles and StaffProfile.roles, which report what a session actually holds.
          * @enum {string}
          */
         StaffRoleName: "ADMIN" | "MANAGER" | "CASHIER" | "KITCHEN";
@@ -8697,6 +8779,36 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PaymentCredentialsStatus"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    putDemoVisitor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                restaurantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DemoVisitorRequest"];
+            };
+        };
+        responses: {
+            /** @description The demo visitor as stored. Never carries the password. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffAccount"];
                 };
             };
             400: components["responses"]["BadRequest"];

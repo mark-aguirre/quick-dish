@@ -386,9 +386,14 @@ paths:
       operationId: putDemoVisitor
       summary: Create or update a restaurant's public read-only demo visitor
       description: |
-        Creates, or updates in place, the one staff account the public "Explore demo" button signs visitors in
-        as. The account is active and holds roles exactly `["DEMO"]`; the roles are **not** a field of the body,
-        they are fixed by the server, so this route cannot mint an administrator.
+        Creates, or updates in place, a staff account the public "Explore demo" chooser signs visitors in as. The
+        account is active and always holds `DEMO`; the roles are **not** a field of the body, they are fixed by
+        the server, so this route cannot mint an administrator.
+        Which console the visitor sees is chosen with `experience`, from a fixed server-side list: `FULL` stores
+        roles `["DEMO"]`, `CASHIER` stores `["DEMO","CASHIER"]` and `KITCHEN` stores `["DEMO","KITCHEN"]`. An
+        absent `experience` means `FULL`, so a caller written before the chooser existed provisions exactly what
+        it always did. The second role widens only which areas the console offers: what a session holding `DEMO`
+        may read is clamped to the demo permission set, and every unsafe method is still refused.
 
         It exists because neither existing path can produce this account: provisioning creates an `ADMIN`, and an
         invited member has no password until they follow a mailed link, so nobody could sign a stranger in.
@@ -7080,6 +7085,14 @@ components:
           description: >-
             Held only in the operator's secret store and in the staff-web server process. It is never returned,
             never logged and never sent to a browser.
+        experience:
+          type: string
+          enum: [FULL, CASHIER, KITCHEN]
+          default: FULL
+          description: >-
+            Which console this visitor is shown: `FULL` stores roles `["DEMO"]`, `CASHIER` stores
+            `["DEMO","CASHIER"]` and `KITCHEN` stores `["DEMO","KITCHEN"]`. Absent means `FULL`. The role names
+            themselves are never a field of this body.
     PaymentCredentialsRequest:
       type: object
       additionalProperties: false

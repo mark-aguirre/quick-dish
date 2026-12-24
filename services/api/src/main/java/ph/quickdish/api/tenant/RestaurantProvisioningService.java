@@ -13,6 +13,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ph.quickdish.api.common.tenant.TenantId;
+import ph.quickdish.api.identity.DemoExperience;
 import ph.quickdish.api.identity.StaffAccount;
 import ph.quickdish.api.identity.StaffAccountService;
 
@@ -113,12 +114,15 @@ public class RestaurantProvisioningService {
     }
 
     /**
-     * Creates or updates one restaurant's public demo visitor: a staff account with roles exactly {@code [DEMO]},
-     * active, holding the password the operator supplies. Idempotent by email, so re-running the seed converges.
+     * Creates or updates one restaurant's public demo visitor: a staff account holding the role set of the
+     * requested {@link DemoExperience} — always {@code DEMO}, plus {@code CASHIER} or {@code KITCHEN} when the
+     * operator wants that console — active, holding the password the operator supplies. Idempotent by email, so
+     * re-running the seed converges.
      *
      * <p>This is operator work, not tenant work. It is reachable only through the operator-key API, the role set
-     * is fixed by the identity service rather than read from the request, and no restaurant's administrators can
-     * assign {@code DEMO} themselves. The caller still has to point it at the right restaurant: the seed tool
+     * is chosen by the identity service from a fixed list rather than read from the request, and no restaurant's
+     * administrators can assign {@code DEMO} themselves. The caller still has to point it at the right
+     * restaurant: the seed tool
      * refuses to run unless the target's slug and name both match what was asked for, and the staff-web route
      * that signs visitors in checks the session it receives really is a demo one.
      *
@@ -128,11 +132,12 @@ public class RestaurantProvisioningService {
      *         holding some other role
      */
     @Transactional
-    public StaffAccount upsertDemoVisitor(UUID restaurantId, String email, String displayName, String password) {
+    public StaffAccount upsertDemoVisitor(
+            UUID restaurantId, String email, String displayName, String password, DemoExperience experience) {
         Restaurant restaurant = restaurants.findById(Objects.requireNonNull(restaurantId, "restaurantId"))
                 .orElseThrow(RestaurantNotFoundException::new);
         try {
-            return accounts.upsertDemoVisitor(restaurant.tenantId(), email, displayName, password);
+            return accounts.upsertDemoVisitor(restaurant.tenantId(), email, displayName, password, experience);
         } catch (IllegalArgumentException | NullPointerException e) {
             throw new InvalidProvisioningRequestException(clientMessage(e));
         }

@@ -4,6 +4,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.net.URI;
 import java.time.Instant;
@@ -19,6 +20,7 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import ph.quickdish.api.common.security.ConditionalOnOperatorKey;
+import ph.quickdish.api.identity.DemoExperience;
 import ph.quickdish.api.identity.StaffAccount;
 
 /**
@@ -59,15 +61,17 @@ class InternalRestaurantController {
     }
 
     /**
-     * Creates or updates the restaurant's public read-only demo visitor. Idempotent by email: a repeat sets the
-     * password again and leaves the account active with roles exactly {@code [DEMO]}. The roles are not a field
-     * of the body — they are fixed by the identity service — so this route cannot mint an administrator.
+     * Creates or updates one of the restaurant's public read-only demo visitors. Idempotent by email: a repeat
+     * sets the password again and leaves the account active with the requested experience's role set. The roles
+     * are not a field of the body — the identity service picks them from a fixed list keyed by {@code experience}
+     * — so this route cannot mint an administrator.
      */
     @PutMapping("/{restaurantId}/demo-visitor")
     DemoVisitorResponse putDemoVisitor(
             @PathVariable UUID restaurantId, @Valid @RequestBody DemoVisitorRequest request) {
         return DemoVisitorResponse.from(provisioning.upsertDemoVisitor(
-                restaurantId, request.email(), request.displayName(), request.password()));
+                restaurantId, request.email(), request.displayName(), request.password(),
+                request.resolvedExperience()));
     }
 
     @PutMapping("/{restaurantId}/paymongo-credentials")
@@ -97,15 +101,24 @@ class InternalRestaurantController {
         }
     }
 
-    /** The demo visitor's sign-in details. There is no roles field: {@code DEMO} is fixed by the server. */
+    /**
+     * The demo visitor's sign-in details. There is no roles field: the role set is fixed by the server, and the
+     * only thing the operator may choose is which of the three named experiences it provisions. An absent
+     * {@code experience} means {@code FULL}, so a caller written before the chooser existed is unchanged.
+     */
     record DemoVisitorRequest(
             @NotBlank @Size(max = 254) String email,
             @NotBlank @Size(max = 120) String displayName,
-            @NotBlank @Size(min = 12, max = 128) String password) {
+            @NotBlank @Size(min = 12, max = 128) String password,
+            @Pattern(regexp = "FULL|CASHIER|KITCHEN") String experience) {
+
+        DemoExperience resolvedExperience() {
+            return experience == null ? DemoExperience.FULL : DemoExperience.valueOf(experience);
+        }
 
         @Override
         public String toString() {
-            return "DemoVisitorRequest[email=%s, password=<redacted>]".formatted(email);
+            return "DemoVisitorRequest[email=%s, experience=%s, password=<redacted>]".formatted(email, experience);
         }
     }
 

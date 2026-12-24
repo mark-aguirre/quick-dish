@@ -143,10 +143,20 @@ public final class StaffPermissions {
         return VIA_OVERRIDE.getOrDefault(role, Set.of());
     }
 
-    /** Everything this set of roles holds outright, which is the union: no role takes a permission away. */
+    /**
+     * Everything this set of roles holds outright, which is the union — except that {@code DEMO} is a ceiling,
+     * not another role. A demo visitor may be given a second role so the console can show them the counter or
+     * the kitchen experience, and the plain union would then hand them more than {@link #DEMO_GRANTED}: a
+     * {@code CASHIER} holds {@code TABLE_SCENE_READ}, which {@link #DEMO_REFUSED} excludes on purpose because a
+     * chair's scene URL and its printed QR are live ordering credentials. Intersecting with {@code DEMO_GRANTED}
+     * keeps a visitor's reach the same whichever experience they picked.
+     */
     public static Set<StaffPermission> of(Collection<StaffRole> roles) {
         Set<StaffPermission> held = EnumSet.noneOf(StaffPermission.class);
         roles.forEach(role -> held.addAll(of(role)));
+        if (roles.contains(StaffRole.DEMO)) {
+            held.retainAll(DEMO_GRANTED);
+        }
         return held;
     }
 
@@ -162,8 +172,12 @@ public final class StaffPermissions {
         }
         Set<StaffPermission> held = of(roles);
         Set<StaffPermission> overridable = EnumSet.noneOf(StaffPermission.class);
-        roles.forEach(role -> overridable.addAll(overridableFor(role)));
-        overridable.removeAll(held);
+        if (!roles.contains(StaffRole.DEMO)) {
+            // A demo visitor reaches nothing by override either: every overridable act is a write, and there is
+            // no manager in a demo session to grant one.
+            roles.forEach(role -> overridable.addAll(overridableFor(role)));
+            overridable.removeAll(held);
+        }
 
         List<String> authorities = new ArrayList<>(roles.size() + held.size() + overridable.size());
         roles.forEach(role -> authorities.add("ROLE_" + role.name()));

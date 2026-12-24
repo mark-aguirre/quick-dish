@@ -2,6 +2,7 @@ package ph.quickdish.api.identity;
 
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -20,7 +21,8 @@ public class StaffAccountService {
     static final int PASSWORD_MIN = 12;
     static final int PASSWORD_MAX = 128;
     private static final String[] ADMIN_ROLES = {"ADMIN"};
-    private static final String[] DEMO_ROLES = {StaffRole.DEMO.name()};
+    private static final Set<StaffRole> DEMO_VISITOR_ROLES =
+            Set.of(StaffRole.DEMO, StaffRole.CASHIER, StaffRole.KITCHEN);
     private static final String DEMO_ROLE_CONFLICT =
             "An account with that email already exists and is not the demo visitor.";
 
@@ -68,38 +70,57 @@ public class StaffAccountService {
      * a member leaves them with no password until they follow a mailed link, so nobody could sign a stranger in.
      *
      * <p>Idempotent by email: a second call with the same address sets the password again and leaves the member
-     * active with roles exactly {@code [DEMO]}, so re-running the seed converges instead of failing. The role set
-     * is fixed here and is never read from a request, which is what keeps this route from being a way to mint an
-     * administrator.
+     * active with the role set the requested {@link DemoExperience} names — {@code [DEMO]}, {@code [DEMO,
+     * CASHIER]} or {@code [DEMO, KITCHEN]} — so re-running the seed converges instead of failing, and switching
+     * a visitor from one experience to another is the same call. The role set is chosen from that fixed list
+     * here and is never read from a request, which is what keeps this route from being a way to mint an
+     * administrator; a second role widens only which console areas the visitor is offered, because
+     * {@link StaffPermissions#of(java.util.Collection)} clamps any role set containing {@code DEMO} back to
+     * {@link StaffPermissions#DEMO_GRANTED}.
      *
      * @throws ApiProblemException 409 {@code demo-visitor-conflict} when an account with that email already
-     *         exists and holds any role other than {@code DEMO}; the operator must pick another address rather
-     *         than have a real member silently turned into a read-only visitor
+     *         exists and is not a demo visitor; the operator must pick another address rather than have a real
+     *         member silently turned into a read-only visitor
      * @throws IllegalArgumentException when the email, display name or password is not acceptable; the message
      *         never contains the password
      */
     @Transactional
-    public StaffAccount upsertDemoVisitor(TenantId tenantId, String email, String displayName, String rawPassword) {
+    public StaffAccount upsertDemoVisitor(
+            TenantId tenantId, String email, String displayName, String rawPassword, DemoExperience experience) {
         Objects.requireNonNull(tenantId, "tenantId");
+        Objects.requireNonNull(experience, "experience");
         String normalized = normalizeEmail(email);
         String passwordHash = hash(rawPassword);
+        String[] roles = experience.roleNames();
         Optional<StaffUser> existing = users.findByRestaurantIdAndEmail(tenantId.value(), normalized);
         if (existing.isEmpty()) {
             return StaffAccount.from(
-                    users.save(StaffUser.create(tenantId, normalized, displayName, passwordHash, DEMO_ROLES)));
+                    users.save(StaffUser.create(tenantId, normalized, displayName, passwordHash, roles)));
         }
         StaffUser member = existing.get();
-        if (!isDemoOnly(member.getRoles())) {
+        if (!isDemoVisitor(member.getRoles())) {
             throw new ApiProblemException(HttpStatus.CONFLICT, DEMO_ROLE_CONFLICT, "demo-visitor-conflict");
         }
-        member.replaceRoles(DEMO_ROLES);
+        member.replaceRoles(roles);
         // Also returns a previously deactivated visitor to ACTIVE, which is what makes a re-run converge.
         member.setPassword(passwordHash);
         return StaffAccount.from(users.save(member));
     }
 
-    private static boolean isDemoOnly(String[] roles) {
-        return roles.length == 1 && StaffRole.DEMO.name().equals(roles[0]);
+    /**
+     * True when this stored role set is one a demo visitor can hold: {@code DEMO} is present and nothing beyond
+     * the roles an experience may add. A real member's account never passes, so it still raises the conflict.
+     */
+    private static boolean isDemoVisitor(String[] roles) {
+        boolean hasDemo = false;
+        for (String role : roles) {
+            Optional<StaffRole> parsed = StaffRole.parse(role);
+            if (parsed.isEmpty() || !DEMO_VISITOR_ROLES.contains(parsed.get())) {
+                return false;
+            }
+            hasDemo |= parsed.get() == StaffRole.DEMO;
+        }
+        return hasDemo;
     }
 
     /**
