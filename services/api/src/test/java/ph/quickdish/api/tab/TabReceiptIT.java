@@ -2,6 +2,7 @@ package ph.quickdish.api.tab;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -24,6 +25,7 @@ import ph.quickdish.api.common.web.PublicRateLimitFilter;
 import ph.quickdish.api.diningtable.SceneTokenService;
 import ph.quickdish.api.kitchen.StaffHttp;
 import ph.quickdish.api.kitchen.StaffHttp.Response;
+import ph.quickdish.api.payment.SettlementLedger;
 import ph.quickdish.api.testing.StaffTestTokens;
 
 /**
@@ -53,6 +55,8 @@ class TabReceiptIT {
     private PublicRateLimitFilter rateLimit;
     @Autowired
     private TabPaymentRelease release;
+    @Autowired
+    private SettlementLedger ledger;
     @Autowired
     private TransactionTemplate transactions;
     @LocalServerPort
@@ -202,6 +206,9 @@ class TabReceiptIT {
      * an event carries: a receipt prints the method, and without one the document would be true but silent.
      */
     private void payAndSettle(UUID shareId, String reference, long amountCentavos) {
+        // The tender is recorded against the share's bill first, which is what the settler does before it
+        // releases anything: a receipt exists once the allocations have reached the amount due, so a fixture that
+        // released without allocating would be simulating a share nobody has finished paying for.
         jdbc.update("insert into payments (id, restaurant_id, tab_id, tab_share_id, calculation_snapshot_id, "
                         + "provider, environment, status, amount_centavos, provider_session_id, checkout_url, "
                         + "checkout_expires_at, provider_payment_id, payment_method, created_at, updated_at) "
@@ -210,8 +217,11 @@ class TabReceiptIT {
                         + "now() + interval '1 hour', ?, 'gcash', now(), now() "
                         + "from tab_shares s where s.id = ?",
                 UUID.randomUUID(), "cs_fake_" + token(), "pay_" + token(), shareId);
-        TabPaymentRelease.Result settled = transactions.execute(status ->
-                release.release(tenant, shareId, reference, amountCentavos));
+        TabPaymentRelease.Result settled = transactions.execute(status -> {
+            ledger.lockIfPresentForShare(tenant, shareId).ifPresent(bill ->
+                    ledger.addAllocation(tenant, bill.settlementId(), amountCentavos, Instant.now()));
+            return release.release(tenant, shareId, reference, amountCentavos);
+        });
         assertThat(settled).isEqualTo(TabPaymentRelease.Result.RELEASED);
         jdbc.update("update payments set status = 'PAID', paid_at = now() where tab_share_id = ?", shareId);
     }

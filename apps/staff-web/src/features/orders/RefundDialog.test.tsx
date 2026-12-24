@@ -1,16 +1,60 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RefundDialog } from "./RefundDialog";
-import { ADOBO_ID, DRINK_ID, ORDER_ID, detail, json, problem, refund } from "./refund-fixtures";
+import { ADOBO_ID, DRINK_ID, ORDER_ID, PAYMENT_ID, SECOND_PAYMENT_ID, detail, json, problem, refund, settlement } from "./refund-fixtures";
 
 const fetchMock = vi.fn<typeof fetch>();
 const onClose = vi.fn();
 const onSettled = vi.fn();
 
+const SETTLEMENT_PATH = `/api/settlements/orders/${ORDER_ID}`;
+
+/** Every request the dialog sends except the allocations it reads to learn which tenders settled the bill. */
+function actCalls() {
+  return fetchMock.mock.calls.filter(([input]) => String(input) !== SETTLEMENT_PATH);
+}
+
+/** Answers the refund or the cancel with one response, leaving the allocations read answering as it does. */
+function answerAct(response: Response) {
+  const answered = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation((input, init) =>
+    String(input) === SETTLEMENT_PATH ? answered(input, init) : Promise.resolve(response));
+}
+
+/**
+ * Answers the dialog's acts in the order they are sent, leaving the allocations read out of that order: the
+ * refusal, the grant and the retry are a sequence, and the bill's tenders are read alongside them.
+ */
+function answerActsInOrder(...responses: readonly Response[]) {
+  const answered = fetchMock.getMockImplementation()!;
+  let next = 0;
+  fetchMock.mockImplementation((input, init) => {
+    if (String(input) === SETTLEMENT_PATH) return answered(input, init);
+    const response = responses[Math.min(next, responses.length - 1)]!;
+    next += 1;
+    return Promise.resolve(response);
+  });
+}
+
+/** Makes this bill one that several tenders settled, which is the only case that asks which to refund. */
+function splitBetweenTwoTenders() {
+  fetchMock.mockImplementation((input) =>
+    String(input) === SETTLEMENT_PATH
+      ? Promise.resolve(json(settlement([
+        { paymentId: PAYMENT_ID, method: "cash", amountCentavos: 20_000, tenderedCentavos: 20_000, changeCentavos: 0 },
+        { paymentId: SECOND_PAYMENT_ID, method: "gcash", amountCentavos: 25_000 },
+      ])))
+      : Promise.resolve(json(refund())));
+}
+
 beforeEach(() => {
   fetchMock.mockReset();
   onClose.mockReset();
   onSettled.mockReset();
+  // The dialog reads which tenders settled this bill, because a refund names one payment. The default is a sale
+  // settled by a single tender, so no picker is drawn and the request is the one an undivided sale always sent.
+  fetchMock.mockImplementation((input) =>
+    Promise.resolve(String(input) === SETTLEMENT_PATH ? json(settlement()) : json({ title: "unexpected" }, 500)));
   vi.stubGlobal("fetch", fetchMock);
   vi.stubGlobal("crypto", { ...globalThis.crypto, randomUUID: vi.fn(() => "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa") });
 });
@@ -23,7 +67,7 @@ function openRefund(overrides = {}, props = {}) {
 }
 
 function bodyOf(call = -1) {
-  return JSON.parse(String(fetchMock.mock.calls.at(call)?.[1]?.body)) as Record<string, unknown>;
+  return JSON.parse(String(actCalls().at(call)?.[1]?.body)) as Record<string, unknown>;
 }
 
 describe("RefundDialog", () => {
@@ -36,7 +80,7 @@ describe("RefundDialog", () => {
     fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "ITEM_UNAVAILABLE" } });
 
     expect(confirm).toBeEnabled();
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(actCalls()).toHaveLength(0);
   });
 
   it("requires a note when the reason is Other, and relabels the field to say so", () => {
@@ -108,14 +152,14 @@ describe("RefundDialog", () => {
     fireEvent.click(confirm);
 
     await screen.findByRole("status");
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(actCalls()).toHaveLength(1);
     expect(bodyOf()).toMatchObject({
       clientRequestId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
       expectedVersion: 3,
       reasonCode: "ITEM_UNAVAILABLE",
       mode: "FULL",
     });
-    expect(String(fetchMock.mock.calls[0]?.[0])).toBe(`/api/orders/${ORDER_ID}/refunds`);
+    expect(String(actCalls()[0]?.[0])).toBe(`/api/orders/${ORDER_ID}/refunds`);
   });
 
   it("disables confirm while the request is in flight and says so", async () => {
@@ -195,7 +239,7 @@ describe("RefundDialog", () => {
       fireEvent.click(screen.getByRole("button", { name: "Refund ₱450.00" }));
 
       expect(await screen.findByRole("status")).toHaveTextContent("This refund was already sent.");
-      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(actCalls()).toHaveLength(1);
     });
   });
 
@@ -231,6 +275,38 @@ describe("RefundDialog", () => {
     });
   });
 
+  describe("a bill that several tenders settled", () => {
+    it("asks which tender to refund and names it in the request", async () => {
+      splitBetweenTwoTenders();
+      openRefund();
+
+      const tenders = await screen.findByTestId("refund-tenders");
+      expect(tenders).toHaveTextContent("Cash · ₱200.00");
+      expect(tenders).toHaveTextContent("GCash · ₱250.00");
+      fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "ITEM_UNAVAILABLE" } });
+      // Nothing is sent until the cashier says which money goes back: two tenders, two different rails.
+      expect(screen.getByRole("button", { name: "Refund ₱450.00" })).toBeDisabled();
+
+      fireEvent.click(within(tenders).getByRole("radio", { name: "GCash · ₱250.00" }));
+      fireEvent.click(screen.getByRole("button", { name: "Refund ₱450.00" }));
+
+      await waitFor(() => expect(actCalls()).toHaveLength(1));
+      expect(bodyOf()).toMatchObject({ paymentId: SECOND_PAYMENT_ID, mode: "FULL" });
+    });
+
+    it("sends no payment id for a sale one tender settled", async () => {
+      openRefund();
+      fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "ITEM_UNAVAILABLE" } });
+      await waitFor(() => expect(screen.queryByTestId("refund-tenders")).not.toBeInTheDocument());
+
+      answerAct(json(refund(), 201));
+      fireEvent.click(screen.getByRole("button", { name: "Refund ₱450.00" }));
+
+      await waitFor(() => expect(actCalls()).toHaveLength(1));
+      expect(bodyOf()).not.toHaveProperty("paymentId");
+    });
+  });
+
   describe("when the API answers that a manager has to approve", () => {
     // The 43-character shape the contract gives a grant token; a shorter one is refused before it is spent.
     const GRANT_TOKEN = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFG";
@@ -257,36 +333,30 @@ describe("RefundDialog", () => {
     }
 
     it("asks for the refund of a provider sale and spends the grant on the one request", async () => {
-      fetchMock
-        .mockReturnValueOnce(Promise.resolve(problem("override-required", 403)))
-        .mockReturnValueOnce(Promise.resolve(grant("ORDER_REFUND")))
-        .mockReturnValueOnce(Promise.resolve(json(refund(), 201)));
+      answerActsInOrder(problem("override-required", 403), grant("ORDER_REFUND"), json(refund(), 201));
 
       await approve({});
 
       await screen.findByRole("status");
-      expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toMatchObject({ permission: "ORDER_REFUND" });
+      expect(JSON.parse(String(actCalls()[1]?.[1]?.body))).toMatchObject({ permission: "ORDER_REFUND" });
       expect(bodyOf()).toMatchObject({ managerOverrideToken: GRANT_TOKEN });
       // The first attempt carried no token: only the server can say this act needs a manager.
       expect(bodyOf(0)).not.toHaveProperty("managerOverrideToken");
     });
 
     it("asks for the cash void of a counter sale, which is the act the server requires of it", async () => {
-      fetchMock
-        .mockReturnValueOnce(Promise.resolve(problem("override-required", 403)))
-        .mockReturnValueOnce(Promise.resolve(grant("PAYMENT_CASH_VOID")))
-        .mockReturnValueOnce(Promise.resolve(json(refund({ providerRefundId: null }), 201)));
+      answerActsInOrder(problem("override-required", 403), grant("PAYMENT_CASH_VOID"), json(refund({ providerRefundId: null }), 201));
 
       await approve({ paymentMethod: "CASH" });
 
       await screen.findByRole("status");
-      expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body)))
+      expect(JSON.parse(String(actCalls()[1]?.[1]?.body)))
         .toMatchObject({ permission: "PAYMENT_CASH_VOID" });
       expect(bodyOf()).toMatchObject({ managerOverrideToken: GRANT_TOKEN });
     });
 
     it("tells the manager that a counter sale's approval is about the drawer", async () => {
-      fetchMock.mockReturnValueOnce(Promise.resolve(problem("override-required", 403)));
+      answerActsInOrder(problem("override-required", 403));
       openRefund({ paymentMethod: "CASH" });
       fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "ITEM_UNAVAILABLE" } });
       fireEvent.click(screen.getByRole("button", { name: "Refund ₱450.00" }));
@@ -345,8 +415,8 @@ describe("RefundDialog", () => {
       fireEvent.click(confirm);
 
       expect(await screen.findByRole("status")).toHaveTextContent("Order cancelled.");
-      expect(fetchMock).toHaveBeenCalledTimes(1);
-      expect(String(fetchMock.mock.calls[0]?.[0])).toBe(`/api/orders/${ORDER_ID}/cancel`);
+      expect(actCalls()).toHaveLength(1);
+      expect(String(actCalls()[0]?.[0])).toBe(`/api/orders/${ORDER_ID}/cancel`);
       expect(bodyOf()).toMatchObject({ clientRequestId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", reasonCode: "KITCHEN_ERROR" });
       expect(bodyOf().mode).toBeUndefined();
     });

@@ -68,13 +68,14 @@ describe("cashier home", () => {
     expect(screen.getByText("What would you like to do?")).toBeInTheDocument();
     expect(tiles().map((tile) => tile.textContent)).toEqual([
       "New orderStart an order",
+      "Held ordersPick up a parked cart",
       "Open tabsResume a table order",
       "OrdersView order status",
       "PaymentsView transactions",
       "Discount claimsReview SC / PWD claims",
       "My shiftManage your shift",
     ]);
-    expect(tiles().map((tile) => tile.getAttribute("href"))).toEqual(["/order-entry", "/tabs", "/orders", "/payments", "/discounts", "/shift"]);
+    expect(tiles().map((tile) => tile.getAttribute("href"))).toEqual(["/order-entry", "/order-entry?held=1", "/tabs", "/orders", "/payments", "/discounts", "/shift"]);
     expect(tiles()[0]).toHaveClass("qh-tile--primary");
     expect(screen.getByRole("button", { name: "Lock screen" })).toBeInTheDocument();
   });
@@ -114,7 +115,7 @@ describe("demo home", () => {
 
     const hrefs = screen.getAllByRole("list").flatMap((list) => within(list).getAllByRole("link").map((tile) => tile.getAttribute("href")));
     expect(hrefs).toEqual([
-      "/order-entry", "/tabs", "/orders", "/payments", "/discounts", "/shift",
+      "/order-entry", "/order-entry?held=1", "/tabs", "/orders", "/payments", "/discounts", "/shift",
       "/kitchen", "/kitchen#column-new", "/kitchen#column-preparing",
     ]);
   });
@@ -146,7 +147,7 @@ describe("demo station home", () => {
     expect(screen.getAllByRole("main")).toHaveLength(1);
     expect(screen.getByRole("heading", { level: 1, name: "Cashier home" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Kitchen home" })).not.toBeInTheDocument();
-    expect(tiles().map((tile) => tile.getAttribute("href"))).toEqual(["/order-entry", "/tabs", "/orders", "/payments", "/discounts", "/shift"]);
+    expect(tiles().map((tile) => tile.getAttribute("href"))).toEqual(["/order-entry", "/order-entry?held=1", "/tabs", "/orders", "/payments", "/discounts", "/shift"]);
 
     // The banner is the first thing in the main region, so what the session is cannot be missed.
     const main = screen.getByRole("main");

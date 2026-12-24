@@ -16,7 +16,24 @@ const SERVER_ONLY = ["lib/backend-proxy", "lib/staff-session", "lib/staff-auth",
  * The owner onboarding tour stores one "done" flag per staff user id (an opaque UUID, no name, email or token).
  * The server never reads it, and a cleared store only shows the tour once more.
  */
-const BROWSER_STORAGE_ALLOWED = ["features/kitchen/kitchen-prefs.ts", "features/onboarding/owner-tour.ts"];
+const BROWSER_STORAGE_ALLOWED = [
+  "features/kitchen/kitchen-prefs.ts",
+  "features/onboarding/owner-tour.ts",
+  // The locked flag is the string "true" under one key, so a reload at a locked terminal comes back locked. The
+  // session itself stays in the sealed cookie, the server never reads this flag, and clearing it only shows an
+  // unlocked screen that the next request still has to authenticate.
+  "features/home/LockScreenButton.tsx",
+  // The counter's cart, in sessionStorage so a tab that crashed mid-order comes back with the lines the cashier
+  // keyed rather than an empty screen. It holds product ids, quantities and notes — no name, no token, no price
+  // the server honours: every cart is re-priced by the API, which is where an order's amounts come from.
+  "features/order-entry/order-entry-view.ts",
+  "features/order-entry/OrderEntryWorkspace.tsx",
+  // The queued offline acts live in IndexedDB, not in either web storage; this file names the two only to say so.
+  "features/offline/offline-store.ts",
+  // The roll width this browser's printer takes, so a paired device keeps printing 58 mm after a reload. It is a
+  // device preference, read only when building bytes for that device.
+  "features/printing/device-transport.ts",
+];
 
 function sourceFiles(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {

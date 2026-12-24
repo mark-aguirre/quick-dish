@@ -2047,6 +2047,247 @@ class MigrationOnPopulatedDataIT {
         assertThat(flyway("37").migrate().migrationsExecuted).isEqualTo(1);
     }
 
+    // ------------------------------------------------- the cashier program: registers, allocations, printing,
+    // ------------------------------------------------- offline cash, the trail's new events and held carts
+
+    /**
+     * The step that gives every drawer a name. It is the one migration of this program that rewrites existing
+     * rows, so it is the one a deployment can get wrong: an empty-schema run proves only that the columns parse.
+     */
+    @Test
+    void theRegisterStepNamesEveryExistingShiftsDrawerWithoutLosingAShift() {
+        migrateToTheVersionBeforeTheRegisterStep();
+        UUID shiftId = seedOneOpenShiftAtV40();
+        Map<String, Integer> before = counts();
+
+        assertThat(flyway("41").migrate().migrationsExecuted).isEqualTo(1);
+
+        assertThat(counts()).as("the restaurant's working day survived the step").isEqualTo(before);
+        // Every restaurant gets one drawer, and every shift that already existed now points at it: a shift with
+        // no register would be money attributed to nothing.
+        assertThat(jdbc.queryForObject("select name from registers where restaurant_id = ?", String.class,
+                restaurantId)).isEqualTo("Main register");
+        assertThat(jdbc.queryForObject("select count(*) from shifts where register_id is null", Integer.class))
+                .isZero();
+        assertThat(jdbc.queryForObject("select g.name from shifts s join registers g "
+                        + "on g.restaurant_id = s.restaurant_id and g.id = s.register_id where s.id = ?",
+                String.class, shiftId)).isEqualTo("Main register");
+        assertThat(jdbc.queryForObject("select opening_float_centavos from shifts where id = ?", Long.class,
+                shiftId)).as("the float the drawer was opened with is untouched").isEqualTo(200_000L);
+    }
+
+    @Test
+    void theOneOpenDrawerRuleBecomesOnePerRegisterFromTheFirstMoment() {
+        migrateToTheVersionBeforeTheRegisterStep();
+        seedOneOpenShiftAtV40();
+        flyway("41").migrate();
+        UUID mainRegister = jdbc.queryForObject("select id from registers where restaurant_id = ?", UUID.class,
+                restaurantId);
+        UUID second = UUID.randomUUID();
+        jdbc.update("insert into registers (id, restaurant_id, name, active, created_at) "
+                + "values (?, ?, 'Kiosk register', true, now())", second, restaurantId);
+
+        // A second drawer may trade at the same time, which is the whole point of the step.
+        assertThat(openShiftOn(second)).isEqualTo(1);
+        // The same drawer twice is still refused, which is the rule V36 wrote, now per register.
+        assertThatThrownBy(() -> openShiftOn(mainRegister)).hasMessageContaining("shifts_one_open_key");
+    }
+
+    @Test
+    void theAllocationStepLeavesEveryStoredPaymentAndReceiptExactlyAsItWas() {
+        migrateToTheVersionBeforeTheRegisterStep();
+        seedOneOpenShiftAtV40();
+        Map<String, Object> paymentBefore = jdbc.queryForMap(
+                "select status, amount_centavos, provider_payment_id, paid_at from payments");
+        Map<String, Integer> before = counts();
+
+        assertThat(flyway("42").migrate().migrationsExecuted).isEqualTo(2);
+
+        assertThat(counts()).isEqualTo(before);
+        assertThat(jdbc.queryForMap("select status, amount_centavos, provider_payment_id, paid_at from payments"))
+                .as("a payment taken before mixed tender reads back unchanged").isEqualTo(paymentBefore);
+        // The ledger arrives empty: a bill that predates it has no row, which is what "this bill is its one
+        // payment" is stored as.
+        assertThat(jdbc.queryForObject("select count(*) from subject_settlements", Integer.class)).isZero();
+    }
+
+    @Test
+    void aBillCanNeverBeStoredSettledForMoreThanItOwes() {
+        migrateToTheVersionBeforeTheRegisterStep();
+        seedOneOpenShiftAtV40();
+        flyway("42").migrate();
+        UUID orderId = jdbc.queryForObject("select id from orders", UUID.class);
+
+        assertThatThrownBy(() -> jdbc.update("insert into subject_settlements (id, restaurant_id, order_id, "
+                        + "amount_due_centavos, settled_centavos, status, version, created_at, updated_at) "
+                        + "values (?, ?, ?, 31000, 31001, 'OPEN', 0, now(), now())",
+                UUID.randomUUID(), restaurantId, orderId))
+                .hasMessageContaining("subject_settlements_settled_bounded");
+
+        // And a bill that owes nothing is storable only as settled, so a zero bill is never left waiting.
+        assertThatThrownBy(() -> jdbc.update("insert into subject_settlements (id, restaurant_id, order_id, "
+                        + "amount_due_centavos, settled_centavos, status, version, created_at, updated_at) "
+                        + "values (?, ?, ?, 31000, 31000, 'OPEN', 0, now(), now())",
+                UUID.randomUUID(), restaurantId, orderId))
+                .hasMessageContaining("subject_settlements_status_consistent");
+    }
+
+    @Test
+    void theSettleableKeysStillAdmitOnlyOneLivePaymentPerBill() {
+        migrateToTheVersionBeforeTheRegisterStep();
+        seedOneOpenShiftAtV40();
+        flyway("42").migrate();
+        UUID orderId = jdbc.queryForObject("select id from orders", UUID.class);
+
+        // The order already has one PAID payment. A second live one against the same order is what the narrowed
+        // index refuses, which is what keeps "one checkout at a time" true while several tenders are allowed.
+        assertThatThrownBy(() -> insertPayment(orderId, "PENDING"))
+                .hasMessageContaining("payments_restaurant_order_key");
+        // A failed attempt is not live, so it may sit alongside the settled one.
+        assertThat(insertPayment(orderId, "FAILED")).isEqualTo(1);
+    }
+
+    @Test
+    void thePrintingStepArrivesEmptyAndRefusesADocumentThatNamesTheWrongSubject() {
+        migrateToTheVersionBeforeTheRegisterStep();
+        seedOneOpenShiftAtV40();
+        Map<String, Integer> before = counts();
+
+        assertThat(flyway("43").migrate().migrationsExecuted).isEqualTo(3);
+
+        assertThat(counts()).isEqualTo(before);
+        assertThat(jdbc.queryForObject("select count(*) from print_jobs", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from register_printers", Integer.class)).isZero();
+        UUID registerId = jdbc.queryForObject("select id from registers where restaurant_id = ?", UUID.class,
+                restaurantId);
+        // A roll width the product does not print on cannot be paired at all.
+        assertThatThrownBy(() -> jdbc.update("insert into register_printers (id, restaurant_id, register_id, "
+                        + "role, paper, transport, device_label, active, created_at, updated_at) "
+                        + "values (?, ?, ?, 'RECEIPT', 'A4', 'WEBSERIAL', 'Epson', true, now(), now())",
+                UUID.randomUUID(), restaurantId, registerId))
+                .hasMessageContaining("register_printers_paper_valid");
+    }
+
+    @Test
+    void theOfflineStepArrivesEmptyAndCanHoldNothingButCash() {
+        migrateToTheVersionBeforeTheRegisterStep();
+        seedOneOpenShiftAtV40();
+        Map<String, Integer> before = counts();
+
+        assertThat(flyway("44").migrate().migrationsExecuted).isEqualTo(4);
+
+        assertThat(counts()).isEqualTo(before);
+        assertThat(jdbc.queryForObject("select count(*) from offline_commands", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from catalog_snapshots", Integer.class)).isZero();
+        UUID registerId = jdbc.queryForObject("select id from registers where restaurant_id = ?", UUID.class,
+                restaurantId);
+        jdbc.update("insert into catalog_snapshots (id, restaurant_id, version, digest, signature, payload, "
+                        + "issued_at) values (?, ?, 1, repeat('a', 64), repeat('b', 64), '{}'::jsonb, now())",
+                UUID.randomUUID(), restaurantId);
+
+        // A card payment is not merely hidden by a screen: it cannot be queued at all.
+        assertThatThrownBy(() -> jdbc.update("insert into offline_commands (id, restaurant_id, register_id, "
+                        + "snapshot_version, kind, state, payload, occurred_at, created_at) "
+                        + "values (?, ?, ?, 1, 'COLLECT_CARD', 'QUEUED', '{}'::jsonb, now(), now())",
+                UUID.randomUUID(), restaurantId, registerId))
+                .hasMessageContaining("offline_commands_kind_valid");
+    }
+
+    @Test
+    void theTrailAcceptsTheProgramsNewEventsAndStillRefusesOneItDoesNotName() {
+        migrateToTheVersionBeforeTheRegisterStep();
+        seedOneOpenShiftAtV40();
+        int eventsBefore = jdbc.queryForObject("select count(*) from audit_events", Integer.class);
+
+        assertThat(flyway("45").migrate().migrationsExecuted).isEqualTo(5);
+
+        assertThat(jdbc.queryForObject("select count(*) from audit_events", Integer.class)).isEqualTo(eventsBefore);
+        assertThat(insertAuditEvent("HELD_CART_RECALLED")).isEqualTo(1);
+        assertThat(insertAuditEvent("TERMINAL_UNLOCKED")).isEqualTo(1);
+        assertThatThrownBy(() -> insertAuditEvent("SOMETHING_NEW"))
+                .hasMessageContaining("audit_events_event_valid");
+    }
+
+    @Test
+    void theHeldCartStepArrivesEmptyAndKeepsACartHonestAboutItsTable() {
+        migrateToTheVersionBeforeTheRegisterStep();
+        seedOneOpenShiftAtV40();
+        Map<String, Integer> before = counts();
+
+        assertThat(flyway("46").migrate().migrationsExecuted).isEqualTo(6);
+
+        assertThat(counts()).isEqualTo(before);
+        assertThat(jdbc.queryForObject("select count(*) from held_carts", Integer.class)).isZero();
+        // A dine-in cart names its table and a takeout cart names none, which is one biconditional rather than
+        // two rules a screen has to remember.
+        assertThatThrownBy(() -> jdbc.update("insert into held_carts (id, restaurant_id, held_by, channel, "
+                        + "line_count, payload, state, held_at, created_at, updated_at) "
+                        + "values (?, ?, ?, 'DINE_IN_STAFF', 1, '{}'::jsonb, 'HELD', now(), now(), now())",
+                UUID.randomUUID(), restaurantId, staffId()))
+                .hasMessageContaining("held_carts_table_matches_channel");
+    }
+
+    @Test
+    void theWholeCashierProgramMigratesInSixStepsAndIsRepeatable() {
+        migrateToTheVersionBeforeTheRegisterStep();
+        seedOneOpenShiftAtV40();
+        Map<String, Integer> before = counts();
+
+        assertThat(flyway("46").migrate().migrationsExecuted)
+                .as("a V40 database reaches the head in six steps").isEqualTo(6);
+        assertThat(flyway("46").migrate().migrationsExecuted).isZero();
+        assertThat(flyway("46").info().current().getVersion().getVersion()).isEqualTo("46");
+        assertThat(counts()).as("the restaurant's working day survived all six").isEqualTo(before);
+
+        // And from nothing at all, which is what a fresh deployment does.
+        flyway("46").clean();
+        assertThat(flyway("46").migrate().targetSchemaVersion).isEqualTo("46");
+        for (String table : List.of("registers", "staff_terminal_credentials", "subject_settlements",
+                "register_printers", "print_jobs", "catalog_snapshots", "offline_commands", "held_carts")) {
+            assertThat(jdbc.queryForObject("select count(*) from " + table, Integer.class)).as(table).isZero();
+        }
+    }
+
+    private void migrateToTheVersionBeforeTheRegisterStep() {
+        migrateToTheVersionBeforeTheRoutingStep();
+        // Every step from the routing one up to the drawer's own, so the seed below is a V40 database.
+        assertThat(flyway("40").migrate().targetSchemaVersion).isEqualTo("40");
+    }
+
+    /** A drawer open on the one register this restaurant had before registers were named. */
+    private UUID seedOneOpenShiftAtV40() {
+        UUID shiftId = UUID.randomUUID();
+        jdbc.update("insert into shifts (id, restaurant_id, business_date, status, opened_by, opened_at, "
+                        + "opening_float_centavos, open_request_id) "
+                        + "values (?, ?, date '2026-12-11', 'OPEN', ?, now(), 200000, ?)",
+                shiftId, restaurantId, staffId(), UUID.randomUUID());
+        return shiftId;
+    }
+
+    private UUID staffId() {
+        return jdbc.queryForObject("select id from staff_users where restaurant_id = ? limit 1", UUID.class,
+                restaurantId);
+    }
+
+    private int openShiftOn(UUID registerId) {
+        return jdbc.update("insert into shifts (id, restaurant_id, register_id, business_date, status, "
+                        + "opened_by, opened_at, opening_float_centavos, open_request_id) "
+                        + "values (?, ?, ?, date '2026-12-12', 'OPEN', ?, now(), 100000, ?)",
+                UUID.randomUUID(), restaurantId, registerId, staffId(), UUID.randomUUID());
+    }
+
+    private int insertPayment(UUID orderId, String status) {
+        return jdbc.update("insert into payments (id, restaurant_id, order_id, provider, environment, status, "
+                        + "amount_centavos, created_at, updated_at) "
+                        + "values (?, ?, ?, 'FAKE', 'TEST', ?, 1000, now(), now())",
+                UUID.randomUUID(), restaurantId, orderId, status);
+    }
+
+    private int insertAuditEvent(String event) {
+        return jdbc.update("insert into audit_events (id, restaurant_id, event, occurred_at) "
+                + "values (?, ?, ?, now())", UUID.randomUUID(), restaurantId, event);
+    }
+
     // ------------------------------------------------------------------ the whole run, both ways round
 
     @Test

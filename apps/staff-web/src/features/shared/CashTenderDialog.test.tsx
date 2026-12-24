@@ -42,14 +42,32 @@ function openTender(props: Partial<Parameters<typeof CashTenderDialog>[0]> = {})
   );
 }
 
+/** Only the tender: the dialog also reads which drawer this terminal works, and that read carries no body. */
+function tenderCalls() {
+  return fetchMock.mock.calls.filter(([input]) => String(input) === TENDER_PATH);
+}
+
 function bodyOf(call = -1) {
-  return JSON.parse(String(fetchMock.mock.calls.at(call)?.[1]?.body)) as Record<string, unknown>;
+  return JSON.parse(String(tenderCalls().at(call)?.[1]?.body)) as Record<string, unknown>;
+}
+
+/** Answers the tender with one response, leaving the terminal's own reads answering as they do. */
+function answerTender(response: Promise<Response>) {
+  const answered = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation((input, init) => (String(input) === TENDER_PATH ? response : answered(input, init)));
 }
 
 beforeEach(() => {
   fetchMock.mockReset();
   onClose.mockReset();
   onCollected.mockReset();
+  // The dialog asks which drawer this terminal is working, so a settled sale can print on that register's
+  // printer. These cases run at a terminal with no shift open: no drawer, no paired printer, and the browser's
+  // own print dialog is the declared fallback.
+  fetchMock.mockImplementation((input) =>
+    String(input).startsWith("/api/shifts/current")
+      ? Promise.resolve(new Response(null, { status: 204 }))
+      : json({ title: "unexpected" }, 500));
   vi.stubGlobal("fetch", fetchMock);
   vi.stubGlobal("crypto", { ...globalThis.crypto, randomUUID: vi.fn(() => REQUEST_KEY) });
 });
@@ -78,7 +96,7 @@ describe("CashTenderDialog", () => {
 
     fireEvent.change(field, { target: { value: "10342.01" } });
     expect(confirm).toBeDisabled();
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(tenderCalls()).toHaveLength(0);
   });
 
   it("fills the field from a quick tender and offers no note smaller than the amount due", () => {
@@ -96,20 +114,20 @@ describe("CashTenderDialog", () => {
   });
 
   it("sends the amount it showed with one request key, and reads back the change the server computed", async () => {
-    fetchMock.mockReturnValueOnce(json(collected()));
+    answerTender(json(collected()));
     openTender();
 
     fireEvent.change(screen.getByLabelText(/Cash received/), { target: { value: "500" } });
     fireEvent.click(screen.getByRole("button", { name: "Confirm cash payment" }));
 
     await waitFor(() => expect(screen.getByTestId("cash-change")).toHaveTextContent("₱158.00"));
-    expect(fetchMock.mock.calls[0][0]).toBe(TENDER_PATH);
+    expect(tenderCalls()).toHaveLength(1);
     expect(bodyOf()).toEqual({ clientRequestId: REQUEST_KEY, tenderedCentavos: 50_000, expectedAmountDueCentavos: 34_200 });
     expect(onCollected).toHaveBeenCalledWith(collected());
   });
 
   it("clears the tender after a refusal, so nobody confirms a figure they did not read", async () => {
-    fetchMock.mockReturnValueOnce(problem("payment-in-progress"));
+    answerTender(problem("payment-in-progress"));
     openTender();
 
     fireEvent.change(screen.getByLabelText(/Cash received/), { target: { value: "500" } });
@@ -122,7 +140,7 @@ describe("CashTenderDialog", () => {
   });
 
   it("re-reads the subject when the amount moved, and shows the new figure rather than retrying", async () => {
-    fetchMock.mockReturnValueOnce(problem("cash-amount-changed"));
+    answerTender(problem("cash-amount-changed"));
     const onAmountChanged = vi.fn().mockResolvedValue(28_000);
     openTender({ onAmountChanged });
 
@@ -133,7 +151,7 @@ describe("CashTenderDialog", () => {
     expect(onAmountChanged).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("alert")).toHaveTextContent("The amount due changed.");
     expect(screen.getByRole("button", { name: "Confirm cash payment" })).toBeDisabled();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(tenderCalls()).toHaveLength(1);
     expect(onCollected).not.toHaveBeenCalled();
   });
 });

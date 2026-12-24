@@ -46,7 +46,9 @@ describe("protected layout", () => {
     setRequestCookies(sessionCookies(ADMIN_PROFILE));
     render(await ProtectedLayout({ children: <p>Page body</p> }));
     expect(screen.getByRole("banner")).toHaveTextContent("QuickDish");
-    expect(within(screen.getByRole("navigation", { name: "Primary" })).getAllByRole("link")).toHaveLength(16);
+    // The console areas an administrator gets, which `AppShell.test.tsx` names one by one. The Operations band
+    // belongs to the two roles that work a terminal and is not in this sidebar.
+    expect(within(screen.getByRole("navigation", { name: "Primary" })).getAllByRole("link")).toHaveLength(14);
     expect(screen.getByRole("main")).toHaveTextContent("Page body");
   });
 

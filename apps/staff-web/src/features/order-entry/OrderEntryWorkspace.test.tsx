@@ -166,6 +166,9 @@ function bodyOf(call = -1) {
 
 beforeEach(() => {
   fetchMock.mockReset();
+  // The counter keeps its cart in session storage so a reload comes back with the lines the cashier keyed. One
+  // jsdom serves every case in this file, so each one starts at a terminal nobody has keyed anything into yet.
+  window.sessionStorage.clear();
   vi.stubGlobal("fetch", fetchMock);
   vi.stubGlobal("crypto", { ...globalThis.crypto, randomUUID: vi.fn(() => REQUEST_KEY) });
 });

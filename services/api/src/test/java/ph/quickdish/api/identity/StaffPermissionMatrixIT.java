@@ -21,6 +21,7 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.TestPropertySource;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -52,6 +53,10 @@ import ph.quickdish.api.testing.StaffTestTokens;
 @ActiveProfiles("test")
 @Testcontainers
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+// Every request comes from the loopback address, so the whole class looks like one client to RateLimitFilter, and
+// the sweep below sends one request per route with no token at all. RateLimitIT asserts the request budget; this
+// class asserts who each route admits, which a 429 in the middle of the table would hide.
+@TestPropertySource(properties = "quickdish.rate-limit.enabled=false")
 class StaffPermissionMatrixIT {
 
     @Container
@@ -225,7 +230,36 @@ class StaffPermissionMatrixIT {
                 Route.get("/api/staff/v1/promotions", StaffPermission.PROMOTION_READ),
                 Route.post("/api/staff/v1/promotions", StaffPermission.PROMOTION_WRITE),
                 Route.get("/api/staff/v1/staff", StaffPermission.STAFF_READ),
-                Route.post("/api/staff/v1/staff", StaffPermission.STAFF_WRITE));
+                Route.post("/api/staff/v1/staff", StaffPermission.STAFF_WRITE),
+
+                // ------------------------------------- phase 5: several drawers, paired printers, offline cash
+                // Reopening a locked terminal. It is under /auth for the tightest rate-limit budget and is the
+                // one route there that needs a session: the lock kept one, and the code only proves the member it
+                // already names is still standing at the till.
+                Route.post("/api/staff/v1/auth/unlock", StaffPermission.TERMINAL_UNLOCK),
+                // Which drawers exist is read by everyone who opens a shift; naming or retiring one moves where
+                // money is attributed, so the counter does not hold it and no override reaches it.
+                Route.get("/api/staff/v1/registers", StaffPermission.REGISTER_READ),
+                Route.post("/api/staff/v1/registers", StaffPermission.REGISTER_WRITE),
+                Route.get("/api/staff/v1/registers/" + NOTHING + "/printers", StaffPermission.PRINTER_READ),
+                Route.post("/api/staff/v1/registers/" + NOTHING + "/printers", StaffPermission.PRINTER_WRITE),
+                // Queueing a document is deliberately absent. Its matcher admits either printing permission, but
+                // which one a request actually needs is decided in PrintJobService from the kind it names — a
+                // receipt copy is the act an auditor asks about, a kitchen ticket is kitchen work — so a bodyless
+                // probe cannot state the rule. It belongs with the five other permissions this file excludes for
+                // being judged where the thing they guard is produced.
+                Route.post("/api/staff/v1/print-jobs/" + NOTHING + "/retry", StaffPermission.PRINT_JOB_RETRY),
+                // Reporting what the device did produces no document and takes no money, so it is held wherever
+                // reading the pairings is.
+                Route.post("/api/staff/v1/print-jobs/" + NOTHING + "/result", StaffPermission.PRINTER_READ),
+                // Taking cash through an outage is counter work; deciding what happens to an act the server
+                // refused is a correction, which belongs to the owner and the shift lead.
+                Route.get("/api/staff/v1/offline/catalog-snapshot", StaffPermission.OFFLINE_OPERATE),
+                Route.post("/api/staff/v1/offline/commands", StaffPermission.OFFLINE_OPERATE),
+                Route.get("/api/staff/v1/offline/conflicts", StaffPermission.OFFLINE_RESOLVE),
+                // A share's receipt is printed and recorded exactly as an order's is, under the same permission.
+                Route.post("/api/staff/v1/tabs/" + NOTHING + "/shares/" + NOTHING + "/receipt/prints",
+                        StaffPermission.RECEIPT_REPRINT));
     }
 
     private static Stream<org.junit.jupiter.params.provider.Arguments> routesByRole() {

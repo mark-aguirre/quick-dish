@@ -65,7 +65,7 @@ function post(body: unknown, cookie: string = sessionCookies(), extra: Record<st
 describe("operation table", () => {
   it("reaches the backend only through staff paths of the generated contract", async () => {
     const entries = Object.entries(proxyModule.STAFF_OPERATIONS);
-    expect(entries).toHaveLength(111);
+    expect(entries).toHaveLength(134);
     for (const [name, operation] of entries) {
       fetchMock.mockReset();
       fetchMock.mockResolvedValue(jsonResponse({}));
@@ -87,7 +87,11 @@ describe("operation table", () => {
       const [call] = upstreamCalls();
       expect(call.method, name).toBe(operation.method.toUpperCase());
       expect(call.url.pathname, name).toBe(operation.path.replace(/\{(\w+)\}/g, "id-1"));
-      expect(call.url.pathname, name).toMatch(/^\/api\/staff\/v1\/(?!auth\/)/);
+      // No token-minting endpoint is reachable through the generic proxy: signing in, refreshing, signing out
+      // and the password paths all handle their own cookies. Reopening a locked terminal is the one `auth` path
+      // that belongs here, because the lock kept the session and the request carries the cookies it already had.
+      if (name !== "unlockTerminal") expect(call.url.pathname, name).toMatch(/^\/api\/staff\/v1\/(?!auth\/)/);
+      else expect(call.url.pathname, name).toBe("/api/staff/v1/auth/unlock");
     }
   });
   it("admits each operation to the roles its permission reaches", () => {

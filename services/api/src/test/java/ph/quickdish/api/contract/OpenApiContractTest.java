@@ -1265,8 +1265,11 @@ class OpenApiContractTest {
                         "discountCentavos")
                 .doesNotContain("customerName", "idReference");
         assertThat(map(at(schemas, "Receipt", "properties")).keySet()).doesNotContain("statutoryCustomerName");
+        // The staff copy names the receipt row it rendered, which is what a print job points at: a queued
+        // document has to say which document it is, and the number alone is not a key. It is the restaurant's own
+        // identifier for its own receipt, which is why the rule above still refuses every tenant and public id.
         assertThat(map(at(schemas, "StaffReceipt", "properties")).keySet())
-                .containsExactlyInAnyOrder("receipt", "statutoryCustomerName", "prints", "reprint");
+                .containsExactlyInAnyOrder("receiptId", "receipt", "statutoryCustomerName", "prints", "reprint");
         // Every amount of the block is required: a reader never has to guess whether a number was omitted.
         assertThat((List<Object>) at(schemas, "ReceiptAmounts", "required"))
                 .containsExactlyInAnyOrderElementsOf(map(at(schemas, "ReceiptAmounts", "properties")).keySet());

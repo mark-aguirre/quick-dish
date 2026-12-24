@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   MAX_COUNT_CENTAVOS,
   MAX_FLOAT_CENTAVOS,
+  MAX_REGISTER_NAME_LENGTH,
   amountError,
   businessDateChoice,
   businessDateLabel,
@@ -11,14 +12,19 @@ import {
   expectedDrawerCentavos,
   isZRead,
   noteError,
+  canManageRegisters,
+  defaultRegisterId,
+  openableRegisters,
   readPaperOf,
   readRefusal,
+  registerNameError,
+  registerRefusal,
   shiftRefusal,
   varianceCentavos,
   varianceTone,
   varianceWording,
 } from "./shift-view";
-import { registerRead, zRead } from "./shift-fixtures";
+import { REGISTER_ID, SECOND_REGISTER_ID, register, registerRead, zRead } from "./shift-fixtures";
 
 const drawer = {
   openingFloatCentavos: 200_000,
@@ -122,5 +128,59 @@ describe("the read document", () => {
 
   it("falls back to the 80 mm roll for a paper size it does not print on", () => {
     expect([readPaperOf("58mm"), readPaperOf("a4"), readPaperOf(undefined), readPaperOf("letter")]).toEqual(["58mm", "a4", "80mm", "80mm"]);
+  });
+});
+
+describe("which drawer a terminal is working", () => {
+  it("offers only the drawers still in use", () => {
+    const live = register();
+    const retired = register({ id: SECOND_REGISTER_ID, name: "Old till", active: false, openShiftId: null });
+
+    expect(openableRegisters([live, retired]).map((drawer) => drawer.id)).toEqual([REGISTER_ID]);
+  });
+
+  it("lands on the drawer that is trading, so a cashier joining mid-shift finds their own", () => {
+    const idle = register({ id: SECOND_REGISTER_ID, name: "Kiosk", openShiftId: null });
+    const trading = register();
+
+    expect(defaultRegisterId([idle, trading])).toBe(REGISTER_ID);
+  });
+
+  it("keeps the drawer this terminal already chose, even when another one is trading", () => {
+    const chosen = register({ id: SECOND_REGISTER_ID, name: "Kiosk", openShiftId: null });
+
+    expect(defaultRegisterId([register(), chosen], SECOND_REGISTER_ID)).toBe(SECOND_REGISTER_ID);
+  });
+
+  it("falls back to the first live drawer, and to nothing when there is none", () => {
+    expect(defaultRegisterId([register({ openShiftId: null })])).toBe(REGISTER_ID);
+    expect(defaultRegisterId([register({ active: false, openShiftId: null })])).toBeUndefined();
+    expect(defaultRegisterId([])).toBeUndefined();
+  });
+
+  it("keeps naming and retiring a drawer away from the counter", () => {
+    expect(canManageRegisters(["ADMIN"])).toBe(true);
+    expect(canManageRegisters(["MANAGER"])).toBe(true);
+    expect(canManageRegisters(["CASHIER"])).toBe(false);
+    expect(canManageRegisters(["KITCHEN"])).toBe(false);
+  });
+
+  it("checks a drawer's name before it is sent", () => {
+    expect(registerNameError("Register 2")).toBeUndefined();
+    expect(registerNameError("   ")).toContain("Give the register a name");
+    expect(registerNameError("x".repeat(MAX_REGISTER_NAME_LENGTH + 1))).toContain("60 characters");
+    expect(registerNameError("Till\u0007")).toContain("control characters");
+  });
+
+  it("says every refused register act in the console's own words", () => {
+    expect(registerRefusal("register-name-taken")).toContain("already has that name");
+    expect(registerRefusal("register-has-open-shift")).toContain("Count and close it");
+    expect(registerRefusal("register-limit-reached")).toContain("Retire one");
+    expect(registerRefusal(undefined)).toContain("Try again");
+  });
+
+  it("explains a close the offline queue is holding, rather than a generic failure", () => {
+    expect(shiftRefusal("offline-commands-unsynced")).toContain("hasn't synced");
+    expect(readRefusal("offline-commands-unsynced")).toContain("hasn't synced");
   });
 });

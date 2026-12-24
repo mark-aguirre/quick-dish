@@ -11,6 +11,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import ph.quickdish.api.common.tenant.TenantContext;
 import ph.quickdish.api.common.tenant.TenantId;
@@ -86,6 +87,11 @@ public class SettlementService {
      *         have
      */
     @PreAuthorize("hasAuthority('PERM_PAYMENT_READ')")
+    // The bill, its tenders and the subject behind them are read in one transaction, which the collaborators
+    // require rather than open: the subject lookup and the allocation query are both MANDATORY, so a read with no
+    // transaction of its own fails outright. It is read-only, which is also what makes the three figures agree
+    // with each other rather than with three different moments.
+    @Transactional(readOnly = true)
     public SubjectSettlementView read(SubjectPath path, UUID subjectId) {
         Objects.requireNonNull(path, "path");
         Objects.requireNonNull(subjectId, "subjectId");
@@ -101,6 +107,10 @@ public class SettlementService {
      *         a whole-bill cash tender already raises
      */
     @PreAuthorize("hasAuthority('PERM_PAYMENT_CASH_COLLECT')")
+    // The tender and the balance it leaves are one answer, so they are read in the transaction that took the
+    // money rather than in one opened after it: the subject lookup and the allocation query are MANDATORY, and a
+    // balance read outside the write could state a figure a concurrent tender had already moved.
+    @Transactional
     public Collected addCash(SubjectPath path, UUID subjectId, CashTenderCommand command) {
         Objects.requireNonNull(path, "path");
         Objects.requireNonNull(subjectId, "subjectId");

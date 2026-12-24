@@ -8,7 +8,7 @@ describe("staff route access policy", () => {
     expect(groupedRoutesFor(["ADMIN"]).map((group) => [group.label, group.routes.map((route) => route.label)])).toEqual([
       ["Setup", ["Menu", "Categories", "Tables & QR"]],
       ["Sales", ["Discount claims", "Promotions", "Payments", "Reports"]],
-      ["Administration", ["Audit log", "Privacy", "Staff", "Settings"]],
+      ["Administration", ["Audit log", "Privacy", "Staff", "Settings", "Registers", "Printers", "Offline queue"]],
     ]);
     // Every area but the launcher, which belongs to the two roles that work a terminal.
     expect(routesFor(["ADMIN"])).toHaveLength(STAFF_ROUTES.length - 1);
@@ -39,6 +39,11 @@ describe("staff route access policy", () => {
       "payments",
       "reports",
       "audit",
+      // The drawers, the printers and the offline queue: floor setup and floor corrections, which is why a shift
+      // lead holds them beside the owner while the counter holds neither.
+      "registers",
+      "printers",
+      "offline",
     ]);
   });
 
@@ -84,7 +89,7 @@ describe("staff route access policy", () => {
   });
 
   it("refuses a cashier and a cook every area their role cannot act on", () => {
-    const refusedToCashier: readonly StaffRouteId[] = ["menu", "categories", "tables", "kitchen", "promotions", "reports", "audit", "privacy", "staff", "settings"];
+    const refusedToCashier: readonly StaffRouteId[] = ["menu", "categories", "tables", "kitchen", "promotions", "reports", "audit", "privacy", "staff", "settings", "registers", "printers", "offline"];
     for (const id of refusedToCashier) {
       expect(canAccessRoute(["CASHIER"], id), id).toBe(false);
       expect(canAccessRoute(["ADMIN"], id), id).toBe(true);

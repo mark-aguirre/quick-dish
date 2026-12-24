@@ -22,7 +22,7 @@ describe("the audit event catalog", () => {
   it("labels every name the contract declares, and labels nothing twice", () => {
     const names = Object.keys(AUDIT_EVENT_LABELS);
 
-    expect(names).toHaveLength(75);
+    expect(names).toHaveLength(92);
     for (const name of names) {
       const label = AUDIT_EVENT_LABELS[name as keyof typeof AUDIT_EVENT_LABELS];
       expect(auditEventNameSchema.safeParse(name).success, name).toBe(true);

@@ -76,11 +76,11 @@ function renderShell(profile = ADMIN_PROFILE) {
 }
 
 describe("AppShell", () => {
-  it("offers an administrator the sixteen areas in order and marks the current one", () => {
+  it("offers an administrator the console areas in order and marks the current one", () => {
     renderShell();
     const links = within(screen.getByRole("navigation", { name: "Primary" })).getAllByRole("link");
-    expect(links.map((link) => link.textContent)).toEqual(["Menu", "Categories", "Tables & QR", "Discount claims", "Promotions", "Payments", "Reports", "Audit log", "Privacy", "Staff", "Settings"]);
-    expect(links.map((link) => link.getAttribute("href"))).toEqual(["/menu", "/categories", "/tables", "/discounts", "/promotions", "/payments", "/reports", "/audit", "/privacy", "/staff", "/settings"]);
+    expect(links.map((link) => link.textContent)).toEqual(["Menu", "Categories", "Tables & QR", "Discount claims", "Promotions", "Payments", "Reports", "Audit log", "Privacy", "Staff", "Settings", "Registers", "Printers", "Offline queue"]);
+    expect(links.map((link) => link.getAttribute("href"))).toEqual(["/menu", "/categories", "/tables", "/discounts", "/promotions", "/payments", "/reports", "/audit", "/privacy", "/staff", "/settings", "/registers", "/printers", "/offline"]);
     expect(screen.queryByRole("link", { name: "Orders" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Menu" })).not.toHaveAttribute("aria-current");
   });
@@ -103,7 +103,8 @@ describe("AppShell", () => {
       "qs-nav-group-sales",
       "qs-nav-group-administration",
     ]);
-    expect(lists.map((list) => within(list).getAllByRole("link").length)).toEqual([3, 4, 4]);
+    // Administration carries the drawers, the printers and the offline queue alongside the four it always had.
+    expect(lists.map((list) => within(list).getAllByRole("link").length)).toEqual([3, 4, 7]);
     for (const heading of ["Setup", "Sales", "Administration"]) {
       expect(screen.getByText(heading)).toBeInTheDocument();
     }
@@ -164,8 +165,11 @@ describe("AppShell", () => {
       "Privacy",
       "Staff",
       "Settings",
+      "Registers",
+      "Printers",
+      "Offline queue",
     ]);
-    expect(container.querySelectorAll(".qs-nav__icon svg[aria-hidden='true']")).toHaveLength(11);
+    expect(container.querySelectorAll(".qs-nav__icon svg[aria-hidden='true']")).toHaveLength(14);
     expect(within(navigationLandmark).queryAllByRole("img")).toHaveLength(0);
   });
   it("shows actionable navigation counts and refreshes them from live events", async () => {

@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StaffRole } from "../../lib/staff-access";
 import { ShiftWorkspace } from "./ShiftWorkspace";
-import { SHIFT_ID, closedShift, currentShift, registerRead, zRead } from "./shift-fixtures";
+import { REGISTER_ID, SECOND_REGISTER_ID, SHIFT_ID, closedShift, currentShift, register, registerRead, zRead } from "./shift-fixtures";
 
 const fetchMock = vi.fn<typeof fetch>();
 const REQUEST_KEY = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -19,13 +19,20 @@ interface Routes {
   open?: boolean;
   shifts?: unknown[];
   zReads?: unknown[];
+  /** The restaurant's drawers, which the chooser at the top of the screen is drawn from. */
+  registers?: unknown[];
 }
 
-function routeShifts({ open = true, shifts = [closedShift()], zReads = [zRead()] }: Routes = {}) {
+function routeShifts({ open = true, shifts = [closedShift()], zReads = [zRead()], registers }: Routes = {}) {
+  // The drawer list has to agree with the open shift: the day panel counts every register still trading, so a
+  // register that still names an open shift would block a Z-read in a case that opened no shift at all.
+  const drawers = registers ?? [register(open ? {} : { openShiftId: null })];
   fetchMock.mockImplementation((input, init) => {
     const url = String(input);
     const method = init?.method ?? "GET";
-    if (url === "/api/shifts/current") return open ? json(currentShift()) : noContent();
+    // The screen reads the restaurant's drawers before anything else, then asks for the chosen one's open shift.
+    if (url === "/api/shifts/registers" && method === "GET") return json({ items: drawers });
+    if (url.startsWith("/api/shifts/current")) return open ? json(currentShift()) : noContent();
     if (url.startsWith("/api/shifts?") && method === "GET") return json(page(shifts));
     if (url.startsWith("/api/z-reads?") && method === "GET") return json(page(zReads));
     if (url.endsWith("/x-reads") && method === "POST") return json(registerRead());
@@ -38,11 +45,19 @@ function routeShifts({ open = true, shifts = [closedShift()], zReads = [zRead()]
 async function openWorkspace(roles: StaffRole[] = ["MANAGER"], routes: Routes = {}) {
   routeShifts(routes);
   render(<ShiftWorkspace roles={roles} />);
-  await screen.findByRole("heading", { name: "This shift", level: 2 });
+  // The panel names the drawer it is showing once a shift is open on one, and is just "This shift" when none is.
+  await screen.findByRole("heading", { name: /^This shift/, level: 2 });
 }
 
 function callsTo(path: string, method = "POST") {
   return fetchMock.mock.calls.filter(([input, init]) => String(input) === path && (init?.method ?? "GET") === method);
+}
+
+/** Makes one path answer a refusal, leaving every other route the workspace reads answering as it did. */
+function refuse(path: string, code: string, method = "POST") {
+  const answered = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation((input, init) =>
+    String(input) === path && (init?.method ?? "GET") === method ? problem(code) : answered(input, init));
 }
 
 beforeEach(() => {
@@ -60,6 +75,10 @@ describe("the shift screen", () => {
   it("shows the open drawer without ever stating what it should hold", async () => {
     await openWorkspace(["CASHIER"]);
 
+    // Whose drawer this is: with several registers trading, a count means nothing without the name on it.
+    expect(screen.getByRole("heading", { name: "This shift · Main register", level: 2 })).toBeInTheDocument();
+    // One drawer needs no chooser: a restaurant with a single register sees the screen it always saw.
+    expect(screen.queryByTestId("shift-register-chooser")).not.toBeInTheDocument();
     const drawer = screen.getByTestId("shift-live-drawer");
     expect(drawer).toHaveTextContent("Opening float");
     expect(drawer).toHaveTextContent("₱2,000.00");
@@ -114,7 +133,9 @@ describe("the shift screen", () => {
 
   it("explains a day that is already closed instead of numbering a second read", async () => {
     await openWorkspace(["MANAGER"], { open: false });
-    fetchMock.mockImplementationOnce(() => problem("business-day-locked"));
+    // Refused by path rather than by call order: the screen reads its drawers as well as its shifts, so "the
+    // next request" is no longer the same thing as "the read".
+    refuse("/api/z-reads", "business-day-locked");
 
     fireEvent.click(screen.getByRole("button", { name: "Take Z-read" }));
 
@@ -143,5 +164,34 @@ describe("the shift screen", () => {
     await openWorkspace(["CASHIER"]);
     expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
     expect(screen.getByTestId("shift-history")).toHaveTextContent("Waiting for a manager");
+  });
+
+  it("chooses between two drawers and reads the one the cashier picked", async () => {
+    await openWorkspace(["CASHIER"], {
+      registers: [register(), register({ id: SECOND_REGISTER_ID, name: "Kiosk register", openShiftId: null })],
+    });
+
+    const chooser = screen.getByTestId("shift-register-chooser");
+    expect([...chooser.querySelectorAll("option")].map((option) => option.textContent)).toEqual(["Main register", "Kiosk register"]);
+    // The drawer that is trading is the one the screen lands on, so a cashier joining mid-shift sees their own.
+    expect(chooser).toHaveValue(REGISTER_ID);
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some(([input]) => String(input) === `/api/shifts/current?registerId=${REGISTER_ID}`)).toBe(true));
+
+    fireEvent.change(chooser, { target: { value: SECOND_REGISTER_ID } });
+
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some(([input]) => String(input) === `/api/shifts/current?registerId=${SECOND_REGISTER_ID}`)).toBe(true));
+  });
+
+  it("blocks the day while a second drawer is still trading", async () => {
+    await openWorkspace(["MANAGER"], {
+      open: false,
+      registers: [register({ openShiftId: null }), register({ id: SECOND_REGISTER_ID, name: "Kiosk register" })],
+    });
+
+    // Nothing is open on the chosen drawer, but the Z-read is the restaurant's: the other till holds the day.
+    expect(screen.getByTestId("shift-day-blocked")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Take Z-read" })).toBeDisabled();
   });
 });

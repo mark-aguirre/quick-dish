@@ -2,6 +2,8 @@ import type { components } from "@quickdish/api-client";
 
 type Detail = components["schemas"]["StaffOrderDetail"];
 type Refund = components["schemas"]["OrderRefund"];
+type Settlement = components["schemas"]["SubjectSettlement"];
+type Allocation = components["schemas"]["PaymentAllocation"];
 
 export const ORDER_ID = "22222222-2222-4222-8222-222222222222";
 export const ADOBO_ID = "33333333-3333-4333-8333-333333333333";
@@ -106,4 +108,42 @@ export function problem(code: string, status = 409): Response {
 
 export function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+}
+
+/** The payment that settled the single-tender sale above, as the allocations read declares it. */
+export const PAYMENT_ID = "66666666-6666-4666-8666-666666666666";
+export const SECOND_PAYMENT_ID = "88888888-8888-4888-8888-888888888888";
+
+/**
+ * One bill and the tenders against it. The default is a bill settled by one payment, which is every sale this
+ * console refunded before mixed tender existed and is still what an undivided sale answers.
+ */
+export function settlement(allocations?: readonly Partial<Allocation>[]): Settlement {
+  const rows = (allocations ?? [{}]).map((overrides) => allocation(overrides));
+  const settled = rows.filter((row) => row.status === "PAID").reduce((total, row) => total + row.amountCentavos, 0);
+  return {
+    subjectKind: "ORDER",
+    subjectId: ORDER_ID,
+    subjectLabel: "Order 20260323-0007",
+    amountDueCentavos: 45000,
+    settledCentavos: settled,
+    remainingCentavos: Math.max(45000 - settled, 0),
+    status: settled >= 45000 ? "SETTLED" : "OPEN",
+    allocations: rows,
+  };
+}
+
+export function allocation(overrides: Partial<Allocation> = {}): Allocation {
+  return {
+    paymentId: PAYMENT_ID,
+    status: "PAID",
+    method: "gcash",
+    amountCentavos: 45000,
+    tenderedCentavos: null,
+    changeCentavos: null,
+    collectedBy: null,
+    createdAt: "2026-03-23T11:40:00Z",
+    paidAt: "2026-03-23T11:41:00Z",
+    ...overrides,
+  };
 }
