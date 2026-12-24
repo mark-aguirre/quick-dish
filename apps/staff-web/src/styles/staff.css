@@ -2845,44 +2845,51 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--qd-space-2) var(--qd-space-4);
-  margin: 0 0 var(--qd-space-4);
-  padding: var(--qd-space-2) var(--qd-space-4);
-  border: 1.5px solid var(--qh-yellow-border, #e4bb45);
-  border-radius: var(--qd-radius-card);
+  gap: 0 var(--qd-space-2);
+  min-height: var(--qd-target-min);
+  margin: 0 0 var(--qd-space-3);
+  padding: 0 var(--qd-space-2);
+  border: 1px solid var(--qh-yellow-border, #e0ad2f);
+  border-radius: var(--qd-radius-control);
   background: var(--qd-warning-bg);
   color: var(--qd-warning-fg);
 }
 
 .qs-demo-banner__copy {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: var(--qd-space-2);
   min-width: 0;
   margin: 0;
+  white-space: nowrap;
 }
 
 .qs-demo-banner__icon {
   flex: none;
-  margin-top: 2px;
 }
 
 .qs-demo-banner__title {
-  display: block;
+  font-size: 13px;
   font-weight: 800;
 }
 
 .qs-demo-banner__detail {
-  display: block;
-  font-size: 0.875rem;
-  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 0 var(--qd-space-2);
+  border: 1px solid currentcolor;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1;
 }
 
 .qs-demo-banner__actions {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: var(--qd-space-2);
+  gap: 0;
+  margin-left: auto;
 }
 
 .qs-demo-banner__link,
@@ -2890,14 +2897,16 @@
   display: inline-flex;
   align-items: center;
   min-height: var(--qd-target-min);
-  padding: 0 var(--qd-space-3);
-  border: 1.5px solid currentcolor;
+  padding: 0 var(--qd-space-2);
+  border: 0;
   border-radius: var(--qd-radius-control);
   background: transparent;
   color: inherit;
   font: inherit;
+  font-size: 13px;
   font-weight: 700;
   text-decoration: underline;
+  text-underline-offset: 0.18em;
   cursor: pointer;
 }
 
@@ -2918,7 +2927,18 @@
 .qs-demo-banner__error {
   flex-basis: 100%;
   margin: 0;
+  padding: 0 var(--qd-space-1) var(--qd-space-2);
+  font-size: 13px;
   font-weight: 700;
+}
+
+@media (max-width: 420px) {
+  .qs-demo-banner__detail {
+    min-height: auto;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+  }
 }
 
 /* The sign-in page's demo entry point, under the form and behind a hairline "or". */

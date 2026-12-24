@@ -36,14 +36,12 @@ export function DemoBanner() {
     <div className="qs-demo-banner">
       <p className="qs-demo-banner__copy">
         <Eye className="qs-demo-banner__icon" size={18} strokeWidth={2.2} aria-hidden="true" focusable="false" />
-        <span>
-          <strong className="qs-demo-banner__title">Demo (read-only)</strong>
-          <span className="qs-demo-banner__detail">You&apos;re exploring QuickDish with sample data. Nothing you do here is saved.</span>
-        </span>
+        <strong className="qs-demo-banner__title">Demo mode</strong>
+        <span className="qs-demo-banner__detail">Read-only</span>
       </p>
       <div className="qs-demo-banner__actions">
         <Link className="qs-demo-banner__link qd-focusable" href="/signup">
-          Create a restaurant account
+          Create account
         </Link>
         <button type="button" className="qs-demo-banner__signout qd-focusable" disabled={signingOut} aria-busy={signingOut} onClick={() => void signOut()}>
           {signingOut ? "Signing out" : "Sign out"}

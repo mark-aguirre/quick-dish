@@ -103,7 +103,7 @@ describe("demo home", () => {
     expect(screen.getByRole("heading", { level: 2, name: "Kitchen home" })).toBeInTheDocument();
     expect(new Set(document.querySelectorAll("[id]")).size).toBe(document.querySelectorAll("[id]").length);
 
-    expect(screen.getByText("Demo (read-only)")).toBeInTheDocument();
+    expect(screen.getByText("Demo mode")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Back to the console" })).toHaveAttribute("href", "/orders");
   });
@@ -151,7 +151,7 @@ describe("demo station home", () => {
     // The banner is the first thing in the main region, so what the session is cannot be missed.
     const main = screen.getByRole("main");
     expect(main.firstElementChild).toHaveClass("qs-demo-banner");
-    expect(within(main).getByText("Demo (read-only)")).toBeInTheDocument();
+    expect(within(main).getByText("Demo mode")).toBeInTheDocument();
     expect(within(main).getByRole("button", { name: "Sign out" })).toBeInTheDocument();
   });
 
@@ -161,7 +161,7 @@ describe("demo station home", () => {
 
     expect(screen.getByRole("heading", { level: 1, name: "Kitchen home" })).toBeInTheDocument();
     expect(tiles().map((tile) => tile.getAttribute("href"))).toEqual(["/kitchen", "/kitchen#column-new", "/kitchen#column-preparing"]);
-    expect(screen.getByText("Demo (read-only)")).toBeInTheDocument();
+    expect(screen.getByText("Demo mode")).toBeInTheDocument();
   });
 });
 
