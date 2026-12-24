@@ -235,6 +235,44 @@ class DemoReadOnlyIT {
     }
 
     @Test
+    void aStationDemoSessionIsAsReadOnlyAsTheConsoleOneAndReadsNoMore() {
+        // A visitor who chose the counter or the kitchen demo holds that station's role beside DEMO, so the
+        // console can land them on its launcher. The role must change which screen they open and nothing else.
+        String demoCashier = StaffTestTokens.issueFor(jwt, jdbc, casa,
+                List.of(StaffRole.DEMO.name(), StaffRole.CASHIER.name()));
+        String demoKitchen = StaffTestTokens.issueFor(jwt, jdbc, casa,
+                List.of(StaffRole.DEMO.name(), StaffRole.KITCHEN.name()));
+
+        for (String method : UNSAFE_METHODS) {
+            // Taking an order and opening a drawer are the counter's own writes, and this is the one account
+            // holding CASHIER that may not make them.
+            Response refused = http.send(method, "/api/staff/v1/orders", demoCashier, EMPTY_BODY);
+
+            assertThat(refused.status()).as(method + " /orders").isEqualTo(403);
+            assertThat(refused.<String>json("$.type")).as(method + " /orders").isEqualTo(DEMO_READ_ONLY);
+        }
+        assertThat(http.send("POST", "/api/staff/v1/kitchen/orders/" + NOTHING + "/transitions", demoKitchen,
+                EMPTY_BODY).<String>json("$.type"))
+                .as("advancing a ticket is the kitchen's own write").isEqualTo(DEMO_READ_ONLY);
+
+        // The station's own board is still browsable, which is the whole point of offering the experience.
+        assertThat(http.get("/api/staff/v1/kitchen/orders", demoKitchen).status()).isNotIn(401, 403);
+        assertThat(http.get("/api/staff/v1/orders", demoCashier).status()).isNotIn(401, 403);
+        assertThat(http.get("/api/staff/v1/payments", demoCashier).status()).isNotIn(401, 403);
+
+        // A real cashier may read a chair's scene URL and its printed code. A demo cashier may not: whoever
+        // holds one can place real diner orders on the public API with no staff token at all.
+        for (String path : List.of(
+                "/api/staff/v1/tables/" + NOTHING + "/qr.svg",
+                "/api/staff/v1/tables/" + NOTHING + "/chairs/" + NOTHING + "/ordering-link")) {
+            Response response = http.get(path, demoCashier);
+
+            assertThat(response.status()).as(path).isEqualTo(403);
+            assertThat(response.<String>json("$.type")).as(path).isEqualTo(FORBIDDEN);
+        }
+    }
+
+    @Test
     void theOneSideEffectingReadsAreRefusedToo() {
         // The privacy access pack and the claim reads are the staff GETs that write a row. All three need
         // CLAIM_EVIDENCE_READ, which DEMO does not hold, so they are refused with no new code.

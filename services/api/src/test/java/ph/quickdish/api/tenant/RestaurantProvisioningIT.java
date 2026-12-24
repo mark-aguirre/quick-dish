@@ -616,6 +616,119 @@ class RestaurantProvisioningIT {
         throw new AssertionError("The competing credential insert never started waiting on the lock");
     }
 
+    // ---------------------------------------------------------------- demo visitors
+
+    private static String demoVisitorBody(String email, String password, String experience) {
+        String fields = "\"email\":%s,\"displayName\":\"Demo visitor\",\"password\":%s"
+                .formatted(json(email), json(password));
+        return experience == null
+                ? "{%s}".formatted(fields)
+                : "{%s,\"experience\":\"%s\"}".formatted(fields, experience);
+    }
+
+    private HttpResponse<String> putDemoVisitor(UUID restaurantId, String body) throws Exception {
+        return send("PUT", "/api/internal/v1/restaurants/%s/demo-visitor".formatted(restaurantId), OPERATOR_KEY,
+                null, body);
+    }
+
+    private String rolesOf(String email) {
+        return jdbc.queryForObject("select array_to_string(roles, ',') from staff_users where email = ?",
+                String.class, email);
+    }
+
+    @Test
+    void eachDemoExperienceProvisionsItsOwnFixedRoleSet() throws Exception {
+        UUID id = provisionRestaurant("key-0200-aaaa", "demo");
+
+        for (String[] expected : new String[][] {
+                {"FULL", "demo-visitor@quickdish.test", "DEMO"},
+                {"CASHIER", "demo-cashier@quickdish.test", "DEMO,CASHIER"},
+                {"KITCHEN", "demo-kitchen@quickdish.test", "DEMO,KITCHEN"}}) {
+            String experience = expected[0];
+            String email = expected[1];
+
+            HttpResponse<String> response = putDemoVisitor(id, demoVisitorBody(email, PASSWORD, experience));
+
+            assertThat(response.statusCode()).as(experience).isEqualTo(200);
+            assertThat((String) JsonPath.read(response.body(), "$.email")).isEqualTo(email);
+            assertThat((List<String>) JsonPath.read(response.body(), "$.roles")).as(experience)
+                    .containsExactlyInAnyOrder(expected[2].split(","));
+            assertThat(rolesOf(email)).as("as stored, " + experience).isEqualTo(expected[2]);
+            assertThat(response.body()).as(experience).doesNotContain(PASSWORD).doesNotContain("argon2");
+        }
+        assertThat(count("staff_users")).as("the owner plus one account per experience").isEqualTo(4);
+    }
+
+    @Test
+    void anAbsentExperienceStillMeansTheReadOnlyConsoleVisitor() throws Exception {
+        // Every caller written before the chooser existed sends no experience, and must keep provisioning
+        // exactly the account it always did.
+        UUID id = provisionRestaurant("key-0201-aaaa", "demo");
+
+        HttpResponse<String> response = putDemoVisitor(id,
+                demoVisitorBody("demo-visitor@quickdish.test", PASSWORD, null));
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat((List<String>) JsonPath.read(response.body(), "$.roles")).containsExactly("DEMO");
+    }
+
+    @Test
+    void aRepeatRunResetsThePasswordAndLeavesTheRolesAndTheAccountAsTheyWere() throws Exception {
+        UUID id = provisionRestaurant("key-0202-aaaa", "demo");
+        String email = "demo-cashier@quickdish.test";
+        putDemoVisitor(id, demoVisitorBody(email, PASSWORD, "CASHIER"));
+        jdbc.update("update staff_users set status = 'DEACTIVATED' where email = ?", email);
+
+        HttpResponse<String> again = putDemoVisitor(id, demoVisitorBody(email, "a rotated demo password", "CASHIER"));
+
+        assertThat(again.statusCode()).as("re-running the seed converges instead of failing").isEqualTo(200);
+        assertThat(rolesOf(email)).isEqualTo("DEMO,CASHIER");
+        assertThat(jdbc.queryForObject("select status from staff_users where email = ?", String.class, email))
+                .isEqualTo("ACTIVE");
+        String hash = jdbc.queryForObject("select password_hash from staff_users where email = ?", String.class,
+                email);
+        assertThat(passwordEncoder.matches("a rotated demo password", hash)).isTrue();
+        assertThat(passwordEncoder.matches(PASSWORD, hash)).isFalse();
+        assertThat(count("staff_users")).as("still the owner and the one visitor").isEqualTo(2);
+    }
+
+    @Test
+    void switchingAVisitorFromOneExperienceToAnotherIsTheSameCall() throws Exception {
+        UUID id = provisionRestaurant("key-0203-aaaa", "demo");
+        String email = "demo-visitor@quickdish.test";
+        putDemoVisitor(id, demoVisitorBody(email, PASSWORD, "FULL"));
+
+        assertThat(putDemoVisitor(id, demoVisitorBody(email, PASSWORD, "KITCHEN")).statusCode()).isEqualTo(200);
+
+        assertThat(rolesOf(email)).isEqualTo("DEMO,KITCHEN");
+    }
+
+    @Test
+    void aRealMembersAddressIsAConflictRatherThanADemotionToReadOnly() throws Exception {
+        UUID id = provisionRestaurant("key-0204-aaaa", "demo");
+
+        HttpResponse<String> conflict = putDemoVisitor(id, demoVisitorBody("owner@casa.test", PASSWORD, "CASHIER"));
+
+        assertThat(conflict.statusCode()).isEqualTo(409);
+        assertThat((String) JsonPath.read(conflict.body(), "$.type"))
+                .isEqualTo("urn:quickdish:problem:demo-visitor-conflict");
+        assertThat(conflict.body()).doesNotContain(PASSWORD);
+        assertThat(rolesOf("owner@casa.test")).as("the restaurant's own administrator is untouched")
+                .isEqualTo("ADMIN");
+    }
+
+    @Test
+    void anUnknownExperienceIsRefusedBeforeAnyAccountIsTouched() throws Exception {
+        UUID id = provisionRestaurant("key-0205-aaaa", "demo");
+
+        HttpResponse<String> refused = putDemoVisitor(id,
+                demoVisitorBody("demo-admin@quickdish.test", PASSWORD, "ADMIN"));
+
+        assertThat(refused.statusCode()).as("the experience names a fixed role set, so an unknown one is input "
+                + "the server does not have").isEqualTo(400);
+        assertThat(count("staff_users")).isEqualTo(1);
+    }
+
     @Test
     void databaseRejectsStaffEmailsWithControlOrSpaceCharacters() {
         UUID id = provisionRestaurant("key-0105-aaaa", "casa-verde");

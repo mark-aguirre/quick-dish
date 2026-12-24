@@ -139,6 +139,53 @@ class StaffPermissionsTest {
     }
 
     @Test
+    void aDemoVisitorWhoAlsoWorksAStationStillReachesOnlyTheDemoColumn() {
+        // The console offers a station visitor the counter or the kitchen launcher, which it does by giving the
+        // account that station's role. The union would then widen what the visitor may read - a cashier holds
+        // TABLE_SCENE_READ, which is a live ordering credential - so DEMO is a ceiling, not another role.
+        for (StaffRole station : List.of(StaffRole.CASHIER, StaffRole.KITCHEN)) {
+            Set<StaffPermission> held = StaffPermissions.of(List.of(StaffRole.DEMO, station));
+
+            assertThat(held).as(station.name()).containsExactlyInAnyOrderElementsOf(StaffPermissions.DEMO_GRANTED);
+            assertThat(held).as("DEMO + " + station.name() + " reads no credential and writes nothing")
+                    .doesNotContain(TABLE_SCENE_READ, CATALOG_WRITE, ORDER_CANCEL_UNPAID, PAYMENT_CASH_COLLECT,
+                            SHIFT_OPEN);
+            assertThat(StaffPermissions.holds(List.of(StaffRole.DEMO, station), TABLE_SCENE_READ))
+                    .as("holds() answers per role, so the clamp is what the endpoint rules must consult")
+                    .isEqualTo(station == StaffRole.CASHIER);
+        }
+    }
+
+    @Test
+    void aStationDemoTokenCarriesBothRolesAndNotOneOverridableAct() {
+        List<String> authorities = StaffPermissions.authoritiesFor(List.of("DEMO", "CASHIER"));
+
+        assertThat(authorities).contains("ROLE_DEMO", "ROLE_CASHIER", "PERM_ORDER_READ", "PERM_KITCHEN_BOARD")
+                .doesNotContain("PERM_TABLE_SCENE_READ", "PERM_PAYMENT_CASH_COLLECT");
+        assertThat(authorities).as("there is no manager in a demo session to grant an act, and every "
+                        + "overridable act is a write")
+                .noneMatch(authority -> authority.endsWith("_VIA_OVERRIDE"));
+        assertThat(authorities).hasSize(2 + StaffPermissions.DEMO_GRANTED.size());
+        assertThat(StaffPermissions.authoritiesFor(List.of("DEMO", "KITCHEN")))
+                .hasSize(2 + StaffPermissions.DEMO_GRANTED.size());
+    }
+
+    @Test
+    void theClampAppliesToTheDemoRoleAloneAndLeavesARealCashierUntouched() {
+        assertThat(StaffPermissions.of(List.of(StaffRole.CASHIER)))
+                .containsExactlyInAnyOrderElementsOf(StaffPermissions.of(StaffRole.CASHIER))
+                .contains(TABLE_SCENE_READ, PAYMENT_CASH_COLLECT);
+        assertThat(StaffPermissions.of(List.of(StaffRole.CASHIER, StaffRole.KITCHEN))).contains(TABLE_SCENE_READ,
+                KITCHEN_BOARD);
+        assertThat(StaffPermissions.authoritiesFor(List.of("CASHIER")))
+                .contains("PERM_ORDER_REFUND_VIA_OVERRIDE", "PERM_TABLE_SCENE_READ");
+        for (StaffRole role : List.of(StaffRole.ADMIN, StaffRole.MANAGER, StaffRole.CASHIER, StaffRole.KITCHEN)) {
+            assertThat(StaffPermissions.of(List.of(role))).as(role.name())
+                    .containsExactlyInAnyOrderElementsOf(StaffPermissions.of(role));
+        }
+    }
+
+    @Test
     void aMemberWithTwoRolesHoldsTheUnionBecauseNoRoleTakesAnythingAway() {
         Set<StaffPermission> both = StaffPermissions.of(List.of(StaffRole.KITCHEN, StaffRole.CASHIER));
 
