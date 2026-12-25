@@ -118,18 +118,6 @@ export function OrderEntryTopBar({
         </button>
       ) : null}
 
-      {canFullscreen ? (
-        <button
-          type="button"
-          className="qoe-bar__table qoe-bar__fullscreen qd-focusable"
-          aria-pressed={fullscreen}
-          onClick={toggleFullscreen}
-        >
-          {fullscreen ? <Minimize2 aria-hidden="true" focusable="false" /> : <Maximize2 aria-hidden="true" focusable="false" />}
-          <span className="qd-sr-only">{fullscreen ? "Exit full screen" : "Full screen"}</span>
-        </button>
-      ) : null}
-
       {searchable ? (
         <label className="qoe-search">
           <Search aria-hidden="true" focusable="false" />
@@ -142,6 +130,18 @@ export function OrderEntryTopBar({
             onChange={(event) => onQueryChange(event.target.value)}
           />
         </label>
+      ) : null}
+
+      {canFullscreen ? (
+        <button
+          type="button"
+          className="qoe-bar__table qoe-bar__fullscreen qd-focusable"
+          aria-pressed={fullscreen}
+          onClick={toggleFullscreen}
+        >
+          {fullscreen ? <Minimize2 aria-hidden="true" focusable="false" /> : <Maximize2 aria-hidden="true" focusable="false" />}
+          <span className="qd-sr-only">{fullscreen ? "Exit full screen" : "Full screen"}</span>
+        </button>
       ) : null}
     </div>
   );
