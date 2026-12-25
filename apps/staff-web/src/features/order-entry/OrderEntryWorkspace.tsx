@@ -235,13 +235,16 @@ export function OrderEntryWorkspace({ tabId, openHeldCarts = false }: Readonly<O
         // whose browser was killed mid-sale reads the cart back out of IndexedDB instead of losing it.
         const kept = readKeptCart(window.sessionStorage, storageKey) ?? await readCart(storageKey);
         if (kept) {
-          setLines(kept.lines);
-          setPromoCode(kept.promoCode);
+          // Every put back is conditional on that part of the cart still being untouched. The durable read is
+          // asynchronous, so a cashier can key an item before it lands, and restoring over them would throw away
+          // the tap they just made — the opposite of what keeping a cart is for.
+          setLines((current) => (current.length === 0 ? kept.lines : current));
+          setPromoCode((current) => (current === "" ? kept.promoCode : current));
           // In round mode the tab fixes both, so a kept channel or table would be a claim about a bill it cannot
           // make.
           if (tabId === undefined) {
-            setChannel(kept.channel);
-            setTableId(kept.tableId);
+            setChannel((current) => (current === "TAKEOUT" ? kept.channel : current));
+            setTableId((current) => (current === "" ? kept.tableId : current));
           }
         }
         // Nothing is written over the kept cart until it has been read back, so the first render cannot clear it.

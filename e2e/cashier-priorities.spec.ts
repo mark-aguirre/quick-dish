@@ -144,7 +144,9 @@ test("a cashier parks a cart and picks it back up", async ({ page }) => {
   await keyOneDish(page);
 
   await page.getByRole("button", { name: "Hold order" }).click();
-  await expect(page.getByRole("status")).toContainText("held", { timeout: 20_000 });
+  // Parking the cart clears the counter screen for the next customer; the cart itself is now on the server, which
+  // the recall below proves. The screen says nothing, because the queue moving on is the confirmation.
+  await expect(page.getByText("Tap an item to start this order.")).toBeVisible({ timeout: 20_000 });
 
   // The launcher offers the parked carts, which is where a cashier goes when the customer comes back.
   await page.goto(`${staffUrl}/order-entry?held=1`);
