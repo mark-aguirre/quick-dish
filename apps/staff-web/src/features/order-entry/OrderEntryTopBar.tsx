@@ -1,9 +1,14 @@
 "use client";
 
 import { Maximize2, Minimize2, Search, ShoppingBag } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 import { CHANNEL_HINTS, CHANNEL_LABELS, channelNeedsTable } from "./order-entry-view";
 import type { StaffOrderChannel } from "./order-entry-view";
+
+function subscribeFullscreen(notify: () => void) {
+  document.addEventListener("fullscreenchange", notify);
+  return () => document.removeEventListener("fullscreenchange", notify);
+}
 
 const CHANNELS: readonly StaffOrderChannel[] = ["DINE_IN_STAFF", "TAKEOUT"];
 
@@ -52,6 +57,14 @@ export function OrderEntryTopBar({
   onOpenHeldCarts,
 }: Readonly<OrderEntryTopBarProps>) {
   const round = tabLabel !== undefined;
+  const fullscreen = useSyncExternalStore(subscribeFullscreen, () => document.fullscreenElement !== null, () => false);
+  const canFullscreen = useSyncExternalStore(subscribeFullscreen, () => document.fullscreenEnabled, () => false);
+  const toggleFullscreen = () => {
+    const request = document.fullscreenElement
+      ? document.exitFullscreen()
+      : document.documentElement.requestFullscreen();
+    request.catch(() => undefined);
+  };
   return (
     <div className="qoe-bar">
       {round ? (
@@ -102,6 +115,18 @@ export function OrderEntryTopBar({
         >
           <ShoppingBag aria-hidden="true" focusable="false" />
           Held orders
+        </button>
+      ) : null}
+
+      {canFullscreen ? (
+        <button
+          type="button"
+          className="qoe-bar__table qoe-bar__fullscreen qd-focusable"
+          aria-pressed={fullscreen}
+          onClick={toggleFullscreen}
+        >
+          {fullscreen ? <Minimize2 aria-hidden="true" focusable="false" /> : <Maximize2 aria-hidden="true" focusable="false" />}
+          <span className="qd-sr-only">{fullscreen ? "Exit full screen" : "Full screen"}</span>
         </button>
       ) : null}
 

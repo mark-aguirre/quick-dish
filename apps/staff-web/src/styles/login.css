@@ -355,6 +355,14 @@
  * Roughly 700px of content at 16px, hence ~2.1vh; the floor keeps text legible on very short windows.
  */
 @media (min-width: 600px) {
+  .qs-signin__pane,
+  .qs-signin__panel {
+    scrollbar-width: none;
+  }
+  .qs-signin__pane::-webkit-scrollbar,
+  .qs-signin__panel::-webkit-scrollbar {
+    display: none;
+  }
   .qs-signin__pane {
     overflow-y: auto;
     padding-block: 1.5vh;
