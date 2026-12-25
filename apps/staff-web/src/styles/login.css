@@ -349,6 +349,68 @@
   }
 }
 
+/*
+ * Short desktop/laptop viewports (e.g. 1366x768 or a zoomed browser): tighten the form column so the whole
+ * sign-in block, demo choices included, fits without scrolling. Touch targets stay at 44px or more.
+ */
+@media (min-width: 1024px) and (max-height: 860px) {
+  .qs-signin {
+    --qs-signin-inset: 10px;
+  }
+  .qs-signin__panel {
+    padding: 20px;
+  }
+  .qs-signin__hero img {
+    max-height: 34vh;
+  }
+  .qs-signin__pane {
+    padding: var(--qd-space-2);
+  }
+  .qs-signin__column {
+    gap: var(--qd-space-2);
+  }
+  .qs-signin__title {
+    font-size: 1.5rem;
+  }
+  .qs-signin__subtitle {
+    margin-top: calc(-1 * var(--qd-space-1));
+    font-size: 0.875rem;
+  }
+  .qs-signin .qs-form {
+    gap: var(--qd-space-2);
+  }
+  .qs-signin .qd-field__input,
+  .qs-signin .qd-button {
+    min-height: 44px;
+  }
+  .qs-signin .qs-demo-start__choice {
+    min-height: 48px;
+    padding-block: 4px;
+  }
+  .qs-signin__forgot {
+    margin-top: calc(-1 * var(--qd-space-1));
+  }
+}
+@media (min-width: 1024px) and (max-height: 700px) {
+  .qs-signin__hero img {
+    max-height: 24vh;
+  }
+  .qs-signin__tagline {
+    font-size: 0.875rem;
+  }
+}
+
+/* Tablets and small laptop widths: keep the one-column form comfortably sized and centred. */
+@media (max-width: 1023px) {
+  .qs-signin__pane {
+    align-items: start;
+    padding-block: var(--qd-space-4);
+  }
+  .qs-signin__column {
+    max-width: 440px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .qs-signin .qd-button,
   .qs-signin__reveal {
