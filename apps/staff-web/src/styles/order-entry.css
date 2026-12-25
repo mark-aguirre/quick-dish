@@ -1497,3 +1497,15 @@ a.qoe-rail__button {
     transform: none;
   }
 }
+
+.qoe-bar__fullscreen {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 40px;
+  padding: 0 10px;
+}
+.qoe-bar__fullscreen svg {
+  width: 20px;
+  height: 20px;
+}

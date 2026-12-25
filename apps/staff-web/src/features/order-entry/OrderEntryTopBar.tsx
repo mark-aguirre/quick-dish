@@ -1,6 +1,7 @@
 "use client";
 
-import { Search, ShoppingBag } from "lucide-react";
+import { Maximize2, Minimize2, Search, ShoppingBag } from "lucide-react";
+import { useEffect, useState } from "react";
 import { CHANNEL_HINTS, CHANNEL_LABELS, channelNeedsTable } from "./order-entry-view";
 import type { StaffOrderChannel } from "./order-entry-view";
 
