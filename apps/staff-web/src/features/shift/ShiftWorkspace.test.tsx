@@ -37,6 +37,7 @@ function routeShifts({ open = true, shifts = [closedShift()], zReads = [zRead()]
     if (url.startsWith("/api/z-reads?") && method === "GET") return json(page(zReads));
     if (url.endsWith("/x-reads") && method === "POST") return json(registerRead());
     if (url.endsWith("/variance-approval") && method === "POST") return json(closedShift({ varianceApproved: true }));
+    if (url === "/api/shifts" && method === "POST") return json(currentShift());
     if (url === "/api/z-reads" && method === "POST") return json(zRead());
     return json({ title: "unexpected" }, 500);
   });
@@ -98,6 +99,30 @@ describe("the shift screen", () => {
     expect(screen.getByRole("button", { name: "Open a shift" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Count and close" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Take X-read" })).not.toBeInTheDocument();
+  });
+
+  /**
+   * A restaurant provisioned after registers existed has named no drawer, and `V41` only backfilled the ones that
+   * existed then. The contract says an open that names no register means the restaurant's single live one, which
+   * the server creates when it has none, so the dialog must ask for the float alone rather than treating an empty
+   * list as every drawer being busy.
+   */
+  it("opens the first drawer of a restaurant that has never named one, naming no register", async () => {
+    await openWorkspace(["CASHIER"], { open: false, registers: [] });
+    fireEvent.click(screen.getByRole("button", { name: "Open a shift" }));
+
+    expect(screen.queryByTestId("open-shift-no-register")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("open-shift-register")).not.toBeInTheDocument();
+    // The hint lives inside the label, so the label's text is more than its name.
+    const float = screen.getByLabelText(/Opening float/);
+    expect(float).toBeEnabled();
+
+    fireEvent.change(float, { target: { value: "2000" } });
+    fireEvent.click(screen.getByRole("button", { name: "Open shift" }));
+
+    await waitFor(() => expect(callsTo("/api/shifts")).toHaveLength(1));
+    expect(JSON.parse(String(callsTo("/api/shifts")[0]![1]!.body)))
+      .toEqual({ clientRequestId: REQUEST_KEY, registerId: null, openingFloatCentavos: 200_000 });
   });
 
   it("keeps the business day panel out of a cashier's screen", async () => {

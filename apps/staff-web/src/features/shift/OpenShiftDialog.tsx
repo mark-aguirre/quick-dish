@@ -27,14 +27,21 @@ type Phase = { kind: "editing" } | { kind: "sending" } | { kind: "refused"; mess
  *
  * A drawer that already has a shift on it is not offered, because the one-open-shift rule is per register and a
  * second open on the same drawer is a refusal rather than a second drawer. A restaurant with one register shows
- * its name and nothing to choose.
+ * its name and nothing to choose, and one that has never named a drawer is asked for the float alone: the open
+ * names no register and the server answers with the restaurant's single live one.
  *
  * One `clientRequestId` is generated when the dialog opens, so a double-tapped Open is the replay the API
  * answers from the shift it already opened rather than a second drawer.
  */
 export function OpenShiftDialog({ registers, registerId, onOpened, onClose }: Readonly<OpenShiftDialogProps>) {
   const [clientRequestId] = useState(() => crypto.randomUUID());
-  const free = openableRegisters(registers).filter((candidate) => candidate.openShiftId === null);
+  const live = openableRegisters(registers);
+  const free = live.filter((candidate) => candidate.openShiftId === null);
+  // A restaurant that has never named a drawer has nothing to choose: the open names no register and the server
+  // answers with the restaurant's single live one, creating `Main register` when it has none, exactly as the
+  // contract says absent means. Only a restaurant whose drawers are all trading has to count one first.
+  const unnamed = live.length === 0;
+  const allTrading = !unnamed && free.length === 0;
   const [chosen, setChosen] = useState(() => free.find((candidate) => candidate.id === registerId)?.id ?? free[0]?.id ?? "");
   const [float, setFloat] = useState("");
   const [phase, setPhase] = useState<Phase>({ kind: "editing" });
@@ -42,7 +49,7 @@ export function OpenShiftDialog({ registers, registerId, onOpened, onClose }: Re
   const centavos = float.trim() === "" ? undefined : pesosToCentavos(float.trim());
   const error = float.trim() === "" ? undefined : amountError(centavos, 0, MAX_FLOAT_CENTAVOS);
   const inFlight = phase.kind === "sending";
-  const ready = centavos !== undefined && error === undefined && chosen !== "";
+  const ready = centavos !== undefined && error === undefined && (unnamed || chosen !== "");
 
   async function open() {
     if (inFlight || !ready) return;
@@ -50,7 +57,7 @@ export function OpenShiftDialog({ registers, registerId, onOpened, onClose }: Re
     try {
       const shift = await adminRequest("/api/shifts", shiftViewSchema, {
         method: "POST",
-        body: JSON.stringify({ clientRequestId, registerId: chosen, openingFloatCentavos: centavos }),
+        body: JSON.stringify({ clientRequestId, registerId: chosen === "" ? null : chosen, openingFloatCentavos: centavos }),
       });
       onOpened(shift);
     } catch (failure) {
@@ -71,7 +78,7 @@ export function OpenShiftDialog({ registers, registerId, onOpened, onClose }: Re
       <div className="qo-detail__section">
         {phase.kind === "refused" ? <p className="qsh-error" role="alert">{phase.message}</p> : null}
 
-        {free.length === 0 ? (
+        {unnamed ? null : allTrading ? (
           <p className="qsh-error" role="alert" data-testid="open-shift-no-register">
             Every register already has an open shift. Count and close one before opening another.
           </p>
@@ -102,7 +109,7 @@ export function OpenShiftDialog({ registers, registerId, onOpened, onClose }: Re
             inputMode="decimal"
             autoComplete="off"
             value={float}
-            disabled={inFlight || free.length === 0}
+            disabled={inFlight || allTrading}
             data-dialog-initial-focus
             aria-describedby="open-shift-hint"
             onChange={(event) => setFloat(event.target.value)}
