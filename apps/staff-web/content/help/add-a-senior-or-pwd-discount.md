@@ -24,7 +24,7 @@ related: [take-an-order, take-a-cash-payment]
 6. Type the **ID number**. Enter the number only.
 7. Show the customer the privacy notice, then tick the box confirming they agreed.
 8. Select **Add discount**.
-9. Select **Create order**.
+9. Select **Pay**, which creates the order with the claim on it.
 
 ## Good to know
 

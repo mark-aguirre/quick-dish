@@ -35,3 +35,6 @@ related: [take-a-cash-payment, split-a-bill]
 - A failed refund says so on the order with a **Try again** button.
 - When a refund produces a claim link, send it to the diner so they can claim the money. It works for 3 days.
 - A share of a tab is refunded from the **Tabs** page with **Refund share**, not from here.
+- If the bill was settled by more than one tender, the dialog asks **Which tender to refund** and each refund is capped at that tender's own amount.
+- A bill paid with more than one tender cannot be cancelled in one act, because a cancel reverses the whole bill and no single payment holds it. Refund each tender instead.
+- An order that is created but not yet paid can be put right instead of cancelled. Use **Correct order** on the counter screen.
