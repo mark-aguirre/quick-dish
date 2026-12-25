@@ -20,7 +20,7 @@ related: [take-an-order, refund-or-cancel-an-order, hold-and-recall-an-order]
 2. The order's lines come back as a cart. Change them: add items, change quantities, fix notes and options.
 3. Check the cart in **This order** on the right.
 4. Select **Correct order**, which names the new amount.
-5. Read the customer the new order number. The screen also shows "Replaces order ...., which is cancelled."
+5. Read the customer the new order number. The screen also names the order it replaces and says that one is cancelled.
 
 ## Good to know
 

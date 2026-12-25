@@ -26,9 +26,9 @@ related: [take-a-cash-payment, split-a-bill, refund-or-cancel-an-order]
 
 ## Good to know
 
-- A tender for more than the balance is refused. The screen says "This bill only has .... left to pay" and keeps Confirm disabled, so you are stopped before any money is taken.
+- A tender for more than the balance is refused. The screen names what the bill has left to pay and keeps Confirm disabled, so you are stopped before any money is taken.
 - Every figure on the panel is the server's own. The balance is never a subtraction this screen made.
-- A tender that has not settled yet is marked beside its amount â€” Starting, Waiting for payment, Failed or Expired â€” so a pending row is never read as money taken.
+- A tender that has not settled yet carries its state beside the amount: Starting, Waiting for payment, Failed or Expired. A pending row is never read as money taken.
 - The receipt lists every tender under **Tenders**, with the amount tendered and the change for each cash one. The X-read and the Z-read count each tender under its own method.
 - The receipt is issued once the tenders reach the amount due, not when the first one lands.
 - A bill paid with more than one tender cannot be cancelled in one act. Refund each tender instead: open **Refund...** and choose it under **Which tender to refund**.
