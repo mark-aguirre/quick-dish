@@ -8,6 +8,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.HexFormat;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -18,6 +19,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ph.quickdish.api.common.tenant.TenantId;
 import ph.quickdish.api.ordering.OrderReleasedEvent;
+import ph.quickdish.api.payment.SettlementLedger;
 import ph.quickdish.api.promotion.PromotionReservationService;
 import ph.quickdish.api.tab.TabPaymentRelease;
 import ph.quickdish.api.tab.TabQuery;
@@ -26,8 +28,9 @@ import ph.quickdish.api.tab.TabShareFacts;
 /**
  * Completes a fake hosted payment only in deterministic local end-to-end runs.
  *
- * <p>It does the same thing to the order as a real verified payment: the payment becomes paid, the order reaches the
- * kitchen, and the capacity the order's merchant promotions were holding becomes redemptions, all in one
+ * <p>It does the same thing to the order as a real verified payment: the tender is allocated against the bill, the
+ * payment becomes paid, the order reaches the kitchen once the allocations cover what is owed, and the capacity the
+ * order's merchant promotions were holding becomes redemptions, all in one
  * transaction. Without that last step a promoted order paid in an end-to-end run would keep a live hold, never
  * appear in its campaign's analytics, and later be closed for payment by the expiry pass.
  *
@@ -45,12 +48,13 @@ public class TestPaymentCompletionService {
     private final PromotionReservationService reservations;
     private final TabQuery tabs;
     private final TabPaymentRelease tabRelease;
+    private final SettlementLedger ledger;
 
     @Autowired
     public TestPaymentCompletionService(JdbcTemplate jdbc,
             @Value("${quickdish.e2e.server-secret:}") String serverSecret,
             ApplicationEventPublisher events, PromotionReservationService reservations,
-            TabQuery tabs, TabPaymentRelease tabRelease) {
+            TabQuery tabs, TabPaymentRelease tabRelease, SettlementLedger ledger) {
         if (serverSecret == null || serverSecret.length() < 24) {
             throw new IllegalStateException("QUICKDISH_E2E_SERVER_SECRET must contain at least 24 characters");
         }
@@ -60,10 +64,11 @@ public class TestPaymentCompletionService {
         this.reservations = reservations;
         this.tabs = tabs;
         this.tabRelease = tabRelease;
+        this.ledger = ledger;
     }
 
     public TestPaymentCompletionService(JdbcTemplate jdbc, String serverSecret) {
-        this(jdbc, serverSecret, null, null, null, null);
+        this(jdbc, serverSecret, null, null, null, null, null);
     }
 
     @Transactional
@@ -95,10 +100,23 @@ public class TestPaymentCompletionService {
         jdbc.update("update payments set status='PAID', paid_at=?, provider_payment_id=?, updated_at=?, "
                         + "version=version+1 where id=?",
                 databaseNow, "pay_fake_" + fingerprint(sessionId), databaseNow, row.get("payment_id"));
+        // What this tender settles of the bill, recorded before anything is released, exactly as the webhook
+        // settler does it. Without this the bill's ledger row stays open at zero and the sale, though paid, is
+        // never a settled one: no receipt is issued for it and the counter is still owed the whole amount.
+        TenantId tenant = new TenantId((UUID) row.get("restaurant_id"));
+        boolean settled = allocate(tenant, (UUID) row.get("order_id"), (UUID) row.get("tab_share_id"),
+                ((Number) row.get("amount_centavos")).longValue(), now);
         if (row.get("order_id") == null) {
-            settleShare(new TenantId((UUID) row.get("restaurant_id")), (UUID) row.get("tab_share_id"),
-                    ((Number) row.get("amount_centavos")).longValue());
+            if (settled) {
+                settleShare(tenant, (UUID) row.get("tab_share_id"),
+                        ((Number) row.get("amount_centavos")).longValue());
+            }
             return new Completion(null, false);
+        }
+        if (!settled) {
+            // Money arrived for part of a bill: the payment is paid and the order stays where it is, because only
+            // the allocations reaching the amount due release anything.
+            return new Completion((UUID) row.get("public_id"), false);
         }
         jdbc.update("update orders set status='NEW', updated_at=?, version=version+1 where id=? and status='AWAITING_PAYMENT'",
                 databaseNow, row.get("order_id"));
@@ -118,6 +136,30 @@ public class TestPaymentCompletionService {
                     String.valueOf(row.get("table_label")), version == null ? 0 : version, now));
         }
         return new Completion((UUID) row.get("public_id"), false);
+    }
+
+    /**
+     * Records this tender against its bill and says whether that settles it, which is what decides whether
+     * anything is released. A bill with no ledger row predates the ledger, and for it this payment is the whole
+     * bill, exactly as it was before mixed tender existed.
+     *
+     * @throws IllegalStateException when the tender is more than the bill still owes, which no fake checkout this
+     *         product opens can be, so it is a broken fixture rather than something to record and carry on from
+     */
+    private boolean allocate(TenantId tenant, UUID orderId, UUID shareId, long amountCentavos, Instant now) {
+        if (ledger == null) {
+            return true;
+        }
+        Optional<SettlementLedger.Balance> bill = orderId != null
+                ? ledger.lockIfPresentForOrder(tenant, orderId)
+                : ledger.lockIfPresentForShare(tenant, shareId);
+        if (bill.isEmpty()) {
+            return true;
+        }
+        return ledger.tryAddAllocation(tenant, bill.get().settlementId(), amountCentavos, now)
+                .map(SettlementLedger.Balance::settled)
+                .orElseThrow(() -> new IllegalStateException(
+                        "A fake payment is more than its bill still owes"));
     }
 
     /**
