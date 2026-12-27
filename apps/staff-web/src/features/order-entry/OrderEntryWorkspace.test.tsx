@@ -232,7 +232,7 @@ describe("the counter screen", () => {
     fireEvent.click(screen.getByRole("button", { name: "One more Barako coffee" }));
 
     expect(screen.getByTestId("order-entry-preview-total")).toHaveTextContent("₱270.00");
-    expect(screen.getByText(/worked out by QuickDish when the/)).toBeInTheDocument();
+    expect(screen.getByText(/Discounts, VAT and service charge calculated at checkout/)).toBeInTheDocument();
   });
 
   it("finds an item across every category from the menu search", async () => {
@@ -295,6 +295,8 @@ describe("the counter screen", () => {
     await openWorkspace();
     fireEvent.click(tile(/Barako coffee/));
     openOrder();
+    // Click the note button to reveal the note input
+    fireEvent.click(screen.getByRole("button", { name: /Add kitchen note for Barako coffee/ }));
     fireEvent.change(screen.getByLabelText("Note for Barako coffee"), { target: { value: "extra hot" } });
     fireEvent.change(screen.getByLabelText("Promo code"), { target: { value: " MERIENDA " } });
     fetchMock.mockReturnValueOnce(json(created(), 201));

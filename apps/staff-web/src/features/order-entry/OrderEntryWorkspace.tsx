@@ -500,6 +500,10 @@ export function OrderEntryWorkspace({ tabId, openHeldCarts = false }: Readonly<O
       <OrderEntryCart
         lines={lines}
         busy={busy}
+        channel={channel}
+        tableLabel={chosenTable?.label}
+        roundMode={roundMode}
+        tabLabel={tab ? `Tab ${tab.tabNumber} · ${tab.tableLabel}` : undefined}
         onQuantityChange={(key, quantity) => { setLines((current) => setCartLineQuantity(current, key, quantity)); changed(); }}
         onNoteChange={(key, note) => { setLines((current) => setCartLineNote(current, key, note)); changed(); }}
       />
