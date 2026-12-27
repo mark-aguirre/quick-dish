@@ -1810,3 +1810,12 @@ a.qoe-rail__button {
     transform: none;
   }
 }
+
+/*
+ * Hide the floating fullscreen FAB on the order-entry page because the dark bar already
+ * has its own fullscreen button. This avoids duplicate controls competing for attention.
+ */
+.qh-shell:has(.qoe-page) .qd-fullscreen-fab,
+.qs-shell:has(.qoe-page) .qd-fullscreen-fab {
+  display: none;
+}

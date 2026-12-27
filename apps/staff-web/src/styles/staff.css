@@ -3034,3 +3034,33 @@
   font-size: 0.875rem;
   text-align: center;
 }
+
+/*
+ * Floating fullscreen button: a fixed FAB for touch devices that sits at bottom-right.
+ * Displays only on touch screens that are not installed as an app. Hidden via page-specific
+ * rules when the page already has its own fullscreen control (e.g. order-entry).
+ */
+.qd-fullscreen-fab {
+  position: fixed;
+  right: 12px;
+  bottom: 12px;
+  z-index: 60;
+  width: 48px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  border-radius: 24px;
+  border: 1px solid rgba(0, 0, 0, 0.15);
+  background: #07594a;
+  color: #fff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+.qd-fullscreen-fab:hover {
+  background: #03483d;
+}
+.qd-fullscreen-fab:active {
+  transform: scale(0.95);
+}

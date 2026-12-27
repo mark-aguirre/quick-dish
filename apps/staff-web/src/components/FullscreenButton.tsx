@@ -5,6 +5,8 @@ import { useEffect, useState } from "react";
  * Floating full-screen toggle for touch devices. Browsers only allow fullscreen from a user gesture, so it
  * cannot start on load. It stays hidden on desktops, when the Fullscreen API is missing (iPhone Safari), and
  * when the app is already installed and running standalone or fullscreen.
+ *
+ * Hidden on the order-entry page at <900px because that page has its own fullscreen button in the header bar.
  */
 export function FullscreenButton() {
   const [visible, setVisible] = useState(false);
@@ -30,24 +32,10 @@ export function FullscreenButton() {
   return (
     <button
       type="button"
+      className="qd-fullscreen-fab"
       onClick={toggle}
       aria-label={label}
       title={label}
-      style={{
-        position: "fixed",
-        right: 12,
-        bottom: 12,
-        zIndex: 60,
-        width: 48,
-        height: 48,
-        display: "grid",
-        placeItems: "center",
-        borderRadius: 24,
-        border: "1px solid rgba(0,0,0,0.15)",
-        background: "#07594A",
-        color: "#fff",
-        boxShadow: "0 2px 8px rgba(0,0,0,0.25)",
-      }}
     >
       {active ? <Minimize2 size={22} aria-hidden /> : <Maximize2 size={22} aria-hidden />}
     </button>
