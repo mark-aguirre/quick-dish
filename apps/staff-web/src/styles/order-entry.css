@@ -748,6 +748,18 @@
   cursor: pointer;
   touch-action: manipulation;
 }
+/* Responsive table button label: "Choose table" on wide, "Table" on narrow */
+.qoe-bar__table-short {
+  display: none;
+}
+@media (max-width: 699px) {
+  .qoe-bar__table-long {
+    display: none;
+  }
+  .qoe-bar__table-short {
+    display: inline;
+  }
+}
 .qoe-bar__table:hover:not(:disabled) {
   background: rgb(255 255 255 / 10%);
 }
@@ -1543,20 +1555,25 @@ a.qoe-rail__button {
     grid-template-rows: auto minmax(0, 1fr);
     padding: 12px;
   }
-  /* Bar wraps controls in up to two rows; buttons stay fixed, search stretches */
+  /*
+   * Bar layout at tablet widths:
+   * Row 1: channel control, table button, held orders button, fullscreen
+   * Row 2: search input (full width)
+   * All buttons stay single-line with flex-shrink: 0 and white-space: nowrap.
+   */
   .qoe-bar {
     flex-wrap: wrap;
     gap: 8px;
     border-radius: 12px;
   }
   .qoe-bar__hint {
-    order: 10;
-    flex-basis: 100%;
+    display: none;
   }
-  /* Search takes remaining space on first row, then full width if forced to second row */
+  /* Search always takes its own full row at tablet widths */
   .qoe-bar .qoe-search {
-    flex: 1 1 160px;
-    min-width: 100px;
+    order: 20;
+    flex: 1 1 100%;
+    min-width: 100%;
     max-width: none;
   }
   .qoe-work {
@@ -1767,10 +1784,6 @@ a.qoe-rail__button {
   .qoe-grid {
     grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
   }
-  .qoe-bar .qoe-search {
-    flex-basis: 100%;
-    max-width: none;
-  }
   .qoe-work {
     padding: 10px;
   }
@@ -1793,7 +1806,8 @@ a.qoe-rail__button {
     flex: 1 1 100%;
   }
   .qoe-bar__channel .qoe-tile {
-    flex: 1;
+    flex: 1 1 auto;
+    min-width: max-content;
     padding-inline: 8px;
   }
   /* Search gets its own row */

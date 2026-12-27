@@ -132,7 +132,7 @@ function closeOrder() {
 }
 
 /** The floor is chosen in a dialog, from the trigger in the top bar that names the chosen table. */
-function openTables(trigger: string | RegExp = "Choose table") {
+function openTables(trigger: string | RegExp = /^Choose table|^Table/) {
   fireEvent.click(screen.getByRole("button", { name: trigger }));
   return screen.getByRole("dialog", { name: "Choose a table" });
 }
@@ -179,7 +179,7 @@ describe("the counter screen", () => {
   it("asks which table only for a dine-in order", async () => {
     await openWorkspace();
 
-    expect(screen.queryByRole("button", { name: "Choose table" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Choose table|^Table/ })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("radio", { name: "Dine-in" }));
 
@@ -191,7 +191,7 @@ describe("the counter screen", () => {
 
     fireEvent.click(screen.getByRole("radio", { name: "Takeout" }));
 
-    expect(screen.queryByRole("button", { name: "Choose table" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Choose table|^Table/ })).not.toBeInTheDocument();
     expect(screen.getByText("Carried out from the counter. No service charge.")).toBeInTheDocument();
   });
 
@@ -461,7 +461,7 @@ describe("the counter screen in round mode", () => {
     expect(screen.getByTestId("order-entry-tab")).toHaveTextContent("Tab 7 · Table 12");
     expect(screen.queryByRole("radio", { name: "Dine-in" })).not.toBeInTheDocument();
     expect(screen.queryByRole("radio", { name: "Takeout" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Choose table" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Choose table|^Table/ })).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 2, name: "This round" })).toBeInTheDocument();
     expect(screen.getByText(/goes on the table's tab and is cooked now/)).toBeInTheDocument();
     // The table list is the one read this screen does not make: the tab fixes the table.

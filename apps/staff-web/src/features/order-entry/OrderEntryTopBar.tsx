@@ -113,7 +113,12 @@ export function OrderEntryTopBar({
           disabled={disabled}
           onClick={onOpenTables}
         >
-          {tableLabel ? formatTableButtonLabel(tableLabel) : "Choose table"}
+          {tableLabel ? formatTableButtonLabel(tableLabel) : (
+            <>
+              <span className="qoe-bar__table-long">Choose table</span>
+              <span className="qoe-bar__table-short">Table</span>
+            </>
+          )}
         </button>
       ) : null}
 
@@ -133,7 +138,7 @@ export function OrderEntryTopBar({
           onClick={onOpenHeldCarts}
         >
           <ShoppingBag aria-hidden="true" focusable="false" />
-          Hold orders
+          <span className="qoe-bar__held-label">Held</span>
         </button>
       ) : null}
 
