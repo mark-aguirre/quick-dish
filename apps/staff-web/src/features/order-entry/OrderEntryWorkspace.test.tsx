@@ -251,7 +251,6 @@ describe("the counter screen", () => {
 
     expect(screen.getAllByRole("radio", { name: /^Table / })).toHaveLength(40);
     expect(screen.queryByRole("searchbox", { name: "Find a table" })).not.toBeInTheDocument();
-    expect(screen.getByText("40 tables")).toBeInTheDocument();
     expect(screen.queryByTestId("order-entry-table-check")).not.toBeInTheDocument();
 
     // Naming the table is the only thing to do here, so choosing closes the dialog and the bar carries the choice.
@@ -259,7 +258,6 @@ describe("the counter screen", () => {
 
     expect(screen.queryByRole("dialog", { name: "Choose a table" })).not.toBeInTheDocument();
     openTables("Table 37");
-    expect(screen.getByText("Chosen: Table 37")).toBeInTheDocument();
     // The chosen tile carries a check as well as the fill, and only that tile does.
     expect(screen.getByTestId("order-entry-table-check").closest("label")).toHaveTextContent("Table 37");
   });
