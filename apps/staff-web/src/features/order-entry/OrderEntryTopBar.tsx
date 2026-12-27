@@ -1,6 +1,6 @@
 "use client";
 
-import { Maximize2, Minimize2, Search, ShoppingBag } from "lucide-react";
+import { Maximize2, Minimize2, Search } from "lucide-react";
 import { useSyncExternalStore } from "react";
 import { CHANNEL_HINTS, CHANNEL_LABELS, channelNeedsTable } from "./order-entry-view";
 import type { StaffOrderChannel } from "./order-entry-view";
@@ -48,11 +48,6 @@ interface OrderEntryTopBarProps {
   onChannelChange: (channel: StaffOrderChannel) => void;
   onOpenTables: () => void;
   onQueryChange: (query: string) => void;
-  /**
-   * Opens the carts parked at this restaurant's counters. Absent in round mode, where the cart belongs to a tab
-   * that already holds it.
-   */
-  onOpenHeldCarts?: () => void;
 }
 
 /**
@@ -73,7 +68,6 @@ export function OrderEntryTopBar({
   onChannelChange,
   onOpenTables,
   onQueryChange,
-  onOpenHeldCarts,
 }: Readonly<OrderEntryTopBarProps>) {
   const round = tabLabel !== undefined;
   const fullscreen = useSyncExternalStore(subscribeFullscreen, () => document.fullscreenElement !== null, () => false);
@@ -125,22 +119,6 @@ export function OrderEntryTopBar({
       <p className="qoe-bar__hint">
         {round ? "This round goes on the table's tab and is cooked now. Nothing is paid until the bill is split." : CHANNEL_HINTS[channel]}
       </p>
-
-      {/*
-        * The way back to a cart somebody parked. It sits here rather than on the action rail because it is not
-        * something done to the order being keyed: it is where the other orders are.
-        */}
-      {!round && onOpenHeldCarts ? (
-        <button
-          type="button"
-          className="qoe-bar__held qd-focusable"
-          aria-haspopup="dialog"
-          onClick={onOpenHeldCarts}
-        >
-          <ShoppingBag aria-hidden="true" focusable="false" />
-          <span className="qoe-bar__held-label">Held</span>
-        </button>
-      ) : null}
 
       {searchable ? (
         <label className="qoe-search">

@@ -486,6 +486,7 @@ export function OrderEntryWorkspace({ tabId, openHeldCarts = false }: Readonly<O
       onStartAnother={startAnother}
       onSendRound={() => void sendRound()}
       {...(roundMode ? {} : { onHold: () => void hold() })}
+      {...(roundMode ? {} : { onOpenHeldCarts: () => setHeldOpen(true) })}
       {...(!roundMode && created ? { onCorrect: () => void correct(created) } : {})}
     />
   );
@@ -539,7 +540,6 @@ export function OrderEntryWorkspace({ tabId, openHeldCarts = false }: Readonly<O
             onChannelChange={(next) => { setChannel(next); changed(); }}
             onOpenTables={() => setTableOpen(true)}
             onQueryChange={setQuery}
-            {...(roundMode ? {} : { onOpenHeldCarts: () => setHeldOpen(true) })}
           />
 
           {/*

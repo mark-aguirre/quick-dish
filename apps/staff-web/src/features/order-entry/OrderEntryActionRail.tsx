@@ -1,5 +1,6 @@
 "use client";
 
+import { ShoppingBag } from "lucide-react";
 import { useDemoControlProps } from "../shared/demo";
 import { formatPhp } from "../shared/format";
 import type { StatutoryClaim } from "./ClaimEntryDialog";
@@ -32,6 +33,8 @@ interface OrderEntryActionRailProps {
   roundSent?: boolean;
   /** Where the tab this round went on is read, so the cashier can get back to the bill. */
   tabHref?: string;
+  /** How many carts are parked at this restaurant's counters, shown as a badge on the held-orders button. */
+  heldCount?: number;
   onClear: () => void;
   onClaim: () => void;
   onPay: () => void;
@@ -41,6 +44,8 @@ interface OrderEntryActionRailProps {
   onSendRound?: () => void;
   /** Parks the cart so the next customer can be served. Absent in round mode, where the tab already holds it. */
   onHold?: () => void;
+  /** Opens the carts parked at this restaurant's counters. Absent in round mode. */
+  onOpenHeldCarts?: () => void;
   /**
    * Reopens the created order as a cart to be keyed again. It is offered only before any money is taken: once
    * cash is in the drawer the sale is refunded rather than corrected.
@@ -72,6 +77,7 @@ export function OrderEntryActionRail({
   roundMode = false,
   roundSent = false,
   tabHref,
+  heldCount,
   onClear,
   onClaim,
   onPay,
@@ -80,6 +86,7 @@ export function OrderEntryActionRail({
   onStartAnother,
   onSendRound,
   onHold,
+  onOpenHeldCarts,
   onCorrect,
 }: Readonly<OrderEntryActionRailProps>) {
   // The counter screen is worth seeing, so the demo keys a whole order; only creating it and taking cash for it
@@ -149,6 +156,14 @@ export function OrderEntryActionRail({
         */}
       {onHold && !correcting ? (
         <button type="button" className="qoe-rail__button" disabled={lineCount === 0 || busy} {...demo} onClick={onHold}>Hold order</button>
+      ) : null}
+      {/* The way back to carts somebody parked. Placed right after Hold order so both held-cart controls are together. */}
+      {onOpenHeldCarts ? (
+        <button type="button" className="qoe-rail__button qoe-rail__held" aria-haspopup="dialog" {...demo} onClick={onOpenHeldCarts}>
+          <ShoppingBag aria-hidden="true" focusable="false" />
+          <span>Held orders</span>
+          {heldCount !== undefined && heldCount > 0 ? <span className="qoe-rail__badge">{heldCount}</span> : null}
+        </button>
       ) : null}
       {tableMissing && lineCount > 0 ? <p className="qoe-rail__hint">Choose a table before creating this order.</p> : null}
       <button

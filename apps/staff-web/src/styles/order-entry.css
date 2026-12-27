@@ -1724,30 +1724,29 @@ a.qoe-rail__button {
   color: #ffffff;
 }
 
-/* Held orders button in dark bar */
-.qoe-bar__held {
+/* Held orders button in action rail */
+.qoe-rail__held {
   display: inline-flex;
-  flex-shrink: 0;
-  align-items: center;
   gap: 6px;
-  min-height: 44px;
-  padding: 0 12px;
-  border: 1px solid #ffffff;
-  border-radius: 8px;
-  background: transparent;
-  color: #ffffff;
-  font: inherit;
-  font-size: 0.88rem;
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: pointer;
+  align-items: center;
 }
-.qoe-bar__held:hover {
-  background: rgb(255 255 255 / 10%);
-}
-.qoe-bar__held svg {
+.qoe-rail__held svg {
   width: 16px;
   height: 16px;
+}
+.qoe-rail__badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--qoe-teal);
+  color: #ffffff;
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
 }
 
 /*
