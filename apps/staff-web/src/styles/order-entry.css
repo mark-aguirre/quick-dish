@@ -495,59 +495,70 @@
 /*
  * On the counter route the terminal shell chrome becomes part of the POS toolbar. The QuickDish wordmark is the
  * Home control, so the separate Home button disappears; the existing account menu stays at the far edge.
+ *
+ * At >=900px the header (brand and account menu) moves into the right-hand dark bar only, and the left "Current
+ * order" panel runs the full viewport height from top to bottom.
  */
 .qh-shell:has(.qoe-page) {
   background: var(--qoe-canvas);
 }
+/* Below 900px the terminal bar stays a normal header row. */
 .qh-shell:has(.qoe-page) > .qh-bar {
-  display: contents;
+  border-bottom: 0;
 }
-.qh-shell:has(.qoe-page) > .qh-bar .qh-brand {
-  position: fixed;
-  top: 14px;
-  left: 20px;
-  z-index: 6;
-  padding-inline-end: 20px;
-  border-right: 1px solid #778084;
-  border-radius: 0;
-  color: #ffffff;
-}
-.qh-shell:has(.qoe-page) > .qh-bar .qh-brand img {
-  display: none;
-}
-.qh-shell:has(.qoe-page) > .qh-bar .qh-brand__name {
-  font-size: 1.45rem;
-}
-.qh-shell:has(.qoe-page) > .qh-bar .qh-bar__actions {
-  position: fixed;
-  top: 10px;
-  right: 18px;
-  z-index: 6;
-  gap: 8px;
-}
-.qh-shell:has(.qoe-page) > .qh-bar .qh-bar__actions::before {
-  width: 1px;
-  height: 28px;
-  margin-inline-end: 4px;
-  background: #778084;
-  content: "";
-}
-.qh-shell:has(.qoe-page) > .qh-bar .qh-bar__actions > .qd-button {
-  display: none;
-}
-.qh-shell:has(.qoe-page) > .qh-bar .qh-role__trigger {
-  min-height: 44px;
-  padding-inline: 10px;
-  border-color: transparent;
-  background: transparent;
-  color: #ffffff;
-}
-.qh-shell:has(.qoe-page) > .qh-bar .qh-role__trigger:hover {
-  background: rgb(255 255 255 / 10%);
-}
-.qh-shell:has(.qoe-page) > .qh-bar .qh-role__panel {
-  background: #ffffff;
-  color: #1f2a2e;
+/* At >=900px the bar dissolves so its children can be positioned into the dark strip on the right. */
+@media (min-width: 900px) {
+  .qh-shell:has(.qoe-page) > .qh-bar {
+    display: contents;
+  }
+  .qh-shell:has(.qoe-page) > .qh-bar .qh-brand {
+    position: fixed;
+    top: 14px;
+    right: 215px;
+    left: auto;
+    z-index: 6;
+    padding-inline-end: 20px;
+    border-right: 1px solid #778084;
+    border-radius: 0;
+    color: #ffffff;
+  }
+  .qh-shell:has(.qoe-page) > .qh-bar .qh-brand img {
+    display: none;
+  }
+  .qh-shell:has(.qoe-page) > .qh-bar .qh-brand__name {
+    font-size: 1.45rem;
+  }
+  .qh-shell:has(.qoe-page) > .qh-bar .qh-bar__actions {
+    position: fixed;
+    top: 10px;
+    right: 18px;
+    z-index: 6;
+    gap: 8px;
+  }
+  .qh-shell:has(.qoe-page) > .qh-bar .qh-bar__actions::before {
+    width: 1px;
+    height: 28px;
+    margin-inline-end: 4px;
+    background: #778084;
+    content: "";
+  }
+  .qh-shell:has(.qoe-page) > .qh-bar .qh-bar__actions > .qd-button {
+    display: none;
+  }
+  .qh-shell:has(.qoe-page) > .qh-bar .qh-role__trigger {
+    min-height: 44px;
+    padding-inline: 10px;
+    border-color: transparent;
+    background: transparent;
+    color: #ffffff;
+  }
+  .qh-shell:has(.qoe-page) > .qh-bar .qh-role__trigger:hover {
+    background: rgb(255 255 255 / 10%);
+  }
+  .qh-shell:has(.qoe-page) > .qh-bar .qh-role__panel {
+    background: #ffffff;
+    color: #1f2a2e;
+  }
 }
 .qh-shell:has(.qoe-page) > .qs-main,
 .qs-shell:has(.qoe-page) > .qs-main {
@@ -578,7 +589,12 @@
  * Reference-based layout: bar across the top (dark charcoal), receipt and menu
  * below it, the action rail along the bottom.
  *
- * LEFT panel (~23% width): white rounded card for the receipt
+ * At >=900px the left panel runs the full viewport height: from the very top
+ * edge down to the action rail, with its own internal scroll for the lines and
+ * the summary/promo docked at the bottom. The header chrome (brand, account
+ * menu) lives only in the right-hand dark top strip.
+ *
+ * LEFT panel (~23% width): white rounded card for the receipt, full height
  * RIGHT workspace: dark top strip with channel control + search, then white
  * rounded card with category pills and product grid
  * BOTTOM rail: spans full width with action buttons
@@ -599,6 +615,13 @@
   background: var(--qoe-canvas);
   color: var(--qoe-ink);
   font-family: var(--qd-font-sans);
+}
+/* At >=900px the receipt spans from the very top of the viewport. */
+@media (min-width: 900px) {
+  .qoe-pos {
+    padding-top: 0;
+    padding-left: 0;
+  }
 }
 /* The global console rule puts the display face on every h1 and h2; a counter screen is not that screen. */
 .qoe-pos h1,
@@ -632,15 +655,17 @@
   background: #2a3338;
   color: #ffffff;
 }
-/* The terminal's brand and account menu are visually integrated into the shell. */
-.qh-shell:has(.qoe-page) .qoe-bar {
-  min-height: 52px;
-  padding-inline: 175px 175px;
-  border-radius: 12px 12px 0 0;
-  background: #1f2426;
-}
-.qh-shell:has(.qoe-page) .qoe-bar__hint {
-  color: #a8b4b9;
+/* The terminal's brand and account menu are visually integrated into the dark bar on the right. */
+@media (min-width: 900px) {
+  .qh-shell:has(.qoe-page) .qoe-bar {
+    min-height: 52px;
+    padding-inline: 14px 175px;
+    border-radius: 12px 12px 0 0;
+    background: #1f2426;
+  }
+  .qh-shell:has(.qoe-page) .qoe-bar__hint {
+    color: #a8b4b9;
+  }
 }
 /* Segmented control for channel: white outlined with teal fill on selected */
 .qoe-bar__channel {
@@ -773,6 +798,10 @@
  * Lines: compact with thin dividers; stepper + note input on each line.
  * Summary: light-gray box with menu value and helper text.
  * Promo code: full-width input at bottom.
+ *
+ * At >=900px: runs full viewport height (top to bottom), with square top-left
+ * corner to meet the viewport edge, internal scroll for lines, summary/promo
+ * docked at bottom.
  * ============================================================================
  */
 .qoe-receipt {
@@ -785,6 +814,12 @@
   border-radius: 12px;
   background: var(--qoe-surface);
   box-shadow: 0 1px 3px rgb(0 0 0 / 6%);
+}
+@media (min-width: 900px) {
+  .qoe-receipt {
+    padding: 16px 14px 14px;
+    border-radius: 0 12px 12px 0;
+  }
 }
 .qoe-receipt__head {
   display: flex;
@@ -1432,6 +1467,7 @@ a.qoe-rail__button {
       "work";
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
+    padding: 12px;
   }
   .qoe-bar {
     flex-wrap: wrap;
@@ -1631,6 +1667,8 @@ a.qoe-rail__button {
     grid-template-columns: clamp(240px, 25%, 320px) minmax(0, 1fr);
     gap: 10px;
     padding: 10px;
+    padding-top: 0;
+    padding-left: 0;
   }
   .qoe-bar__hint,
   .qoe-rail__hint {
