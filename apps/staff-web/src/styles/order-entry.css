@@ -1013,6 +1013,32 @@
   font-style: italic;
   line-height: 1.3;
 }
+/* Highlight animation for cart lines when item is added or incremented */
+.qoe-cart__line--highlighted {
+  animation: qoe-line-highlight 600ms ease-out;
+  border-left: 3px solid var(--qoe-teal);
+  background: var(--qoe-teal-soft);
+  margin-left: -3px;
+  padding-left: 3px;
+}
+@keyframes qoe-line-highlight {
+  0% {
+    background: var(--qoe-teal-soft);
+    border-left-color: var(--qoe-teal);
+  }
+  100% {
+    background: transparent;
+    border-left-color: transparent;
+  }
+}
+/* Respect reduced motion: static highlight without animation */
+@media (prefers-reduced-motion: reduce) {
+  .qoe-cart__line--highlighted {
+    animation: none;
+    background: var(--qoe-teal-soft);
+    border-left-color: var(--qoe-teal);
+  }
+}
 /* Note input: inline under the line when editing */
 .qoe-cart__note-input {
   display: block;

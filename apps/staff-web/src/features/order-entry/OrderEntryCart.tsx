@@ -1,7 +1,7 @@
 "use client";
 
 import { MessageSquare, Minus, Plus, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { formatPhp } from "../shared/format";
 import { MAX_LINES, cartPreviewCentavos, cartUnitCount } from "./order-entry-view";
 import type { CartLine } from "./order-entry-view";
@@ -13,6 +13,10 @@ interface OrderEntryCartProps {
   tableLabel?: string;
   roundMode?: boolean;
   tabLabel?: string;
+  /** The key of a line that was just added or incremented — triggers highlight and scroll into view. */
+  highlightedKey?: string;
+  /** Increments each time the same line is tapped again, so the highlight re-triggers. */
+  highlightVersion?: number;
   onQuantityChange: (key: string, quantity: number) => void;
   onNoteChange: (key: string, note: string) => void;
 }
@@ -26,11 +30,34 @@ interface OrderEntryCartProps {
 export function OrderEntryCart({
   lines,
   busy,
+  highlightedKey,
+  highlightVersion,
   onQuantityChange,
   onNoteChange,
 }: Readonly<OrderEntryCartProps>) {
   const units = cartUnitCount(lines);
   const [editingNoteKey, setEditingNoteKey] = useState<string | null>(null);
+  const lineRefs = useRef<Map<string, HTMLLIElement>>(new Map());
+  const [activeHighlight, setActiveHighlight] = useState<string | null>(null);
+  const lastHighlightRef = useRef<{ key: string; version: number } | null>(null);
+
+  // Trigger highlight and scroll when highlightedKey changes or version increments (repeat tap).
+  useEffect(() => {
+    if (!highlightedKey) return;
+    // Avoid re-triggering on the same key+version combo
+    if (lastHighlightRef.current?.key === highlightedKey && lastHighlightRef.current.version === highlightVersion) return;
+    lastHighlightRef.current = { key: highlightedKey, version: highlightVersion ?? 0 };
+
+    const element = lineRefs.current.get(highlightedKey);
+    if (element) {
+      // scrollIntoView may not exist in test environments (jsdom)
+      element.scrollIntoView?.({ behavior: "auto", block: "nearest" });
+      setActiveHighlight(highlightedKey);
+      // Clear highlight after animation completes (or static highlight duration for reduced motion)
+      const timer = window.setTimeout(() => setActiveHighlight(null), 600);
+      return () => window.clearTimeout(timer);
+    }
+  }, [highlightedKey, highlightVersion]);
 
   if (lines.length === 0) {
     return (
@@ -42,13 +69,25 @@ export function OrderEntryCart({
 
   return (
     <div className="qoe-cart">
+      {/* Polite aria-live region for screen reader announcements */}
+      <div className="qd-sr-only" aria-live="polite" aria-atomic="true">
+        {activeHighlight && lines.find((l) => l.key === activeHighlight)
+          ? `${lines.find((l) => l.key === activeHighlight)?.name} added to order`
+          : null}
+      </div>
       <ul className="qoe-cart__lines" aria-label="Order lines">
         {lines.map((line) => {
           const hasNote = line.note.trim().length > 0;
           const isEditingNote = editingNoteKey === line.key;
+          const isHighlighted = activeHighlight === line.key;
 
           return (
-            <li key={line.key} data-testid="order-entry-line">
+            <li
+              key={line.key}
+              ref={(el) => { if (el) lineRefs.current.set(line.key, el); else lineRefs.current.delete(line.key); }}
+              className={isHighlighted ? "qoe-cart__line--highlighted" : undefined}
+              data-testid="order-entry-line"
+            >
               <div className="qoe-cart__row">
                 <span className="qoe-cart__name">{line.name}</span>
                 <span className="qoe-stepper">

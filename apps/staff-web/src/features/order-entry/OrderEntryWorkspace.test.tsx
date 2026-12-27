@@ -391,6 +391,21 @@ describe("the counter screen on a counter-sized display", () => {
     expect(screen.getByRole("button", { name: "Clear order" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Pay ₱0.00" })).toBeDisabled();
   });
+
+  it("highlights the matching cart line on each product tap, re-triggering on repeat clicks", async () => {
+    await openWorkspace();
+
+    fireEvent.click(tile(/Barako coffee/));
+    // The line should be highlighted after adding
+    const line = screen.getByTestId("order-entry-line");
+    expect(line).toHaveClass("qoe-cart__line--highlighted");
+
+    // Repeat click on the same product — quantity increases and highlight re-triggers
+    fireEvent.click(tile(/Barako coffee/));
+    expect(screen.getByTestId("order-entry-line")).toHaveClass("qoe-cart__line--highlighted");
+    // Verify quantity increased (2 items in cart now)
+    expect(screen.getByTestId("order-entry-preview-total")).toHaveTextContent("₱180.00");
+  });
 });
 
 /** The tab a cashier is keying a round on, with one round already on it. */

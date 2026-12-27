@@ -182,6 +182,9 @@ export function OrderEntryWorkspace({ tabId, openHeldCarts = false }: Readonly<O
 
   const [correction, setCorrection] = useState<Correction>();
 
+  /** Tracks which cart line to highlight and when — increments on each tap to re-trigger highlight on repeat. */
+  const [highlight, setHighlight] = useState<{ key: string; version: number } | null>(null);
+
   const [picking, setPicking] = useState<Product>();
   const [claimOpen, setClaimOpen] = useState(false);
   const [tableOpen, setTableOpen] = useState(false);
@@ -278,8 +281,9 @@ export function OrderEntryWorkspace({ tabId, openHeldCarts = false }: Readonly<O
   }
 
   function add(product: Product, modifiers: readonly ChosenModifier[]) {
+    const key = lineKey(product.id, modifiers.map((modifier) => modifier.id));
     setLines((current) => addCartLine(current, {
-      key: lineKey(product.id, modifiers.map((modifier) => modifier.id)),
+      key,
       productId: product.id,
       name: product.name,
       unitPriceCentavos: lineUnitPriceCentavos(product, modifiers),
@@ -287,6 +291,8 @@ export function OrderEntryWorkspace({ tabId, openHeldCarts = false }: Readonly<O
       note: "",
       modifiers,
     }));
+    // Trigger highlight — increment version to re-trigger on repeat taps of the same item.
+    setHighlight((current) => ({ key, version: current?.key === key ? (current.version + 1) : 0 }));
     changed();
   }
 
@@ -303,6 +309,7 @@ export function OrderEntryWorkspace({ tabId, openHeldCarts = false }: Readonly<O
     setRequestKey(undefined);
     setCollected(undefined);
     setCorrection(undefined);
+    setHighlight(null);
     setOrderOpen(false);
     setPhase({ kind: "building" });
   }
@@ -504,6 +511,8 @@ export function OrderEntryWorkspace({ tabId, openHeldCarts = false }: Readonly<O
         tableLabel={chosenTable?.label}
         roundMode={roundMode}
         tabLabel={tab ? `Tab ${tab.tabNumber} · ${tab.tableLabel}` : undefined}
+        highlightedKey={highlight?.key}
+        highlightVersion={highlight?.version}
         onQuantityChange={(key, quantity) => { setLines((current) => setCartLineQuantity(current, key, quantity)); changed(); }}
         onNoteChange={(key, note) => { setLines((current) => setCartLineNote(current, key, note)); changed(); }}
       />
