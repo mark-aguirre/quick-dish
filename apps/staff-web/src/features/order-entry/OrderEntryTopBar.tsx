@@ -12,6 +12,25 @@ function subscribeFullscreen(notify: () => void) {
 
 const CHANNELS: readonly StaffOrderChannel[] = ["DINE_IN_STAFF", "TAKEOUT"];
 
+/**
+ * Shortens a table label for display in the top bar: removes "Demo " prefix if present, normalizes
+ * "Table N" to "Table NN" with zero-padding, and keeps other labels as-is.
+ */
+function formatTableButtonLabel(label: string): string {
+  // Remove "Demo " prefix if present (case-insensitive)
+  const cleaned = label.replace(/^demo\s+/i, "");
+  // If the label is now a plain number, zero-pad to 2 digits and prefix with "Table"
+  if (/^\d+$/.test(cleaned)) {
+    return `Table ${cleaned.padStart(2, "0")}`;
+  }
+  // If the label is "Table N", normalize to "Table NN"
+  const match = cleaned.match(/^table\s+(\d+)$/i);
+  if (match) {
+    return `Table ${match[1].padStart(2, "0")}`;
+  }
+  return cleaned;
+}
+
 interface OrderEntryTopBarProps {
   channel: StaffOrderChannel;
   /**
@@ -94,7 +113,7 @@ export function OrderEntryTopBar({
           disabled={disabled}
           onClick={onOpenTables}
         >
-          {tableLabel ?? "Choose table"}
+          {tableLabel ? formatTableButtonLabel(tableLabel) : "Choose table"}
         </button>
       ) : null}
 
@@ -114,7 +133,7 @@ export function OrderEntryTopBar({
           onClick={onOpenHeldCarts}
         >
           <ShoppingBag aria-hidden="true" focusable="false" />
-          Held orders
+          Hold orders
         </button>
       ) : null}
 
