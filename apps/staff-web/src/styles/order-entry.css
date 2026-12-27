@@ -733,41 +733,6 @@
   font-size: 0.88rem;
   white-space: nowrap;
 }
-.qoe-bar__table {
-  flex-shrink: 0;
-  min-height: 44px;
-  padding: 0 12px;
-  border: 1px solid #ffffff;
-  border-radius: 8px;
-  background: transparent;
-  color: #ffffff;
-  font: inherit;
-  font-size: 0.88rem;
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: pointer;
-  touch-action: manipulation;
-}
-/* Responsive table button label: "Choose table" on wide, "Table" on narrow */
-.qoe-bar__table-short {
-  display: none;
-}
-@media (max-width: 699px) {
-  .qoe-bar__table-long {
-    display: none;
-  }
-  .qoe-bar__table-short {
-    display: inline;
-  }
-}
-.qoe-bar__table:hover:not(:disabled) {
-  background: rgb(255 255 255 / 10%);
-}
-.qoe-bar__table:disabled {
-  background: rgb(255 255 255 / 5%);
-  color: #778084;
-  cursor: not-allowed;
-}
 .qoe-bar__hint {
   flex: 1;
   min-width: 0;
@@ -1286,10 +1251,12 @@
  * ============================================================================
  * ACTION RAIL: spans full width at bottom. Left-aligned outlined buttons,
  * Pay button at far right with soft green background.
+ * Rail buttons use nowrap and the rail wraps or scrolls cleanly at tablet widths.
  * ============================================================================
  */
 .qoe-rail {
   display: flex;
+  flex-wrap: wrap;
   grid-area: rail;
   align-items: center;
   gap: 8px;
@@ -1309,8 +1276,13 @@
   font: inherit;
   font-size: 0.88rem;
   font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
   touch-action: manipulation;
+}
+/* Table picker button in action rail: styled like other rail buttons */
+.qoe-rail__table {
+  flex-shrink: 0;
 }
 /* Round mode's "Back to tab" is a link, because it goes somewhere; it still has to look like its neighbours. */
 a.qoe-rail__button {
@@ -1714,6 +1686,9 @@ a.qoe-rail__button {
   border: 1px solid #ffffff;
   border-radius: 8px;
   background: transparent;
+  color: #ffffff;
+  cursor: pointer;
+  touch-action: manipulation;
 }
 .qoe-bar__fullscreen:hover {
   background: rgb(255 255 255 / 10%);

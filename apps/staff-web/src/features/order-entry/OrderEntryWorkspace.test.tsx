@@ -131,7 +131,7 @@ function closeOrder() {
   fireEvent.click(within(screen.getByRole("dialog", { name: "This order" })).getByRole("button", { name: "Close" }));
 }
 
-/** The floor is chosen in a dialog, from the trigger in the top bar that names the chosen table. */
+/** The floor is chosen in a dialog, from the trigger in the action rail that names the chosen table. */
 function openTables(trigger: string | RegExp = /^Choose table|^Table/) {
   fireEvent.click(screen.getByRole("button", { name: trigger }));
   return screen.getByRole("dialog", { name: "Choose a table" });
@@ -179,10 +179,15 @@ describe("the counter screen", () => {
   it("asks which table only for a dine-in order", async () => {
     await openWorkspace();
 
+    // On narrow screens (default test viewport), the table button is in the order sheet, not visible until opened
+    openOrder();
     expect(screen.queryByRole("button", { name: /^Choose table|^Table/ })).not.toBeInTheDocument();
+    closeOrder();
 
     fireEvent.click(screen.getByRole("radio", { name: "Dine-in" }));
 
+    // After switching to dine-in, open the order sheet to find the table button
+    openOrder();
     openTables();
     expect(screen.getByRole("group", { name: "Table" })).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "Table 04" })).toBeInTheDocument();
@@ -204,9 +209,10 @@ describe("the counter screen", () => {
     expect(screen.getByRole("button", { name: /^Pay ₱/ })).toBeDisabled();
     expect(screen.getByText("Choose a table before creating this order.")).toBeInTheDocument();
 
-    closeOrder();
+    // Open tables from within the order sheet
     openTables();
     fireEvent.click(screen.getByRole("radio", { name: "Table 04" }));
+    // Re-open the order sheet after table selection
     openOrder();
 
     expect(screen.getByRole("button", { name: /^Pay ₱/ })).toBeEnabled();
@@ -247,16 +253,20 @@ describe("the counter screen", () => {
     const floor = Array.from({ length: 40 }, (_, index) => ({ ...TABLES[0], id: `55555555-5555-4555-8555-${String(index).padStart(12, "0")}`, label: `Table ${index + 1}` }));
     await openWorkspace(PRODUCTS, floor);
     fireEvent.click(screen.getByRole("radio", { name: "Dine-in" }));
+    // Open the order sheet to access the table button on narrow screens
+    openOrder();
     openTables();
 
     expect(screen.getAllByRole("radio", { name: /^Table / })).toHaveLength(40);
     expect(screen.queryByRole("searchbox", { name: "Find a table" })).not.toBeInTheDocument();
     expect(screen.queryByTestId("order-entry-table-check")).not.toBeInTheDocument();
 
-    // Naming the table is the only thing to do here, so choosing closes the dialog and the bar carries the choice.
+    // Naming the table is the only thing to do here, so choosing closes the dialog and the button carries the choice.
     fireEvent.click(screen.getByRole("radio", { name: "Table 37" }));
 
     expect(screen.queryByRole("dialog", { name: "Choose a table" })).not.toBeInTheDocument();
+    // Re-open order sheet to find the button with the chosen table
+    openOrder();
     openTables("Table 37");
     // The chosen tile carries a check as well as the fill, and only that tile does.
     expect(screen.getByTestId("order-entry-table-check").closest("label")).toHaveTextContent("Table 37");

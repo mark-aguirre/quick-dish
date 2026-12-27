@@ -2,7 +2,7 @@
 
 import { Maximize2, Minimize2, Search } from "lucide-react";
 import { useSyncExternalStore } from "react";
-import { CHANNEL_HINTS, CHANNEL_LABELS, channelNeedsTable } from "./order-entry-view";
+import { CHANNEL_HINTS, CHANNEL_LABELS } from "./order-entry-view";
 import type { StaffOrderChannel } from "./order-entry-view";
 
 function subscribeFullscreen(notify: () => void) {
@@ -12,25 +12,6 @@ function subscribeFullscreen(notify: () => void) {
 
 const CHANNELS: readonly StaffOrderChannel[] = ["DINE_IN_STAFF", "TAKEOUT"];
 
-/**
- * Shortens a table label for display in the top bar: removes "Demo " prefix if present, normalizes
- * "Table N" to "Table NN" with zero-padding, and keeps other labels as-is.
- */
-function formatTableButtonLabel(label: string): string {
-  // Remove "Demo " prefix if present (case-insensitive)
-  const cleaned = label.replace(/^demo\s+/i, "");
-  // If the label is now a plain number, zero-pad to 2 digits and prefix with "Table"
-  if (/^\d+$/.test(cleaned)) {
-    return `Table ${cleaned.padStart(2, "0")}`;
-  }
-  // If the label is "Table N", normalize to "Table NN"
-  const match = cleaned.match(/^table\s+(\d+)$/i);
-  if (match) {
-    return `Table ${match[1].padStart(2, "0")}`;
-  }
-  return cleaned;
-}
-
 interface OrderEntryTopBarProps {
   channel: StaffOrderChannel;
   /**
@@ -38,35 +19,29 @@ interface OrderEntryTopBarProps {
    * there is nothing to choose: the bill and the table are fixed by the tab the cashier opened.
    */
   tabLabel?: string | undefined;
-  /** The chosen table's label, or undefined while a dine-in order has none. */
-  tableLabel: string | undefined;
   /** The cashier's search over the whole menu. Owned by the workspace so a category tap can clear it. */
   query: string;
   /** False while the menu is empty, which is when there is nothing to search. */
   searchable: boolean;
   disabled: boolean;
   onChannelChange: (channel: StaffOrderChannel) => void;
-  onOpenTables: () => void;
   onQueryChange: (query: string) => void;
 }
 
 /**
- * The band across the top of the counter screen: what kind of order this is, which table it is for, and the
- * search a cashier reaches for when they know the item's name but not its category. It is deliberately one row —
- * every other pixel of the screen belongs to the order on the left and the menu on the right.
+ * The band across the top of the counter screen: what kind of order this is and the search a cashier reaches for
+ * when they know the item's name but not its category. It is deliberately one row — every other pixel of the
+ * screen belongs to the order on the left and the menu on the right.
  *
- * The table itself is chosen in a dialog: a floor of forty tables cannot be a row of tiles, and the trigger keeps
- * the chosen one in view.
+ * The table is chosen from a button in the action rail, which keeps it near the Pay button it gates.
  */
 export function OrderEntryTopBar({
   channel,
   tabLabel,
-  tableLabel,
   query,
   searchable,
   disabled,
   onChannelChange,
-  onOpenTables,
   onQueryChange,
 }: Readonly<OrderEntryTopBarProps>) {
   const round = tabLabel !== undefined;
@@ -99,23 +74,6 @@ export function OrderEntryTopBar({
         </fieldset>
       )}
 
-      {!round && channelNeedsTable(channel) ? (
-        <button
-          type="button"
-          className="qoe-bar__table qd-focusable"
-          aria-haspopup="dialog"
-          disabled={disabled}
-          onClick={onOpenTables}
-        >
-          {tableLabel ? formatTableButtonLabel(tableLabel) : (
-            <>
-              <span className="qoe-bar__table-long">Choose table</span>
-              <span className="qoe-bar__table-short">Table</span>
-            </>
-          )}
-        </button>
-      ) : null}
-
       <p className="qoe-bar__hint">
         {round ? "This round goes on the table's tab and is cooked now. Nothing is paid until the bill is split." : CHANNEL_HINTS[channel]}
       </p>
@@ -137,7 +95,7 @@ export function OrderEntryTopBar({
       {canFullscreen ? (
         <button
           type="button"
-          className="qoe-bar__table qoe-bar__fullscreen qd-focusable"
+          className="qoe-bar__fullscreen qd-focusable"
           aria-pressed={fullscreen}
           onClick={toggleFullscreen}
         >

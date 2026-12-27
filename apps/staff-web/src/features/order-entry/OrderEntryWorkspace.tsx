@@ -473,6 +473,8 @@ export function OrderEntryWorkspace({ tabId, openHeldCarts = false }: Readonly<O
       totalCentavos={cartPreviewCentavos(lines)}
       busy={busy}
       tableMissing={tableMissing}
+      tableLabel={chosenTable?.label}
+      showTablePicker={!roundMode && channelNeedsTable(channel)}
       claim={claim}
       correcting={correction !== undefined}
       roundMode={roundMode}
@@ -487,6 +489,7 @@ export function OrderEntryWorkspace({ tabId, openHeldCarts = false }: Readonly<O
       onSendRound={() => void sendRound()}
       {...(roundMode ? {} : { onHold: () => void hold() })}
       {...(roundMode ? {} : { onOpenHeldCarts: () => setHeldOpen(true) })}
+      {...(roundMode ? {} : { onOpenTables: () => setTableOpen(true) })}
       {...(!roundMode && created ? { onCorrect: () => void correct(created) } : {})}
     />
   );
@@ -533,12 +536,10 @@ export function OrderEntryWorkspace({ tabId, openHeldCarts = false }: Readonly<O
           <OrderEntryTopBar
             channel={channel}
             {...(tab ? { tabLabel: `Tab ${tab.tabNumber} · ${tab.tableLabel}` } : {})}
-            tableLabel={chosenTable?.label}
             query={query}
             searchable={products.length > 0}
             disabled={created !== undefined || busy}
             onChannelChange={(next) => { setChannel(next); changed(); }}
-            onOpenTables={() => setTableOpen(true)}
             onQueryChange={setQuery}
           />
 

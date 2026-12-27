@@ -5,6 +5,25 @@ import { useDemoControlProps } from "../shared/demo";
 import { formatPhp } from "../shared/format";
 import type { StatutoryClaim } from "./ClaimEntryDialog";
 
+/**
+ * Shortens a table label for display: removes "Demo " prefix if present, normalizes
+ * "Table N" to "Table NN" with zero-padding, and keeps other labels as-is.
+ */
+function formatTableButtonLabel(label: string): string {
+  // Remove "Demo " prefix if present (case-insensitive)
+  const cleaned = label.replace(/^demo\s+/i, "");
+  // If the label is now a plain number, zero-pad to 2 digits and prefix with "Table"
+  if (/^\d+$/.test(cleaned)) {
+    return `Table ${cleaned.padStart(2, "0")}`;
+  }
+  // If the label is "Table N", normalize to "Table NN"
+  const match = cleaned.match(/^table\s+(\d+)$/i);
+  if (match) {
+    return `Table ${match[1].padStart(2, "0")}`;
+  }
+  return cleaned;
+}
+
 interface OrderEntryActionRailProps {
   /** True once the order exists on the server, which is when the rail becomes the settlement one. */
   created: boolean;
@@ -17,6 +36,10 @@ interface OrderEntryActionRailProps {
   busy: boolean;
   /** True while a dine-in order still has no table, which is the other reason payment is out of reach. */
   tableMissing: boolean;
+  /** The chosen table's label, or undefined while a dine-in order has none. */
+  tableLabel?: string;
+  /** True when the channel needs a table (dine-in) and the button should be shown. */
+  showTablePicker?: boolean;
   claim: StatutoryClaim | null;
   /**
    * True while this cart is correcting a sale that was already created, which is what makes the pay button say
@@ -46,6 +69,8 @@ interface OrderEntryActionRailProps {
   onHold?: () => void;
   /** Opens the carts parked at this restaurant's counters. Absent in round mode. */
   onOpenHeldCarts?: () => void;
+  /** Opens the table picker dialog. Absent in round mode. */
+  onOpenTables?: () => void;
   /**
    * Reopens the created order as a cart to be keyed again. It is offered only before any money is taken: once
    * cash is in the drawer the sale is refunded rather than corrected.
@@ -72,6 +97,8 @@ export function OrderEntryActionRail({
   totalCentavos,
   busy,
   tableMissing,
+  tableLabel,
+  showTablePicker = false,
   claim,
   correcting = false,
   roundMode = false,
@@ -87,6 +114,7 @@ export function OrderEntryActionRail({
   onSendRound,
   onHold,
   onOpenHeldCarts,
+  onOpenTables,
   onCorrect,
 }: Readonly<OrderEntryActionRailProps>) {
   // The counter screen is worth seeing, so the demo keys a whole order; only creating it and taking cash for it
@@ -145,6 +173,18 @@ export function OrderEntryActionRail({
 
   return (
     <div className="qoe-rail">
+      {/* Table picker at start, shown only for dine-in when channel needs a table */}
+      {showTablePicker && onOpenTables ? (
+        <button
+          type="button"
+          className="qoe-rail__button qoe-rail__table"
+          aria-haspopup="dialog"
+          disabled={created || busy}
+          onClick={onOpenTables}
+        >
+          {tableLabel ? formatTableButtonLabel(tableLabel) : "Choose table"}
+        </button>
+      ) : null}
       <button type="button" className="qoe-rail__button" disabled={lineCount === 0 || busy} onClick={onClear}>Clear order</button>
       <button type="button" className="qoe-rail__button" disabled={busy} onClick={onClaim}>
         {claim ? `${claim.type === "SENIOR_CITIZEN" ? "Senior Citizen" : "PWD"} discount added` : "Add Senior or PWD discount"}
